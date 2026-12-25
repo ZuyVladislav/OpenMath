@@ -13,12 +13,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from openmath.cad.base import CadBridgeError, CadUnavailableError
+from openmath.cad.doctor import run_cad_doctor
 from openmath.cad.sync import (
     batch_cad_variants_zip_bytes,
     detect_cad_bridge,
     export_worksheet_to_cad,
     import_cad_to_worksheet,
 )
+from openmath.cad.templates import generate_cad_template, list_cad_templates
 from openmath.models import Worksheet
 
 router = APIRouter(prefix="/api/cad", tags=["cad"])
@@ -65,6 +67,13 @@ class CadBatchRequest(BaseModel):
     unit_map: dict[str, str] | None = None
     emit_macro: bool = False
     include_omath: bool = False
+
+
+class CadTemplateRequest(BaseModel):
+    container: Literal["both", "spreadsheet", "varset", "partdesign"] = "both"
+    overrides: dict[str, Any] | None = None
+    emit_macro: bool = False
+    response_format: Literal["fcstd", "json"] = "fcstd"
 
 
 def _raise_http_for_cad_error(exc: Exception) -> None:
@@ -266,6 +275,55 @@ def api_cad_batch(req: CadBatchRequest) -> Response:
             media_type="application/zip",
             headers={"Content-Disposition": 'attachment; filename="OpenMath CAD Batch.zip"'},
         )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.get("/doctor")
+def api_cad_doctor() -> dict[str, Any]:
+    """Return CAD environment diagnostics (Pint, lxml, FreeCAD, FreeCADCmd, pywin32, KOMPAS-3D)."""
+    return run_cad_doctor()
+
+
+@router.get("/templates")
+def api_cad_list_templates() -> dict[str, Any]:
+    """Return catalog of built-in GOST parametric 3D CAD templates."""
+    return {"templates": list_cad_templates()}
+
+
+@router.post("/templates/{kind}")
+def api_cad_generate_template(
+    kind: str,
+    req: CadTemplateRequest | None = None,
+) -> Any:
+    """Generate a parametric GOST `.FCStd` template (`shaft`, `ibeam`, `flange`, `plate`)."""
+    opts = req or CadTemplateRequest()
+    try:
+        with tempfile.TemporaryDirectory(prefix="openmath_cad_tpl_") as tmp:
+            out_path = pathlib.Path(tmp) / f"{kind}.FCStd"
+            info = generate_cad_template(
+                kind,
+                out_path,
+                container=opts.container,
+                overrides=opts.overrides,
+                emit_macro=opts.emit_macro,
+            )
+            fcstd_bytes = out_path.read_bytes()
+            if opts.response_format == "json":
+                payload: dict[str, Any] = {
+                    **info,
+                    "fcstd_base64": base64.b64encode(fcstd_bytes).decode("ascii"),
+                }
+                if info.get("macro_path") and pathlib.Path(info["macro_path"]).is_file():
+                    payload["macro_text"] = pathlib.Path(info["macro_path"]).read_text(encoding="utf-8")
+                return payload
+            return Response(
+                content=fcstd_bytes,
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": f'attachment; filename="OpenMath {kind}.FCStd"'},
+            )
     except HTTPException:
         raise
     except Exception as exc:

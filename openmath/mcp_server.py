@@ -25,6 +25,7 @@ from openmath.cad.sync import (
     export_worksheet_to_cad,
     import_cad_to_worksheet,
 )
+from openmath.linter import lint_worksheet
 from openmath.models import Worksheet
 from openmath.service import (
     batch_variants_service,
@@ -228,6 +229,22 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["action", "cad_path"],
         },
     },
+    {
+        "name": "lint_worksheet",
+        "description": (
+            "Lint an OpenMath (.omath.json) or Mathcad Prime (.mcdx) calculation sheet for "
+            "evaluation/unit errors, NaN/Inf, undefined variables (with Levenshtein suggestions), "
+            "unused definitions, duplicate aliases, and A4/GOST title block overlaps."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .omath.json or .mcdx file."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+                "strict": {"type": "boolean", "default": False, "description": "Treat warnings as lint failures."},
+            },
+        },
+    },
 ]
 
 
@@ -376,6 +393,21 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             }
 
         raise ValueError(f"Unsupported cad_sync_variables action: '{action}'")
+
+    if name == "lint_worksheet":
+        ws_obj = args.get("worksheet")
+        if ws_obj is not None:
+            src_ws: Worksheet | str = Worksheet.model_validate(ws_obj)
+        elif args.get("path"):
+            src_ws = str(args["path"])
+        else:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+        report = lint_worksheet(src_ws, strict=bool(args.get("strict", False)))
+        return {
+            "ok": True,
+            "passed": report.ok,
+            "report": report.model_dump(),
+        }
 
     raise KeyError(f"Unknown tool: {name}")
 

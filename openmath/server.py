@@ -21,6 +21,7 @@ from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.mcp_server import handle_jsonrpc_message
@@ -86,6 +87,10 @@ def create_app() -> FastAPI:
     @app.post("/api/evaluate", response_model=Worksheet)
     def api_evaluate(worksheet: Worksheet) -> Worksheet:
         return evaluate_worksheet(worksheet)
+
+    @app.post("/api/lint", response_model=LintReport)
+    def api_lint(worksheet: Worksheet, strict: bool = False) -> LintReport:
+        return lint_worksheet(worksheet, strict=strict)
 
     @app.get("/api/examples")
     def api_list_examples() -> list[dict[str, str]]:

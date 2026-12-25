@@ -244,7 +244,7 @@ def normalize_cad_parameters(
                         unit=format_unit_short(item.units),
                     )
                 )
-            elif isinstance(item, tuple) and len(item) >= 2:
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
                 comment = str(item[2]) if len(item) >= 3 else ""
                 out.append(
                     CadParameter(
