@@ -22,7 +22,7 @@
       "author": "Инженер",
       "checker": "Гл. конструктор",
       "sheet_number": 1,
-      "sheets_total": 2
+      "sheets_total": 3
     },
     "precision": 4,
     "origin": 0,
@@ -264,9 +264,32 @@
       "show_substitution": false
     },
     {
-      "id": "r_h4",
+      "id": "r_h3b",
       "kind": "text",
       "page": 2,
+      "x": 20.0,
+      "y": 18.0,
+      "width": 170.0,
+      "text": "3.1. Деформированная схема 2D МКЭ-фермы и осевые усилия в стержнях",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_plot_truss",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 36.0,
+      "width": 170.0,
+      "plot_type": "truss2d",
+      "plot_title": "Деформированная 2D ферма 12 м (синий = сжатие, красный = растяжение, N [кН])",
+      "plot_exprs": ["res_tr", "nodes", "elems", "sup"],
+      "x_label": "x [m]",
+      "y_label": "y [m]"
+    },
+    {
+      "id": "r_h4",
+      "kind": "text",
+      "page": 3,
       "x": 20.0,
       "y": 18.0,
       "width": 170.0,
@@ -276,7 +299,7 @@
     {
       "id": "r_Lb",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 20.0,
       "y": 34.0,
       "width": 52.0,
@@ -286,7 +309,7 @@
     {
       "id": "r_Ib",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 79.0,
       "y": 34.0,
       "width": 52.0,
@@ -296,7 +319,7 @@
     {
       "id": "r_qb",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 138.0,
       "y": 34.0,
       "width": 52.0,
@@ -306,7 +329,7 @@
     {
       "id": "r_beam_sol",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 20.0,
       "y": 52.0,
       "width": 170.0,
@@ -316,7 +339,7 @@
     {
       "id": "r_w_fem",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 20.0,
       "y": 72.0,
       "width": 78.0,
@@ -328,7 +351,7 @@
     {
       "id": "r_M_fem",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 108.0,
       "y": 72.0,
       "width": 82.0,
@@ -340,7 +363,7 @@
     {
       "id": "r_w_an",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 20.0,
       "y": 94.0,
       "width": 78.0,
@@ -352,7 +375,7 @@
     {
       "id": "r_M_an",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 108.0,
       "y": 94.0,
       "width": 82.0,
@@ -364,7 +387,7 @@
     {
       "id": "r_wx_fn",
       "kind": "math",
-      "page": 2,
+      "page": 3,
       "x": 20.0,
       "y": 122.0,
       "width": 170.0,
@@ -374,7 +397,7 @@
     {
       "id": "r_plot_beam",
       "kind": "plot",
-      "page": 2,
+      "page": 3,
       "x": 20.0,
       "y": 148.0,
       "width": 170.0,

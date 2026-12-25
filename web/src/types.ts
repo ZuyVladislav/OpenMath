@@ -366,3 +366,10 @@ export interface CadStlPreviewResponse {
   binary?: boolean;
   stl_base64: string;
 }
+
+export interface ScaffoldTemplateInfo {
+  name: string;
+  title: string;
+  description: string;
+  extra_files: string[];
+}

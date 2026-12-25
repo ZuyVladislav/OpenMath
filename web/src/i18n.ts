@@ -4,8 +4,9 @@ export type Lang = "ru" | "en";
 
 const DICT: Record<string, { ru: string; en: string }> = {
   // Top bar
+  "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
-  "top.import": { ru: "Импорт .mcdx / .json", en: "Import .mcdx / .json" },
+  "top.import": { ru: "Импорт .mcdx / .ipynb", en: "Import .mcdx / .ipynb" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
@@ -209,6 +210,23 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Commercial CAD Parameter Tables (SolidWorks / Inventor / T-FLEX):",
   },
 
+  // New Sheet Wizard Modal
+  "newSheet.title": { ru: "Создать новый инженерный расчёт", en: "Create New Engineering Calculation" },
+  "newSheet.blankTitle": { ru: "Пустой лист A4", en: "Blank A4 Sheet" },
+  "newSheet.blankDesc": {
+    ru: "Чистый расчётный лист формата A4 с сеткой 5 мм и одной стартовой формулой.",
+    en: "Clean A4 calculation sheet with 5 mm grid and a single starter formula.",
+  },
+  "newSheet.openFile": {
+    ru: "Открыть файл (.mcdx / .omath.json / .ipynb)",
+    en: "Open File (.mcdx / .omath.json / .ipynb)",
+  },
+  "newSheet.fieldTitle": { ru: "Название расчёта", en: "Calculation Title" },
+  "newSheet.fieldAuthor": { ru: "Автор", en: "Author" },
+  "newSheet.fieldOrg": { ru: "Организация", en: "Organization" },
+  "newSheet.fieldCode": { ru: "Шифр ГОСТ", en: "Document Code" },
+  "newSheet.createBtn": { ru: "Создать лист", en: "Create Sheet" },
+
   // Search / Errors / Lint / Variables
   "search.placeholder": {
     ru: "Поиск переменной, формулы, текста или ячейки...",
@@ -271,8 +289,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "OpenMath Keyboard Shortcuts (Mathcad Prime Compatible)",
   },
   "dnd.title": {
-    ru: "Отпустите файл .mcdx или .omath.json",
-    en: "Drop .mcdx or .omath.json file here",
+    ru: "Отпустите файл .mcdx, .omath.json или .ipynb",
+    en: "Drop .mcdx, .omath.json, or .ipynb file here",
   },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",

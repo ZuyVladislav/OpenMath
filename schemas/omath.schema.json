@@ -430,7 +430,11 @@
             "xy",
             "contour",
             "surface3d",
-            "quiver"
+            "quiver",
+            "polar",
+            "histogram",
+            "truss2d",
+            "tornado"
           ],
           "title": "Plot Type",
           "type": "string"

@@ -10,6 +10,7 @@ import type {
   CadTemplateInfo,
   ExampleMeta,
   LintReport,
+  ScaffoldTemplateInfo,
   SignWorksheetResponse,
   VerifyReport,
   Worksheet,
@@ -74,6 +75,36 @@ export async function importMcdxFile(file: File): Promise<Worksheet> {
   const res = await fetch(`${API_BASE}/api/import/mcdx`, {
     method: "POST",
     body: fd,
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function importIpynbFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/ipynb`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function fetchScaffoldTemplates(): Promise<ScaffoldTemplateInfo[]> {
+  const res = await fetch(`${API_BASE}/api/scaffold/templates`);
+  return handleJson<ScaffoldTemplateInfo[]>(res);
+}
+
+export async function createScaffoldSheet(payload: {
+  template: string;
+  title?: string;
+  author?: string;
+  organization?: string;
+  document_code?: string;
+}): Promise<Worksheet> {
+  const res = await fetch(`${API_BASE}/api/scaffold/create`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
   return handleJson<Worksheet>(res);
 }

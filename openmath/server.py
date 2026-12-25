@@ -31,6 +31,8 @@ from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
+from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaffold_templates
+from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import sign_worksheet, verify_worksheet
 
 ROOT_DIR = (
@@ -66,6 +68,14 @@ class SignRequest(BaseModel):
 class VerifyRequest(BaseModel):
     worksheet: Worksheet
     strict: bool = False
+
+
+class ScaffoldCreateRequest(BaseModel):
+    template: str = "gost-report"
+    title: str | None = None
+    author: str | None = None
+    organization: str | None = None
+    document_code: str | None = None
 
 
 def create_app() -> FastAPI:
@@ -157,6 +167,52 @@ def create_app() -> FastAPI:
     def api_verify(req: VerifyRequest) -> dict[str, Any]:
         rep = verify_worksheet(req.worksheet, strict=req.strict)
         return rep.model_dump()
+
+    @app.get("/api/scaffold/templates")
+    def api_scaffold_templates() -> list[dict[str, Any]]:
+        return list_scaffold_templates()
+
+    @app.post("/api/scaffold/create", response_model=Worksheet)
+    def api_scaffold_create(req: ScaffoldCreateRequest) -> Worksheet:
+        key = (req.template or "gost-report").strip().lower()
+        if key == "blank":
+            ws = Worksheet(
+                title=(req.title or "Новый инженерный расчет").strip(),
+                author=(req.author or "").strip(),
+            )
+            if req.organization:
+                ws.page_settings.gost_stamp.organization = req.organization.strip()
+            if req.document_code:
+                ws.page_settings.gost_stamp.document_code = req.document_code.strip()
+            return evaluate_worksheet(ws)
+        if key not in SCAFFOLD_CATALOG:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown scaffold template '{req.template}'. Available: {', '.join(SCAFFOLD_CATALOG.keys())}",
+            )
+        sheet = _build_template_sheet(key, title=req.title, author=req.author)
+        ws = sheet.worksheet
+        if req.organization:
+            ws.page_settings.gost_stamp.organization = req.organization.strip()
+        if req.document_code:
+            ws.page_settings.gost_stamp.document_code = req.document_code.strip()
+        return evaluate_worksheet(ws)
+
+    @app.post("/api/import/ipynb", response_model=Worksheet)
+    async def api_import_ipynb(file: UploadFile = File(...)) -> Worksheet:
+        data = await file.read()
+        with tempfile.NamedTemporaryFile(suffix=".ipynb", delete=False) as tf:
+            tf.write(data)
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            ws = import_jupyter_notebook(tmp_path)
+            if not ws.title or ws.title == tmp_path.stem:
+                ws.title = pathlib.Path(file.filename or "Notebook").stem
+            return evaluate_worksheet(ws)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to import .ipynb: {exc}") from exc
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     @app.get("/api/examples")
     def api_list_examples() -> list[dict[str, str]]:
