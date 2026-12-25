@@ -25,6 +25,7 @@ from openmath.cad.base import (
 from openmath.cad.freecad_bridge import FreeCADBridge
 from openmath.cad.json_bridge import JsonManifestBridge
 from openmath.cad.kompas3d import Kompas3DBridge
+from openmath.cad.openscad_bridge import OpenSCADBridge
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.models import Region, Worksheet
 from openmath.units import format_unit_short
@@ -44,22 +45,28 @@ def detect_cad_bridge(
         return Kompas3DBridge(unit_map=unit_map)
     if kind in ("freecad", "fcstd"):
         return FreeCADBridge(unit_map=unit_map)
+    if kind in ("openscad", "scad"):
+        return OpenSCADBridge(unit_map=unit_map)
     if kind in ("json", "manifest"):
         return JsonManifestBridge(unit_map=unit_map)
 
     if kind != "auto":
-        raise CadBridgeError(f"Unknown CAD backend '{backend}'. Expected auto|kompas3d|freecad|json.")
+        raise CadBridgeError(
+            f"Unknown CAD backend '{backend}'. Expected auto|kompas3d|freecad|openscad|json."
+        )
 
     if ext in (".m3d", ".a3d"):
         return Kompas3DBridge(unit_map=unit_map)
     if ext == ".fcstd":
         return FreeCADBridge(unit_map=unit_map)
+    if ext == ".scad":
+        return OpenSCADBridge(unit_map=unit_map)
     if ext == ".json":
         return JsonManifestBridge(unit_map=unit_map)
 
     raise CadBridgeError(
         f"Cannot auto-detect CAD backend for '{path}' (extension '{ext}'). "
-        "Supported extensions: .m3d, .a3d, .FCStd, .json."
+        "Supported extensions: .m3d, .a3d, .FCStd, .scad, .json."
     )
 
 
