@@ -10,6 +10,7 @@ import sys
 from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
+from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets, format_diff_text
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
 from openmath.exporters.docx_exporter import export_docx
@@ -21,6 +22,7 @@ from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
+from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -84,6 +86,31 @@ def main(argv: list[str] | None = None) -> int:
     p_lint.add_argument("input", help="Path to .omath.json or .mcdx")
     p_lint.add_argument("--json", dest="as_json", action="store_true", help="Output report as JSON")
     p_lint.add_argument("--strict", action="store_true", help="Treat warnings as failures (non-zero exit code)")
+
+    # diff
+    p_diff = sub.add_parser("diff", help="Semantic engineering diff between two revisions (.omath.json / .mcdx)")
+    p_diff.add_argument("old", help="Baseline .omath.json or .mcdx")
+    p_diff.add_argument("new", help="New revision .omath.json or .mcdx")
+    p_diff.add_argument("--json", dest="as_json", action="store_true", help="Output diff report as JSON")
+    p_diff.add_argument("--html", dest="html_out", help="Write monochrome HTML diff report to file")
+    p_diff.add_argument("--md", dest="md_out", help="Write Markdown diff report to file")
+    p_diff.add_argument("--changed-only", action="store_true", help="Include only changed/added/removed regions")
+
+    # sign
+    p_sign = sub.add_parser("sign", help="Create a canonical SHA-256 integrity sign-off stamp for a calculation sheet")
+    p_sign.add_argument("input", help="Path to .omath.json or .mcdx")
+    p_sign.add_argument("--author", required=True, help="Engineer/reviewer name")
+    p_sign.add_argument("--role", default="Инженер-расчетчик", help="Reviewer role (e.g. Нормоконтролер)")
+    p_sign.add_argument("--comment", default="", help="Optional sign-off note")
+    p_sign.add_argument("--sig-out", help="Optional custom sidecar .omath.sig.json output path")
+    p_sign.add_argument("--embed", action="store_true", help="Also embed stamp into metadata.signoff for .omath.json")
+
+    # verify
+    p_ver = sub.add_parser("verify", help="Verify SHA-256 sign-off stamp and calculation reproducibility")
+    p_ver.add_argument("input", help="Path to .omath.json or .mcdx")
+    p_ver.add_argument("--sig", dest="sig_path", help="Explicit path to .omath.sig.json")
+    p_ver.add_argument("--strict", action="store_true", help="Also fail if worksheet has lint errors")
+    p_ver.add_argument("--json", dest="as_json", action="store_true", help="Output verification report as JSON")
 
     # cad
     register_cad_subparser(sub)
@@ -200,6 +227,49 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_lint_report_text(report))
         return 0 if report.ok else 1
+
+    if args.command == "diff":
+        rep = diff_worksheets(
+            args.old,
+            args.new,
+            include_unchanged=not args.changed_only,
+        )
+        if args.html_out:
+            hp = pathlib.Path(args.html_out)
+            hp.parent.mkdir(parents=True, exist_ok=True)
+            hp.write_text(diff_to_html(rep), encoding="utf-8", newline="\n")
+        if args.md_out:
+            mp = pathlib.Path(args.md_out)
+            mp.parent.mkdir(parents=True, exist_ok=True)
+            mp.write_text(diff_to_markdown(rep), encoding="utf-8", newline="\n")
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_diff_text(rep))
+        return 0
+
+    if args.command == "sign":
+        _ws_signed, stamp, sig_file = sign_worksheet(
+            args.input,
+            author=args.author,
+            role=args.role,
+            comment=args.comment,
+            embed=bool(args.embed),
+            save_sheet=bool(args.embed),
+            sidecar_path=args.sig_out,
+            write_sidecar=True,
+        )
+        payload = {"stamp": stamp.model_dump(), "sidecar_path": str(sig_file) if sig_file else None}
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "verify":
+        rep = verify_worksheet(args.input, sig_path=args.sig_path, strict=bool(args.strict))
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_verify_report_text(rep))
+        return 0 if rep.ok else 1
 
     if args.command == "cad":
         return handle_cad_command(args)

@@ -246,6 +246,24 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "diff_worksheets",
+        "description": (
+            "Compute semantic engineering diff between two revisions of an OpenMath (.omath.json) "
+            "or Mathcad Prime (.mcdx) calculation sheet, returning formula/unit/value changes and deltas."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "old_path": {"type": "string", "description": "Baseline .omath.json or .mcdx path."},
+                "new_path": {"type": "string", "description": "New revision .omath.json or .mcdx path."},
+                "old_worksheet": {"type": "object", "description": "Inline baseline worksheet object."},
+                "new_worksheet": {"type": "object", "description": "Inline new worksheet object."},
+                "include_unchanged": {"type": "boolean", "default": True},
+                "format": {"type": "string", "enum": ["json", "markdown"], "default": "json"},
+            },
+        },
+    },
 ]
 
 
@@ -409,6 +427,27 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "passed": report.ok,
             "report": report.model_dump(),
         }
+
+    if name == "diff_worksheets":
+        from openmath.diff import diff_to_markdown, diff_worksheets as run_diff
+
+        old_src: Any = (
+            Worksheet.model_validate(args["old_worksheet"])
+            if args.get("old_worksheet") is not None
+            else args.get("old_path")
+        )
+        new_src: Any = (
+            Worksheet.model_validate(args["new_worksheet"])
+            if args.get("new_worksheet") is not None
+            else args.get("new_path")
+        )
+        if old_src is None or new_src is None:
+            raise ValueError("Provide both old (old_path/old_worksheet) and new (new_path/new_worksheet).")
+        rep = run_diff(old_src, new_src, include_unchanged=bool(args.get("include_unchanged", True)))
+        out: dict[str, Any] = {"ok": True, "report": rep.model_dump()}
+        if str(args.get("format", "json")).lower() == "markdown":
+            out["markdown"] = diff_to_markdown(rep)
+        return out
 
     raise KeyError(f"Unknown tool: {name}")
 

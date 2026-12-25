@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from openmath import __version__
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
+from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.docx_exporter import export_docx
@@ -44,6 +45,13 @@ class BatchRequest(BaseModel):
     variants: list[dict[str, Any]] = Field(default_factory=list)
     outputs: list[str] | None = None
     formats: list[str] = Field(default_factory=lambda: ["omath", "mcdx", "pdf", "docx"])
+
+
+class DiffRequest(BaseModel):
+    old_worksheet: Worksheet
+    new_worksheet: Worksheet
+    include_unchanged: bool = True
+    format: str = "json"
 
 
 def create_app() -> FastAPI:
@@ -94,6 +102,26 @@ def create_app() -> FastAPI:
     @app.post("/api/lint", response_model=LintReport)
     def api_lint(worksheet: Worksheet, strict: bool = False) -> LintReport:
         return lint_worksheet(worksheet, strict=strict)
+
+    @app.post("/api/diff")
+    def api_diff(req: DiffRequest) -> Any:
+        rep = diff_worksheets(
+            req.old_worksheet,
+            req.new_worksheet,
+            include_unchanged=req.include_unchanged,
+        )
+        fmt = (req.format or "json").strip().lower()
+        if fmt == "html":
+            return Response(
+                content=diff_to_html(rep).encode("utf-8"),
+                media_type="text/html; charset=utf-8",
+            )
+        if fmt in ("md", "markdown"):
+            return Response(
+                content=diff_to_markdown(rep).encode("utf-8"),
+                media_type="text/markdown; charset=utf-8",
+            )
+        return rep.model_dump()
 
     @app.get("/api/examples")
     def api_list_examples() -> list[dict[str, str]]:
