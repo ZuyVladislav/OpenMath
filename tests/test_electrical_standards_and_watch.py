@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import pathlib
 import threading
 import time
@@ -124,12 +125,14 @@ class TestWatchAutoRebuild:
         out_md = tmp_path / "live.md"
 
         def _write_val(val: float) -> None:
+            tmp_file = tmp_path / f"live_{val}.tmp"
             (
                 Sheet("Live watch")
                 .define(f"x := {val} m")
                 .define_eval("y := 2 * x", unit="m")
-                .to_json(sheet_file)
+                .to_json(tmp_file)
             )
+            os.replace(tmp_file, sheet_file)
 
         _write_val(5.0)
 
