@@ -1432,7 +1432,18 @@ def _format_value(
         return arr_list, str(arr_list), "", str(arr_list)
 
     if isinstance(val, (list, tuple)):
-        return list(val), str(val), "", str(val)
+        def _to_json_nested(x: Any) -> Any:
+            if isinstance(x, pint.Quantity):
+                return _to_json_nested(x.magnitude)
+            if isinstance(x, np.ndarray):
+                return [_to_json_nested(el) for el in x.tolist()]
+            if isinstance(x, (list, tuple)):
+                return [_to_json_nested(el) for el in x]
+            if isinstance(x, np.generic):
+                return x.item()
+            return x
+        clean_list = _to_json_nested(val)
+        return clean_list, str(clean_list), "", str(clean_list)
 
     if isinstance(val, bool):
         s = "true" if val else "false"
