@@ -391,6 +391,7 @@ def make_gost_builtins() -> dict[str, Any]:
             return list(_REBAR_SP63.keys())
         raise ValueError(f"Unknown GOST catalog '{kind}'.")
 
+    from openmath.plugins import get_plugin_builtins
     from openmath.standards import make_standards_builtins
 
     builtins_map = {
@@ -427,4 +428,5 @@ def make_gost_builtins() -> dict[str, Any]:
         "арматура": sp_rebar,
     }
     builtins_map.update(make_standards_builtins())
+    builtins_map.update(get_plugin_builtins())
     return builtins_map
