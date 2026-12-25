@@ -36,6 +36,7 @@ from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaffold_templates
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import sign_worksheet, verify_worksheet
+from openmath.unit_converter import convert_unit_expression, get_units_catalog
 
 ROOT_DIR = (
     pathlib.Path(getattr(sys, "_MEIPASS"))
@@ -85,6 +86,11 @@ class PortfolioBundleRequest(BaseModel):
     include_pdf: bool = False
     strict: bool = False
     project_title: str = "Реестр инженерных расчетов OpenMath"
+
+
+class UnitConvertRequest(BaseModel):
+    expr: str
+    to: str
 
 
 def create_app() -> FastAPI:
@@ -139,6 +145,17 @@ def create_app() -> FastAPI:
     @app.post("/api/checks", response_model=DesignChecksReport)
     def api_checks(worksheet: Worksheet) -> DesignChecksReport:
         return extract_design_checks(worksheet, auto_evaluate=True)
+
+    @app.get("/api/units/catalog")
+    def api_units_catalog() -> dict[str, Any]:
+        return {"catalog": get_units_catalog()}
+
+    @app.post("/api/units/convert")
+    def api_units_convert(req: UnitConvertRequest) -> dict[str, Any]:
+        try:
+            return convert_unit_expression(req.expr, req.to)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/portfolio/bundle")
     def api_portfolio_bundle(req: PortfolioBundleRequest) -> Response:

@@ -27,6 +27,13 @@ from openmath.standards.geotechnics import (
     sp22_m_factors,
     sp22_soil_resistance,
 )
+from openmath.standards.hvac_ducts import (
+    duct_dynamic_pressure,
+    duct_equiv_diameter,
+    duct_pressure_drop,
+    duct_velocity,
+    fan_power,
+)
 from openmath.standards.machine_elements import (
     bearing_life_l10h,
     gost_bearing,
@@ -55,6 +62,7 @@ from openmath.standards.sections import (
     section_tbeam,
 )
 from openmath.standards.thermophysics import air_prop, water_prop
+from openmath.standards.timber_sp64 import sp64_timber
 from openmath.standards.vibration import (
     db_sum,
     spl_db,
@@ -176,6 +184,20 @@ def make_standards_builtins() -> dict[str, Any]:
         "насос_npsh": pump_npsh_available,
         "pump_shaft_power": pump_shaft_power,
         "насос_мощность": pump_shaft_power,
+        # Timber structures (SP 64.13330)
+        "sp64_timber": sp64_timber,
+        "сп64_древесина": sp64_timber,
+        # Ventilation & HVAC ducts (SP 60 / ASHRAE)
+        "duct_equiv_diameter": duct_equiv_diameter,
+        "воздуховод_dэкв": duct_equiv_diameter,
+        "duct_velocity": duct_velocity,
+        "воздуховод_скорость": duct_velocity,
+        "duct_dynamic_pressure": duct_dynamic_pressure,
+        "воздуховод_pдин": duct_dynamic_pressure,
+        "duct_pressure_drop": duct_pressure_drop,
+        "воздуховод_потери": duct_pressure_drop,
+        "fan_power": fan_power,
+        "вентилятор_мощность": fan_power,
     }
 
 
@@ -183,6 +205,10 @@ __all__ = [
     "air_prop",
     "bearing_life_l10h",
     "db_sum",
+    "duct_dynamic_pressure",
+    "duct_equiv_diameter",
+    "duct_pressure_drop",
+    "duct_velocity",
     "elec_3ph_current",
     "elec_voltage_drop",
     "elec_voltage_drop_pct",
@@ -191,6 +217,7 @@ __all__ = [
     "eurocode_ipe",
     "eurocode_pick_ipe",
     "eurocode_steel",
+    "fan_power",
     "footing_edge_pressure",
     "gost_bearing",
     "gost_cable_ampacity",
@@ -216,6 +243,7 @@ __all__ = [
     "section_tbeam",
     "sp22_m_factors",
     "sp22_soil_resistance",
+    "sp64_timber",
     "spl_db",
     "spring_natural_freq",
     "spring_shear_stress",

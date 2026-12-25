@@ -36,6 +36,7 @@ from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffold_project
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
+from openmath.unit_converter import convert_unit_expression, get_units_catalog
 from openmath.watcher import watch_worksheet
 
 
@@ -210,6 +211,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Also discover installed Python entry_points(group='openmath.plugins')",
     )
     p_plug_list.add_argument("--json", dest="as_json", action="store_true", help="Output plugin list as JSON")
+
+    # units (engineering unit converter)
+    p_units = sub.add_parser(
+        "units",
+        help="Convert engineering physical quantities across SI, GOST, and USCS units",
+    )
+    p_units.add_argument("expr", nargs="?", default="", help="Quantity expression, e.g. '150 kPa' or '2500 кгс/см2'")
+    p_units.add_argument("--to", dest="target_unit", default="", help="Target physical unit, e.g. 'MPa', 'psi', 'mm'")
+    p_units.add_argument("--catalog", action="store_true", help="Print categorized engineering units catalog")
+    p_units.add_argument("--json", dest="as_json", action="store_true", help="Output result as JSON")
 
     # cad
     register_cad_subparser(sub)
@@ -450,6 +461,26 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(format_plugins_table(items))
             return 0
+
+    if args.command == "units":
+        if args.catalog or not args.expr:
+            cat = get_units_catalog()
+            if args.as_json:
+                print(json.dumps({"catalog": cat}, ensure_ascii=False, indent=2))
+            else:
+                for grp in cat:
+                    print(f"{grp['category']}: {', '.join(grp['units'])}")
+            return 0
+        try:
+            res = convert_unit_expression(args.expr, args.target_unit)
+        except ValueError as exc:
+            print(f"Unit conversion error: {exc}", file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"{res['input_expr']} = {res['display_value']} {res['unit']} ({res['dimensionality']})")
+        return 0
 
     if args.command == "cad":
         return handle_cad_command(args)
