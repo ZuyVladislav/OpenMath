@@ -8,6 +8,7 @@ import {
   lintWorksheetApi,
   listExamples,
   loadExample,
+  type ExportFormat,
 } from "./api";
 import { BatchModal } from "./components/BatchModal";
 import { CadSyncModal } from "./components/CadSyncModal";
@@ -245,6 +246,13 @@ export const App: React.FC = () => {
   }, []);
 
   const t = useCallback((key: string) => translate(lang, key), [lang]);
+  const displayStatus = useMemo(() => {
+    if (status === "Готов") return t("status.ready");
+    if (status === "Вычисление..." || status === "Пересчёт...") return t("status.evaluating");
+    if (status === "Пересчитано") return t("status.evaluated");
+    if (status === "Загрузка примера...") return t("status.loadingExample");
+    return status;
+  }, [status, t]);
   const [showErrorsPanel, setShowErrorsPanel] = useState(false);
   const [activeErrorIdx, setActiveErrorIdx] = useState(0);
   const [lintReport, setLintReport] = useState<LintReport | null>(null);
@@ -965,7 +973,7 @@ export const App: React.FC = () => {
     clearAutosave();
   };
 
-  const handleExportFormat = async (fmt: "mcdx" | "pdf" | "docx") => {
+  const handleExportFormat = async (fmt: ExportFormat) => {
     setStatus(`Экспорт .${fmt}...`);
     try {
       await downloadExport(worksheet, fmt);
@@ -1082,6 +1090,24 @@ export const App: React.FC = () => {
             <button type="button" className="om-btn" onClick={() => handleExportFormat("docx")}>
               DOCX (OMML)
             </button>
+            <select
+              className="om-select"
+              defaultValue=""
+              aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"
+              onChange={(e) => {
+                const fmt = e.target.value as ExportFormat | "";
+                if (!fmt) return;
+                void handleExportFormat(fmt);
+                e.target.value = "";
+              }}
+            >
+              <option value="" disabled>
+                {t("top.exportPub")}
+              </option>
+              <option value="latex">LaTeX (.tex)</option>
+              <option value="markdown">Markdown (.md)</option>
+              <option value="html">HTML (ГОСТ A4)</option>
+            </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
               CAD 3D
             </button>
@@ -1248,7 +1274,7 @@ export const App: React.FC = () => {
             >
               ↷
             </button>
-            <span className="om-status">{status}</span>
+            <span className="om-status">{displayStatus}</span>
           </div>
         </div>
 
@@ -1354,6 +1380,58 @@ export const App: React.FC = () => {
             <div className="om-tool-group">
               <button type="button" className="om-tool" onClick={() => addRegion("plot")}>
                 {t("plot.addXy")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
+                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "polar",
+                    plot_title: "Полярная диаграмма r(θ)",
+                    plot_exprs: ["1 + 0.5 * cos(3 * theta)", "0.8 + 0.3 * sin(2 * theta)"],
+                    plot_var: "theta",
+                    x_min: "0",
+                    x_max: "2*pi",
+                    y_label: "r",
+                    samples: 180,
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedIds([reg.id]);
+                }}
+              >
+                {t("plot.addPolar")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
+                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "histogram",
+                    plot_title: "Гистограмма распределения",
+                    plot_exprs: ["sin(x) + 0.35 * cos(3 * x)"],
+                    x_min: "0",
+                    x_max: "20",
+                    x_label: "Значение",
+                    y_label: "Частота",
+                    samples: 0,
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedIds([reg.id]);
+                }}
+              >
+                {t("plot.addHistogram")}
               </button>
               <button
                 type="button"

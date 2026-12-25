@@ -259,10 +259,215 @@ def _pdf_colormap(t: float) -> colors.Color:
 
 
 def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, w: float, h: float) -> None:
-    """Draw a vector 2D (linear/log10/dual-Y/markers), Quiver, Contour, or 3D Surface chart on PDF canvas."""
+    """Draw a vector 2D (linear/log10/dual-Y/markers), Polar, Histogram, Quiver, Contour, or 3D Surface chart on PDF canvas."""
     if region.result and region.result.plot_grid:
         g = region.result.plot_grid
         gtype = g.get("type")
+
+        # --- Polar plot r(theta) ---
+        if gtype == "polar":
+            curves = [cv for cv in (g.get("curves") or []) if cv.get("theta_rad") and cv.get("r")]
+            all_r = [abs(float(rv)) for cv in curves for rv in cv.get("r", []) if isinstance(rv, (int, float)) and math.isfinite(rv)]
+            if not curves or not all_r:
+                return
+            c.saveState()
+            y_bot = y_top - h
+            r_max_raw = max(all_r) or 1.0
+            ring_ticks = [t for t in _nice_ticks(0.0, r_max_raw, 5) if t > 0]
+            if not ring_ticks:
+                ring_ticks = [r_max_raw * 0.25, r_max_raw * 0.5, r_max_raw * 0.75, r_max_raw]
+            r_max = max(r_max_raw, ring_ticks[-1])
+
+            top_space = (10.0 * mm) if region.plot_title else (5.0 * mm)
+            if len(curves) > 1:
+                top_space += 4.5 * mm
+            bot_space = 6.0 * mm
+            avail_h = max(20.0 * mm, h - top_space - bot_space)
+            radius = min((w - 22.0 * mm) / 2.0, avail_h / 2.0)
+            cx = x + w / 2.0
+            cy = y_bot + bot_space + avail_h / 2.0
+
+            # Concentric rings + radius labels along 15 deg
+            lbl_ang = math.radians(15.0)
+            c.setFont(_FONT_REGULAR, 6.5)
+            for idx, rt in enumerate(ring_ticks):
+                rr = (rt / r_max) * radius
+                is_outer = idx == len(ring_ticks) - 1
+                c.setStrokeColor(colors.black if is_outer else colors.HexColor("#D0D0D0"))
+                c.setLineWidth(0.75 if is_outer else 0.4)
+                c.circle(cx, cy, rr, stroke=1, fill=0)
+                c.setFillColor(colors.HexColor("#444444"))
+                c.drawString(cx + rr * math.cos(lbl_ang) + 1.2 * mm, cy + rr * math.sin(lbl_ang) + 0.6 * mm, _fmt_tick(rt))
+
+            # Radial spokes every 30 degrees
+            c.setFont(_FONT_REGULAR, 7.0)
+            for deg in range(0, 360, 30):
+                ang = math.radians(deg)
+                x2 = cx + radius * math.cos(ang)
+                y2 = cy + radius * math.sin(ang)
+                is_card = deg % 90 == 0
+                c.setStrokeColor(colors.HexColor("#999999") if is_card else colors.HexColor("#DCDCDC"))
+                c.setLineWidth(0.55 if is_card else 0.35)
+                c.line(cx, cy, x2, y2)
+                lx = cx + (radius + 4.2 * mm) * math.cos(ang)
+                ly = cy + (radius + 4.2 * mm) * math.sin(ang) - 1.0 * mm
+                c.setFillColor(colors.black)
+                c.drawCentredString(lx, ly, f"{deg}°")
+
+            # Polar curves
+            palette = [
+                colors.black,
+                colors.HexColor("#1B4F72"),
+                colors.HexColor("#1E6B3A"),
+                colors.HexColor("#B02A37"),
+                colors.HexColor("#6C3483"),
+            ]
+            dashes = [[], [4, 2], [1.5, 1.5], [5, 2, 1.5, 2], [3, 3]]
+            for idx, cv in enumerate(curves):
+                thetas = cv.get("theta_rad") or []
+                rs = cv.get("r") or []
+                pts = [
+                    (cx + (rv / r_max) * radius * math.cos(th), cy + (rv / r_max) * radius * math.sin(th))
+                    for th, rv in zip(thetas, rs)
+                    if isinstance(th, (int, float)) and isinstance(rv, (int, float)) and math.isfinite(th) and math.isfinite(rv)
+                ]
+                if len(pts) >= 2:
+                    c.setStrokeColor(palette[idx % len(palette)])
+                    c.setLineWidth(1.15)
+                    c.setDash(dashes[idx % len(dashes)])
+                    p = c.beginPath()
+                    p.moveTo(pts[0][0], pts[0][1])
+                    for px_i, py_i in pts[1:]:
+                        p.lineTo(px_i, py_i)
+                    c.drawPath(p, stroke=1, fill=0)
+            c.setDash([])
+
+            # Title & compact top legend
+            c.setFillColor(colors.black)
+            if region.plot_title:
+                c.setFont(_FONT_BOLD, 8.8)
+                c.drawCentredString(x + w / 2.0, y_top - 4.2 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 6 * mm))
+            if len(curves) > 1:
+                c.setFont(_FONT_REGULAR, 7.0)
+                leg_y = y_top - 8.8 * mm
+                lx_cur = x + 12 * mm
+                for idx, cv in enumerate(curves[:4]):
+                    lbl = str(cv.get("label", f"r{idx + 1}"))[:22]
+                    c.setStrokeColor(palette[idx % len(palette)])
+                    c.setLineWidth(1.1)
+                    c.setDash(dashes[idx % len(dashes)])
+                    c.line(lx_cur, leg_y + 1.0, lx_cur + 5.5 * mm, leg_y + 1.0)
+                    c.setDash([])
+                    c.setFillColor(colors.black)
+                    c.drawString(lx_cur + 6.8 * mm, leg_y, lbl)
+                    lx_cur += 10 * mm + c.stringWidth(lbl, _FONT_REGULAR, 7.0)
+            c.restoreState()
+            return
+
+        # --- Histogram plot ---
+        if gtype == "histogram":
+            edges = g.get("edges") or []
+            counts = g.get("counts") or []
+            if len(edges) < 2 or not counts:
+                return
+            mean_val = float(g.get("mean") or 0.0)
+            std_val = float(g.get("std") or 0.0)
+            n_tot = int(g.get("n") or sum(counts))
+            c.saveState()
+            y_bot = y_top - h
+            pad_l, pad_r, pad_t, pad_b = 16 * mm, 6 * mm, 9 * mm, 11 * mm
+            px0, py0 = x + pad_l, y_bot + pad_b
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+
+            xmin, xmax = float(edges[0]), float(edges[-1])
+            if abs(xmax - xmin) < 1e-12:
+                xmin -= 0.5
+                xmax += 0.5
+            ymax = max(1.0, float(max(counts)) * 1.14)
+            xticks = _nice_ticks(xmin, xmax, 6)
+            yticks = [yt for yt in _nice_ticks(0.0, ymax, 5) if yt >= 0]
+            xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
+            ymin_d, ymax_d = 0.0, max(ymax, yticks[-1] if yticks else ymax)
+
+            def hsx(xv: float) -> float:
+                return px0 + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
+
+            def hsy(yv: float) -> float:
+                return py0 + (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
+
+            c.setFont(_FONT_REGULAR, 7.2)
+            for yt in yticks:
+                yp = hsy(yt)
+                if py0 - 0.5 <= yp <= py0 + ph + 0.5:
+                    c.setStrokeColor(colors.HexColor("#E4E4E4"))
+                    c.setLineWidth(0.35)
+                    c.line(px0, yp, px0 + pw, yp)
+                    c.setFillColor(colors.black)
+                    c.drawRightString(px0 - 2 * mm, yp - 1 * mm, _fmt_tick(yt))
+            for xt in xticks:
+                xp = hsx(xt)
+                if px0 - 0.5 <= xp <= px0 + pw + 0.5:
+                    c.setStrokeColor(colors.HexColor("#EEEEEE"))
+                    c.setLineWidth(0.35)
+                    c.line(xp, py0, xp, py0 + ph)
+                    c.setFillColor(colors.black)
+                    c.drawCentredString(xp, py0 - 3.6 * mm, _fmt_tick(xt))
+
+            # Histogram bars
+            c.setFillColor(colors.HexColor("#1B4F72"))
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.55)
+            for idx, cnt in enumerate(counts):
+                bx0 = hsx(float(edges[idx]))
+                bx1 = hsx(float(edges[idx + 1]))
+                bw = max(0.5, bx1 - bx0 - 0.6)
+                bh = max(0.0, hsy(float(cnt)) - py0)
+                c.rect(bx0 + 0.3, py0, bw, bh, stroke=1, fill=1)
+
+            # Mean dashed vertical line
+            if math.isfinite(mean_val) and xmin_d <= mean_val <= xmax_d:
+                mx = hsx(mean_val)
+                c.setStrokeColor(colors.HexColor("#C62828"))
+                c.setLineWidth(0.95)
+                c.setDash([3.5, 2.2])
+                c.line(mx, py0, mx, py0 + ph)
+                c.setDash([])
+
+            # Plot frame
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.8)
+            c.rect(px0, py0, pw, ph, stroke=1, fill=0)
+
+            # Stats box (N, mean, std)
+            stat_lines = [f"N = {n_tot}", f"mean = {_fmt_tick(mean_val)}", f"std = {_fmt_tick(std_val)}"]
+            c.setFont(_FONT_REGULAR, 7.0)
+            box_w = max(c.stringWidth(s, _FONT_REGULAR, 7.0) for s in stat_lines) + 5.0 * mm
+            box_h = 11.2 * mm
+            bx_s = px0 + pw - box_w - 2.2 * mm
+            by_s = py0 + ph - box_h - 2.2 * mm
+            c.setFillColor(colors.white)
+            c.setStrokeColor(colors.HexColor("#333333"))
+            c.setLineWidth(0.55)
+            c.rect(bx_s, by_s, box_w, box_h, stroke=1, fill=1)
+            c.setFillColor(colors.black)
+            for si, stxt in enumerate(stat_lines):
+                c.drawString(bx_s + 2.2 * mm, by_s + box_h - (3.4 + si * 3.3) * mm, stxt)
+
+            # Title & axis labels
+            c.setFillColor(colors.black)
+            if region.plot_title:
+                c.setFont(_FONT_BOLD, 8.8)
+                c.drawCentredString(x + w / 2.0, y_top - 4.2 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 6 * mm))
+            c.setFont(_FONT_REGULAR, 7.8)
+            c.drawCentredString(px0 + pw / 2.0, y_bot + 1.6 * mm, str(g.get("x_label") or region.x_label or "x"))
+            c.saveState()
+            c.translate(x + 3.5 * mm, py0 + ph / 2.0)
+            c.rotate(90)
+            c.drawCentredString(0, 0, str(g.get("y_label") or "Частота"))
+            c.restoreState()
+            c.restoreState()
+            return
+
         xs = g.get("x") or []
         ys = g.get("y") or []
 
