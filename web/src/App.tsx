@@ -5,6 +5,7 @@ import {
   evaluateWorksheet,
   fetchInitialFile,
   importMcdxFile,
+  lintWorksheetApi,
   listExamples,
   loadExample,
 } from "./api";
@@ -13,7 +14,7 @@ import { CadSyncModal } from "./components/CadSyncModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
-import type { ExampleMeta, Region, RegionKind, Worksheet } from "./types";
+import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
 
 type RibbonTab = "math" | "matrices" | "plots" | "document";
 
@@ -208,6 +209,10 @@ export const App: React.FC = () => {
   const [showCad, setShowCad] = useState(false);
   const [showErrorsPanel, setShowErrorsPanel] = useState(false);
   const [activeErrorIdx, setActiveErrorIdx] = useState(0);
+  const [lintReport, setLintReport] = useState<LintReport | null>(null);
+  const [showLintPanel, setShowLintPanel] = useState(false);
+  const [lintBusy, setLintBusy] = useState(false);
+  const [lintFilter, setLintFilter] = useState<"all" | "error" | "warning">("all");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIdx, setSearchIdx] = useState(0);
@@ -653,6 +658,36 @@ export const App: React.FC = () => {
     [errorRegions, focusAndScrollToRegion]
   );
 
+  const handleRunLint = useCallback(async () => {
+    setLintBusy(true);
+    setStatus("Проверка листа (Lint)...");
+    try {
+      const report = await lintWorksheetApi(worksheet, false);
+      setLintReport(report);
+      setShowLintPanel(true);
+      setStatus(
+        report.error_count === 0 && report.warning_count === 0
+          ? "Lint: 0 ошибок, 0 предупреждений"
+          : `Lint: ошибок ${report.error_count}, предупреждений ${report.warning_count}`
+      );
+    } catch (err) {
+      setStatus(`Ошибка Lint: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLintBusy(false);
+    }
+  }, [worksheet]);
+
+  const jumpToRegionById = useCallback(
+    (regionId: string) => {
+      if (!regionId) return;
+      const target = worksheet.regions.find((r) => r.id === regionId);
+      if (target) {
+        focusAndScrollToRegion(target);
+      }
+    },
+    [worksheet.regions, focusAndScrollToRegion]
+  );
+
   const handlePickCatalogFunction = useCallback(
     (entry: FunctionEntry) => {
       if (entry.regionKind === "solve") {
@@ -967,6 +1002,15 @@ export const App: React.FC = () => {
             </button>
           ))}
           <div className="om-tabs-right">
+            <button
+              type="button"
+              className={`om-tool ${showLintPanel ? "om-tool-active" : ""}`}
+              disabled={lintBusy}
+              title="Инженерная проверка листа (ошибки, размерности, NaN, опечатки, границы A4 и ГОСТ-штамп)"
+              onClick={handleRunLint}
+            >
+              {lintBusy ? "Проверка..." : "Проверить лист (Lint)"}
+            </button>
             <button
               type="button"
               className={`om-tool ${searchOpen ? "om-tool-active" : ""}`}
@@ -1562,6 +1606,82 @@ export const App: React.FC = () => {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {showLintPanel && lintReport && (
+        <div className="om-lint-drawer" role="region" aria-label="Результаты проверки листа (Lint)">
+          <div className="om-error-drawer-head">
+            <div className="om-lint-summary">
+              <strong>Инженерный линтер:</strong>{" "}
+              {lintReport.error_count === 0 && lintReport.warning_count === 0 ? (
+                <span className="om-lint-ok">Лист прошёл проверку (0 ошибок, 0 предупреждений)</span>
+              ) : (
+                <span>
+                  <span className="om-lint-err-cnt">Ошибок: {lintReport.error_count}</span> ·{" "}
+                  <span className="om-lint-warn-cnt">Предупреждений: {lintReport.warning_count}</span>
+                </span>
+              )}
+            </div>
+            <div className="om-error-drawer-nav">
+              <button
+                type="button"
+                className={`om-mini-btn ${lintFilter === "all" ? "om-mini-btn-active" : ""}`}
+                onClick={() => setLintFilter("all")}
+              >
+                Все ({lintReport.issues.length})
+              </button>
+              <button
+                type="button"
+                className={`om-mini-btn ${lintFilter === "error" ? "om-mini-btn-active" : ""}`}
+                onClick={() => setLintFilter("error")}
+              >
+                Error ({lintReport.error_count})
+              </button>
+              <button
+                type="button"
+                className={`om-mini-btn ${lintFilter === "warning" ? "om-mini-btn-active" : ""}`}
+                onClick={() => setLintFilter("warning")}
+              >
+                Warning ({lintReport.warning_count})
+              </button>
+              <button type="button" className="om-mini-btn" onClick={handleRunLint}>
+                ↻ Обновить
+              </button>
+              <button
+                type="button"
+                className="om-mini-btn"
+                onClick={() => setShowLintPanel(false)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          {lintReport.issues.length > 0 && (
+            <div className="om-error-drawer-list">
+              {[...lintReport.issues]
+                .filter((it) => lintFilter === "all" || it.severity === lintFilter)
+                .sort((a, b) => (a.severity === "error" ? 0 : 1) - (b.severity === "error" ? 0 : 1))
+                .map((issue, idx) => (
+                  <button
+                    key={`${issue.code}_${issue.region_id}_${idx}`}
+                    type="button"
+                    className={`om-lint-row om-lint-${issue.severity}`}
+                    onClick={() => jumpToRegionById(issue.region_id)}
+                  >
+                    <span className={`om-lint-sev-badge om-sev-${issue.severity}`}>
+                      {issue.severity.toUpperCase()}
+                    </span>
+                    <code className="om-lint-code">{issue.code}</code>
+                    <span className="om-error-row-loc">Стр. {issue.page}</span>
+                    <span className="om-lint-msg">{issue.message}</span>
+                    {issue.suggestion && (
+                      <span className="om-lint-hint">Подсказка: {issue.suggestion}</span>
+                    )}
+                  </button>
+                ))}
+            </div>
+          )}
         </div>
       )}
 

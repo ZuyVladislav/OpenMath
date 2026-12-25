@@ -1,10 +1,14 @@
 import type {
   BatchSummaryRow,
   BatchVariantItem,
+  CadDoctorReport,
   CadExportResponse,
   CadImportResponse,
   CadInspectResponse,
+  CadTemplateGenerateResponse,
+  CadTemplateInfo,
   ExampleMeta,
+  LintReport,
   Worksheet,
 } from "./types";
 
@@ -183,4 +187,42 @@ export async function importCadToWorksheet(payload: {
     body: JSON.stringify(payload),
   });
   return handleJson<CadImportResponse>(res);
+}
+
+export async function lintWorksheetApi(ws: Worksheet, strict = false): Promise<LintReport> {
+  const res = await fetch(`${API_BASE}/api/lint?strict=${strict ? "true" : "false"}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  return handleJson<LintReport>(res);
+}
+
+export async function fetchCadDoctor(): Promise<CadDoctorReport> {
+  const res = await fetch(`${API_BASE}/api/cad/doctor`);
+  return handleJson<CadDoctorReport>(res);
+}
+
+export async function fetchCadTemplates(): Promise<CadTemplateInfo[]> {
+  const res = await fetch(`${API_BASE}/api/cad/templates`);
+  const data = await handleJson<{ templates: CadTemplateInfo[] }>(res);
+  return data.templates || [];
+}
+
+export async function generateCadTemplate(
+  kind: string,
+  overrides: Record<string, unknown>,
+  emitMacro = true
+): Promise<CadTemplateGenerateResponse> {
+  const res = await fetch(`${API_BASE}/api/cad/templates/${encodeURIComponent(kind)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      container: "both",
+      overrides: Object.keys(overrides).length > 0 ? overrides : null,
+      emit_macro: emitMacro,
+      response_format: "json",
+    }),
+  });
+  return handleJson<CadTemplateGenerateResponse>(res);
 }

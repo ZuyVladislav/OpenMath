@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { downloadBatchZip, previewBatch } from "../api";
+import React, { useRef, useState } from "react";
+import { downloadBatchZip, importTableFile, previewBatch } from "../api";
 import type { BatchSummaryRow, BatchVariantItem, Worksheet } from "../types";
 
 interface BatchModalProps {
@@ -18,11 +18,66 @@ const DEFAULT_VARIANTS = JSON.stringify(
 );
 
 export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [variantsJson, setVariantsJson] = useState(DEFAULT_VARIANTS);
   const [formats, setFormats] = useState<string[]>(["omath", "mcdx", "pdf", "docx"]);
   const [preview, setPreview] = useState<BatchSummaryRow[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importNote, setImportNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleLoadVariantsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setImportNote(null);
+    setBusy(true);
+    try {
+      const parsed = await importTableFile(file);
+      const headers = parsed.headers || [];
+      const units = parsed.column_units || [];
+      const rows = parsed.rows || [];
+      if (headers.length === 0 || rows.length === 0) {
+        throw new Error("Файл не содержит строк вариантов");
+      }
+      const firstHdr = (headers[0] || "").trim().toLowerCase();
+      const firstIsName =
+        firstHdr === "вариант" ||
+        firstHdr === "name" ||
+        firstHdr === "variant" ||
+        firstHdr === "№" ||
+        rows.some((r) => r[0] !== undefined && Number.isNaN(Number(String(r[0]).replace(",", "."))));
+
+      const items: BatchVariantItem[] = rows.map((row, rIdx) => {
+        const name = firstIsName
+          ? String(row[0] || `Вариант ${String(rIdx + 1).padStart(2, "0")}`)
+          : `Вариант ${String(rIdx + 1).padStart(2, "0")}`;
+        const inputs: Record<string, unknown> = {};
+        const startCol = firstIsName ? 1 : 0;
+        for (let ci = startCol; ci < headers.length; ci++) {
+          const key = (headers[ci] || "").trim();
+          if (!key) continue;
+          const rawVal = String(row[ci] ?? "").trim();
+          if (!rawVal) continue;
+          const num = Number(rawVal.replace(",", "."));
+          const u = (units[ci] || "").trim();
+          if (!Number.isNaN(num)) {
+            inputs[key] = u ? { value: num, units: u } : num;
+          } else {
+            inputs[key] = rawVal;
+          }
+        }
+        return { name, inputs };
+      });
+      setVariantsJson(JSON.stringify(items, null, 2));
+      setImportNote(`Загружено вариантов: ${items.length} из «${file.name}»`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      e.target.value = "";
+    }
+  };
 
   const toggleFormat = (fmt: string) => {
     setFormats((prev) => (prev.includes(fmt) ? prev.filter((x) => x !== fmt) : [...prev, fmt]));
@@ -76,9 +131,29 @@ export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) =>
         </div>
 
         <p className="om-modal-note">
-          Задайте JSON-массив вариантов исходных данных (по алиасам или именам переменных). OpenMath
-          пересчитает каждый вариант и соберёт ZIP со всеми форматами + <code>summary.csv</code>.
+          Задайте JSON-массив вариантов или загрузите таблицу из Excel (<code>.xlsx</code>) /{" "}
+          <code>.csv</code>. OpenMath пересчитает каждый вариант и соберёт ZIP со всеми форматами +{" "}
+          <code>summary.xlsx</code> и <code>summary.csv</code>.
         </p>
+
+        <div className="om-batch-upload-row">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.csv,.tsv"
+            style={{ display: "none" }}
+            onChange={handleLoadVariantsFile}
+          />
+          <button
+            type="button"
+            className="om-btn"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Загрузить варианты (.xlsx / .csv)
+          </button>
+          {importNote && <span className="om-table-note">{importNote}</span>}
+        </div>
 
         <textarea
           className="om-batch-json"
@@ -110,7 +185,7 @@ export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) =>
               disabled={busy || formats.length === 0}
               onClick={handleDownload}
             >
-              Скачать ZIP + summary.csv
+              Скачать ZIP (summary.xlsx + CSV)
             </button>
           </div>
         </div>
