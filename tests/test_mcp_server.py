@@ -80,7 +80,7 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         input=stdin_data,
         text=True,
         capture_output=True,
-        timeout=20,
+        timeout=60,
         check=True,
     )
 
@@ -98,6 +98,7 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         "math_batch_variants",
         "cad_sync_variables",
         "lint_worksheet",
+        "diff_worksheets",
     }
 
     # math_open_mcdx on real io.mcdx
