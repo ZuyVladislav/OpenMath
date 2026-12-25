@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import type { Region } from "../types";
 
 interface CardProps {
@@ -123,13 +123,64 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
 };
 
 export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
+  const [hoverInfo, setHoverInfo] = useState<{
+    pctX: number;
+    xVal: number;
+    readings: Array<{ label: string; y: number }>;
+  } | null>(null);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const series = region.result?.plot_series;
+    if (!series || series.length === 0 || !series[0].x.length) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    // SVG inner plot margins (64/560 left, 24/560 right)
+    const leftRatio = 64 / 560;
+    const rightRatio = 1 - 24 / 560;
+    const rel = (e.clientX - rect.left) / rect.width;
+    if (rel < leftRatio || rel > rightRatio) {
+      setHoverInfo(null);
+      return;
+    }
+    const norm = (rel - leftRatio) / (rightRatio - leftRatio);
+    const xs = series[0].x;
+    const idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
+    const readings = series.map((s) => ({
+      label: s.label,
+      y: s.y[Math.min(idx, s.y.length - 1)] ?? 0,
+    }));
+    setHoverInfo({ pctX: rel * 100, xVal: xs[idx], readings });
+  };
+
   return (
     <div className="om-plot-card">
       {region.result?.plot_svg ? (
         <div
-          className="om-plot-svg"
-          dangerouslySetInnerHTML={{ __html: region.result.plot_svg }}
-        />
+          className="om-plot-interactive"
+          onMouseMove={handleMouseMove}
+          onMouseLeave={() => setHoverInfo(null)}
+        >
+          <div
+            className="om-plot-svg"
+            dangerouslySetInnerHTML={{ __html: region.result.plot_svg }}
+          />
+          {hoverInfo && (
+            <>
+              <div className="om-plot-crosshair" style={{ left: `${hoverInfo.pctX}%` }} />
+              <div className="om-plot-tooltip">
+                <span>
+                  {region.plot_var || "x"} = <strong>{hoverInfo.xVal.toPrecision(4)}</strong>
+                  {region.x_unit ? ` ${region.x_unit}` : ""}
+                </span>
+                {hoverInfo.readings.map((rd) => (
+                  <span key={rd.label}>
+                    {rd.label} = <strong>{rd.y.toPrecision(4)}</strong>
+                    {region.y_unit ? ` ${region.y_unit}` : ""}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
       ) : (
         <div className="om-plot-empty">График будет построен после пересчёта...</div>
       )}
@@ -201,6 +252,22 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               value={region.y_unit}
               onChange={(e) => onChange({ ...region, y_unit: e.target.value })}
             />
+          </label>
+          <label className="om-check-label">
+            <input
+              type="checkbox"
+              checked={Boolean(region.log_x)}
+              onChange={(e) => onChange({ ...region, log_x: e.target.checked })}
+            />
+            Log X
+          </label>
+          <label className="om-check-label">
+            <input
+              type="checkbox"
+              checked={Boolean(region.log_y)}
+              onChange={(e) => onChange({ ...region, log_y: e.target.checked })}
+            />
+            Log Y
           </label>
         </div>
       )}

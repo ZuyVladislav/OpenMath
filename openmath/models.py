@@ -97,6 +97,8 @@ class Region(BaseModel):
     x_label: str = "x"
     y_label: str = "y"
     samples: int = 120
+    log_x: bool = False
+    log_y: bool = False
 
     # Solve block fields (Given / Constraints / Find / Minimize)
     solve_mode: Literal["find", "minimize", "maximize"] = "find"

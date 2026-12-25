@@ -8,7 +8,7 @@ import {
   loadExample,
 } from "./api";
 import { BatchModal } from "./components/BatchModal";
-import { MathCanvas } from "./components/MathCanvas";
+import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
 import type { ExampleMeta, Region, RegionKind, Worksheet } from "./types";
 
@@ -141,6 +141,8 @@ export const App: React.FC = () => {
   const [future, setFuture] = useState<Worksheet[]>([]);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<CanvasCursor | null>(null);
   const [activeTab, setActiveTab] = useState<RibbonTab>("math");
   const [autoReflow, setAutoReflow] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1.0);
@@ -272,7 +274,25 @@ export const App: React.FC = () => {
     [autoReflow, commitWorksheet]
   );
 
-  // Keyboard shortcuts: Ctrl+Z, Ctrl+Y, Ctrl+D
+  const handleCreateAt = useCallback(
+    (page: number, x: number, y: number, kind: "math" | "text" = "math", initialExpr = "") => {
+      const reg = makeBlankRegion(kind, y, page, initialExpr);
+      reg.x = x;
+      if (kind === "math") {
+        reg.expression = initialExpr;
+        reg.latex = initialExpr;
+      } else {
+        reg.text = initialExpr;
+      }
+      commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+      setSelectedId(reg.id);
+      setAutoFocusId(reg.id);
+      setCursor(null);
+    },
+    [commitWorksheet]
+  );
+
+  // Keyboard shortcuts: Ctrl+Z, Ctrl+Y, Ctrl+D + Mathcad click-and-type anywhere on sheet
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -291,11 +311,19 @@ export const App: React.FC = () => {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selectedId && !inEditable) {
         e.preventDefault();
         handleDuplicateRegion(selectedId);
+      } else if (!inEditable && !e.ctrlKey && !e.metaKey && !e.altKey && cursor) {
+        if (e.key === '"') {
+          e.preventDefault();
+          handleCreateAt(cursor.page, cursor.x, cursor.y, "text", "");
+        } else if (e.key.length === 1 && /[A-Za-zА-Яа-яЁё0-9_(]/.test(e.key)) {
+          e.preventDefault();
+          handleCreateAt(cursor.page, cursor.x, cursor.y, "math", e.key);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, handleDuplicateRegion, selectedId]);
+  }, [handleUndo, handleRedo, handleDuplicateRegion, handleCreateAt, selectedId, cursor]);
 
   const addRegion = (kind: RegionKind, presetExpr?: string) => {
     const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
@@ -671,9 +699,16 @@ export const App: React.FC = () => {
         <MathCanvas
           worksheet={worksheet}
           selectedId={selectedId}
+          autoFocusId={autoFocusId}
+          cursor={cursor}
           zoom={zoom}
           minPages={minPages}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            setSelectedId(id);
+            if (id) setCursor(null);
+          }}
+          onSetCursor={setCursor}
+          onCreateAt={handleCreateAt}
           onUpdateRegion={handleUpdateRegion}
           onDuplicateRegion={handleDuplicateRegion}
           onDeleteRegion={handleDeleteRegion}

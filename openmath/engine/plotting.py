@@ -60,14 +60,22 @@ def build_plot_svg(
     y_label: str = "y",
     width: int = 560,
     height: int = 300,
+    log_x: bool = False,
+    log_y: bool = False,
 ) -> str:
-    """Render a crisp vector SVG plot (classic monochrome/accent engineering style, no gray fills)."""
+    """Render a crisp vector SVG plot (supports linear and log10 axes, no gray fills)."""
     pad_l, pad_r, pad_t, pad_b = 64, 24, 34 if title else 18, 46
     plot_w = width - pad_l - pad_r
     plot_h = height - pad_t - pad_b
 
-    all_x = [pt for s in series for pt in s.get("x", []) if math.isfinite(pt)]
-    all_y = [pt for s in series for pt in s.get("y", []) if math.isfinite(pt)]
+    def _tx(v: float) -> float:
+        return math.log10(v) if log_x else v
+
+    def _ty(v: float) -> float:
+        return math.log10(v) if log_y else v
+
+    all_x = [pt for s in series for pt in s.get("x", []) if math.isfinite(pt) and (not log_x or pt > 0)]
+    all_y = [pt for s in series for pt in s.get("y", []) if math.isfinite(pt) and (not log_y or pt > 0)]
     if not all_x or not all_y:
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}">'
@@ -76,8 +84,8 @@ def build_plot_svg(
             "</svg>"
         )
 
-    xmin, xmax = min(all_x), max(all_x)
-    ymin, ymax = min(all_y), max(all_y)
+    xmin, xmax = min(_tx(v) for v in all_x), max(_tx(v) for v in all_x)
+    ymin, ymax = min(_ty(v) for v in all_y), max(_ty(v) for v in all_y)
     if abs(xmax - xmin) < 1e-12:
         xmin -= 1.0
         xmax += 1.0
@@ -87,7 +95,7 @@ def build_plot_svg(
         ymax += pad
     else:
         ypad = (ymax - ymin) * 0.06
-        ymin = max(0.0, ymin - ypad) if ymin >= 0 else (ymin - ypad)
+        ymin = max(0.0, ymin - ypad) if (not log_y and ymin >= 0) else (ymin - ypad)
         ymax += ypad
 
     xticks = _nice_ticks(xmin, xmax, 6)
@@ -120,32 +128,34 @@ def build_plot_svg(
     for xt in xticks:
         xp = sx(xt)
         if pad_l - 0.5 <= xp <= pad_l + plot_w + 0.5:
+            lbl = _fmt_tick(10 ** xt) if log_x else _fmt_tick(xt)
             lines.append(
                 f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
                 f'stroke="#DCDCDC" stroke-width="0.75"/>'
             )
             lines.append(
                 f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
-                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{_fmt_tick(xt)}</text>'
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{lbl}</text>'
             )
 
     for yt in yticks:
         yp = sy(yt)
         if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
+            lbl = _fmt_tick(10 ** yt) if log_y else _fmt_tick(yt)
             lines.append(
                 f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
                 f'stroke="#DCDCDC" stroke-width="0.75"/>'
             )
             lines.append(
                 f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
-                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{_fmt_tick(yt)}</text>'
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{lbl}</text>'
             )
 
-    # Zero axes if inside range
-    if ymin_d < 0 < ymax_d:
+    # Zero axes if inside range (linear mode)
+    if not log_y and ymin_d < 0 < ymax_d:
         y0 = sy(0.0)
         lines.append(f'<line x1="{pad_l}" y1="{y0:.1f}" x2="{pad_l + plot_w}" y2="{y0:.1f}" stroke="#777777" stroke-width="1"/>')
-    if xmin_d < 0 < xmax_d:
+    if not log_x and xmin_d < 0 < xmax_d:
         x0 = sx(0.0)
         lines.append(f'<line x1="{x0:.1f}" y1="{pad_t}" x2="{x0:.1f}" y2="{pad_t + plot_h}" stroke="#777777" stroke-width="1"/>')
 
@@ -160,9 +170,9 @@ def build_plot_svg(
         xs = s.get("x", [])
         ys = s.get("y", [])
         pts = [
-            f"{sx(xv):.2f},{sy(yv):.2f}"
+            f"{sx(_tx(xv)):.2f},{sy(_ty(yv)):.2f}"
             for xv, yv in zip(xs, ys)
-            if math.isfinite(xv) and math.isfinite(yv)
+            if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0) and (not log_y or yv > 0)
         ]
         if len(pts) >= 2:
             col = colors[idx % len(colors)]
@@ -229,7 +239,10 @@ def evaluate_plot_region(
         x1 = float(x_max_val)
 
     n = max(10, min(int(region.samples or 120), 1000))
-    grid = np.linspace(x0, x1, n)
+    if region.log_x and x0 > 0 and x1 > 0:
+        grid = np.geomspace(x0, x1, n)
+    else:
+        grid = np.linspace(x0, x1, n)
 
     y_unit_obj = parse_unit(region.y_unit) if region.y_unit else None
     detected_y_unit: pint.Unit | None = y_unit_obj
@@ -263,5 +276,12 @@ def evaluate_plot_region(
     y_u_str = format_unit_short(detected_y_unit) if detected_y_unit is not None else ""
     xl = f"{region.x_label} [{x_u_str}]" if x_u_str and "[" not in region.x_label else region.x_label
     yl = f"{region.y_label} [{y_u_str}]" if y_u_str and "[" not in region.y_label else region.y_label
-    svg = build_plot_svg(series, title=region.plot_title, x_label=xl, y_label=yl)
+    svg = build_plot_svg(
+        series,
+        title=region.plot_title,
+        x_label=xl,
+        y_label=yl,
+        log_x=bool(region.log_x),
+        log_y=bool(region.log_y),
+    )
     return series, svg

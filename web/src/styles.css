@@ -509,6 +509,70 @@ body,
   font-weight: 500;
 }
 
+.om-inline-unit {
+  font-family: "Cambria Math", "Times New Roman", serif;
+  font-size: 14px;
+  color: #00008b;
+  background: transparent;
+  border: 1px dashed transparent;
+  padding: 1px 4px;
+  width: 68px;
+  border-radius: 2px;
+}
+
+.om-inline-unit::placeholder {
+  color: #00008b;
+  opacity: 0.78;
+}
+
+.om-inline-unit:hover,
+.om-inline-unit:focus {
+  border-color: #93c5fd;
+  background: #ffffff;
+  outline: none;
+}
+
+.om-mathcad-crosshair {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: #dc2626;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 12;
+  user-select: none;
+}
+
+.om-plot-interactive {
+  position: relative;
+  cursor: crosshair;
+}
+
+.om-plot-crosshair {
+  position: absolute;
+  top: 10%;
+  bottom: 16%;
+  width: 1px;
+  border-left: 1px dashed #1d4ed8;
+  pointer-events: none;
+}
+
+.om-plot-tooltip {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #111827;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
 .om-error-banner {
   margin-top: 4px;
   padding: 4px 8px;
