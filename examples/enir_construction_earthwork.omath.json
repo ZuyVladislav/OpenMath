@@ -1,0 +1,147 @@
+{
+  "schema_version": "1.0",
+  "title": "Калькуляция земляных работ по ЕНиР Е2-1 (Строительство)",
+  "author": "В. Д. Зюзин",
+  "description": "Расчет геометрического объема котлована, нормативной трудоемкости (чел.-ч), количества машино-смен экскаватора и ориентировочной стоимости работ.",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "gost_frame": false,
+    "precision": 4
+  },
+  "regions": [
+    {
+      "id": "t1",
+      "kind": "text",
+      "page": 1,
+      "x": 20,
+      "y": 15,
+      "width": 170,
+      "text": "1. Геометрия котлована и нормы времени ЕНиР (грунт II группы)",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_a",
+      "kind": "math",
+      "page": 1,
+      "x": 20,
+      "y": 28,
+      "width": 55,
+      "expression": "a := 24 m",
+      "operator": "define",
+      "alias": "a",
+      "alias_role": "input"
+    },
+    {
+      "id": "r_b",
+      "kind": "math",
+      "page": 1,
+      "x": 80,
+      "y": 28,
+      "width": 55,
+      "expression": "b := 16 m",
+      "operator": "define",
+      "alias": "b",
+      "alias_role": "input"
+    },
+    {
+      "id": "r_H",
+      "kind": "math",
+      "page": 1,
+      "x": 140,
+      "y": 28,
+      "width": 50,
+      "expression": "H := 3.2 m",
+      "operator": "define",
+      "alias": "H",
+      "alias_role": "input"
+    },
+    {
+      "id": "r_m",
+      "kind": "math",
+      "page": 1,
+      "x": 20,
+      "y": 42,
+      "width": 75,
+      "expression": "m_otk := 0.5",
+      "operator": "define"
+    },
+    {
+      "id": "r_nv",
+      "kind": "math",
+      "page": 1,
+      "x": 105,
+      "y": 42,
+      "width": 80,
+      "expression": "N_vr := 1.45 machine_hour / (100 m^3)",
+      "operator": "define"
+    },
+    {
+      "id": "tbl_soil",
+      "kind": "table",
+      "page": 1,
+      "x": 20,
+      "y": 58,
+      "width": 165,
+      "table_name": "Справочные коэффициенты грунта (ЕНиР Е2-1)",
+      "headers": ["Показатель", "Обозначение", "Значение", "Ед. изм."],
+      "rows": [
+        ["Крутизна откосов", "m_otk", 0.5, "—"],
+        ["Коэффициент разрыхления", "K_r", 1.2, "—"],
+        ["Норма времени экскаватора 0.65 м³", "N_vr", 1.45, "маш.-ч / 100 м³"],
+        ["Тариф машино-часа", "C_mh", 3800, "руб./маш.-ч"]
+      ]
+    },
+    {
+      "id": "r_V",
+      "kind": "math",
+      "page": 1,
+      "x": 20,
+      "y": 110,
+      "width": 165,
+      "expression": "V_kot := (H / 6) * (a * b + (a + 2*m_otk*H)*(b + 2*m_otk*H) + (a + a + 2*m_otk*H)*(b + b + 2*m_otk*H))",
+      "operator": "define_eval",
+      "result_unit": "m^3",
+      "alias": "V_kot",
+      "alias_role": "output"
+    },
+    {
+      "id": "r_Q",
+      "kind": "math",
+      "page": 1,
+      "x": 20,
+      "y": 130,
+      "width": 165,
+      "expression": "Q_mach := V_kot * N_vr",
+      "operator": "define_eval",
+      "result_unit": "machine_hour",
+      "alias": "Q_mach",
+      "alias_role": "output"
+    },
+    {
+      "id": "r_shifts",
+      "kind": "math",
+      "page": 1,
+      "x": 20,
+      "y": 148,
+      "width": 165,
+      "expression": "N_shifts := Q_mach / (8 machine_hour)",
+      "operator": "define_eval",
+      "alias": "N_shifts",
+      "alias_role": "output"
+    },
+    {
+      "id": "r_cost",
+      "kind": "math",
+      "page": 1,
+      "x": 20,
+      "y": 166,
+      "width": 165,
+      "expression": "Cost := Q_mach * (3800 RUB / machine_hour)",
+      "operator": "define_eval",
+      "result_unit": "kRUB",
+      "alias": "Cost",
+      "alias_role": "output"
+    }
+  ]
+}

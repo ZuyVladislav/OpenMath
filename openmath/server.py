@@ -1,0 +1,197 @@
+"""FastAPI REST API and static frontend host for OpenMath (Web & Tauri desktop ready)."""
+
+from __future__ import annotations
+
+import pathlib
+import tempfile
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from openmath import __version__
+from openmath.batch import batch_variants_zip_bytes
+from openmath.engine.evaluator import evaluate_worksheet
+from openmath.exporters.docx_exporter import export_docx
+from openmath.exporters.pdf_exporter import export_pdf
+from openmath.mcdx.reader import inspect_mcdx, read_mcdx
+from openmath.mcdx.writer import write_mcdx
+from openmath.models import Worksheet
+
+ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
+EXAMPLES_DIR = ROOT_DIR / "examples"
+WEB_DIST_DIR = ROOT_DIR / "web" / "dist"
+
+
+class BatchRequest(BaseModel):
+    worksheet: Worksheet
+    variants: list[dict[str, Any]] = Field(default_factory=list)
+    outputs: list[str] | None = None
+    formats: list[str] = Field(default_factory=lambda: ["omath", "mcdx", "pdf", "docx"])
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="OpenMath API",
+        version=__version__,
+        description="Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "version": __version__}
+
+    @app.post("/api/evaluate", response_model=Worksheet)
+    def api_evaluate(worksheet: Worksheet) -> Worksheet:
+        return evaluate_worksheet(worksheet)
+
+    @app.get("/api/examples")
+    def api_list_examples() -> list[dict[str, str]]:
+        if not EXAMPLES_DIR.exists():
+            return []
+        items: list[dict[str, str]] = []
+        for p in sorted(EXAMPLES_DIR.glob("*.omath.json")):
+            try:
+                ws = Worksheet.from_json(p.read_text(encoding="utf-8"))
+                items.append({"id": p.stem.replace(".omath", ""), "title": ws.title, "description": ws.description})
+            except Exception:
+                continue
+        return items
+
+    @app.get("/api/examples/{example_id}", response_model=Worksheet)
+    def api_get_example(example_id: str) -> Worksheet:
+        safe_id = pathlib.Path(example_id).name
+        target = EXAMPLES_DIR / f"{safe_id}.omath.json"
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"Example '{safe_id}' not found")
+        ws = Worksheet.from_json(target.read_text(encoding="utf-8"))
+        return evaluate_worksheet(ws)
+
+    @app.post("/api/import/mcdx", response_model=Worksheet)
+    async def api_import_mcdx(file: UploadFile = File(...)) -> Worksheet:
+        data = await file.read()
+        with tempfile.NamedTemporaryFile(suffix=".mcdx", delete=False) as tf:
+            tf.write(data)
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            ws = read_mcdx(tmp_path)
+            return evaluate_worksheet(ws)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse .mcdx: {exc}") from exc
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/inspect/mcdx")
+    async def api_inspect_mcdx(file: UploadFile = File(...)) -> dict[str, Any]:
+        data = await file.read()
+        with tempfile.NamedTemporaryFile(suffix=".mcdx", delete=False) as tf:
+            tf.write(data)
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            return inspect_mcdx(tmp_path)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to inspect .mcdx: {exc}") from exc
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/export/mcdx")
+    def api_export_mcdx(worksheet: Worksheet) -> Response:
+        ws_eval = evaluate_worksheet(worksheet)
+        with tempfile.NamedTemporaryFile(suffix=".mcdx", delete=False) as tf:
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            write_mcdx(ws_eval, tmp_path)
+            return Response(
+                content=tmp_path.read_bytes(),
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath Sheet.mcdx"'},
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/export/pdf")
+    def api_export_pdf(worksheet: Worksheet) -> Response:
+        ws_eval = evaluate_worksheet(worksheet)
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            export_pdf(ws_eval, tmp_path)
+            return Response(
+                content=tmp_path.read_bytes(),
+                media_type="application/pdf",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath Report.pdf"'},
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/export/docx")
+    def api_export_docx(worksheet: Worksheet) -> Response:
+        ws_eval = evaluate_worksheet(worksheet)
+        with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as tf:
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            export_docx(ws_eval, tmp_path)
+            return Response(
+                content=tmp_path.read_bytes(),
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath Report.docx"'},
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/batch/zip")
+    def api_batch_zip(req: BatchRequest) -> Response:
+        if not req.variants:
+            raise HTTPException(status_code=400, detail="Variants list must not be empty")
+        zip_bytes, _summary = batch_variants_zip_bytes(
+            template=req.worksheet,
+            variants=req.variants,
+            outputs=req.outputs,
+            formats=tuple(req.formats),
+        )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Batch.zip"'},
+        )
+
+    @app.post("/api/batch/preview")
+    def api_batch_preview(req: BatchRequest) -> list[dict[str, Any]]:
+        if not req.variants:
+            raise HTTPException(status_code=400, detail="Variants list must not be empty")
+        _zip_bytes, summary = batch_variants_zip_bytes(
+            template=req.worksheet,
+            variants=req.variants,
+            outputs=req.outputs,
+            formats=(),
+        )
+        return summary
+
+    # Serve built Vite frontend if present
+    if WEB_DIST_DIR.exists() and (WEB_DIST_DIR / "index.html").exists():
+        assets_dir = WEB_DIST_DIR / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}")
+        def serve_spa(full_path: str):
+            candidate = WEB_DIST_DIR / full_path
+            if full_path and candidate.is_file():
+                return FileResponse(str(candidate))
+            return FileResponse(str(WEB_DIST_DIR / "index.html"))
+
+    return app
+
+
+app = create_app()
