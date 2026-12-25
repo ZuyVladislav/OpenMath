@@ -21,6 +21,7 @@ from scipy import stats as sp_stats
 
 from openmath.engine.excel_io import make_excel_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
+from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.units import get_ureg
 
 
@@ -341,9 +342,17 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def eigenvecs(M: Any, side: str = "R") -> np.ndarray:
         arr = np.asarray(_mag(M), dtype=float)
         if str(side).strip().upper() == "L":
-            _, vecs = np.linalg.eig(arr.T)
+            vals, vecs = np.linalg.eig(arr.T)
         else:
-            _, vecs = np.linalg.eig(arr)
+            vals, vecs = np.linalg.eig(arr)
+        order = np.argsort(-np.abs(vals))
+        vecs = vecs[:, order]
+        # Canonical sign: largest-magnitude component positive (matches LAPACK/Mathcad Prime)
+        for c in range(vecs.shape[1]):
+            col = vecs[:, c]
+            idx_m = int(np.argmax(np.abs(col)))
+            if np.real(col[idx_m]) < 0:
+                vecs[:, c] = -col
         if np.all(np.abs(np.imag(vecs)) < 1e-10):
             return np.real(vecs)
         return vecs
@@ -360,9 +369,17 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         aM = np.asarray(_mag(M), dtype=float)
         aN = np.asarray(_mag(N), dtype=float)
         if str(side).strip().upper() == "L":
-            _, vecs = sp_linalg.eig(aM.T, aN.T)
+            vals, vecs = sp_linalg.eig(aM.T, aN.T)
         else:
-            _, vecs = sp_linalg.eig(aM, aN)
+            vals, vecs = sp_linalg.eig(aM, aN)
+        order = np.argsort(-np.abs(vals))
+        vecs = vecs[:, order]
+        # Mathcad normalizes each generalized eigenvector so max-abs component is 1.0
+        for c in range(vecs.shape[1]):
+            col = vecs[:, c]
+            idx_m = int(np.argmax(np.abs(col)))
+            if abs(col[idx_m]) > 1e-12:
+                vecs[:, c] = col / col[idx_m]
         if np.all(np.abs(np.imag(vecs)) < 1e-10):
             return np.real(vecs)
         return vecs
@@ -439,10 +456,10 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         if arr.ndim == 1 or (arr.ndim == 2 and arr.shape[1] == 1):
             hits = [int(i) + origin for i, v in enumerate(arr.ravel()) if _eq(v)]
             return np.array(hits, dtype=float)
-        # 2D matrix (including row vector 1xN): vector of [row, col] index pairs
+        # 2D matrix (including row vector 1xN): column-major scan returning [row, col] index pairs
         pairs = []
-        for r in range(arr.shape[0]):
-            for c in range(arr.shape[1]):
+        for c in range(arr.shape[1]):
+            for r in range(arr.shape[0]):
                 if _eq(arr[r, c]):
                     pairs.append(np.array([r + origin, c + origin], dtype=float))
         if len(pairs) == 1:
@@ -497,7 +514,31 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _spline_coeffs(xs, ys, "natural")
 
     def pspline(xs: Any, ys: Any) -> dict[str, Any]:
-        return _spline_coeffs(xs, ys, "clamped")
+        """Mathcad parabolic cubic spline: S''(x_0) = S''(x_1) and S''(x_{n-1}) = S''(x_n)."""
+        x_arr = np.asarray(_mag(xs), dtype=float).ravel()
+        y_arr = np.asarray(_mag(ys), dtype=float).ravel()
+        n = len(x_arr)
+        if n < 4:
+            return _spline_coeffs(xs, ys, "not-a-knot")
+        h = np.diff(x_arr)
+        A = np.zeros((n, n), dtype=float)
+        rhs = np.zeros(n, dtype=float)
+        # Parabolic boundary conditions: M[0] - M[1] = 0 and M[n-1] - M[n-2] = 0
+        A[0, 0], A[0, 1] = 1.0, -1.0
+        A[n - 1, n - 2], A[n - 1, n - 1] = -1.0, 1.0
+        for i in range(1, n - 1):
+            A[i, i - 1] = h[i - 1] / 6.0
+            A[i, i] = (h[i - 1] + h[i]) / 3.0
+            A[i, i + 1] = h[i] / 6.0
+            rhs[i] = (y_arr[i + 1] - y_arr[i]) / h[i] - (y_arr[i] - y_arr[i - 1]) / h[i - 1]
+        M = np.linalg.solve(A, rhs)
+        # Build piecewise cubic polynomial coefficients for PPoly (shape (4, n-1))
+        c3 = (M[1:] - M[:-1]) / (6.0 * h)
+        c2 = M[:-1] / 2.0
+        c1 = (y_arr[1:] - y_arr[:-1]) / h - h * (2.0 * M[:-1] + M[1:]) / 6.0
+        c0 = y_arr[:-1]
+        pp = sp_interp.PPoly(np.vstack([c3, c2, c1, c0]), x_arr)
+        return {"spline": pp, "x_unit": _unit_of(xs), "y_unit": _unit_of(ys)}
 
     def interp(vs: Any, vx: Any, vy: Any, xq: Any) -> Any:
         if isinstance(vs, dict) and vs.get("kind") == "loess":
@@ -683,6 +724,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         vals, vecs = np.linalg.eig(np.asarray(_mag(M), dtype=float))
         idx = int(np.argmin(np.abs(vals - complex(_mag(eigval)))))
         vec = vecs[:, idx]
+        idx_m = int(np.argmax(np.abs(vec)))
+        if np.real(vec[idx_m]) < 0:
+            vec = -vec
         return np.real(vec) if np.all(np.abs(np.imag(vec)) < 1e-10) else vec
 
     # --- Matrix norms, condition numbers, decompositions ---
@@ -1036,4 +1080,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "Phi_0": ureg.Quantity(2.067833848e-15, "Wb"),
         **make_gost_builtins(),
         **make_excel_builtins(),
+        **make_interp_builtins(),
     }
