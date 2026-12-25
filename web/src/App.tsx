@@ -24,6 +24,7 @@ import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { NewSheetModal } from "./components/NewSheetModal";
 import { PdfSplitPane } from "./components/PdfSplitPane";
+import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
@@ -225,6 +226,8 @@ export const App: React.FC = () => {
   const [showDiff, setShowDiff] = useState(false);
   const [showSignoff, setShowSignoff] = useState(false);
   const [showNewSheet, setShowNewSheet] = useState(false);
+  const [showSensitivity, setShowSensitivity] = useState(false);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
   const [reportMode, setReportMode] = useState(false);
@@ -1160,6 +1163,66 @@ export const App: React.FC = () => {
     [worksheet.regions]
   );
 
+  const totalPages = useMemo(
+    () => Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1)),
+    [minPages, worksheet.regions]
+  );
+
+  useEffect(() => {
+    setCurrentPage((p) => Math.min(Math.max(1, p), totalPages));
+  }, [totalPages]);
+
+  const scrollToPage = useCallback(
+    (pageNum: number) => {
+      const clamped = Math.min(Math.max(1, pageNum), totalPages);
+      setCurrentPage(clamped);
+      const el = document.querySelector(`.om-page[data-page-num="${clamped}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    },
+    [totalPages]
+  );
+
+  const handleInsertTornadoPlot = useCallback(
+    (payload: { targetName: string; unit: string; deltaPct: number; items: TornadoItem[] }) => {
+      const targetPage = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+      const samePage = worksheet.regions.filter((r) => (r.page || 1) === targetPage);
+      const maxBottom = samePage.length
+        ? Math.max(...samePage.map((r) => r.y + estimateRegionHeightMm(r)))
+        : 18;
+      const needsNextPage = maxBottom + 86 > 265;
+      const insPage = needsNextPage ? targetPage + 1 : targetPage;
+      const baseY = needsNextPage ? 20 : Math.ceil((maxBottom + 6) / 5) * 5;
+      const matrixLiteral = JSON.stringify(
+        payload.items.map((it) => [
+          it.label,
+          Number(it.low.toPrecision(5)),
+          Number(it.high.toPrecision(5)),
+          Number(it.swing.toPrecision(5)),
+          Number(it.impactPct.toFixed(1)),
+        ])
+      );
+      const reg: Region = {
+        ...makeBlankRegion("plot", baseY, insPage),
+        plot_type: "tornado",
+        plot_title: `Торнадо чувствительности: ${payload.targetName} (±${payload.deltaPct}%)`,
+        plot_exprs: [matrixLiteral],
+        x_label: payload.unit ? `${payload.targetName} [${payload.unit}]` : payload.targetName,
+        y_label: "",
+      };
+      if (insPage > minPages) setMinPages(insPage);
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: [...prev.regions, reg],
+      }));
+      setSelectedIds([reg.id]);
+      setCurrentPage(insPage);
+      setStatus(`Вставлен график Торнадо (${payload.targetName})`);
+    },
+    [worksheet.regions, minPages, commitWorksheet]
+  );
+
   return (
     <I18nContext.Provider value={{ lang, setLang, t }}>
     <div
@@ -1367,6 +1430,14 @@ export const App: React.FC = () => {
               }}
             >
               {t("ctrl.splitPdf")}
+            </button>
+            <button
+              type="button"
+              className={`om-tool ${showSensitivity ? "om-tool-active" : ""}`}
+              title="Интерактивный анализ чувствительности и допусков (±%) с диаграммой Торнадо"
+              onClick={() => setShowSensitivity(true)}
+            >
+              {t("ctrl.tornado")}
             </button>
             <button
               type="button"
@@ -2275,6 +2346,57 @@ export const App: React.FC = () => {
         )}
       </div>
 
+      {!reportMode && (
+        <footer className="om-statusbar" aria-label="Навигация по страницам">
+          <div className="om-statusbar-left">
+            <button
+              type="button"
+              className="om-mini-btn"
+              disabled={currentPage <= 1}
+              aria-label="Предыдущая страница"
+              title={t("nav.prevPage")}
+              onClick={() => scrollToPage(currentPage - 1)}
+            >
+              ▲
+            </button>
+            <label className="om-inline-field">
+              <span>{t("nav.page")}:</span>
+              <select
+                aria-label="Перейти на страницу"
+                className="om-statusbar-select"
+                value={currentPage}
+                onChange={(e) => scrollToPage(Number(e.target.value))}
+              >
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                  <option key={p} value={p}>
+                    {p} {t("nav.of")} {totalPages}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="om-mini-btn"
+              disabled={currentPage >= totalPages}
+              aria-label="Следующая страница"
+              title={t("nav.nextPage")}
+              onClick={() => scrollToPage(currentPage + 1)}
+            >
+              ▼
+            </button>
+          </div>
+          <div className="om-statusbar-right">
+            <span>
+              {worksheet.regions.length} {lang === "en" ? "blocks" : "блоков"}
+            </span>
+            <span>·</span>
+            <span>{Math.round(zoom * 100)}%</span>
+            <span>·</span>
+            <span>{displayStatus}</span>
+          </div>
+        </footer>
+      )}
+
       {showBatch && (
         <BatchModal worksheet={worksheet} onClose={() => setShowBatch(false)} />
       )}
@@ -2316,10 +2438,18 @@ export const App: React.FC = () => {
             setWorksheet(ws);
             setSelectedIds([]);
             setMinPages(1);
+            setCurrentPage(1);
             setStatus(`Создан лист (${tplName})`);
           }}
           onOpenFilePicker={() => fileInputRef.current?.click()}
           onClose={() => setShowNewSheet(false)}
+        />
+      )}
+      {showSensitivity && (
+        <SensitivityModal
+          worksheet={worksheet}
+          onInsertTornadoPlot={handleInsertTornadoPlot}
+          onClose={() => setShowSensitivity(false)}
         />
       )}
       {contextMenu && (

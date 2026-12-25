@@ -1148,4 +1148,75 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W19: Sensitivity & Tolerance Tornado modal, W16-W18 Function Catalog, and Page Navigator bar", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Page navigator in bottom status bar
+    const navBar = page.getByLabel("Навигация по страницам");
+    await expect(navBar).toBeVisible();
+    const pageSelect = navBar.getByLabel("Перейти на страницу");
+    await expect(pageSelect).toHaveValue("1");
+    await navBar.getByRole("button", { name: "Следующая страница" }).click();
+    await expect(pageSelect).toHaveValue("2");
+    await navBar.getByRole("button", { name: "Предыдущая страница" }).click();
+    await expect(pageSelect).toHaveValue("1");
+
+    // 2. Sensitivity & Tolerance Tornado modal -> auto-run on beam -> set limit 240 -> insert plot
+    await page.getByRole("button", { name: "Торнадо / Риск" }).click();
+    const sensDialog = page.getByRole("dialog", { name: "Анализ чувствительности и допусков" });
+    await expect(sensDialog).toBeVisible();
+    await expect(sensDialog.locator('[data-sens-bar="0"]')).toBeVisible({ timeout: 10_000 });
+    await expect(sensDialog).toContainText("Номинал");
+    await expect(sensDialog).toContainText("Worst-case");
+    await sensDialog.locator('input[placeholder="240"]').fill("240");
+    await expect(sensDialog).toContainText("В допуске");
+
+    await sensDialog.getByRole("button", { name: "+ Вставить график Торнадо на лист" }).click();
+    await expect(sensDialog).toHaveCount(0);
+    await expect(page.locator(".om-plot-type-tag", { hasText: "Tornado" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator('svg [data-tornado-bar="0"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 3. W16-W18 engineering functions present in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    await expect(catDialog).toContainText("Электротехника");
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "dsolve_ode",
+      "linprog_solve",
+      "elec_3ph_current",
+      "fem_frame_2d",
+      "vessel_shell_thickness",
+      "vib_natural_freq",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

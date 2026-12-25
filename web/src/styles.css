@@ -140,20 +140,23 @@ body,
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 14px;
+  padding: 0 12px;
   background: #f3f4f6;
   border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: nowrap;
+  overflow-x: auto;
 }
 
 .om-tab {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  padding: 6px 12px;
+  padding: 5px 8px;
   border: 1px solid transparent;
   border-bottom: none;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .om-tab:hover {
@@ -173,8 +176,15 @@ body,
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 3px 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.om-tabs-right .om-tool {
+  font-size: 11px;
+  padding: 3px 6px;
 }
 
 .om-inline-field {
@@ -1731,6 +1741,7 @@ body,
   }
 
   .om-ribbon,
+  .om-statusbar,
   .om-palette,
   .om-vars-drawer,
   .om-search-bar,
@@ -2020,6 +2031,7 @@ body,
 }
 
 .om-theme-dark .om-ribbon,
+.om-theme-dark .om-statusbar,
 .om-theme-dark .om-palette,
 .om-theme-dark .om-vars-drawer,
 .om-theme-dark .om-pdf-split-pane,
@@ -2676,4 +2688,53 @@ body,
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* Sensitivity & Tolerance Tornado modal */
+.om-sens-chart-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 6px;
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+}
+
+.om-sens-svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Bottom Page Navigator & Status Bar */
+.om-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 14px;
+  min-height: 28px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  z-index: 15;
+}
+
+.om-statusbar-left,
+.om-statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.om-statusbar-select {
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  cursor: pointer;
 }

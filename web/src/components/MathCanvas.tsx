@@ -339,6 +339,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
           return (
             <div
               key={pageNum}
+              data-page-num={pageNum}
               className={`om-page ${ps.show_grid ? "om-page-grid" : ""}`}
               style={{
                 width: `${pageWpx}px`,
