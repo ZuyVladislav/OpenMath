@@ -56,6 +56,7 @@ dev = [
 
 [project.scripts]
 openmath = "openmath.cli:main"
+openmath-mcp = "openmath.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["openmath*"]

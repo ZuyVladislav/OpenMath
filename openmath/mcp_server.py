@@ -1,0 +1,381 @@
+"""Built-in Model Context Protocol (MCP) server for OpenMath (`openmath-mcp`).
+
+Implements the standard Model Context Protocol (JSON-RPC 2.0, protocol version `2025-03-26`)
+over both:
+- `stdio` transport (`openmath-mcp` / `openmath-mcp --transport stdio`)
+- `Streamable HTTP` transport (`POST /mcp`, via `openmath-mcp --transport http --port 8766`
+  or mounted inside `openmath serve` at `/mcp`).
+
+All tools delegate directly to `openmath.service` (single Core Engine -> Service API layer).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from openmath import __version__
+from openmath.service import (
+    batch_variants_service,
+    create_sheet_service,
+    evaluate_sheet_service,
+    export_sheet_service,
+    open_sheet_service,
+    solve_service,
+)
+
+MCP_PROTOCOL_VERSION = "2025-03-26"
+
+TOOLS_SPEC: list[dict[str, Any]] = [
+    {
+        "name": "math_open_mcdx",
+        "description": (
+            "Open a PTC Mathcad Prime (.mcdx) or OpenMath (.omath.json) calculation sheet, "
+            "recalculate all regions top-to-bottom with physical units, and return structured outputs."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .mcdx or .omath.json file."},
+                "evaluate": {"type": "boolean", "default": True, "description": "Recalculate sheet on open."},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "math_create_sheet",
+        "description": (
+            "Create a new OpenMath engineering calculation sheet from region definitions "
+            "(math, text, table, plot, solve, program), evaluate it, and optionally save to .omath.json or .mcdx."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Worksheet title."},
+                "author": {"type": "string", "default": ""},
+                "description": {"type": "string", "default": ""},
+                "gost_frame": {"type": "boolean", "default": False, "description": "Enable GOST 2.104 frame."},
+                "gost_code": {"type": "string", "default": ""},
+                "precision": {"type": "integer", "default": 4},
+                "regions": {
+                    "type": "array",
+                    "description": "Ordered list of regions (each with kind, expression/text/rows/constraints, result_unit, alias, etc.).",
+                    "items": {"type": "object"},
+                },
+                "save_path": {"type": "string", "description": "Optional output path (.omath.json or .mcdx)."},
+            },
+            "required": ["title", "regions"],
+        },
+    },
+    {
+        "name": "math_evaluate",
+        "description": (
+            "Evaluate an OpenMath worksheet (provided as file path or worksheet JSON object) "
+            "top-to-bottom with automatic physical unit checking and optional input variable overrides."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .mcdx or .omath.json (mutually exclusive with worksheet)."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+                "inputs": {
+                    "type": "object",
+                    "description": "Optional map of variable/alias overrides, e.g. {'q': {'value': 15, 'units': 'kN/m'}}.",
+                },
+                "outputs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of output variable/alias names to include.",
+                },
+            },
+        },
+    },
+    {
+        "name": "math_solve",
+        "description": (
+            "Solve nonlinear equations, systems of equations, or constrained optimization problems "
+            "(Mathcad Solve Block: find / minimize / maximize) with full physical unit preservation."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["find", "minimize", "maximize"], "default": "find"},
+                "variables": {
+                    "type": "object",
+                    "description": "Known parameters with units, e.g. {'M': '20 kN*m', 'b': '80 mm', 'sigma_adm': '160 MPa'}.",
+                },
+                "guesses": {
+                    "type": "object",
+                    "description": "Initial guess values for unknowns, e.g. {'h': '100 mm'}.",
+                },
+                "constraints": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Equality or inequality constraints, e.g. ['6 * M / (b * h^2) = sigma_adm'].",
+                },
+                "objective": {"type": "string", "default": "", "description": "Objective expression for minimize/maximize."},
+                "targets": {"type": "array", "items": {"type": "string"}},
+                "target_units": {"type": "object", "description": "Desired output display units per variable."},
+                "precision": {"type": "integer", "default": 4},
+            },
+            "required": ["guesses", "constraints"],
+        },
+    },
+    {
+        "name": "math_export",
+        "description": (
+            "Export a calculation sheet to PTC Mathcad Prime (.mcdx), vector A4/GOST PDF (.pdf), "
+            "or Word DOCX (.docx) with native OMML (<m:oMath>) equations."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Input path (.mcdx or .omath.json)."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+                "format": {"type": "string", "enum": ["mcdx", "pdf", "docx", "omath"]},
+                "out_path": {"type": "string", "description": "Destination file path."},
+                "gost_frame": {"type": "boolean", "description": "Override GOST 2.104 frame setting."},
+            },
+            "required": ["format", "out_path"],
+        },
+    },
+    {
+        "name": "math_batch_variants",
+        "description": (
+            "Batch-recalculate 1..100+ input variants against an .mcdx or .omath.json template "
+            "and export deliverables (.omath.json, .mcdx, .pdf, .docx) plus summary.csv and summary.json."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "template_path": {"type": "string", "description": "Path to .mcdx or .omath.json template."},
+                "worksheet": {"type": "object", "description": "Inline template worksheet object."},
+                "variants": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "List of variants [{'name': 'Variant 1', 'inputs': {...}}, ...].",
+                },
+                "out_dir": {"type": "string", "description": "Output directory for generated files and summary.csv."},
+                "outputs": {"type": "array", "items": {"type": "string"}},
+                "formats": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["omath", "mcdx", "pdf", "docx"]},
+                    "default": ["omath", "mcdx", "pdf", "docx"],
+                },
+            },
+            "required": ["variants", "out_dir"],
+        },
+    },
+]
+
+
+def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Execute a named MCP tool through the unified Service API."""
+    args = arguments or {}
+    if name == "math_open_mcdx":
+        return open_sheet_service(path=args["path"], evaluate=bool(args.get("evaluate", True)))
+
+    if name == "math_create_sheet":
+        return create_sheet_service(
+            title=args["title"],
+            regions=args["regions"],
+            author=args.get("author", ""),
+            description=args.get("description", ""),
+            gost_frame=bool(args.get("gost_frame", False)),
+            gost_code=args.get("gost_code", ""),
+            precision=int(args.get("precision", 4)),
+            save_path=args.get("save_path"),
+        )
+
+    if name == "math_evaluate":
+        src = args.get("worksheet") if args.get("worksheet") is not None else args.get("path")
+        if src is None:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+        return evaluate_sheet_service(src, inputs=args.get("inputs"), outputs=args.get("outputs"))
+
+    if name == "math_solve":
+        return solve_service(
+            guesses=args["guesses"],
+            constraints=args["constraints"],
+            mode=args.get("mode", "find"),
+            objective=args.get("objective", ""),
+            variables=args.get("variables"),
+            targets=args.get("targets"),
+            target_units=args.get("target_units"),
+            precision=int(args.get("precision", 4)),
+        )
+
+    if name == "math_export":
+        src = args.get("worksheet") if args.get("worksheet") is not None else args.get("path")
+        if src is None:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+        return export_sheet_service(
+            src,
+            export_format=args["format"],
+            out_path=args["out_path"],
+            gost_frame=args.get("gost_frame"),
+        )
+
+    if name == "math_batch_variants":
+        src = args.get("worksheet") if args.get("worksheet") is not None else args.get("template_path")
+        if src is None:
+            raise ValueError("Provide either 'template_path' or 'worksheet'.")
+        return batch_variants_service(
+            template=src,
+            variants=args["variants"],
+            out_dir=args["out_dir"],
+            outputs=args.get("outputs"),
+            formats=args.get("formats", ["omath", "mcdx", "pdf", "docx"]),
+        )
+
+    raise KeyError(f"Unknown tool: {name}")
+
+
+def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
+    """Process a single MCP JSON-RPC 2.0 request/notification and return response dict (or None for notifications)."""
+    method = msg.get("method")
+    msg_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    # Notifications (no id) require no response
+    if msg_id is None:
+        return None
+
+    try:
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "result": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "openmath-mcp", "version": __version__},
+                },
+            }
+
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
+
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS_SPEC}}
+
+        if method == "tools/call":
+            tool_name = params.get("name", "")
+            tool_args = params.get("arguments") or {}
+            try:
+                payload = dispatch_tool_call(tool_name, tool_args)
+                return {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {
+                        "content": [
+                            {"type": "text", "text": json.dumps(payload, ensure_ascii=False)}
+                        ],
+                        "structuredContent": payload,
+                        "isError": not bool(payload.get("ok", True)),
+                    },
+                }
+            except KeyError as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "error": {"code": -32601, "message": str(exc)},
+                }
+            except Exception as exc:
+                err_payload = {"ok": False, "error": str(exc)}
+                return {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(err_payload, ensure_ascii=False)}],
+                        "structuredContent": err_payload,
+                        "isError": True,
+                    },
+                }
+
+        return {
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+    except Exception as exc:
+        return {
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "error": {"code": -32603, "message": f"Internal error: {exc}"},
+        }
+
+
+def run_stdio_server() -> None:
+    """Run MCP server over newline-delimited JSON-RPC 2.0 stdin/stdout."""
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            err = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }
+            sys.stdout.write(json.dumps(err, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
+
+        resp = handle_jsonrpc_message(req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+def create_http_mcp_app():
+    """Create a standalone FastAPI Streamable HTTP MCP application at POST /mcp."""
+    from fastapi import Body, FastAPI
+    from fastapi.responses import JSONResponse, Response
+
+    mcp_app = FastAPI(title="openmath-mcp", version=__version__)
+
+    @mcp_app.post("/mcp")
+    async def mcp_endpoint(body: Any = Body(...)):
+        if isinstance(body, list):
+            responses = [r for r in (handle_jsonrpc_message(item) for item in body) if r is not None]
+            return JSONResponse(content=responses, status_code=200 if responses else 202)
+        resp = handle_jsonrpc_message(body)
+        if resp is None:
+            return Response(status_code=202)
+        return JSONResponse(content=resp)
+
+    return mcp_app
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="openmath-mcp",
+        description="OpenMath Model Context Protocol (MCP) server (stdio & Streamable HTTP).",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "http"],
+        default="stdio",
+        help="MCP transport mode (default: stdio)",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (for --transport http)")
+    parser.add_argument("--port", type=int, default=8766, help="HTTP bind port (for --transport http)")
+    args = parser.parse_args(argv)
+
+    if args.transport == "stdio":
+        run_stdio_server()
+        return 0
+
+    import uvicorn
+
+    uvicorn.run(create_http_mcp_app(), host=args.host, port=args.port, reload=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
