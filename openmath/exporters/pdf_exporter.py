@@ -1119,6 +1119,124 @@ def _estimate_region_min_height(
     return 12.0 * mm
 
 
+def _extract_toc_sections(worksheet: Worksheet) -> list[str]:
+    """Collect document section headings for the automatic GOST title-page table of contents."""
+    out: list[str] = []
+    for r in worksheet.sorted_regions():
+        if r.kind == "text" and r.text_style in ("title", "heading"):
+            txt = " ".join((r.text or "").split()).strip()
+            if txt and txt not in out:
+                out.append(txt)
+        elif r.kind == "area":
+            txt = " ".join((r.area_title or "").split()).strip()
+            if txt and txt not in out:
+                out.append(txt)
+    return out
+
+
+def _draw_gost_title_page(
+    c: canvas.Canvas,
+    page_w: float,
+    page_h: float,
+    worksheet: Worksheet,
+    left_margin: float,
+    right_margin: float,
+) -> None:
+    """Draw a strict monochrome GOST title page with automatic table of contents (0 fills)."""
+    import datetime as _dt
+
+    ps = worksheet.page_settings
+    stamp = ps.gost_stamp
+    c.saveState()
+
+    # Optional outer thin GOST title-page border (20mm left, 5mm other sides)
+    if ps.gost_frame:
+        c.setStrokeColor(colors.black)
+        c.setLineWidth(1.0)
+        c.rect(20 * mm, 5 * mm, page_w - 25 * mm, page_h - 10 * mm, stroke=1, fill=0)
+
+    x_l = max(left_margin, 25 * mm)
+    x_r = page_w - max(right_margin, 15 * mm)
+    cx = (x_l + x_r) / 2.0
+    usable_w = x_r - x_l
+
+    # Organization header at top
+    org = (stamp.organization or "").strip()
+    y_cur = page_h - 24 * mm
+    c.setFillColor(colors.black)
+    if org:
+        c.setFont(_FONT_BOLD, 11.5)
+        for ln in _wrap_text(c, org.upper(), _FONT_BOLD, 11.5, usable_w)[:2]:
+            c.drawCentredString(cx, y_cur, ln)
+            y_cur -= 5.5 * mm
+        c.setStrokeColor(colors.black)
+        c.setLineWidth(0.7)
+        c.line(x_l, y_cur + 1.5 * mm, x_r, y_cur + 1.5 * mm)
+        y_cur -= 12 * mm
+    else:
+        y_cur -= 16 * mm
+
+    # Document code
+    doc_code = (stamp.document_code or "").strip()
+    if doc_code:
+        c.setFont(_FONT_REGULAR, 10.5)
+        c.drawCentredString(cx, y_cur, f"Шифр документа: {doc_code}")
+        y_cur -= 12 * mm
+
+    # Document type + title
+    c.setFont(_FONT_BOLD, 12.5)
+    c.drawCentredString(cx, y_cur, "РАСЧЕТНО-ПОЯСНИТЕЛЬНАЯ ЗАПИСКА")
+    y_cur -= 10 * mm
+
+    title_txt = (worksheet.title or stamp.title or "Инженерный расчет").strip()
+    c.setFont(_FONT_BOLD, 15.5)
+    for ln in _wrap_text(c, title_txt, _FONT_BOLD, 15.5, usable_w)[:4]:
+        c.drawCentredString(cx, y_cur, ln)
+        y_cur -= 7.2 * mm
+
+    if worksheet.description:
+        y_cur -= 3 * mm
+        c.setFont(_FONT_REGULAR, 10.0)
+        for ln in _wrap_text(c, worksheet.description, _FONT_REGULAR, 10.0, usable_w - 10 * mm)[:4]:
+            c.drawCentredString(cx, y_cur, ln)
+            y_cur -= 4.8 * mm
+
+    # Auto table of contents (sections)
+    sections = _extract_toc_sections(worksheet)
+    if sections:
+        y_cur -= 10 * mm
+        c.setFont(_FONT_BOLD, 11.0)
+        c.drawString(x_l, y_cur, "СОДЕРЖАНИЕ")
+        c.setLineWidth(0.6)
+        c.line(x_l, y_cur - 1.8 * mm, x_r, y_cur - 1.8 * mm)
+        y_cur -= 6.5 * mm
+        c.setFont(_FONT_REGULAR, 9.8)
+        for idx, sec in enumerate(sections[:16], start=1):
+            if y_cur < 66 * mm:
+                break
+            entry = sec if sec[0].isdigit() else f"{idx}. {sec}"
+            c.drawString(x_l + 2 * mm, y_cur, _truncate_pdf_text(c, entry, _FONT_REGULAR, 9.8, usable_w - 4 * mm))
+            y_cur -= 5.0 * mm
+
+    # Signatures block (bottom-right area, strict monochrome)
+    sig_y = 48 * mm
+    author_txt = (stamp.author or worksheet.author or "____________________").strip()
+    checker_txt = (stamp.checker or "____________________").strip()
+    c.setFont(_FONT_REGULAR, 10.5)
+    c.drawString(x_l + usable_w * 0.36, sig_y, f"Разработал:  {author_txt}")
+    c.drawRightString(x_r, sig_y, "______________")
+    c.drawString(x_l + usable_w * 0.36, sig_y - 9 * mm, f"Проверил:    {checker_txt}")
+    c.drawRightString(x_r, sig_y - 9 * mm, "______________")
+
+    # Year / date at bottom center
+    date_txt = (ps.header_date or "").strip()
+    year_txt = date_txt if date_txt else str(_dt.datetime.now().year)
+    c.setFont(_FONT_REGULAR, 10.5)
+    c.drawCentredString(cx, 16 * mm, year_txt)
+
+    c.restoreState()
+
+
 def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: int) -> int:
     ps: PageSettings = worksheet.page_settings
     base_size = LETTER if ps.paper_size == "Letter" else A4
@@ -1173,7 +1291,12 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
         if y - eff_needed < bottom_limit and y < (page_h - top_margin - 1.0 * mm):
             _new_page()
 
-    y = _start_page(1)
+    if ps.include_title_page:
+        _draw_gost_title_page(c, page_w, page_h, worksheet, left_margin, right_margin)
+        c.showPage()
+        pages_drawn += 1
+
+    y = _start_page(pages_drawn)
 
     # Document header
     if worksheet.title:

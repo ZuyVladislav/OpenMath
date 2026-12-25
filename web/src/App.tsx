@@ -22,7 +22,8 @@ import { FunctionCatalogDropdown, type FunctionEntry } from "./components/Functi
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { PdfSplitPane } from "./components/PdfSplitPane";
-import { UnitsPalette } from "./components/UnitsPalette";
+import { SignoffModal } from "./components/SignoffModal";
+import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
 import { I18nContext, loadSavedLang, saveLang, translate, type Lang } from "./i18n";
 import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
@@ -220,6 +221,7 @@ export const App: React.FC = () => {
   const [showCad, setShowCad] = useState(false);
   const [showHotkeys, setShowHotkeys] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const [showSignoff, setShowSignoff] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
   const [reportMode, setReportMode] = useState(false);
@@ -1074,6 +1076,47 @@ export const App: React.FC = () => {
     [handleUpdateRegion]
   );
 
+  const selectedRegions = useMemo(
+    () => worksheet.regions.filter((r) => selectedIds.includes(r.id)),
+    [worksheet.regions, selectedIds]
+  );
+
+  const handleInsertSnippet = useCallback(
+    (snippet: SnippetItem) => {
+      const targetPage = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+      const samePage = worksheet.regions.filter((r) => (r.page || 1) === targetPage);
+      const maxBottom = samePage.length
+        ? Math.max(...samePage.map((r) => r.y + estimateRegionHeightMm(r)))
+        : 18;
+      const baseX = worksheet.page_settings.gost_frame ? 25 : 20;
+      const snippetH =
+        Math.max(...snippet.blocks.map((b) => b.dy), 0) + 25;
+      const needsNextPage = maxBottom + snippetH > 260;
+      const insPage = needsNextPage ? targetPage + 1 : targetPage;
+      const baseY = needsNextPage ? 20 : Math.ceil((maxBottom + 6) / 5) * 5;
+      const now = Date.now().toString(36);
+      const created: Region[] = snippet.blocks.map((b, idx) => ({
+        ...makeBlankRegion(b.region.kind, baseY + b.dy, insPage),
+        ...b.region,
+        id: `sn_${now}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        page: insPage,
+        x: Math.min(175, Math.max(10, baseX + b.dx)),
+        y: Math.min(265, Math.max(10, baseY + b.dy)),
+        result: null,
+      }));
+      if (insPage > minPages) setMinPages(insPage);
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: [...prev.regions, ...created],
+      }));
+      setSelectedIds(created.map((c) => c.id));
+      setStatus(`Вставлен сниппет: ${snippet.name}`);
+    },
+    [worksheet.regions, worksheet.page_settings.gost_frame, minPages, commitWorksheet]
+  );
+
+  const hasSignoff = Boolean(worksheet.metadata && worksheet.metadata.signoff);
+
   const ps = worksheet.page_settings;
   const totalVarsCount = useMemo(
     () => extractWorksheetVariables(worksheet.regions).length,
@@ -1282,6 +1325,16 @@ export const App: React.FC = () => {
               onClick={() => setShowDiff(true)}
             >
               {t("ctrl.diff")}
+            </button>
+            <button
+              type="button"
+              className={`om-tool ${hasSignoff ? "om-tool-signed" : ""} ${
+                showSignoff ? "om-tool-active" : ""
+              }`}
+              title="Утвердить лист контрольным штампом SHA-256 / проверить целостность"
+              onClick={() => setShowSignoff(true)}
+            >
+              {hasSignoff ? `✓ ${t("ctrl.signoff")}` : t("ctrl.signoff")}
             </button>
             <button
               type="button"
@@ -1719,6 +1772,16 @@ export const App: React.FC = () => {
               >
                 {t("doc.gostFrame")}
               </button>
+              <button
+                type="button"
+                className={`om-tool ${ps.include_title_page ? "om-tool-active" : ""}`}
+                title="Включить титульный лист ГОСТ с авто-оглавлением первой страницей в PDF и DOCX"
+                onClick={() =>
+                  updatePageSettings({ include_title_page: !ps.include_title_page })
+                }
+              >
+                {t("doc.titlePage")}
+              </button>
               <select
                 className="om-select"
                 value={ps.orientation}
@@ -2043,7 +2106,13 @@ export const App: React.FC = () => {
       )}
 
       <div className="om-workspace">
-        {!reportMode && <UnitsPalette onInsertLatex={handleInsertLatex} />}
+        {!reportMode && (
+          <UnitsPalette
+            onInsertLatex={handleInsertLatex}
+            selectedRegions={selectedRegions}
+            onInsertSnippet={handleInsertSnippet}
+          />
+        )}
         <MathCanvas
           worksheet={worksheet}
           selectedIds={reportMode ? [] : selectedIds}
@@ -2104,6 +2173,16 @@ export const App: React.FC = () => {
           worksheet={worksheet}
           examples={examples}
           onClose={() => setShowDiff(false)}
+        />
+      )}
+      {showSignoff && (
+        <SignoffModal
+          worksheet={worksheet}
+          onSigned={(updatedWs) => {
+            setWorksheet(updatedWs);
+            setStatus("Лист подписан (SHA-256)");
+          }}
+          onClose={() => setShowSignoff(false)}
         />
       )}
       {contextMenu && (

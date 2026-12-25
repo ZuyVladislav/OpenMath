@@ -829,6 +829,75 @@ def _build_app_xml() -> bytes:
     return _xml_standalone(root)
 
 
+def _append_gost_title_page(body: etree._Element, worksheet: Worksheet) -> None:
+    """Insert a strict monochrome GOST title page + auto TOC before the calculation body (0 shading)."""
+    ps = worksheet.page_settings
+    stamp = ps.gost_stamp
+
+    org = (stamp.organization or "").strip()
+    if org:
+        op = _make_p(body, jc="center", space_before=0, space_after=240)
+        _add_run(op, org.upper(), bold=True, size_pt=12.0)
+
+    doc_code = (stamp.document_code or "").strip()
+    if doc_code:
+        cp = _make_p(body, jc="center", space_before=120, space_after=200)
+        _add_run(cp, f"Шифр документа: {doc_code}", size_pt=11.0)
+
+    kp = _make_p(body, jc="center", space_before=600, space_after=180)
+    _add_run(kp, "РАСЧЕТНО-ПОЯСНИТЕЛЬНАЯ ЗАПИСКА", bold=True, size_pt=13.0)
+
+    tp = _make_p(body, jc="center", space_before=80, space_after=240)
+    _add_run(tp, (worksheet.title or stamp.title or "Инженерный расчет").strip(), bold=True, size_pt=16.0)
+
+    if worksheet.description:
+        dp = _make_p(body, jc="center", space_before=0, space_after=300)
+        _add_run(dp, worksheet.description, size_pt=11.0)
+
+    # Automatic table of contents from heading/area regions
+    sections: list[str] = []
+    for r in worksheet.sorted_regions():
+        if r.kind == "text" and r.text_style in ("title", "heading"):
+            txt = " ".join((r.text or "").split()).strip()
+            if txt and txt not in sections:
+                sections.append(txt)
+        elif r.kind == "area":
+            txt = " ".join((r.area_title or "").split()).strip()
+            if txt and txt not in sections:
+                sections.append(txt)
+
+    if sections:
+        th = _make_p(body, jc="left", space_before=240, space_after=100, keep_next=True)
+        _add_run(th, "СОДЕРЖАНИЕ", bold=True, size_pt=12.0)
+        for idx, sec in enumerate(sections[:20], start=1):
+            sp = _make_p(body, jc="left", space_before=20, space_after=40)
+            entry = sec if sec[0].isdigit() else f"{idx}. {sec}"
+            _add_run(sp, entry, size_pt=11.0)
+
+    # Signatures table (strict white background, thin black borders, 0 shading)
+    author_txt = (stamp.author or worksheet.author or "").strip() or "________________"
+    checker_txt = (stamp.checker or "").strip() or "________________"
+    _add_blank_line(body)
+    _add_table(
+        body,
+        headers=["Роль", "ФИО", "Подпись"],
+        rows=[
+            ["Разработал", author_txt, ""],
+            ["Проверил", checker_txt, ""],
+        ],
+    )
+
+    year_txt = (ps.header_date or "").strip() or str(datetime.datetime.now().year)
+    yp = _make_p(body, jc="center", space_before=480, space_after=0)
+    _add_run(yp, year_txt, size_pt=12.0)
+
+    # Explicit page break after title page
+    pb_p = etree.SubElement(body, f"{_W}p")
+    pb_r = etree.SubElement(pb_p, f"{_W}r")
+    br = etree.SubElement(pb_r, f"{_W}br")
+    br.set(f"{_W}type", "page")
+
+
 def export_docx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
     """Export an evaluated OpenMath `Worksheet` into a clean Word 2024 `.docx` with native OMML formulas."""
     dst = pathlib.Path(out_path).resolve()
@@ -837,6 +906,9 @@ def export_docx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.P
     doc = etree.Element(f"{_W}document", nsmap=DOC_NSMAP)
     doc.set(f"{{{MC_NS}}}Ignorable", "w14")
     body = etree.SubElement(doc, f"{_W}body")
+
+    if worksheet.page_settings.include_title_page:
+        _append_gost_title_page(body, worksheet)
 
     # Document title
     if worksheet.title:

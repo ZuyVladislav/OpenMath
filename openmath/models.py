@@ -39,6 +39,7 @@ class PageSettings(BaseModel):
     footer_text: str = ""
     header_date: str = ""
     show_page_numbers: bool = True
+    include_title_page: bool = False
 
 
 class EvalResult(BaseModel):

@@ -24,6 +24,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "ctrl.print": { ru: "Печать (Ctrl+P)", en: "Print (Ctrl+P)" },
   "ctrl.splitPdf": { ru: "PDF Split", en: "PDF Split" },
   "ctrl.diff": { ru: "Сравнить (Diff)", en: "Compare (Diff)" },
+  "ctrl.signoff": { ru: "Утвердить (SHA-256)", en: "Sign-off (SHA-256)" },
   "ctrl.variables": { ru: "Переменные", en: "Variables" },
   "ctrl.lint": { ru: "Проверить лист (Lint)", en: "Lint Sheet" },
   "ctrl.lintBusy": { ru: "Проверка...", en: "Checking..." },
@@ -113,6 +114,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "doc.autoReflow": { ru: "Авто-сдвиг", en: "Auto-Reflow" },
   "doc.autoPaginate": { ru: "Авторазбивка A4", en: "Auto-Paginate A4" },
   "doc.gostFrame": { ru: "ГОСТ-рамка", en: "GOST Frame" },
+  "doc.titlePage": { ru: "Титульный лист ГОСТ", en: "GOST Title Page" },
   "doc.portrait": { ru: "A4 Книжная", en: "A4 Portrait" },
   "doc.landscape": { ru: "A4 Альбомная", en: "A4 Landscape" },
   "doc.precision": { ru: "Знаков:", en: "Digits:" },
@@ -124,6 +126,43 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "palette.operators": { ru: "Операторы 2D", en: "2D Operators" },
   "palette.greek": { ru: "Греческие", en: "Greek" },
   "palette.units": { ru: "Единицы СИ / ГОСТ", en: "SI / GOST Units" },
+  "palette.tabOps": { ru: "Операторы", en: "Operators" },
+  "palette.tabSnippets": { ru: "Сниппеты", en: "Snippets" },
+
+  // Snippets library
+  "snippets.saveTitle": { ru: "Сохранить выбранные блоки", en: "Save selected blocks" },
+  "snippets.namePlaceholder": { ru: "Имя сниппета...", en: "Snippet name..." },
+  "snippets.saveBtn": { ru: "+ Сохранить", en: "+ Save" },
+  "snippets.builtin": { ru: "Встроенные шаблоны", en: "Built-in Templates" },
+  "snippets.custom": { ru: "Мои сниппеты", en: "My Snippets" },
+  "snippets.insert": { ru: "Вставить", en: "Insert" },
+  "snippets.selectHint": {
+    ru: "Выделите блок или группу блоков на листе, чтобы сохранить их как сниппет",
+    en: "Select one or more blocks on the sheet to save them as a reusable snippet",
+  },
+
+  // Signoff SHA-256 Modal
+  "signoff.title": {
+    ru: "Контрольный штамп целостности (SHA-256)",
+    en: "Engineering Integrity Sign-off (SHA-256)",
+  },
+  "signoff.author": { ru: "Автор / Утвердил", en: "Author / Signer" },
+  "signoff.role": { ru: "Роль", en: "Role" },
+  "signoff.comment": { ru: "Примечание", en: "Comment" },
+  "signoff.signBtn": { ru: "Подписать лист (SHA-256)", en: "Sign Sheet (SHA-256)" },
+  "signoff.verifyBtn": { ru: "Проверить целостность (Verify)", en: "Verify Integrity" },
+  "signoff.statusUnsigned": {
+    ru: "Лист ещё не подписан контрольным штампом SHA-256.",
+    en: "This sheet does not have an embedded SHA-256 sign-off stamp yet.",
+  },
+  "signoff.verifiedOk": {
+    ru: "Целостность подтверждена: формулы, входы и результаты совпадают с подписью.",
+    en: "Integrity verified: formulas, inputs, and results match the SHA-256 stamp.",
+  },
+  "signoff.verifiedFail": {
+    ru: "Обнаружено расхождение целостности после подписания!",
+    en: "Integrity mismatch detected after sign-off!",
+  },
 
   // Search / Errors / Lint / Variables
   "search.placeholder": {

@@ -27,6 +27,7 @@ export interface PageSettings {
   footer_text?: string;
   header_date?: string;
   show_page_numbers?: boolean;
+  include_title_page?: boolean;
 }
 
 export interface EvalResult {
@@ -307,4 +308,37 @@ export interface WorksheetDiffReport {
   changed_count: number;
   summary: Record<string, number>;
   items: RegionDiffItem[];
+}
+
+export interface SignoffStamp {
+  schema_version: string;
+  algorithm: string;
+  author: string;
+  role: string;
+  comment: string;
+  signed_at_utc: string;
+  source_file: string;
+  formulas_sha256: string;
+  inputs_sha256: string;
+  results_sha256: string;
+  combined_sha256: string;
+}
+
+export interface VerifyReport {
+  ok: boolean;
+  source: string;
+  stamp_source: string;
+  stamp?: SignoffStamp | null;
+  formulas_match: boolean;
+  inputs_match: boolean;
+  results_match: boolean;
+  recalculation_match: boolean;
+  combined_match: boolean;
+  issues: string[];
+  computed_hashes: Record<string, string>;
+}
+
+export interface SignWorksheetResponse {
+  worksheet: Worksheet;
+  signoff: SignoffStamp;
 }
