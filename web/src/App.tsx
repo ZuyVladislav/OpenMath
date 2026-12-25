@@ -362,9 +362,11 @@ export const App: React.FC = () => {
   const handleSelect = useCallback((id: string | null, additive = false) => {
     if (!id) {
       setSelectedIds([]);
+      setAutoFocusId(null);
       return;
     }
     setCursor(null);
+    setAutoFocusId((cur) => (cur === id ? cur : null));
     if (additive) {
       setSelectedIds((prev) =>
         prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -372,6 +374,17 @@ export const App: React.FC = () => {
     } else {
       setSelectedIds([id]);
     }
+  }, []);
+
+  const handleSetCursor = useCallback((pos: CanvasCursor | null) => {
+    setCursor(pos);
+    if (pos) {
+      setAutoFocusId(null);
+    }
+  }, []);
+
+  const handleFocusMathField = useCallback((mf: MathfieldElement | null) => {
+    activeMathFieldRef.current = mf;
   }, []);
 
   const handleMoveRegions = useCallback(
@@ -1180,15 +1193,13 @@ export const App: React.FC = () => {
             setSelectedIds(ids);
             if (ids.length > 0) setCursor(null);
           }}
-          onSetCursor={setCursor}
+          onSetCursor={handleSetCursor}
           onCreateAt={handleCreateAt}
           onUpdateRegion={handleUpdateRegion}
           onMoveRegions={handleMoveRegions}
           onDuplicateRegion={handleDuplicateRegion}
           onDeleteRegion={handleDeleteRegion}
-          onFocusMathField={(mf) => {
-            activeMathFieldRef.current = mf;
-          }}
+          onFocusMathField={handleFocusMathField}
         />
       </div>
 

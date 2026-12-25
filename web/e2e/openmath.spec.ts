@@ -49,7 +49,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       await expect(page.locator(".om-plot-crosshair")).toBeVisible();
     }
 
-    // 3. Test Mathcad red crosshair cursor (+) and click-and-type on empty canvas space (page 2)
+    // 3. Test Mathcad red crosshair cursor (+) and click-and-type TWO sequential formulas incl. fraction '/'
     const page2 = page.locator(".om-page").nth(1);
     await page2.scrollIntoViewIfNeeded();
     const beforeCount = await page.locator(".om-region").count();
@@ -57,15 +57,30 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-mathcad-crosshair")).toBeVisible();
     await page.keyboard.type("z");
     await expect(page.locator(".om-region")).toHaveCount(beforeCount + 1);
-    // Continue typing ':= 12 kN' into auto-focused MathLive field (tests P0-1 \coloneq & P0-2 caret-at-end)
-    const createdField = page.locator(".om-region").last().locator("math-field");
-    await expect(createdField).toBeVisible();
+    const firstField = page.locator(".om-region").last().locator("math-field");
+    await expect(firstField).toBeVisible();
     await page.waitForTimeout(150);
     await page.keyboard.type(":= 12 kN", { delay: 25 });
     await expect(
       page.locator(".om-region").last().locator(".om-res-tex", { hasText: "12" })
     ).toBeVisible({ timeout: 8_000 });
     await expect(page.locator(".om-region").last().locator(".om-error-banner")).toHaveCount(0);
+
+    // Click empty space below to create a second formula with a fraction '/' (regression test for focus/caret stealing)
+    await page2.click({ position: { x: 260, y: 510 } });
+    await expect(page.locator(".om-mathcad-crosshair")).toBeVisible();
+    await page.keyboard.type("w");
+    await expect(page.locator(".om-region")).toHaveCount(beforeCount + 2);
+    await page.waitForTimeout(150);
+    await page.keyboard.type(":= z / 4", { delay: 30 });
+    await expect(
+      page.locator(".om-region").last().locator(".om-res-tex", { hasText: "3" })
+    ).toBeVisible({ timeout: 8_000 });
+    await expect(page.locator(".om-region").last().locator(".om-error-banner")).toHaveCount(0);
+    await page.locator(".om-region").last().locator("input.om-inline-unit").fill("N");
+    await expect(
+      page.locator(".om-region").last().locator(".om-res-tex", { hasText: "3000" })
+    ).toBeVisible({ timeout: 8_000 });
 
     // 4. Test Document & GOST ribbon tab
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();

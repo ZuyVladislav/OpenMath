@@ -187,6 +187,10 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   ) => {
     if (e.target !== e.currentTarget) return;
     e.stopPropagation();
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && typeof active.blur === "function") {
+      active.blur();
+    }
     const pageEl = e.currentTarget;
     const rect = pageEl.getBoundingClientRect();
     const startPxX = (e.clientX - rect.left) / zoom;

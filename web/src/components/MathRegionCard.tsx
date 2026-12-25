@@ -31,30 +31,39 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   onFocusMathField,
 }) => {
   const mfRef = useRef<MathfieldElement | null>(null);
+  const didAutoFocusRef = useRef(false);
+  const onFocusRef = useRef(onFocusMathField);
+  onFocusRef.current = onFocusMathField;
   const [rawMode, setRawMode] = useState(false);
 
-  // Auto-focus newly clicked-to-create MathLive field and place caret at the end
+  // Auto-focus newly clicked-to-create MathLive field strictly ONCE and place caret at the end
   useEffect(() => {
-    const mf = mfRef.current;
-    if (autoFocus && mf) {
-      const targetVal = region.latex || region.expression;
-      if (targetVal && mf.value !== targetVal) {
-        mf.value = targetVal;
-      }
-      mf.focus();
-      const moveEnd = () => {
-        try {
-          mf.executeCommand("moveToMathfieldEnd");
-        } catch {
-          // ignore if MathLive command not ready
-        }
-      };
-      moveEnd();
-      const raf = window.requestAnimationFrame(moveEnd);
-      onFocusMathField(mf);
-      return () => window.cancelAnimationFrame(raf);
+    if (!autoFocus) {
+      didAutoFocusRef.current = false;
+      return;
     }
-  }, [autoFocus, onFocusMathField]);
+    const mf = mfRef.current;
+    if (!mf || didAutoFocusRef.current) return;
+    didAutoFocusRef.current = true;
+
+    const targetVal = region.latex || region.expression;
+    if (targetVal && mf.value !== targetVal) {
+      mf.value = targetVal;
+    }
+    mf.focus();
+    const moveEnd = () => {
+      if (document.activeElement !== mf) return;
+      try {
+        mf.executeCommand("moveToMathfieldEnd");
+      } catch {
+        // ignore if MathLive command not ready
+      }
+    };
+    moveEnd();
+    const raf = window.requestAnimationFrame(moveEnd);
+    onFocusRef.current(mf);
+    return () => window.cancelAnimationFrame(raf);
+  }, [autoFocus, region.id]);
 
   // Keep MathLive element synced when switching examples or importing .mcdx
   useEffect(() => {
@@ -75,6 +84,19 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
     });
   };
 
+  // In MathLive, pressing Space immediately after '/' (when denominator is still an empty \placeholder{})
+  // jumps out of the empty denominator. Ignore Space while an empty placeholder is open so both
+  // "a/4" and "a / 4" produce clean \frac{a}{4}, while Space still exits filled fractions (like Mathcad).
+  const handleMathKeyDown = (e: React.KeyboardEvent<MathfieldElement>) => {
+    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const mf = mfRef.current;
+      if (mf && mf.value.includes("\\placeholder{}")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+  };
+
   const res = region.result;
   const showResult =
     res &&
@@ -90,7 +112,8 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
             ref={mfRef}
             className="om-mathfield"
             math-virtual-keyboard-policy="manual"
-            onFocus={() => onFocusMathField(mfRef.current)}
+            onFocus={() => onFocusRef.current(mfRef.current)}
+            onKeyDown={handleMathKeyDown}
             onInput={handleMathInput}
           >
             {region.latex || region.expression}
