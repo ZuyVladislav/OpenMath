@@ -138,10 +138,32 @@ def _mc_log(x, base=None):
 
 def _det_fn(m):
     arr = m.magnitude if isinstance(m, pint.Quantity) else np.asarray(m, dtype=float)
+    # In Mathcad Prime, vertical bars |v| on a vector compute the Euclidean norm; on a square matrix, determinant
+    if arr.ndim == 1 or (arr.ndim == 2 and arr.shape[0] != arr.shape[1]):
+        val = float(np.linalg.norm(arr))
+        return get_ureg().Quantity(val, m.units) if isinstance(m, pint.Quantity) else val
     val = float(np.linalg.det(arr))
     if isinstance(m, pint.Quantity):
         return get_ureg().Quantity(val, m.units ** arr.shape[0])
     return val
+
+
+def _cross_fn(a, b):
+    ua = a.units if isinstance(a, pint.Quantity) else None
+    ub = b.units if isinstance(b, pint.Quantity) else None
+    aa = np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a, dtype=float)
+    bb = np.asarray(b.magnitude if isinstance(b, pint.Quantity) else b, dtype=float)
+    was_col = aa.ndim == 2 and aa.shape[1] == 1
+    res = np.cross(aa.ravel(), bb.ravel())
+    if was_col:
+        res = res.reshape(-1, 1)
+    if ua is not None and ub is not None:
+        return get_ureg().Quantity(res, ua * ub)
+    if ua is not None:
+        return get_ureg().Quantity(res, ua)
+    if ub is not None:
+        return get_ureg().Quantity(res, ub)
+    return res
 
 
 def _inv_fn(m):
@@ -245,16 +267,17 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "round": lambda x, n=0: round(float(_strip_if_dimensionless(x)), int(n)),
         "min": _mc_min,
         "max": _mc_max,
-        "mean": lambda a: np.mean(a.magnitude) * a.units if isinstance(a, pint.Quantity) else float(np.mean(a)),
-        "stdev": lambda a: np.std(a.magnitude, ddof=1) * a.units if isinstance(a, pint.Quantity) else float(np.std(a, ddof=1)),
+        "mean": lambda a: np.mean(a.magnitude) * a.units if isinstance(a, pint.Quantity) else float(np.mean(np.asarray(a, dtype=float))),
+        "stdev": lambda a: np.std(a.magnitude, ddof=0) * a.units if isinstance(a, pint.Quantity) else float(np.std(np.asarray(a, dtype=float), ddof=0)),
+        "Stdev": lambda a: np.std(a.magnitude, ddof=1) * a.units if isinstance(a, pint.Quantity) else float(np.std(np.asarray(a, dtype=float), ddof=1)),
         # Matrices & linear algebra
         "matrix": _matrix_fn,
         "vector": lambda *args: np.array(args, dtype=float),
         "det": _det_fn,
         "inv": _inv_fn,
         "transpose": _transpose_fn,
-        "dot": lambda a, b: np.dot(a, b),
-        "cross": lambda a, b: np.cross(a, b),
+        "dot": lambda a, b: np.dot(np.asarray(a).ravel(), np.asarray(b).ravel()),
+        "cross": _cross_fn,
         "stack": _stack_fn,
         "augment": _augment_fn,
         "rows": lambda a: np.asarray(a).shape[0],
@@ -321,6 +344,9 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     s = re.sub(r"маш\s*-\s*ч", "machine_hour", s)
     s = re.sub(r"тыс\.\s*руб\.?", "kRUB", s)
     s = re.sub(r"\bруб\.?", "RUB", s)
+
+    # Mathcad functional if(cond, a, b) -> if_cond(cond, a, b)
+    s = re.sub(r"\bif\s*\(", "if_cond(", s)
 
     # Complex polar syntax: "220 V ∠ 30 deg" or "10∠45°" -> "polar(220 V, 30 deg)"
     if "∠" in s:
@@ -576,9 +602,20 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
             orig = int(env.get("ORIGIN", 0))
             if isinstance(idx, tuple):
                 idx = tuple(int(_strip_if_dimensionless(i)) - orig for i in idx)
-            else:
-                idx = int(_strip_if_dimensionless(idx)) - orig
-            return target[idx]
+                res = target[idx]
+                return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
+            i0 = int(_strip_if_dimensionless(idx)) - orig
+            # Mathcad 1-index subscript on column (N,1) or row (1,N) vector returns scalar element
+            if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
+                arr = target.magnitude
+                if arr.ndim == 2 and (arr.shape[1] == 1 or arr.shape[0] == 1):
+                    el = arr.ravel()[i0]
+                    return ureg.Quantity(el.item() if isinstance(el, np.generic) else el, target.units)
+            if isinstance(target, np.ndarray) and target.ndim == 2 and (target.shape[1] == 1 or target.shape[0] == 1):
+                el = target.ravel()[i0]
+                return el.item() if isinstance(el, np.generic) else el
+            res = target[i0]
+            return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == "vectorize" and len(node.args) == 1:
                 vec_env = dict(env)
@@ -923,25 +960,94 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                         rhs = rhs[:-1].strip()
                         inline_eval = True
 
-                    # Indexed vector/matrix definition using range variables: X[i] := expr or M[i, j] := expr
+                    # Destructuring matrix assignment: matrix([[a1, a2], [b1, b2]]) := M
+                    if lhs.startswith("matrix(") and lhs.endswith(")"):
+                        pre_rhs = preprocess_expression(rhs, defined_vars)
+                        rhs_val = _eval_ast_expr(pre_rhs, env, defined_vars)
+                        rhs_u = rhs_val.units if isinstance(rhs_val, pint.Quantity) else None
+                        rhs_arr = np.asarray(rhs_val.magnitude if isinstance(rhs_val, pint.Quantity) else rhs_val)
+                        lhs_ast = ast.parse(lhs, mode="eval").body
+                        if isinstance(lhs_ast, ast.Call) and lhs_ast.args and isinstance(lhs_ast.args[0], ast.List):
+                            for r_i, row_node in enumerate(lhs_ast.args[0].elts):
+                                if isinstance(row_node, ast.List):
+                                    for c_i, cell_node in enumerate(row_node.elts):
+                                        if isinstance(cell_node, ast.Name):
+                                            vname = unicodedata.normalize("NFKC", cell_node.id)
+                                            el = rhs_arr[r_i, c_i] if rhs_arr.ndim == 2 else rhs_arr[r_i]
+                                            if isinstance(el, np.generic):
+                                                el = el.item()
+                                            env[vname] = get_ureg().Quantity(el, rhs_u) if rhs_u is not None else el
+                                            defined_vars.add(vname)
+                        jval, disp, u_short, res_tex = _format_value(rhs_val, region.result_unit, precision, env)
+                        region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                        continue
+
+                    # Indexed vector/matrix definition using range variables: X[i] := expr, Data[i + N] := expr, or M[i, j] := expr
                     idx_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]$", lhs)
                     if idx_m:
                         arr_name = idx_m.group(1)
                         idx_exprs = [s.strip() for s in idx_m.group(2).split(",")]
                         orig = int(env.get("ORIGIN", 0))
                         if len(idx_exprs) == 1:
-                            ivar = idx_exprs[0]
-                            rng = env.get(ivar)
-                            if isinstance(rng, (np.ndarray, list, tuple)):
-                                vals = []
+                            idx_expr = idx_exprs[0]
+                            ivar = None
+                            if idx_expr in env and isinstance(env[idx_expr], (np.ndarray, list, tuple)):
+                                ivar = idx_expr
+                            else:
+                                for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", idx_expr):
+                                    if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
+                                        ivar = tok
+                                        break
+                            if ivar is not None:
+                                rng = env[ivar]
+                                existing = env.get(arr_name)
+                                buf: dict[int, Any] = {}
+                                if isinstance(existing, pint.Quantity) and isinstance(existing.magnitude, np.ndarray):
+                                    for k_i, v_i in enumerate(existing.magnitude.ravel()):
+                                        buf[k_i] = get_ureg().Quantity(float(v_i), existing.units)
+                                elif isinstance(existing, np.ndarray):
+                                    for k_i, v_i in enumerate(existing.ravel()):
+                                        buf[k_i] = v_i
+                                common_u = None
+                                has_str = False
                                 for iv in rng:
                                     le = dict(env)
                                     le[ivar] = int(round(float(iv)))
-                                    vals.append(_eval_ast_expr(preprocess_expression(rhs, defined_vars | {ivar}), le, defined_vars | {ivar}))
-                                out_arr = np.array([float(v.magnitude if isinstance(v, pint.Quantity) else v) for v in vals], dtype=float)
+                                    pos = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_expr, defined_vars | {ivar}), le, defined_vars | {ivar}))))) - orig
+                                    val_i = _eval_ast_expr(preprocess_expression(rhs, defined_vars | {ivar}), le, defined_vars | {ivar})
+                                    if isinstance(val_i, pint.Quantity):
+                                        if common_u is None:
+                                            common_u = val_i.units
+                                        val_i = val_i.to(common_u)
+                                    elif isinstance(val_i, str):
+                                        has_str = True
+                                    buf[pos] = val_i
+                                max_pos = max(buf.keys()) if buf else -1
+                                if has_str:
+                                    out_arr: Any = np.array([buf.get(k, "") for k in range(max_pos + 1)], dtype=object)
+                                elif common_u is not None:
+                                    mags = [float(buf[k].to(common_u).magnitude) if k in buf and isinstance(buf[k], pint.Quantity) else float(buf.get(k, 0.0)) for k in range(max_pos + 1)]
+                                    out_arr = get_ureg().Quantity(np.array(mags, dtype=float), common_u)
+                                else:
+                                    mags = [float(buf[k].magnitude if isinstance(buf[k], pint.Quantity) else buf[k]) if k in buf else 0.0 for k in range(max_pos + 1)]
+                                    out_arr = np.array(mags, dtype=float)
                                 env[arr_name] = out_arr
                                 defined_vars.add(arr_name)
-                                jval, disp, u_short, res_tex = _format_value(out_arr, region.result_unit, precision)
+                                jval, disp, u_short, res_tex = _format_value(out_arr, region.result_unit, precision, env)
+                                region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                                continue
+                            else:
+                                pos = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_expr, defined_vars), env, defined_vars))))) - orig
+                                val_i = _eval_ast_expr(preprocess_expression(rhs, defined_vars), env, defined_vars)
+                                existing = env.get(arr_name)
+                                cur_list = list(existing.ravel()) if isinstance(existing, np.ndarray) else []
+                                while len(cur_list) <= pos:
+                                    cur_list.append(0.0)
+                                cur_list[pos] = float(val_i.magnitude) if isinstance(val_i, pint.Quantity) else val_i
+                                out_arr = np.array(cur_list, dtype=float if all(isinstance(x, (int, float)) for x in cur_list) else object)
+                                env[arr_name] = out_arr
+                                defined_vars.add(arr_name)
+                                jval, disp, u_short, res_tex = _format_value(out_arr, region.result_unit, precision, env)
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
                         elif len(idx_exprs) == 2:
@@ -949,18 +1055,27 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                             r1, r2 = env.get(iv1), env.get(iv2)
                             if isinstance(r1, (np.ndarray, list, tuple)) and isinstance(r2, (np.ndarray, list, tuple)):
                                 mat_rows = []
+                                common_u = None
                                 for v1 in r1:
                                     row_vals = []
                                     for v2 in r2:
                                         le = dict(env)
                                         le[iv1] = int(round(float(v1)))
                                         le[iv2] = int(round(float(v2)))
-                                        row_vals.append(_eval_ast_expr(preprocess_expression(rhs, defined_vars | {iv1, iv2}), le, defined_vars | {iv1, iv2}))
-                                    mat_rows.append([float(v.magnitude if isinstance(v, pint.Quantity) else v) for v in row_vals])
-                                out_mat = np.array(mat_rows, dtype=float)
+                                        val_ij = _eval_ast_expr(preprocess_expression(rhs, defined_vars | {iv1, iv2}), le, defined_vars | {iv1, iv2})
+                                        if isinstance(val_ij, pint.Quantity):
+                                            if common_u is None:
+                                                common_u = val_ij.units
+                                            row_vals.append(float(val_ij.to(common_u).magnitude))
+                                        else:
+                                            row_vals.append(float(val_ij))
+                                    mat_rows.append(row_vals)
+                                out_mat: Any = np.array(mat_rows, dtype=float)
+                                if common_u is not None:
+                                    out_mat = get_ureg().Quantity(out_mat, common_u)
                                 env[arr_name] = out_mat
                                 defined_vars.add(arr_name)
-                                jval, disp, u_short, res_tex = _format_value(out_mat, region.result_unit, precision)
+                                jval, disp, u_short, res_tex = _format_value(out_mat, region.result_unit, precision, env)
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
 

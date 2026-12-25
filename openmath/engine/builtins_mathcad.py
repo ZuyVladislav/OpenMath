@@ -338,11 +338,48 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return np.real(vals)
         return vals
 
-    def eigenvecs(M: Any) -> np.ndarray:
-        _, vecs = np.linalg.eig(np.asarray(_mag(M), dtype=float))
+    def eigenvecs(M: Any, side: str = "R") -> np.ndarray:
+        arr = np.asarray(_mag(M), dtype=float)
+        if str(side).strip().upper() == "L":
+            _, vecs = np.linalg.eig(arr.T)
+        else:
+            _, vecs = np.linalg.eig(arr)
         if np.all(np.abs(np.imag(vecs)) < 1e-10):
             return np.real(vecs)
         return vecs
+
+    def genvals_fn(M: Any, N: Any) -> np.ndarray:
+        from scipy import linalg as sp_linalg
+        vals = sp_linalg.eigvals(np.asarray(_mag(M), dtype=float), np.asarray(_mag(N), dtype=float))
+        if np.all(np.abs(np.imag(vals)) < 1e-10):
+            return np.real(vals)
+        return vals
+
+    def genvecs_fn(M: Any, N: Any, side: str = "R") -> np.ndarray:
+        from scipy import linalg as sp_linalg
+        aM = np.asarray(_mag(M), dtype=float)
+        aN = np.asarray(_mag(N), dtype=float)
+        if str(side).strip().upper() == "L":
+            _, vecs = sp_linalg.eig(aM.T, aN.T)
+        else:
+            _, vecs = sp_linalg.eig(aM, aN)
+        if np.all(np.abs(np.imag(vecs)) < 1e-10):
+            return np.real(vecs)
+        return vecs
+
+    def svds_fn(M: Any) -> np.ndarray:
+        return np.linalg.svd(np.asarray(_mag(M), dtype=float), compute_uv=False)
+
+    def is_scalar_fn(x: Any) -> int:
+        v = _mag(x)
+        return 0 if isinstance(v, (np.ndarray, list, tuple)) else 1
+
+    def is_array_fn(x: Any) -> int:
+        v = _mag(x)
+        return 1 if isinstance(v, (np.ndarray, list, tuple)) else 0
+
+    def is_string_fn(x: Any) -> int:
+        return 1 if isinstance(x, str) else 0
 
     def matcol(M: Any, col: Any) -> Any:
         u = _unit_of(M)
@@ -390,11 +427,39 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         res = arr[:, order]
         return ureg.Quantity(res, u) if u is not None else res
 
-    def match_fn(z: Any, A: Any) -> list[int]:
-        arr = np.asarray(_mag(A)).ravel()
+    def match_fn(z: Any, A: Any) -> Any:
+        arr = np.asarray(_mag(A))
         target = _mag(z)
-        hits = [int(i) + origin for i, v in enumerate(arr) if (abs(float(v) - float(target)) < 1e-9 if isinstance(target, (int, float)) else v == target)]
-        return hits
+        def _eq(v: Any) -> bool:
+            if isinstance(target, (int, float)) and isinstance(v, (int, float, np.number)):
+                return abs(float(v) - float(target)) < 1e-9
+            return v == target
+
+        # Mathcad: 1D vector or column vector (N, 1) -> vector of row indices
+        if arr.ndim == 1 or (arr.ndim == 2 and arr.shape[1] == 1):
+            hits = [int(i) + origin for i, v in enumerate(arr.ravel()) if _eq(v)]
+            return np.array(hits, dtype=float)
+        # 2D matrix (including row vector 1xN): vector of [row, col] index pairs
+        pairs = []
+        for r in range(arr.shape[0]):
+            for c in range(arr.shape[1]):
+                if _eq(arr[r, c]):
+                    pairs.append(np.array([r + origin, c + origin], dtype=float))
+        if len(pairs) == 1:
+            return pairs[0]
+        return np.array(pairs, dtype=float) if pairs else np.array([], dtype=float)
+
+    def vhlookup_fn(row_key: Any, col_key: Any, M: Any) -> Any:
+        arr = np.asarray(_mag(M), dtype=object)
+        r_hits = [r for r in range(arr.shape[0]) if arr[r, 0] == row_key]
+        c_hits = [c for c in range(arr.shape[1]) if arr[0, c] == col_key]
+        if not r_hits or not c_hits:
+            raise ValueError(f"vhlookup: ({row_key!r}, {col_key!r}) not found")
+        val = arr[r_hits[0], c_hits[0]]
+        try:
+            return float(val)
+        except Exception:
+            return val
 
     def lookup(z: Any, A: Any, B: Any) -> Any:
         uB = _unit_of(B)
@@ -701,7 +766,86 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return float(sp_stats.kurtosis(np.asarray(_mag(v), dtype=float).ravel()))
 
     def percentile_fn(v: Any, p: Any) -> float:
-        return float(np.percentile(np.asarray(_mag(v), dtype=float).ravel(), float(_strip_dimless(p)) * 100.0))
+        # Mathcad Prime percentile uses Weibull plotting position (n + 1) * p
+        arr = np.sort(np.asarray(_mag(v), dtype=float).ravel())
+        pv = float(_strip_dimless(p))
+        n = len(arr)
+        if n == 0:
+            return 0.0
+        pos = pv * (n + 1) - 1.0
+        if pos <= 0:
+            return float(arr[0])
+        if pos >= n - 1:
+            return float(arr[-1])
+        lo = int(math.floor(pos))
+        frac = pos - lo
+        return float(arr[lo] + frac * (arr[lo + 1] - arr[lo]))
+
+    def cvar_fn(vx: Any, vy: Any) -> float:
+        x = np.asarray(_mag(vx), dtype=float).ravel()
+        y = np.asarray(_mag(vy), dtype=float).ravel()
+        return float(np.mean((x - np.mean(x)) * (y - np.mean(y))))
+
+    def rank_stat_fn(v: Any) -> np.ndarray:
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        return sp_stats.rankdata(arr, method="average")
+
+    def spear_fn(vx: Any, vy: Any) -> np.ndarray:
+        x = np.asarray(_mag(vx), dtype=float).ravel()
+        y = np.asarray(_mag(vy), dtype=float).ravel()
+        rho, pval = sp_stats.spearmanr(x, y)
+        rx = sp_stats.rankdata(x)
+        ry = sp_stats.rankdata(y)
+        d2 = float(np.sum((rx - ry) ** 2))
+        return np.array([d2, float(rho), float(pval)], dtype=float)
+
+    def kendltau_fn(vx: Any, vy: Any) -> np.ndarray:
+        x = np.asarray(_mag(vx), dtype=float).ravel()
+        y = np.asarray(_mag(vy), dtype=float).ravel()
+        tau, pval = sp_stats.kendalltau(x, y)
+        return np.array([float(tau), float(pval)], dtype=float)
+
+    def kendltau2_fn(M: Any) -> np.ndarray:
+        arr = np.asarray(_mag(M), dtype=float)
+        xs, ys = [], []
+        for r in range(arr.shape[0]):
+            for c in range(arr.shape[1]):
+                cnt = int(round(arr[r, c]))
+                if cnt > 0:
+                    xs.extend([r] * cnt)
+                    ys.extend([c] * cnt)
+        tau, pval = sp_stats.kendalltau(xs, ys)
+        return np.array([float(tau), float(pval)], dtype=float)
+
+    def contingtbl_fn(M: Any) -> np.ndarray:
+        arr = np.asarray(_mag(M), dtype=float)
+        chi2, pval, dof, _ = sp_stats.chi2_contingency(arr, correction=False)
+        return np.array([float(chi2), float(dof), float(pval)], dtype=float)
+
+    def ftest_fn(v1: Any, v2: Any) -> np.ndarray:
+        a1 = np.asarray(_mag(v1), dtype=float).ravel()
+        a2 = np.asarray(_mag(v2), dtype=float).ravel()
+        var1 = float(np.var(a1, ddof=1))
+        var2 = float(np.var(a2, ddof=1))
+        f_val = var1 / var2
+        df1, df2 = len(a1) - 1, len(a2) - 1
+        p_val = 2.0 * min(sp_stats.f.cdf(f_val, df1, df2), 1.0 - sp_stats.f.cdf(f_val, df1, df2))
+        return np.array([f_val, p_val], dtype=float)
+
+    def rweibull_fn(m: Any, s: Any) -> np.ndarray:
+        rng = np.random.default_rng(42)
+        return rng.weibull(float(_strip_dimless(s)), size=int(_strip_dimless(m)))
+
+    def rt_fn(m: Any, df: Any) -> np.ndarray:
+        rng = np.random.default_rng(42)
+        return rng.standard_t(float(_strip_dimless(df)), size=int(_strip_dimless(m)))
+
+    def histogram_fn(intvls: Any, data: Any) -> np.ndarray:
+        arr = np.asarray(_mag(data), dtype=float).ravel()
+        bins = int(_strip_dimless(intvls)) if np.isscalar(_mag(intvls)) else np.asarray(_mag(intvls), dtype=float).ravel()
+        counts, edges = np.histogram(arr, bins=bins)
+        mids = 0.5 * (edges[:-1] + edges[1:])
+        return np.column_stack([mids, counts.astype(float)])
 
     def combin_fn(n: Any, k: Any) -> int:
         return math.comb(int(round(float(_strip_dimless(n)))), int(round(float(_strip_dimless(k)))))
@@ -779,7 +923,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "cot": lambda x: 1.0 / math.tan(_trig_rad(x)),
         "sec": lambda x: 1.0 / math.cos(_trig_rad(x)),
         "csc": lambda x: 1.0 / math.sin(_trig_rad(x)),
-        "acot": lambda x: ureg.Quantity(math.atan(1.0 / float(_strip_dimless(x))), "rad"),
+        "acot": lambda x: ureg.Quantity(math.pi / 2.0 - math.atan(float(_strip_dimless(x))), "rad"),
         "asec": lambda x: ureg.Quantity(math.acos(1.0 / float(_strip_dimless(x))), "rad"),
         "acsc": lambda x: ureg.Quantity(math.asin(1.0 / float(_strip_dimless(x))), "rad"),
         "coth": lambda x: 1.0 / math.tanh(float(_strip_dimless(x))),
@@ -820,6 +964,27 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "identity": identity,
         "eigenvals": eigenvals,
         "eigenvecs": eigenvecs,
+        "genvals": genvals_fn,
+        "genvecs": genvecs_fn,
+        "svds": svds_fn,
+        "IsScalar": is_scalar_fn,
+        "IsArray": is_array_fn,
+        "IsString": is_string_fn,
+        "vhlookup": vhlookup_fn,
+        "cvar": cvar_fn,
+        "Rank": rank_stat_fn,
+        "Spear": spear_fn,
+        "kendltau": kendltau_fn,
+        "kendltau2": kendltau2_fn,
+        "contingtbl": contingtbl_fn,
+        "Ftest": ftest_fn,
+        "rweibull": rweibull_fn,
+        "rt": rt_fn,
+        "histogram": histogram_fn,
+        "variance": var_pop,
+        "Variance": var_sample,
+        "kurtosis": kurt_fn,
+        "m_u": ureg.Quantity(1.66053906892e-27, "kg"),
         "matcol": matcol,
         "matrow": matrow,
         "length": length,
@@ -842,7 +1007,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "median": median,
         "var": var_pop,
         "Var": var_sample,
-        "Stdev": stdev_pop,
+        "Stdev": lambda v: ureg.Quantity(float(np.std(np.asarray(_mag(v), dtype=float), ddof=1)), _unit_of(v)) if _unit_of(v) is not None else float(np.std(np.asarray(_mag(v), dtype=float), ddof=1)),
+        "stdev": stdev_pop,
         "corr": corr,
         "dnorm": dnorm,
         "pnorm": pnorm,

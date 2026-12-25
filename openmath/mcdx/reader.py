@@ -39,6 +39,7 @@ _CONSTANT_LABEL_MAP = {
     "Φ0": "Phi_0",
     "γ": "euler_gamma",
     "R∞": "R_inf",
+    "mu": "m_u",
     "∞": "inf",
 }
 
@@ -80,7 +81,10 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         txt = (el.text or "").replace('"', '\\"')
         return f'"{txt}"'
     if tag == "id":
-        return _extract_id_text(el)
+        txt = _extract_id_text(el)
+        if txt == "%":
+            return "0.01"
+        return txt
     if tag == "placeholder":
         return ""
     if tag == "parens":
@@ -91,14 +95,16 @@ def _parse_ml_node(el: etree._Element | None) -> str:
     if tag == "matrix":
         rows = int(el.get("rows", "1"))
         cols = int(el.get("cols", "1"))
-        vals = [_parse_ml_node(ch) for ch in el]
+        # Skip Mathcad display metadata nodes (<ml:display>, <ml:rowName>, <ml:colName>)
+        cell_els = [ch for ch in el if localname(ch.tag) not in ("display", "rowName", "colName")]
+        vals = [_parse_ml_node(ch) for ch in cell_els]
         # Mathcad Prime stores matrix entries in column-major order
         grid: list[list[str]] = [["" for _ in range(cols)] for _ in range(rows)]
         idx = 0
         for c in range(cols):
             for r in range(rows):
                 if idx < len(vals):
-                    grid[r][c] = vals[idx]
+                    grid[r][c] = vals[idx] or "0"
                     idx += 1
         if cols == 1:
             return "matrix([" + ", ".join(f"[{grid[r][0]}]" for r in range(rows)) + "])"
@@ -201,7 +207,11 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         if op_tag == "sqrt" and len(args) == 1:
             return f"sqrt({_parse_ml_node(args[0])})"
         if op_tag == "nthRoot" and len(args) == 2:
-            return f"({_parse_ml_node(args[1])})**(1/({_parse_ml_node(args[0])}))"
+            deg_s = _parse_ml_node(args[0]).strip()
+            rad_s = _parse_ml_node(args[1]).strip()
+            if not deg_s:
+                return f"sqrt({rad_s})"
+            return f"({rad_s})**(1/({deg_s}))"
         if op_tag == "absval" and len(args) == 1:
             return f"abs({_parse_ml_node(args[0])})"
         if op_tag == "transpose" and len(args) == 1:

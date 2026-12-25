@@ -64,6 +64,8 @@ def test_100_percent_exact_sheets_against_prime_result_xml():
         "sort.mcdx",
         "breaks-sets-logic.mcdx",
         "solve_as_function.mcdx",
+        "Constants.mcdx",
+        "trig.mcdx",
     ):
         matched, total, errored = _score_mcdx_against_prime_cache(FIXTURES / fname)
         assert errored == 0, f"{fname} had {errored} evaluation errors"
@@ -83,7 +85,7 @@ def test_corpus_wide_numerical_parity_floor():
     _, _, err_trig = _score_mcdx_against_prime_cache(FIXTURES / "trig.mcdx")
 
     assert m_breaks == 23
-    assert m_const >= 18
+    assert m_const == 19
     assert m_rc >= 13
     assert err_trig == 0
-    assert total_matched >= 185
+    assert total_matched >= 280
