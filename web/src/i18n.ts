@@ -118,6 +118,11 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "doc.portrait": { ru: "A4 Книжная", en: "A4 Portrait" },
   "doc.landscape": { ru: "A4 Альбомная", en: "A4 Landscape" },
   "doc.precision": { ru: "Знаков:", en: "Digits:" },
+  "doc.numFormat": { ru: "Формат:", en: "Format:" },
+  "doc.fmtGeneral": { ru: "Общий", en: "General" },
+  "doc.fmtFixed": { ru: "Фиксированный", en: "Fixed" },
+  "doc.fmtScientific": { ru: "Научный (10ⁿ)", en: "Scientific (10ⁿ)" },
+  "doc.fmtEngineering": { ru: "Инженерный (10³ᵏ)", en: "Engineering (10³ᵏ)" },
   "doc.zoom": { ru: "Зум:", en: "Zoom:" },
   "doc.addPage": { ru: "+ Лист", en: "+ Page" },
   "doc.pageNumbers": { ru: "Лист X из Y", en: "Page X of Y" },
@@ -163,6 +168,26 @@ const DICT: Record<string, { ru: string; en: string }> = {
     ru: "Обнаружено расхождение целостности после подписания!",
     en: "Integrity mismatch detected after sign-off!",
   },
+
+  // Example industry groups
+  "exGroup.structural": { ru: "Сопромат и строительство", en: "Structural & Civil" },
+  "exGroup.mechanical": { ru: "Машиностроение и ГОСТ", en: "Mechanical & GOST" },
+  "exGroup.thermalFluid": { ru: "Гидравлика и теплотехника", en: "Hydraulics & Thermal" },
+  "exGroup.controlPlots": { ru: "ТАУ, сигналы и графика", en: "Control, DSP & Plots" },
+
+  // Function catalog
+  "fn.searchPlaceholder": {
+    ru: "Фильтр: eurocode, gost_, material, water, tf_bode, Pdesolve...",
+    en: "Filter: eurocode, gost_, material, water, tf_bode, Pdesolve...",
+  },
+  "fn.empty": { ru: "Функции не найдены", en: "No functions found" },
+  "fn.catAll": { ru: "Все", en: "All" },
+  "fn.catGost": { ru: "ГОСТ / Детали машин", en: "GOST / Machine Elements" },
+  "fn.catEurocode": { ru: "Eurocode 3 / СП", en: "Eurocode 3 / SP" },
+  "fn.catMaterials": { ru: "Материалы и теплофизика", en: "Materials & Thermophysics" },
+  "fn.catControl": { ru: "ТАУ и ЦОС", en: "Control & DSP" },
+  "fn.catSolvers": { ru: "ОДУ / УРЧП / Решатели", en: "ODE / PDE / Solvers" },
+  "fn.catData": { ru: "Аппроксимация / Excel", en: "Fitting / Excel" },
 
   // Search / Errors / Lint / Variables
   "search.placeholder": {

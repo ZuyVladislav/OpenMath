@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { formatDisplayNumber, type NumberFormatMode } from "../numberFormat";
 import type { Region } from "../types";
 
 export interface VariableRow {
@@ -15,6 +16,8 @@ export interface VariableRow {
 interface VariablesDrawerProps {
   regions: Region[];
   selectedId: string | null;
+  numberFormat?: NumberFormatMode;
+  precision?: number;
   onSelectRegion: (region: Region) => void;
   onClose: () => void;
 }
@@ -83,6 +86,8 @@ export function extractWorksheetVariables(regions: Region[]): VariableRow[] {
 export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
   regions,
   selectedId,
+  numberFormat = "general",
+  precision = 4,
   onSelectRegion,
   onClose,
 }) => {
@@ -189,7 +194,9 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
                     <span className={`om-vars-role om-role-${v.role.toLowerCase()}`}>{v.role}</span>
                   </td>
                   <td className="om-vars-val" title={`${v.displayValue} ${v.unit}`.trim()}>
-                    {v.displayValue}
+                    {v.hasError
+                      ? v.displayValue
+                      : formatDisplayNumber(v.displayValue, numberFormat, precision).text}
                     {v.unit ? <span className="om-vars-unit"> {v.unit}</span> : null}
                   </td>
                   <td className="om-vars-page">{v.page}</td>

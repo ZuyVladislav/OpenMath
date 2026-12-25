@@ -598,7 +598,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       await page.keyboard.up("Control");
     }
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
-    await expect(page.locator(".om-ribbon-bar select").nth(2)).toHaveValue("1.1");
+    await expect(page.getByLabel("Масштаб листа")).toHaveValue("1.1");
 
     // 3. Switch language RU -> EN -> verify ribbon, palette, modals, localStorage -> switch back to RU
     const langBtn = page.getByRole("button", {
@@ -871,6 +871,86 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       timeout: 10_000,
     });
     await signDialog.getByRole("button", { name: "✕" }).click();
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
+
+  test("W15: Grouped examples (<optgroup>), Engineering number format (10^3k), and expanded RU/EN function catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Official examples dropdown is grouped into industry <optgroup> categories
+    const optgroupCount = await page
+      .locator('select[aria-label="Инженерные примеры"] optgroup')
+      .count();
+    expect(optgroupCount).toBeGreaterThanOrEqual(4);
+    await expect(
+      page.locator('select[aria-label="Инженерные примеры"] optgroup').first()
+    ).toHaveAttribute("label", "Сопромат и строительство");
+
+    // 2. Engineering number format (10^{3k}) in Document & GOST tab updates MathRegionCard & VariablesDrawer
+    // Convert sigma to kPa (152700 kPa) so engineering notation renders 152.7 · 10^3
+    const sigmaUnitInput = page.locator("input.om-inline-unit").nth(1);
+    await sigmaUnitInput.fill("kPa");
+    await expect(page.locator(".om-res-tex", { hasText: /1\.527e\+05|152700/ }).first()).toBeVisible({
+      timeout: 8_000,
+    });
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await page.getByLabel("Формат чисел").selectOption("engineering");
+    await expect(page.locator(".om-res-tex", { hasText: /152\.7.*103/ }).first()).toBeVisible();
+
+    await page.getByRole("button", { name: /Переменные \(\d+\)/ }).click();
+    await expect(page.getByLabel("Переменные листа")).toContainText("152.7×10^3");
+    await page.getByRole("button", { name: /Переменные \(\d+\)/ }).click();
+
+    // Restore general format & MPa
+    await page.getByLabel("Формат чисел").selectOption("general");
+    await sigmaUnitInput.fill("MPa");
+
+    // 3. Expanded RU/EN Function Catalog contains Eurocode 3, Materials, Thermophysics, Control & DSP, PDE
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    await expect(catDialog).toContainText("Eurocode 3 / СП");
+    await expect(catDialog).toContainText("Материалы и теплофизика");
+    await expect(catDialog).toContainText("ТАУ и ЦОС");
+
+    await catDialog.locator(".om-fn-search-input").fill("eurocode_ipe");
+    await expect(catDialog).toContainText('eurocode_ipe("220", "Wply")');
+
+    await catDialog.locator(".om-fn-search-input").fill("tf_margins");
+    await expect(catDialog).toContainText("tf_margins(num, den)");
+
+    await catDialog.locator(".om-fn-search-input").fill("Pdesolve");
+    await expect(catDialog).toContainText("Pdesolve(pde, x_end, t_end, ...)");
+    await page.keyboard.press("Escape");
+
+    // Verify EN translation of optgroups & catalog categories
+    await page.getByRole("button", { name: "Переключить язык интерфейса (RU / EN)" }).click();
+    await expect(
+      page.locator('select[aria-label="Инженерные примеры"] optgroup').first()
+    ).toHaveAttribute("label", "Structural & Civil");
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    await expect(catDialog).toContainText("Materials & Thermophysics");
+    await expect(catDialog).toContainText("Control & DSP");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Переключить язык интерфейса (RU / EN)" }).click();
 
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
