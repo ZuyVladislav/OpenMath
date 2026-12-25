@@ -27,6 +27,20 @@
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["mcdx"],
+        "name": "Mathcad Prime Worksheet",
+        "description": "PTC Mathcad Prime Calculation Sheet (OpenMath)",
+        "role": "Editor"
+      },
+      {
+        "ext": ["omath.json"],
+        "name": "OpenMath Worksheet",
+        "description": "OpenMath Engineering Calculation Sheet",
+        "role": "Editor"
+      }
     ]
   }
 }

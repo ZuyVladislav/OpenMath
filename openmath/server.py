@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import tempfile
@@ -58,6 +59,28 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "version": __version__}
+
+    initial_file_holder: dict[str, str | None] = {
+        "path": os.environ.get("OPENMATH_INITIAL_FILE") or None
+    }
+
+    @app.get("/api/initial-file")
+    def api_initial_file() -> dict[str, Any]:
+        fpath = initial_file_holder.get("path")
+        if not fpath:
+            return {"has_file": False, "worksheet": None}
+        initial_file_holder["path"] = None
+        p = pathlib.Path(fpath)
+        if not p.is_file():
+            return {"has_file": False, "worksheet": None}
+        try:
+            if p.suffix.lower() == ".mcdx":
+                ws = evaluate_worksheet(read_mcdx(p))
+            else:
+                ws = evaluate_worksheet(Worksheet.from_json(p.read_text(encoding="utf-8")))
+            return {"has_file": True, "filename": p.name, "worksheet": ws.model_dump()}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to open initial file: {exc}") from exc
 
     @app.post("/api/evaluate", response_model=Worksheet)
     def api_evaluate(worksheet: Worksheet) -> Worksheet:

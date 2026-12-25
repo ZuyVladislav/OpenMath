@@ -3,6 +3,7 @@ import type { MathfieldElement } from "mathlive";
 import {
   downloadExport,
   evaluateWorksheet,
+  fetchInitialFile,
   importMcdxFile,
   listExamples,
   loadExample,
@@ -200,6 +201,12 @@ export const App: React.FC = () => {
   const [minPages, setMinPages] = useState<number>(1);
   const [status, setStatus] = useState<string>("Готов");
   const [showBatch, setShowBatch] = useState(false);
+  const [recoveryBanner, setRecoveryBanner] = useState<{
+    title: string;
+    savedAt: string;
+    worksheet: Worksheet;
+  } | null>(null);
+  const isDirtyRef = useRef<boolean>(false);
 
   const activeMathFieldRef = useRef<MathfieldElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -231,6 +238,7 @@ export const App: React.FC = () => {
 
   const commitWorksheet = useCallback(
     (updater: (prev: Worksheet) => Worksheet, pushHistory = true) => {
+      isDirtyRef.current = true;
       setWorksheet((prev) => {
         if (pushHistory) {
           setPast((h) => [...h.slice(-49), prev]);
@@ -270,12 +278,63 @@ export const App: React.FC = () => {
     });
   }, [triggerEvaluate]);
 
-  // Load examples & first engineering sheet on startup
+  // Autosave dirty session to localStorage for crash recovery (1s debounce)
+  useEffect(() => {
+    if (!isDirtyRef.current) return;
+    const t = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          "openmath_autosave_v1",
+          JSON.stringify({
+            dirty: true,
+            savedAt: new Date().toLocaleTimeString(),
+            title: worksheet.title,
+            worksheet,
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 1000);
+    return () => window.clearTimeout(t);
+  }, [worksheet]);
+
+  // Load initial double-clicked .mcdx file OR check crash recovery OR load first engineering example
   useEffect(() => {
     (async () => {
       try {
         const list = await listExamples();
         setExamples(list);
+        try {
+          const init = await fetchInitialFile();
+          if (init.has_file && init.worksheet) {
+            setWorksheet(init.worksheet);
+            setStatus(`Открыт файл: ${init.filename || "sheet"}`);
+            return;
+          }
+        } catch {
+          // ignore if initial-file endpoint unavailable
+        }
+        try {
+          const raw = window.localStorage.getItem("openmath_autosave_v1");
+          if (raw) {
+            const parsed = JSON.parse(raw) as {
+              dirty?: boolean;
+              savedAt?: string;
+              title?: string;
+              worksheet?: Worksheet;
+            };
+            if (parsed.dirty && parsed.worksheet && Array.isArray(parsed.worksheet.regions)) {
+              setRecoveryBanner({
+                title: parsed.title || parsed.worksheet.title || "Черновик",
+                savedAt: parsed.savedAt || "",
+                worksheet: parsed.worksheet,
+              });
+            }
+          }
+        } catch {
+          // ignore corrupted autosave
+        }
         if (list.length > 0) {
           const first = await loadExample(list[0].id);
           setWorksheet(first);
@@ -629,6 +688,16 @@ export const App: React.FC = () => {
     }
   };
 
+  const clearAutosave = () => {
+    isDirtyRef.current = false;
+    setRecoveryBanner(null);
+    try {
+      window.localStorage.removeItem("openmath_autosave_v1");
+    } catch {
+      // ignore
+    }
+  };
+
   const handleExportOmath = () => {
     const blob = new Blob([JSON.stringify(worksheet, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -637,12 +706,14 @@ export const App: React.FC = () => {
     a.download = `${(worksheet.title || "OpenMath").slice(0, 26)}.omath.json`;
     a.click();
     URL.revokeObjectURL(url);
+    clearAutosave();
   };
 
   const handleExportFormat = async (fmt: "mcdx" | "pdf" | "docx") => {
     setStatus(`Экспорт .${fmt}...`);
     try {
       await downloadExport(worksheet, fmt);
+      if (fmt === "mcdx") clearAutosave();
       setStatus(`Экспортирован .${fmt}`);
     } catch (err) {
       setStatus(`Ошибка экспорта: ${err instanceof Error ? err.message : String(err)}`);
@@ -1062,6 +1133,30 @@ export const App: React.FC = () => {
           )}
         </div>
       </header>
+
+      {recoveryBanner && (
+        <div className="om-recovery-banner">
+          <span>
+            Обнаружена автосохранённая сессия «{recoveryBanner.title}»
+            {recoveryBanner.savedAt ? ` (${recoveryBanner.savedAt})` : ""}
+          </span>
+          <button
+            type="button"
+            className="om-mini-btn"
+            onClick={() => {
+              setWorksheet(recoveryBanner.worksheet);
+              triggerEvaluate(recoveryBanner.worksheet);
+              setRecoveryBanner(null);
+              setStatus("Восстановлено из автосейва");
+            }}
+          >
+            Восстановить
+          </button>
+          <button type="button" className="om-mini-btn" onClick={clearAutosave}>
+            Отклонить
+          </button>
+        </div>
+      )}
 
       <div className="om-workspace">
         <UnitsPalette onInsertLatex={handleInsertLatex} />
