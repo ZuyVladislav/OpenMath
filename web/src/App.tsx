@@ -12,7 +12,44 @@ import { MathCanvas } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
 import type { ExampleMeta, Region, RegionKind, Worksheet } from "./types";
 
-function makeBlankRegion(kind: RegionKind, y: number, page: number): Region {
+type RibbonTab = "math" | "matrices" | "plots" | "document";
+
+function estimateRegionHeightMm(r: Region): number {
+  if (r.kind === "plot") return 82;
+  if (r.kind === "table") return 18 + Math.max(1, r.rows.length) * 8;
+  if (r.kind === "solve") return 46;
+  if (r.kind === "program") return 26 + Math.max(2, (r.program_code || "").split("\n").length) * 6;
+  if (r.kind === "text") return 12 + Math.max(1, (r.text || "").split("\n").length) * 5;
+  return 15;
+}
+
+function reflowNoOverlap(regions: Region[], anchorId: string, gridStep: number): Region[] {
+  const anchor = regions.find((r) => r.id === anchorId);
+  if (!anchor) return regions;
+
+  const samePage = regions
+    .filter((r) => r.page === anchor.page)
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  const shifted = new Map<string, Region>();
+  for (const r of samePage) shifted.set(r.id, { ...r });
+
+  for (let i = 0; i < samePage.length; i++) {
+    const upper = shifted.get(samePage[i].id)!;
+    const upperBottom = upper.y + estimateRegionHeightMm(upper);
+    for (let j = i + 1; j < samePage.length; j++) {
+      const lower = shifted.get(samePage[j].id)!;
+      const horizOverlap =
+        upper.x < lower.x + lower.width - 2 && upper.x + upper.width - 2 > lower.x;
+      if (horizOverlap && lower.y < upperBottom) {
+        const nextY = Math.ceil(upperBottom / gridStep) * gridStep;
+        shifted.set(lower.id, { ...lower, y: Math.min(265, nextY) });
+      }
+    }
+  }
+  return regions.map((r) => shifted.get(r.id) ?? r);
+}
+
+function makeBlankRegion(kind: RegionKind, y: number, page: number, presetExpr?: string): Region {
   const id = `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const base: Region = {
     id,
@@ -20,8 +57,8 @@ function makeBlankRegion(kind: RegionKind, y: number, page: number): Region {
     page,
     x: 20,
     y,
-    width: kind === "plot" || kind === "table" ? 165 : 140,
-    expression: "",
+    width: kind === "plot" || kind === "table" ? 165 : 145,
+    expression: presetExpr || "",
     latex: "",
     operator: "define_eval",
     result_unit: "",
@@ -55,7 +92,7 @@ function makeBlankRegion(kind: RegionKind, y: number, page: number): Region {
     program_code: "if 10 > 5\n    return 42\nelse\n    return 0",
     program_result_unit: "",
   };
-  if (kind === "math") {
+  if (kind === "math" && !presetExpr) {
     base.expression = "x := 10 mm";
   } else if (kind === "text") {
     base.text = "Пояснительный текст расчета";
@@ -90,17 +127,24 @@ const FALLBACK_WORKSHEET: Worksheet = {
       sheets_total: 1,
     },
     precision: 4,
+    origin: 0,
+    header_text: "",
+    footer_text: "",
   },
-  regions: [
-    makeBlankRegion("math", 25, 1),
-  ],
+  regions: [makeBlankRegion("math", 25, 1)],
   metadata: {},
 };
 
 export const App: React.FC = () => {
   const [worksheet, setWorksheet] = useState<Worksheet>(FALLBACK_WORKSHEET);
+  const [past, setPast] = useState<Worksheet[]>([]);
+  const [future, setFuture] = useState<Worksheet[]>([]);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<RibbonTab>("math");
+  const [autoReflow, setAutoReflow] = useState<boolean>(true);
+  const [zoom, setZoom] = useState<number>(1.0);
+  const [minPages, setMinPages] = useState<number>(1);
   const [status, setStatus] = useState<string>("Готов");
   const [showBatch, setShowBatch] = useState(false);
 
@@ -124,7 +168,48 @@ export const App: React.FC = () => {
     }, 220);
   }, []);
 
-  // Load example list and default engineering calculation on startup
+  const commitWorksheet = useCallback(
+    (updater: (prev: Worksheet) => Worksheet, pushHistory = true) => {
+      setWorksheet((prev) => {
+        if (pushHistory) {
+          setPast((h) => [...h.slice(-49), prev]);
+          setFuture([]);
+        }
+        const next = updater(prev);
+        triggerEvaluate(next);
+        return next;
+      });
+    },
+    [triggerEvaluate]
+  );
+
+  const handleUndo = useCallback(() => {
+    setPast((h) => {
+      if (h.length === 0) return h;
+      const previous = h[h.length - 1];
+      setWorksheet((cur) => {
+        setFuture((f) => [cur, ...f.slice(0, 49)]);
+        triggerEvaluate(previous);
+        return previous;
+      });
+      return h.slice(0, -1);
+    });
+  }, [triggerEvaluate]);
+
+  const handleRedo = useCallback(() => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const nxt = f[0];
+      setWorksheet((cur) => {
+        setPast((h) => [...h.slice(-49), cur]);
+        triggerEvaluate(nxt);
+        return nxt;
+      });
+      return f.slice(1);
+    });
+  }, [triggerEvaluate]);
+
+  // Load examples & first engineering sheet on startup
   useEffect(() => {
     (async () => {
       try {
@@ -133,7 +218,7 @@ export const App: React.FC = () => {
         if (list.length > 0) {
           const first = await loadExample(list[0].id);
           setWorksheet(first);
-          setStatus("Загружен пример");
+          setStatus("Готов");
         }
       } catch {
         setStatus("Ожидание бэкенда API...");
@@ -142,45 +227,85 @@ export const App: React.FC = () => {
   }, []);
 
   const handleUpdateRegion = useCallback(
-    (updated: Region) => {
-      setWorksheet((prev) => {
-        const next: Worksheet = {
-          ...prev,
-          regions: prev.regions.map((r) => (r.id === updated.id ? updated : r)),
-        };
-        triggerEvaluate(next);
-        return next;
-      });
+    (updated: Region, pushHistory = true) => {
+      commitWorksheet((prev) => {
+        let nextRegions = prev.regions.map((r) => (r.id === updated.id ? updated : r));
+        if (autoReflow && pushHistory) {
+          nextRegions = reflowNoOverlap(nextRegions, updated.id, prev.page_settings.grid_step_mm || 5);
+        }
+        return { ...prev, regions: nextRegions };
+      }, pushHistory);
     },
-    [triggerEvaluate]
+    [autoReflow, commitWorksheet]
   );
 
   const handleDeleteRegion = useCallback(
     (id: string) => {
-      setWorksheet((prev) => {
-        const next: Worksheet = {
-          ...prev,
-          regions: prev.regions.filter((r) => r.id !== id),
-        };
-        triggerEvaluate(next);
-        return next;
-      });
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: prev.regions.filter((r) => r.id !== id),
+      }));
       setSelectedId((cur) => (cur === id ? null : cur));
     },
-    [triggerEvaluate]
+    [commitWorksheet]
   );
 
-  const addRegion = (kind: RegionKind) => {
-    const maxPage = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+  const handleDuplicateRegion = useCallback(
+    (id: string) => {
+      commitWorksheet((prev) => {
+        const src = prev.regions.find((r) => r.id === id);
+        if (!src) return prev;
+        const copy: Region = {
+          ...src,
+          id: `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          y: Math.min(260, src.y + 18),
+          alias: null,
+        };
+        let nextRegions = [...prev.regions, copy];
+        if (autoReflow) {
+          nextRegions = reflowNoOverlap(nextRegions, copy.id, prev.page_settings.grid_step_mm || 5);
+        }
+        setSelectedId(copy.id);
+        return { ...prev, regions: nextRegions };
+      });
+    },
+    [autoReflow, commitWorksheet]
+  );
+
+  // Keyboard shortcuts: Ctrl+Z, Ctrl+Y, Ctrl+D
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "MATH-FIELD");
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !inEditable) {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !inEditable) {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selectedId && !inEditable) {
+        e.preventDefault();
+        handleDuplicateRegion(selectedId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo, handleDuplicateRegion, selectedId]);
+
+  const addRegion = (kind: RegionKind, presetExpr?: string) => {
+    const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
     const onLast = worksheet.regions.filter((r) => (r.page || 1) === maxPage);
-    const maxY = onLast.reduce((acc, r) => Math.max(acc, r.y), 10);
-    const targetPage = maxY > 240 ? maxPage + 1 : maxPage;
-    const nextY = maxY > 240 ? 20 : Math.min(250, maxY + 20);
-    const reg = makeBlankRegion(kind, nextY, targetPage);
-    const next: Worksheet = { ...worksheet, regions: [...worksheet.regions, reg] };
-    setWorksheet(next);
+    const maxY = onLast.reduce((acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)), 15);
+    const targetPage = maxY > 245 ? maxPage + 1 : maxPage;
+    const nextY = maxY > 245 ? 20 : Math.min(250, Math.ceil(maxY / 5) * 5 + 5);
+    const reg = makeBlankRegion(kind, nextY, targetPage, presetExpr);
+    commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
     setSelectedId(reg.id);
-    triggerEvaluate(next);
   };
 
   const handleInsertLatex = (snippet: string) => {
@@ -198,12 +323,14 @@ export const App: React.FC = () => {
     try {
       if (file.name.toLowerCase().endsWith(".mcdx")) {
         const ws = await importMcdxFile(file);
+        setPast((h) => [...h.slice(-49), worksheet]);
         setWorksheet(ws);
         setStatus(`Импортирован ${file.name} (${ws.regions.length} блоков)`);
       } else {
         const txt = await file.text();
         const parsed = JSON.parse(txt) as Worksheet;
         const evaluated = await evaluateWorksheet(parsed);
+        setPast((h) => [...h.slice(-49), worksheet]);
         setWorksheet(evaluated);
         setStatus(`Открыт ${file.name}`);
       }
@@ -234,15 +361,28 @@ export const App: React.FC = () => {
     }
   };
 
-  const togglePageSetting = (key: "show_grid" | "gost_frame") => {
+  const updatePageSettings = (patch: Partial<Worksheet["page_settings"]>, recalc = false) => {
+    setWorksheet((prev) => {
+      const next: Worksheet = {
+        ...prev,
+        page_settings: { ...prev.page_settings, ...patch },
+      };
+      if (recalc) triggerEvaluate(next);
+      return next;
+    });
+  };
+
+  const updateGostStamp = (patch: Partial<Worksheet["page_settings"]["gost_stamp"]>) => {
     setWorksheet((prev) => ({
       ...prev,
       page_settings: {
         ...prev.page_settings,
-        [key]: !prev.page_settings[key],
+        gost_stamp: { ...prev.page_settings.gost_stamp, ...patch },
       },
     }));
   };
+
+  const ps = worksheet.page_settings;
 
   return (
     <div className="om-app">
@@ -263,10 +403,12 @@ export const App: React.FC = () => {
             <select
               className="om-select"
               defaultValue=""
+              aria-label="Инженерные примеры"
               onChange={async (e) => {
                 if (!e.target.value) return;
                 setStatus("Загрузка примера...");
                 const ws = await loadExample(e.target.value);
+                setPast((h) => [...h.slice(-49), worksheet]);
                 setWorksheet(ws);
                 setSelectedId(null);
                 setStatus("Готов");
@@ -289,11 +431,7 @@ export const App: React.FC = () => {
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
-            <button
-              type="button"
-              className="om-btn"
-              onClick={() => fileInputRef.current?.click()}
-            >
+            <button type="button" className="om-btn" onClick={() => fileInputRef.current?.click()}>
               Импорт .mcdx / .json
             </button>
             <button type="button" className="om-btn" onClick={handleExportOmath}>
@@ -303,7 +441,7 @@ export const App: React.FC = () => {
               Экспорт .mcdx
             </button>
             <button type="button" className="om-btn" onClick={() => handleExportFormat("pdf")}>
-              PDF
+              PDF 2D
             </button>
             <button type="button" className="om-btn" onClick={() => handleExportFormat("docx")}>
               DOCX (OMML)
@@ -318,52 +456,213 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        <div className="om-ribbon-bar">
-          <div className="om-tool-group">
-            <button type="button" className="om-tool" onClick={() => addRegion("math")}>
-              + Формула
+        <div className="om-ribbon-tabs">
+          {(
+            [
+              ["math", "Математика"],
+              ["matrices", "Матрицы и таблицы"],
+              ["plots", "Графики"],
+              ["document", "Документ и ГОСТ"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`om-tab ${activeTab === id ? "om-tab-active" : ""}`}
+              onClick={() => setActiveTab(id)}
+            >
+              {label}
             </button>
-            <button type="button" className="om-tool" onClick={() => addRegion("text")}>
-              + Текст
-            </button>
-            <button type="button" className="om-tool" onClick={() => addRegion("table")}>
-              + Таблица
-            </button>
-            <button type="button" className="om-tool" onClick={() => addRegion("plot")}>
-              + 2D График
-            </button>
-            <button type="button" className="om-tool" onClick={() => addRegion("solve")}>
-              + Solve Block
-            </button>
-            <button type="button" className="om-tool" onClick={() => addRegion("program")}>
-              + Программа
-            </button>
-          </div>
-
-          <div className="om-tool-group">
+          ))}
+          <div className="om-tabs-right">
             <button
               type="button"
-              className={`om-tool ${worksheet.page_settings.show_grid ? "om-tool-active" : ""}`}
-              onClick={() => togglePageSetting("show_grid")}
+              className="om-tool"
+              disabled={past.length === 0}
+              title="Отменить (Ctrl+Z)"
+              onClick={handleUndo}
             >
-              Сетка A4
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${worksheet.page_settings.gost_frame ? "om-tool-active" : ""}`}
-              onClick={() => togglePageSetting("gost_frame")}
-            >
-              ГОСТ-рамка
+              ↶
             </button>
             <button
               type="button"
               className="om-tool"
-              onClick={() => triggerEvaluate(worksheet)}
+              disabled={future.length === 0}
+              title="Повторить (Ctrl+Y)"
+              onClick={handleRedo}
             >
-              ↻ Пересчитать
+              ↷
             </button>
             <span className="om-status">{status}</span>
           </div>
+        </div>
+
+        <div className="om-ribbon-bar">
+          {activeTab === "math" && (
+            <div className="om-tool-group">
+              <button type="button" className="om-tool" onClick={() => addRegion("math")}>
+                + Формула
+              </button>
+              <button type="button" className="om-tool" onClick={() => addRegion("text")}>
+                + Текст
+              </button>
+              <button type="button" className="om-tool" onClick={() => addRegion("solve")}>
+                + Solve Block
+              </button>
+              <button type="button" className="om-tool" onClick={() => addRegion("program")}>
+                + Программа
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                disabled={!selectedId}
+                onClick={() => selectedId && handleDuplicateRegion(selectedId)}
+              >
+                ⧉ Дублировать
+              </button>
+              <button type="button" className="om-tool" onClick={() => triggerEvaluate(worksheet)}>
+                ↻ Пересчитать
+              </button>
+            </div>
+          )}
+
+          {activeTab === "matrices" && (
+            <div className="om-tool-group">
+              <button type="button" className="om-tool" onClick={() => addRegion("table")}>
+                + Таблица
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => addRegion("math", "M := matrix([[2, 1], [1, 3]])")}
+              >
+                + Матрица 2×2
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => addRegion("math", "v := 0, 1..5")}
+              >
+                + Диапазон 0..5
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => addRegion("math", "x_sol := lsolve(M, vector(5, 10))")}
+              >
+                + СЛАУ lsolve
+              </button>
+              <label className="om-inline-field">
+                ORIGIN:
+                <select
+                  value={ps.origin ?? 0}
+                  onChange={(e) => updatePageSettings({ origin: Number(e.target.value) }, true)}
+                >
+                  <option value={0}>0 (стандарт)</option>
+                  <option value={1}>1 (с единицы)</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          {activeTab === "plots" && (
+            <div className="om-tool-group">
+              <button type="button" className="om-tool" onClick={() => addRegion("plot")}>
+                + 2D График XY
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
+              >
+                + Задать f(x)
+              </button>
+            </div>
+          )}
+
+          {activeTab === "document" && (
+            <div className="om-tool-group">
+              <button
+                type="button"
+                className={`om-tool ${ps.show_grid ? "om-tool-active" : ""}`}
+                onClick={() => updatePageSettings({ show_grid: !ps.show_grid })}
+              >
+                Сетка A4
+              </button>
+              <button
+                type="button"
+                className={`om-tool ${autoReflow ? "om-tool-active" : ""}`}
+                onClick={() => setAutoReflow((v) => !v)}
+              >
+                Авто-сдвиг
+              </button>
+              <button
+                type="button"
+                className={`om-tool ${ps.gost_frame ? "om-tool-active" : ""}`}
+                onClick={() => updatePageSettings({ gost_frame: !ps.gost_frame })}
+              >
+                ГОСТ-рамка
+              </button>
+              <select
+                className="om-select"
+                value={ps.orientation}
+                onChange={(e) =>
+                  updatePageSettings({ orientation: e.target.value as "portrait" | "landscape" })
+                }
+              >
+                <option value="portrait">A4 Книжная</option>
+                <option value="landscape">A4 Альбомная</option>
+              </select>
+              <label className="om-inline-field">
+                Знаков:
+                <select
+                  value={ps.precision}
+                  onChange={(e) => updatePageSettings({ precision: Number(e.target.value) }, true)}
+                >
+                  {[3, 4, 5, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="om-inline-field">
+                Зум:
+                <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+                  <option value={0.75}>75%</option>
+                  <option value={0.9}>90%</option>
+                  <option value={1.0}>100%</option>
+                  <option value={1.15}>115%</option>
+                  <option value={1.3}>130%</option>
+                </select>
+              </label>
+              <button type="button" className="om-tool" onClick={() => setMinPages((p) => p + 1)}>
+                + Лист
+              </button>
+              {ps.gost_frame && (
+                <>
+                  <input
+                    className="om-mini-input"
+                    placeholder="Шифр ГОСТ"
+                    value={ps.gost_stamp.document_code}
+                    onChange={(e) => updateGostStamp({ document_code: e.target.value })}
+                  />
+                  <input
+                    className="om-mini-input"
+                    placeholder="Разраб."
+                    value={ps.gost_stamp.author}
+                    onChange={(e) => updateGostStamp({ author: e.target.value })}
+                  />
+                  <input
+                    className="om-mini-input"
+                    placeholder="Пров."
+                    value={ps.gost_stamp.checker}
+                    onChange={(e) => updateGostStamp({ checker: e.target.value })}
+                  />
+                </>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
@@ -372,8 +671,11 @@ export const App: React.FC = () => {
         <MathCanvas
           worksheet={worksheet}
           selectedId={selectedId}
+          zoom={zoom}
+          minPages={minPages}
           onSelect={setSelectedId}
           onUpdateRegion={handleUpdateRegion}
+          onDuplicateRegion={handleDuplicateRegion}
           onDeleteRegion={handleDeleteRegion}
           onFocusMathField={(mf) => {
             activeMathFieldRef.current = mf;

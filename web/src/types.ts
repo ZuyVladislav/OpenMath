@@ -22,6 +22,9 @@ export interface PageSettings {
   gost_frame: boolean;
   gost_stamp: GostStamp;
   precision: number;
+  origin?: number;
+  header_text?: string;
+  footer_text?: string;
 }
 
 export interface EvalResult {
