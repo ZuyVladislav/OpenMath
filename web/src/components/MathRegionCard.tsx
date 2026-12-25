@@ -84,6 +84,19 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
     });
   };
 
+  // In MathLive, pressing Space immediately after '/' (when denominator is still an empty \placeholder{})
+  // jumps out of the empty denominator. Ignore Space while an empty placeholder is open so both
+  // "a/4" and "a / 4" produce clean \frac{a}{4}, while Space still exits filled fractions (like Mathcad).
+  const handleMathKeyDown = (e: React.KeyboardEvent<MathfieldElement>) => {
+    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const mf = mfRef.current;
+      if (mf && mf.value.includes("\\placeholder{}")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+  };
+
   const res = region.result;
   const showResult =
     res &&
@@ -99,7 +112,8 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
             ref={mfRef}
             className="om-mathfield"
             math-virtual-keyboard-policy="manual"
-            onFocus={() => onFocusMathField(mfRef.current)}
+            onFocus={() => onFocusRef.current(mfRef.current)}
+            onKeyDown={handleMathKeyDown}
             onInput={handleMathInput}
           >
             {region.latex || region.expression}
