@@ -670,8 +670,8 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     # Postfix factorial: "5!" or "n!" -> "factorial(5)"
     s = re.sub(r"(\b[A-Za-z0-9_]+)\s*!(?!=)", r"factorial(\1)", s)
 
-    # Imaginary literal: "4i" -> "4j" (when not followed by letters)
-    s = re.sub(r"(\d+(?:\.\d+)?)i\b", r"\1j", s)
+    # Imaginary literal: "4i" -> "4j" (only standalone numeric literals, never identifiers like x1i)
+    s = re.sub(r"(?<![A-Za-zА-Яа-яЁёΑ-Ωα-ω_0-9.])(\d+(?:\.\d+)?)i\b", r"\1j", s)
 
     # Russian compound unit idioms
     s = re.sub(r"об\s*/\s*мин", "rpm", s)
@@ -707,7 +707,7 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
         return f"{num}*{ident}"
 
     s = re.sub(
-        r"(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(\s*)([A-Za-zА-Яа-яЁёΑ-Ωα-ω°][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_°]*)",
+        r"(?<![A-Za-zА-Яа-яЁёΑ-Ωα-ω_0-9.])(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(\s*)([A-Za-zА-Яа-яЁёΑ-Ωα-ω°][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_°]*)",
         _num_unit_sub,
         s,
     )
@@ -946,12 +946,21 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     return _object_array_scale(left, right, op="mul", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
                     return _object_array_scale(right, left, op="mul", left_scalar=True)
+                # Mathcad `20 * min` where `min` resolves to builtin `_mc_min` instead of unit `minute`
+                if right is _mc_min:
+                    right = ureg.Quantity(1.0, "minute")
+                if left is _mc_min:
+                    left = ureg.Quantity(1.0, "minute")
                 return left * right
             if isinstance(node.op, ast.MatMult):
                 return _matmul_any(left, right)
             if isinstance(node.op, ast.Div):
                 if isinstance(right, _OffsetUnitToken):
                     return left / ureg.Quantity(1.0, f"delta_{right.unit_name}")
+                if right is _mc_min:
+                    right = ureg.Quantity(1.0, "minute")
+                if left is _mc_min:
+                    left = ureg.Quantity(1.0, "minute")
                 if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
                     return _object_array_scale(left, right, op="div", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
@@ -1920,12 +1929,10 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                                 le2 = dict(env)
                                 le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
-                                for v1, p1 in coords_r:
-                                    if iv1:
+                                if iv1 is not None and iv1 == iv2:
+                                    # Same range variable in both indices (e.g. diagonal `M[n, n] := 3*n + 0.1`)
+                                    for (v1, p1), (_, p2) in zip(coords_r, coords_c):
                                         le2[iv1] = int(round(float(v1)))
-                                    for v2, p2 in coords_c:
-                                        if iv2:
-                                            le2[iv2] = int(round(float(v2)))
                                         val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
                                         if isinstance(val_ij, pint.Quantity):
                                             if common_u is None:
@@ -1936,6 +1943,23 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                             num_ij = float(val_ij)
                                         if p1 >= 0 and p2 >= 0:
                                             live_mat[p1, p2] = num_ij
+                                else:
+                                    for v1, p1 in coords_r:
+                                        if iv1:
+                                            le2[iv1] = int(round(float(v1)))
+                                        for v2, p2 in coords_c:
+                                            if iv2:
+                                                le2[iv2] = int(round(float(v2)))
+                                            val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
+                                            if isinstance(val_ij, pint.Quantity):
+                                                if common_u is None:
+                                                    common_u = val_ij.units
+                                                    le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
+                                                num_ij = float(val_ij.to(common_u).magnitude)
+                                            else:
+                                                num_ij = float(val_ij)
+                                            if p1 >= 0 and p2 >= 0:
+                                                live_mat[p1, p2] = num_ij
                                 out_mat: Any = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
                                 env[arr_name] = out_mat
                                 defined_vars.add(arr_name)

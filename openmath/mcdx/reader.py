@@ -178,9 +178,45 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         row_strs = ["[" + ", ".join(row) + "]" for row in grid]
         return "matrix([" + ", ".join(row_strs) + "])"
 
+    if tag == "ComboBoxControl":
+        rows = int(el.get("rows", "1"))
+        cols = int(el.get("cols", "1"))
+        sel = int(el.get("SelectedRow", "0"))
+        sel = max(0, min(sel, max(0, rows - 1)))
+        scale_factors: list[str] = []
+        values: list[str] = []
+        for ch in el:
+            ct = localname(ch.tag)
+            if ct == "ComboBoxScaleFactors":
+                for sf in ch:
+                    if localname(sf.tag) == "placeholder":
+                        scale_factors.append("")
+                    else:
+                        scale_factors.append(_parse_ml_node(sf).strip())
+            elif ct == "ComboBoxValues":
+                for val_el in ch:
+                    values.append(_parse_ml_node(val_el).strip() or "0")
+        row_exprs: list[str] = []
+        for c in range(cols):
+            idx_v = sel * cols + c
+            v_expr = values[idx_v] if idx_v < len(values) else "0"
+            sf_expr = scale_factors[c] if c < len(scale_factors) else ""
+            if sf_expr:
+                row_exprs.append(f"({v_expr}) * ({sf_expr})")
+            else:
+                row_exprs.append(v_expr)
+        if cols == 1:
+            return row_exprs[0] if row_exprs else "0"
+        return "matrix([" + ", ".join(f"[{e}]" for e in row_exprs) + "])"
+
     if tag == "localDefine":
         children = list(el)
         if len(children) >= 2:
+            parent = el.getparent()
+            ptag = localname(parent.tag) if parent is not None and isinstance(parent.tag, str) else ""
+            if ptag not in ("program", "then", "else", "otherwise", "body", ""):
+                # Inline localDefine nested inside an expression (e.g. `max(b1 ← expr, 0.67)`)
+                return _parse_ml_node(children[1])
             return f"{_parse_ml_node(children[0])} ← {_parse_ml_node(children[1])}"
         return ""
 
@@ -192,6 +228,41 @@ def _parse_ml_node(el: etree._Element | None) -> str:
     if tag == "if":
         # Inline Mathcad <ml:if> outside a <ml:program> block -> Python ternary expression
         return _parse_inline_if(el)
+
+    if tag == "program":
+        # Inline <ml:program> nested inside a math expression (e.g. max(b1 ← expr, 0.67))
+        stmts = list(el)
+        if not stmts:
+            return "0"
+        local_map: dict[str, str] = {}
+        last_expr = "0"
+        for st in stmts:
+            st_tag = localname(st.tag)
+            if st_tag == "localDefine" and len(st) >= 2:
+                lk = _parse_ml_node(st[0]).strip()
+                lv = _parse_ml_node(st[1]).strip()
+                for k_prev, v_prev in local_map.items():
+                    lv = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", lv)
+                if lk:
+                    local_map[lk] = lv
+                last_expr = lv
+            elif st_tag == "return" and len(st) >= 1:
+                rv = _parse_ml_node(st[0]).strip()
+                for k_prev, v_prev in local_map.items():
+                    rv = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", rv)
+                last_expr = rv
+            elif st_tag == "if":
+                iv = _parse_inline_if(st)
+                for k_prev, v_prev in local_map.items():
+                    iv = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", iv)
+                last_expr = iv
+            else:
+                ev = _parse_ml_node(st).strip()
+                if ev:
+                    for k_prev, v_prev in local_map.items():
+                        ev = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", ev)
+                    last_expr = ev
+        return last_expr
 
     if tag == "define" or tag == "globalDefine":
         children = list(el)
@@ -595,13 +666,26 @@ def _parse_cached_results(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
 
 
 def _iter_regions(container: etree._Element, y_offset: float = 0.0) -> list[tuple[etree._Element, float]]:
-    """Flatten top-level <region> elements, descending into collapsible <Area> containers with accumulated top offset."""
+    """Flatten top-level <region> elements, descending into collapsible <Area> containers."""
     found: list[tuple[etree._Element, float]] = []
     for reg in container.xpath("./*[local-name()='region']"):
         reg_top = float(reg.get("top") or 0.0) + y_offset
-        area_regions = reg.xpath("./*[local-name()='Area']/*[local-name()='regions']")
-        if area_regions:
-            found.extend(_iter_regions(area_regions[0], y_offset=reg_top))
+        area_els = reg.xpath("./*[local-name()='Area']")
+        if area_els:
+            area_regions = area_els[0].xpath("./*[local-name()='regions']")
+            if area_regions:
+                sub = _iter_regions(area_regions[0], y_offset=0.0)
+                if sub:
+                    # Keep collapsed/expanded Area children in strict internal order
+                    # strictly before any top-level region below the Area bar.
+                    area_h = float(reg.get("actualHeight") or reg.get("height") or 24.0)
+                    span = max(1.0, min(area_h * 0.8, 18.0))
+                    min_t = min(t for _, t in sub)
+                    max_t = max(t for _, t in sub)
+                    denom = max(1.0, max_t - min_t)
+                    for s_el, s_top in sub:
+                        norm_top = reg_top + 0.05 + span * ((s_top - min_t) / denom)
+                        found.append((s_el, norm_top))
         else:
             found.append((reg, reg_top))
     return found

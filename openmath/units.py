@@ -120,6 +120,9 @@ UNIT_ALIASES: dict[str, str] = {
     "tonnef": "tf",
     "gm": "g",
     "BTU": "Btu",
+    "newton": "N",
+    "kph": "km / hour",
+    "fps": "ft / s",
     # Construction / Labor (ENiR)
     "чел_ч": "man_hour",
     "челч": "man_hour",
@@ -172,10 +175,11 @@ PRETTY_UNIT_MAP: dict[str, str] = {
 # Tokens recognized as bare unit symbols inside expressions
 KNOWN_UNIT_SYMBOLS: set[str] = {
     # ASCII SI & engineering units
-    "mm", "cm", "dm", "m", "km", "um", "nm", "in", "inch", "ft", "yd", "mi",
+    "mm", "cm", "dm", "m", "km", "um", "nm", "in", "inch", "ft", "yd", "mi", "mile",
     "mg", "g", "gm", "kg", "tonne", "metric_ton", "lb", "lbm", "slug",
     "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr",
-    "cN", "daN", "N", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef",
+    "cN", "daN", "N", "newton", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef",
+    "mph", "kph", "fps",
     "uPa", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "mbar", "atm", "torr", "mmHg",
     "psi", "ksi", "psf", "ksf", "pcf", "plf", "klf",
     "J", "kJ", "MJ", "GJ", "Wh", "kWh", "cal", "kcal", "Btu", "BTU", "eV",
