@@ -1,0 +1,81 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("OpenMath 2D WYSIWYG E2E", () => {
+  test("loads beam example, tests inline unit conversion, hover plot crosshair, click-to-type, and batch preview", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    await page.goto("/");
+
+    // Wait for beam calculation example to auto-load and evaluate
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+    await expect(page.locator(".om-gost-frame").first()).toBeVisible();
+    await expect(page.locator(".om-res-tex", { hasText: "152.7" }).first()).toBeVisible();
+    await expect(page.locator(".om-res-tex", { hasText: "14.23" }).first()).toBeVisible();
+
+    // 1. Test Mathcad-style inline output unit conversion: MPa -> kPa on sigma
+    const sigmaUnitInput = page.locator("input.om-inline-unit").nth(1);
+    await expect(sigmaUnitInput).toHaveValue("MPa");
+    await sigmaUnitInput.fill("kPa");
+    // Wait for debounced recalculation: 152.7 MPa -> 1.527e+05 kPa
+    await expect(page.locator(".om-res-tex", { hasText: /1\.527e\+05|152700/ }).first()).toBeVisible({
+      timeout: 8_000,
+    });
+    await sigmaUnitInput.fill("MPa");
+    await expect(page.locator(".om-res-tex", { hasText: "152.7" }).first()).toBeVisible({
+      timeout: 8_000,
+    });
+
+    // 2. Test interactive 2D plot hover crosshair & live coordinate tooltip
+    const plotBox = page.locator(".om-plot-interactive").first();
+    await plotBox.scrollIntoViewIfNeeded();
+    const box = await plotBox.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+      await expect(page.locator(".om-plot-tooltip")).toBeVisible();
+      await expect(page.locator(".om-plot-tooltip")).toContainText("x =");
+      await expect(page.locator(".om-plot-crosshair")).toBeVisible();
+    }
+
+    // 3. Test Mathcad red crosshair cursor (+) and click-and-type on empty canvas space (page 2)
+    const page2 = page.locator(".om-page").nth(1);
+    await page2.scrollIntoViewIfNeeded();
+    const beforeCount = await page.locator(".om-region").count();
+    await page2.click({ position: { x: 260, y: 420 } });
+    await expect(page.locator(".om-mathcad-crosshair")).toBeVisible();
+    await page.keyboard.type("z");
+    await expect(page.locator(".om-region")).toHaveCount(beforeCount + 1);
+
+    // 4. Test Document & GOST ribbon tab
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await expect(page.getByRole("button", { name: "Авто-сдвиг" })).toBeVisible();
+    await expect(page.getByPlaceholder("Шифр ГОСТ")).toBeVisible();
+
+    // 5. Test Batch Variants modal preview
+    await page.getByRole("button", { name: "Пакет вариантов" }).click();
+    await page.getByRole("button", { name: "Предпросмотр таблицы" }).click();
+    await expect(page.locator(".om-batch-preview")).toContainText("Вариант 01");
+    await expect(page.locator(".om-batch-preview")).toContainText("Вариант 03");
+    await page.getByRole("button", { name: "✕" }).click();
+
+    // 6. Switch to Machine Design example and check Russian units & Mathcad program block
+    await page
+      .getByLabel("Инженерные примеры")
+      .selectOption("shaft_machine_design");
+    await expect(page.locator(".om-res-tex", { hasText: "36.01" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-solve-result", { hasText: "38 mm" })).toBeVisible();
+    await expect(page.locator(".om-res-tex", { hasText: "21.27" }).first()).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+  });
+});
