@@ -220,4 +220,89 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test("W3: CAD 3D sync modal, plot ↓ SVG export, and ProgramRegionCard snippets with line numbers", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. PlotRegionCard ↓ SVG export button
+    const svgBtn = page.getByRole("button", { name: "Экспорт графика в SVG" }).first();
+    await svgBtn.scrollIntoViewIfNeeded();
+    await expect(svgBtn).toBeVisible();
+    const downloadPromise = page.waitForEvent("download");
+    await svgBtn.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename().toLowerCase()).toMatch(/\.svg$/);
+
+    // 2. CAD 3D Sync Modal: inspect JSON manifest, import into worksheet, and export back to CAD
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await expect(cadDialog).toBeVisible();
+
+    const cadManifest = Buffer.from(
+      JSON.stringify(
+        {
+          schema: "openmath-cad-params/1.0",
+          parameters: [
+            { name: "L", value: 5.0, unit: "m", comment: "Пролет из 3D-модели" },
+            { name: "q", value: 15.0, unit: "kN/m", comment: "Нагрузка из CAD" },
+          ],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+    await cadDialog
+      .locator("input[type='file']")
+      .setInputFiles({ name: "beam_params.json", mimeType: "application/json", buffer: cadManifest });
+
+    await expect(cadDialog.locator(".om-cad-status")).toContainText("переменных: 2", {
+      timeout: 8_000,
+    });
+    await expect(cadDialog.locator(".om-eng-table")).toContainText("Пролет из 3D-модели");
+
+    // Import dimensions from CAD into worksheet & recalculate
+    await cadDialog.getByRole("button", { name: "Загрузить размеры из CAD в лист" }).click();
+    await expect(cadDialog.locator(".om-cad-status")).toContainText("Загружено из CAD и пересчитано", {
+      timeout: 8_000,
+    });
+
+    // Export computed calculation back to CAD JSON manifest
+    const cadDlPromise = page.waitForEvent("download");
+    await cadDialog.getByRole("button", { name: "Передать расчёт в CAD" }).click();
+    const cadDl = await cadDlPromise;
+    expect(cadDl.suggestedFilename().toLowerCase()).toMatch(/\.json$/);
+    await expect(cadDialog.locator(".om-cad-status")).toContainText("Сформирован CAD-манифест JSON");
+
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+    await expect(cadDialog).toHaveCount(0);
+
+    // 3. ProgramRegionCard: line numbers gutter + Mathcad construct snippets bar
+    await page.getByLabel("Инженерные примеры").selectOption("shaft_machine_design");
+    const progCard = page.locator(".om-program-card").first();
+    await progCard.scrollIntoViewIfNeeded();
+    await expect(progCard).toBeVisible({ timeout: 10_000 });
+    await expect(progCard.locator(".om-code-gutter span").first()).toHaveText("1");
+
+    const snippetsBar = progCard.getByRole("toolbar", { name: "Конструкции программы Mathcad" });
+    await expect(snippetsBar).toBeVisible();
+    await expect(snippetsBar.getByRole("button", { name: "← присвоить" })).toBeVisible();
+    await expect(snippetsBar.getByRole("button", { name: "if / else" })).toBeVisible();
+    await expect(snippetsBar.getByRole("button", { name: "try / on error" })).toBeVisible();
+    await snippetsBar.getByRole("button", { name: "for" }).click();
+    await expect(progCard.locator("textarea.om-code-area")).toHaveValue(/for i ∈ 0\.\.10/);
+
+    expect(consoleErrors).toEqual([]);
+  });
 });
