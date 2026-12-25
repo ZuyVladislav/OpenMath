@@ -20,6 +20,7 @@ from scipy import optimize as sp_opt
 from scipy import stats as sp_stats
 
 from openmath.engine.excel_io import make_excel_builtins
+from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
@@ -1479,4 +1480,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_gost_builtins(),
         **make_excel_builtins(),
         **make_interp_builtins(),
+        **make_fem_builtins(origin=origin),
     }
