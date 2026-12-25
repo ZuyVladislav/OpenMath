@@ -49,8 +49,29 @@ FREECAD_PROPERTY_UNITS: dict[str, str] = {
     "App::PropertyFloat": "",
     "App::PropertyFloatConstraint": "",
     "App::PropertyQuantity": "",
+    "App::PropertyQuantityConstraint": "mm",
     "App::PropertyInteger": "",
     "App::PropertyIntegerConstraint": "",
+}
+
+# FreeCAD Sketcher dimensional constraint Type codes -> (xml_storage_unit, display_unit)
+FREECAD_SKETCH_CONSTRAINT_TYPES: dict[int, tuple[str, str]] = {
+    6: ("mm", "mm"),   # Distance
+    7: ("mm", "mm"),   # DistanceX
+    8: ("mm", "mm"),   # DistanceY
+    9: ("rad", "deg"), # Angle (stored in radians in Document.xml, displayed in degrees)
+    10: ("mm", "mm"),  # Radius
+    18: ("mm", "mm"),  # Diameter
+}
+
+# Key PartDesign feature types and their editable dimensional properties -> unit
+FREECAD_PARTDESIGN_PROPS: dict[str, dict[str, str]] = {
+    "PartDesign::Pad": {"Length": "mm", "Length2": "mm"},
+    "PartDesign::Pocket": {"Length": "mm", "Length2": "mm"},
+    "PartDesign::Revolution": {"Angle": "deg"},
+    "PartDesign::Groove": {"Angle": "deg"},
+    "PartDesign::Fillet": {"Radius": "mm"},
+    "PartDesign::Chamfer": {"Size": "mm", "Size2": "mm", "Angle": "deg"},
 }
 
 _VARSET_SYSTEM_PROPS: frozenset[str] = frozenset(
@@ -225,11 +246,13 @@ def create_fcstd_template(
     output_path: str | pathlib.Path,
     params: Sequence[CadParameter] | Mapping[str, Any],
     *,
-    container: Literal["spreadsheet", "varset", "both"] = "spreadsheet",
+    container: Literal["spreadsheet", "varset", "both", "partdesign"] = "spreadsheet",
     sheet_name: str = "Params",
     varset_name: str = "VarSet",
+    sketch_name: str = "Sketch",
+    pad_name: str = "Pad",
 ) -> pathlib.Path:
-    """Create a valid minimal FreeCAD `.FCStd` archive with Spreadsheet::Sheet and/or App::VarSet.
+    """Create a valid minimal FreeCAD `.FCStd` archive with Spreadsheet::Sheet, App::VarSet, or PartDesign.
 
     Useful for demos, parametric starter models, and deterministic round-trip tests.
     """
@@ -308,6 +331,75 @@ def create_fcstd_template(
                 etree.SubElement(prop_el, "Integer", attrib={"value": _format_number(conv.value, as_int=True)})
             else:
                 etree.SubElement(prop_el, "Float", attrib={"value": _format_number(conv.value)})
+
+    if container == "partdesign":
+        sketch_params = [p for p in normalized if "." not in p.name]
+        feature_params = [p for p in normalized if "." in p.name]
+
+        obj_count += 1
+        etree.SubElement(
+            objects_el,
+            "Object",
+            attrib={"type": "Sketcher::SketchObject", "name": sketch_name},
+        )
+        od_sk = etree.SubElement(obj_data_el, "Object", attrib={"name": sketch_name})
+        sk_props = etree.SubElement(od_sk, "Properties", attrib={"Count": "1"})
+        p_cons = etree.SubElement(
+            sk_props,
+            "Property",
+            attrib={"name": "Constraints", "type": "Sketcher::PropertyConstraintList"},
+        )
+        clist = etree.SubElement(p_cons, "ConstraintList", attrib={"count": str(len(sketch_params))})
+        for idx, param in enumerate(sketch_params):
+            u_short = format_unit_short(param.unit) if param.unit else ""
+            if u_short in ("deg", "rad", "turn"):
+                ctype = 9
+                conv = convert_parameter_for_cad(param, target_unit="rad")
+            else:
+                ctype = 18 if param.name.lower().startswith("d") else 6
+                conv = convert_parameter_for_cad(param, target_unit="mm")
+            etree.SubElement(
+                clist,
+                "Constrain",
+                attrib={
+                    "Name": param.name,
+                    "Type": str(ctype),
+                    "Value": _format_number(conv.value),
+                    "First": str(idx),
+                    "IsDriving": "1",
+                },
+            )
+
+        # Group qualified feature params (e.g. Pad.Length, Fillet.Radius) by object name
+        by_feat: dict[str, list[tuple[str, CadParameter]]] = {}
+        for fp in feature_params:
+            obj_n, prop_n = fp.name.split(".", 1)
+            by_feat.setdefault(obj_n, []).append((prop_n, fp))
+        if not by_feat:
+            by_feat[pad_name] = [("Length", CadParameter(name=f"{pad_name}.Length", value=50.0, unit="mm"))]
+
+        for feat_name, items in by_feat.items():
+            lower_n = feat_name.lower()
+            if "fillet" in lower_n:
+                ftype = "PartDesign::Fillet"
+            elif "chamfer" in lower_n:
+                ftype = "PartDesign::Chamfer"
+            elif "pocket" in lower_n:
+                ftype = "PartDesign::Pocket"
+            elif "rev" in lower_n:
+                ftype = "PartDesign::Revolution"
+            else:
+                ftype = "PartDesign::Pad"
+            obj_count += 1
+            etree.SubElement(objects_el, "Object", attrib={"type": ftype, "name": feat_name})
+            od_f = etree.SubElement(obj_data_el, "Object", attrib={"name": feat_name})
+            f_props = etree.SubElement(od_f, "Properties", attrib={"Count": str(len(items))})
+            for prop_n, fp in items:
+                unit_def = FREECAD_PARTDESIGN_PROPS.get(ftype, {}).get(prop_n, "mm")
+                ptype = "App::PropertyAngle" if unit_def == "deg" else "App::PropertyLength"
+                conv = convert_parameter_for_cad(fp, target_unit=unit_def)
+                pe = etree.SubElement(f_props, "Property", attrib={"name": prop_n, "type": ptype})
+                etree.SubElement(pe, "Float", attrib={"value": _format_number(conv.value)})
 
     objects_el.set("Count", str(obj_count))
     obj_data_el.set("Count", str(obj_count))
@@ -586,6 +678,65 @@ class FreeCADBridge(CadBridge):
                                 read_only=False,
                             )
                         )
+
+            elif obj_type == "Sketcher::SketchObject":
+                for con in od.findall("./Properties/Property[@name='Constraints']/ConstraintList/Constrain"):
+                    cname = (con.get("Name") or "").strip()
+                    if not cname:
+                        continue
+                    try:
+                        ctype = int(con.get("Type") or "-1")
+                        raw_val = float(con.get("Value") or "nan")
+                    except ValueError:
+                        continue
+                    if ctype not in FREECAD_SKETCH_CONSTRAINT_TYPES or not math.isfinite(raw_val):
+                        continue
+                    storage_unit, display_unit = FREECAD_SKETCH_CONSTRAINT_TYPES[ctype]
+                    is_driving = (con.get("IsDriving") or "1") != "0"
+                    val = math.degrees(raw_val) if (storage_unit == "rad" and display_unit == "deg") else raw_val
+                    unit = display_unit
+                    if cname in merged_units and merged_units[cname].strip():
+                        p_tmp = CadParameter(name=cname, value=val, unit=unit).to_unit(merged_units[cname])
+                        val, unit = p_tmp.value, p_tmp.unit
+                    if cname not in seen:
+                        seen.add(cname)
+                        params.append(
+                            CadParameter(
+                                name=cname,
+                                value=val,
+                                unit=unit,
+                                comment=f"{obj_name} constraint",
+                                external=True,
+                                read_only=not is_driving,
+                            )
+                        )
+
+            elif obj_type in FREECAD_PARTDESIGN_PROPS:
+                allowed_props = FREECAD_PARTDESIGN_PROPS[obj_type]
+                for prop in od.findall("./Properties/Property"):
+                    pname = (prop.get("name") or "").strip()
+                    if pname not in allowed_props:
+                        continue
+                    float_el = prop.find("Float")
+                    if float_el is None or float_el.get("value") is None:
+                        continue
+                    raw_val = float(float_el.get("value"))  # type: ignore[arg-type]
+                    qual_name = f"{obj_name}.{pname}"
+                    unit = allowed_props[pname]
+                    if qual_name in merged_units and merged_units[qual_name].strip():
+                        unit = format_unit_short(merged_units[qual_name])
+                    if qual_name not in seen:
+                        seen.add(qual_name)
+                        params.append(
+                            CadParameter(
+                                name=qual_name,
+                                value=raw_val,
+                                unit=unit,
+                                comment=f"{obj_type} {pname}",
+                                external=True,
+                                read_only=False,
+                            )
+                        )
         return params
 
     def _write_archive(
@@ -600,9 +751,11 @@ class FreeCADBridge(CadBridge):
         root = self._load_document_xml(doc_path)
         obj_types = self._object_types_map(root)
 
-        # Index all Spreadsheet::Sheet alias cells and App::VarSet properties
+        # Index all Spreadsheet::Sheet aliases, App::VarSet properties, Sketcher constraints, and PartDesign props
         sheet_targets: dict[str, tuple[etree._Element, str]] = {}
         varset_targets: dict[str, tuple[etree._Element, str]] = {}
+        sketch_targets: dict[str, tuple[etree._Element, str, str, bool]] = {}
+        partdesign_targets: dict[str, tuple[etree._Element, str]] = {}
 
         for od in root.findall("./ObjectData/Object"):
             obj_name = od.get("name") or ""
@@ -626,6 +779,25 @@ class FreeCADBridge(CadBridge):
                     ptype = (prop.get("type") or "").strip()
                     if pname and pname not in _VARSET_SYSTEM_PROPS and ptype in FREECAD_PROPERTY_UNITS:
                         varset_targets[pname] = (prop, ptype)
+            elif obj_type == "Sketcher::SketchObject":
+                for con in od.findall("./Properties/Property[@name='Constraints']/ConstraintList/Constrain"):
+                    cname = (con.get("Name") or "").strip()
+                    if not cname:
+                        continue
+                    try:
+                        ctype = int(con.get("Type") or "-1")
+                    except ValueError:
+                        continue
+                    if ctype in FREECAD_SKETCH_CONSTRAINT_TYPES:
+                        storage_u, display_u = FREECAD_SKETCH_CONSTRAINT_TYPES[ctype]
+                        is_driving = (con.get("IsDriving") or "1") != "0"
+                        sketch_targets[cname] = (con, storage_u, display_u, is_driving)
+            elif obj_type in FREECAD_PARTDESIGN_PROPS:
+                allowed = FREECAD_PARTDESIGN_PROPS[obj_type]
+                for prop in od.findall("./Properties/Property"):
+                    pname = (prop.get("name") or "").strip()
+                    if pname in allowed:
+                        partdesign_targets[f"{obj_name}.{pname}"] = (prop, allowed[pname])
 
         updated: list[str] = []
         skipped: list[str] = []
@@ -671,6 +843,40 @@ class FreeCADBridge(CadBridge):
                     if float_el is None:
                         float_el = etree.SubElement(prop_el, "Float")
                     float_el.set("value", _format_number(conv.value))
+                if not matched_any:
+                    converted_params.append(conv)
+                matched_any = True
+
+            if param.name in sketch_targets:
+                con_el, storage_u, display_u, is_driving = sketch_targets[param.name]
+                if not is_driving:
+                    skipped.append(param.name)
+                    warnings.append(f"Sketch constraint '{param.name}' is reference/non-driving; skipped.")
+                    continue
+                conv_storage = convert_parameter_for_cad(
+                    param,
+                    target_unit=storage_u,
+                    default_length_unit=self.default_length_unit,
+                    default_angle_unit=self.default_angle_unit,
+                )
+                con_el.set("Value", _format_number(conv_storage.value))
+                if not matched_any:
+                    conv_display = convert_parameter_for_cad(param, target_unit=display_u)
+                    converted_params.append(conv_display)
+                matched_any = True
+
+            if param.name in partdesign_targets:
+                prop_el, storage_u = partdesign_targets[param.name]
+                conv = convert_parameter_for_cad(
+                    param,
+                    target_unit=storage_u,
+                    default_length_unit=self.default_length_unit,
+                    default_angle_unit=self.default_angle_unit,
+                )
+                float_el = prop_el.find("Float")
+                if float_el is None:
+                    float_el = etree.SubElement(prop_el, "Float")
+                float_el.set("value", _format_number(conv.value))
                 if not matched_any:
                     converted_params.append(conv)
                 matched_any = True
