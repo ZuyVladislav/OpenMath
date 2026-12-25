@@ -12,6 +12,7 @@ from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.checks import extract_design_checks, format_design_checks_text
+from openmath.config import init_project_config
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets, format_diff_text
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
@@ -139,6 +140,19 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--sig", dest="sig_path", help="Explicit path to .omath.sig.json")
     p_ver.add_argument("--strict", action="store_true", help="Also fail if worksheet has lint errors")
     p_ver.add_argument("--json", dest="as_json", action="store_true", help="Output verification report as JSON")
+
+    # init (create openmath.toml project configuration)
+    p_init = sub.add_parser(
+        "init",
+        help="Initialize an openmath.toml engineering project configuration in the target directory",
+    )
+    p_init.add_argument("--dir", dest="target_dir", default=".", help="Target directory (default: current directory)")
+    p_init.add_argument("--org", dest="organization", default="", help="Default GOST stamp organization")
+    p_init.add_argument("--author", default="", help="Default GOST stamp author")
+    p_init.add_argument("--checker", default="", help="Default GOST stamp reviewer/checker")
+    p_init.add_argument("--title-page", dest="include_title_page", action="store_true", help="Enable GOST title page by default")
+    p_init.add_argument("--plugins-dir", default="", help="Relative path to project custom plugins directory")
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing openmath.toml")
 
     # new (project/sheet scaffolding)
     p_new = sub.add_parser(
@@ -373,6 +387,23 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_verify_report_text(rep))
         return 0 if rep.ok else 1
+
+    if args.command == "init":
+        try:
+            cfg_path = init_project_config(
+                args.target_dir,
+                organization=args.organization,
+                author=args.author,
+                checker=args.checker,
+                include_title_page=bool(args.include_title_page),
+                plugins_dir=args.plugins_dir,
+                overwrite=bool(args.force),
+            )
+            print(f"Created: {cfg_path}")
+            return 0
+        except FileExistsError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
 
     if args.command == "new":
         if args.list_templates or not args.template:

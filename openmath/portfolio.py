@@ -26,7 +26,9 @@ from typing import Any
 from openmath import __version__
 from openmath.batch import load_template
 from openmath.checks import extract_design_checks
+from openmath.config import load_project_config, resolve_plugins_dir
 from openmath.engine.evaluator import evaluate_worksheet
+from openmath.plugins import load_plugins_from_dir
 from openmath.excel_io import write_summary_xlsx
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.linter import lint_worksheet
@@ -283,6 +285,13 @@ def build_project_bundle(
     """Assemble a calculation project bundle into either a directory or a `.zip` archive."""
     sheet_paths = collect_sheet_paths(inputs)
     out = pathlib.Path(output_path).resolve()
+    cfg = load_project_config(sheet_paths[0].parent if sheet_paths else out.parent)
+    pdir = resolve_plugins_dir(cfg)
+    if pdir is not None:
+        load_plugins_from_dir(pdir)
+    eff_title = project_title
+    if cfg.organization and project_title == "Реестр инженерных расчетов OpenMath":
+        eff_title = f"{project_title} ({cfg.organization})"
     is_zip = out.suffix.lower() == ".zip"
 
     if is_zip:
@@ -294,7 +303,7 @@ def build_project_bundle(
                 tmp_dir,
                 include_pdf=include_pdf,
                 strict=strict,
-                project_title=project_title,
+                project_title=eff_title,
             )
             with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for fpath in sorted(tmp_dir.rglob("*")):
@@ -306,9 +315,13 @@ def build_project_bundle(
             out,
             include_pdf=include_pdf,
             strict=strict,
-            project_title=project_title,
+            project_title=eff_title,
         )
 
+    if cfg.organization:
+        manifest["organization"] = cfg.organization
+    if cfg.source_path:
+        manifest["config_path"] = cfg.source_path
     manifest["output_path"] = str(out)
     manifest["is_zip"] = is_zip
     return manifest

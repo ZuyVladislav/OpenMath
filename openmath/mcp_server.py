@@ -264,6 +264,57 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "design_checks",
+        "description": (
+            "Extract automatic normative Design Checks (inequalities, if_cond verdicts, utilization %, "
+            "and safety factors PASS/FAIL) from an OpenMath (.omath.json) or Mathcad Prime (.mcdx) sheet."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .omath.json or .mcdx file."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+            },
+        },
+    },
+    {
+        "name": "sign_and_verify",
+        "description": (
+            "Create or verify a canonical SHA-256 engineering integrity sign-off stamp on a calculation sheet."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["sign", "verify"]},
+                "path": {"type": "string", "description": "Path to .omath.json or .mcdx file."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+                "author": {"type": "string", "description": "Signer name (for action='sign')."},
+                "role": {"type": "string", "default": "Инженер-расчетчик"},
+                "comment": {"type": "string", "default": ""},
+                "embed": {"type": "boolean", "default": True},
+                "sig_path": {"type": "string", "description": "Optional sidecar .omath.sig.json path."},
+                "strict": {"type": "boolean", "default": False},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "search_standards",
+        "description": (
+            "Search built-in OpenMath engineering standards and solver functions (GOST, SP, Eurocode 3, "
+            "materials, machine elements, sections, electrical PUE, pressure vessels, geotechnics, vibration, "
+            "welds, springs, piping/HVAC, FEM, control/DSP, Monte Carlo, symbolic ODE/LP) by keyword."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search keyword (RU or EN), e.g. 'eurocode', 'bearing', 'pipe', 'fem'."},
+                "limit": {"type": "integer", "default": 20},
+            },
+            "required": ["query"],
+        },
+    },
 ]
 
 
@@ -448,6 +499,104 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if str(args.get("format", "json")).lower() == "markdown":
             out["markdown"] = diff_to_markdown(rep)
         return out
+
+    if name == "design_checks":
+        from openmath.checks import extract_design_checks
+
+        ws_obj = args.get("worksheet")
+        src_chk: Worksheet | str = (
+            Worksheet.model_validate(ws_obj) if ws_obj is not None else str(args.get("path") or "")
+        )
+        if not src_chk:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+        rep = extract_design_checks(src_chk, auto_evaluate=True)
+        return {
+            "ok": True,
+            "passed": rep.ok,
+            "report": rep.model_dump(),
+        }
+
+    if name == "sign_and_verify":
+        from openmath.signoff import sign_worksheet, verify_worksheet
+
+        action = str(args.get("action") or "").strip().lower()
+        ws_obj = args.get("worksheet")
+        has_inline = ws_obj is not None
+        src_sv: Worksheet | str = Worksheet.model_validate(ws_obj) if has_inline else str(args.get("path") or "")
+        if not src_sv:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+        if action == "sign":
+            ws_signed, stamp, sig_file = sign_worksheet(
+                src_sv,
+                author=str(args.get("author") or "Engineer"),
+                role=str(args.get("role") or "Инженер-расчетчик"),
+                comment=str(args.get("comment") or ""),
+                embed=bool(args.get("embed", True)),
+                save_sheet=not has_inline and bool(args.get("embed", True)),
+                sidecar_path=args.get("sig_path"),
+                write_sidecar=not has_inline,
+            )
+            return {
+                "ok": True,
+                "action": "sign",
+                "signoff": stamp.model_dump(),
+                "worksheet": ws_signed.model_dump() if has_inline else None,
+                "sidecar_path": str(sig_file) if sig_file else None,
+            }
+        if action == "verify":
+            rep = verify_worksheet(
+                src_sv,
+                sig_path=args.get("sig_path"),
+                strict=bool(args.get("strict", False)),
+            )
+            return {
+                "ok": True,
+                "action": "verify",
+                "passed": rep.ok,
+                "report": rep.model_dump(),
+            }
+        raise ValueError(f"Unsupported sign_and_verify action: '{action}'")
+
+    if name == "search_standards":
+        import inspect
+
+        from openmath.engine.builtins_mathcad import make_mathcad_builtins
+        from openmath.engine.gost_catalog import make_gost_builtins
+
+        q = str(args.get("query") or "").strip().lower()
+        limit = max(1, min(100, int(args.get("limit", 20))))
+        pool: dict[str, Any] = {}
+        pool.update(make_mathcad_builtins())
+        pool.update(make_gost_builtins())
+
+        matches: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        for fn_name, obj in sorted(pool.items()):
+            if not callable(obj):
+                continue
+            mod = str(getattr(obj, "__module__", "") or "")
+            doc_first = ((getattr(obj, "__doc__", "") or "").strip().splitlines() or [""])[0].strip()
+            haystack = f"{fn_name} {mod} {doc_first}".lower()
+            if q and q not in haystack:
+                continue
+            if fn_name in seen_ids:
+                continue
+            seen_ids.add(fn_name)
+            try:
+                sig = str(inspect.signature(obj))
+            except Exception:
+                sig = "(...)"
+            matches.append(
+                {
+                    "name": fn_name,
+                    "signature": f"{fn_name}{sig}",
+                    "module": mod,
+                    "description": doc_first,
+                }
+            )
+            if len(matches) >= limit:
+                break
+        return {"ok": True, "query": q, "count": len(matches), "results": matches}
 
     raise KeyError(f"Unknown tool: {name}")
 

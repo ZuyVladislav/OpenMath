@@ -13,6 +13,7 @@ import pathlib
 from dataclasses import dataclass
 from typing import Any
 
+from openmath.config import load_project_config
 from openmath.excel_io import write_summary_xlsx
 from openmath.sdk import Sheet
 
@@ -228,7 +229,19 @@ def scaffold_project(
         sheet_path.parent.mkdir(parents=True, exist_ok=True)
         out_dir = sheet_path.parent
 
-    sheet = _build_template_sheet(key, title=title, author=author)
+    cfg = load_project_config(out_dir)
+    eff_author = author if author is not None else (cfg.author or None)
+    sheet = _build_template_sheet(key, title=title, author=eff_author)
+    if cfg.source_path:
+        sheet.worksheet.page_settings.gost_frame = cfg.gost_frame
+        sheet.worksheet.page_settings.include_title_page = cfg.include_title_page
+        sheet.worksheet.page_settings.precision = cfg.precision
+        if cfg.organization and not sheet.worksheet.page_settings.gost_stamp.organization:
+            sheet.worksheet.page_settings.gost_stamp.organization = cfg.organization
+        if cfg.checker and not sheet.worksheet.page_settings.gost_stamp.checker:
+            sheet.worksheet.page_settings.gost_stamp.checker = cfg.checker
+        if cfg.author and not sheet.worksheet.page_settings.gost_stamp.author:
+            sheet.worksheet.page_settings.gost_stamp.author = cfg.author
     saved_sheet = sheet.to_json(sheet_path)
     assert isinstance(saved_sheet, pathlib.Path)
 
