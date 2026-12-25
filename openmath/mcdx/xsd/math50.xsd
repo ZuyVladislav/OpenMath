@@ -68,8 +68,11 @@
     <xs:choice>
       <xs:element ref="apply"/>
       <xs:element ref="define"/>
+      <xs:element ref="globalDefine"/>
       <xs:element ref="eval"/>
+      <xs:element ref="symEval"/>
       <xs:element ref="real"/>
+      <xs:element ref="imag"/>
       <xs:element ref="int"/>
       <xs:element ref="str"/>
       <xs:element ref="id"/>
@@ -201,6 +204,9 @@
   </xs:complexType>
 
   <xs:element name="eval" type="EvalType"/>
+  <xs:element name="symEval" type="MultiExpressionWrapper"/>
+  <xs:element name="globalDefine" type="DefineType"/>
+  <xs:element name="imag" type="RealType"/>
   <xs:complexType name="EvalType">
     <xs:sequence>
       <xs:group ref="Expression" minOccurs="0" maxOccurs="unbounded"/>

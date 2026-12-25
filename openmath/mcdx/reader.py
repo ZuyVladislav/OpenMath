@@ -7,6 +7,7 @@ Parses real PTC Mathcad Prime `.mcdx` archives (ZIP + `worksheet.xml`, `result.x
 
 from __future__ import annotations
 
+import base64
 import io
 import pathlib
 import zipfile
@@ -14,6 +15,7 @@ from typing import Any
 
 from lxml import etree
 
+from openmath.engine.excel_io import read_xlsx_rows
 from openmath.engine.latex_parser import expr_to_latex
 from openmath.mcdx.namespaces import A4_HEIGHT_PX, PX_PER_MM, localname
 from openmath.models import EvalResult, PageSettings, Region, Worksheet
@@ -36,6 +38,7 @@ _CONSTANT_LABEL_MAP = {
     "σ": "sigma_sb",
     "Φ0": "Phi_0",
     "γ": "euler_gamma",
+    "R∞": "R_inf",
     "∞": "inf",
 }
 
@@ -102,6 +105,17 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         row_strs = ["[" + ", ".join(row) + "]" for row in grid]
         return "matrix([" + ", ".join(row_strs) + "])"
 
+    if tag == "localDefine":
+        children = list(el)
+        if len(children) >= 2:
+            return f"{_parse_ml_node(children[0])} ← {_parse_ml_node(children[1])}"
+        return ""
+
+    if tag == "break":
+        return "break"
+    if tag == "continue":
+        return "continue"
+
     if tag == "define" or tag == "globalDefine":
         children = list(el)
         if len(children) >= 2:
@@ -130,7 +144,7 @@ def _parse_ml_node(el: etree._Element | None) -> str:
 
     if tag == "vectorize":
         children = list(el)
-        return _parse_ml_node(children[0]) if children else ""
+        return f"vectorize({_parse_ml_node(children[0])})" if children else ""
 
     if tag == "eval":
         children = list(el)
@@ -203,7 +217,7 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         if op_tag == "matrow" and len(args) == 2:
             return f"matrow({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
         if op_tag == "vectorize" and len(args) >= 1:
-            return _parse_ml_node(args[0])
+            return f"vectorize({_parse_ml_node(args[0])})"
         if op_tag == "xor" and len(args) == 2:
             return f"xor({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
         if op_tag in ("and", "or") and len(args) >= 2:
@@ -440,6 +454,8 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
     targets: list[str] = []
     target_units: dict[str, str] = {}
     mode = "find"
+    func_name = ""
+    func_params: list[str] = []
 
     for sub in sb_el.xpath(".//*[local-name()='region']"):
         cat = (sub.get("solve-block-category") or "").lower()
@@ -462,8 +478,14 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
             elif "maximize" in low:
                 mode = "maximize"
             uo = _extract_unit_override(math_els[0])
-            # Extract target variable names inside Find(x, y)
             import re as _re
+            if ":=" in expr:
+                lhs_s = expr.split(":=", 1)[0].strip()
+                fm = _re.match(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs_s)
+                if fm:
+                    func_name = fm.group(1)
+                    func_params = [p.strip() for p in fm.group(2).split(",") if p.strip()]
+            # Extract target variable names inside Find(x, y)
             m = _re.search(r"(?:find|minimize|maximize)\s*\(([^)]+)\)", expr, _re.IGNORECASE)
             if m:
                 t_list = [t.strip() for t in m.group(1).split(",") if t.strip()]
@@ -482,6 +504,8 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         y=y_mm,
         width=w_mm,
         solve_mode=mode,  # type: ignore[arg-type]
+        solve_func_name=func_name,
+        solve_func_params=func_params,
         guesses=guesses,
         constraints=constraints,
         targets=targets,
@@ -589,6 +613,104 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
                         width=w_mm,
                         text=txt,
                         text_style="heading" if idx == 0 and len(txt) < 100 else "body",
+                    )
+                )
+                continue
+
+            # Embedded Picture region (<ws:picture>)
+            pic_els = reg_el.xpath("./*[local-name()='picture']")
+            if pic_els:
+                p_el = pic_els[0]
+                ref = p_el.get("item-idref")
+                img_uri = ""
+                caption = "Embedded Image"
+                if ref and ref in rels:
+                    tgt = rels[ref].lstrip("/")
+                    if tgt not in zf.namelist() and f"mathcad/{tgt}" in zf.namelist():
+                        tgt = f"mathcad/{tgt}"
+                    if tgt in zf.namelist():
+                        raw_img = zf.read(tgt)
+                        ext = pathlib.Path(tgt).suffix.lower().lstrip(".") or "png"
+                        mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+                        img_uri = f"data:{mime};base64,{base64.b64encode(raw_img).decode('ascii')}"
+                        caption = pathlib.Path(tgt).name
+                regions.append(
+                    Region(
+                        id=f"r{rid_attr}",
+                        kind="text",
+                        page=page_num,
+                        x=x_mm,
+                        y=y_mm,
+                        width=w_mm,
+                        text=f"[Image: {caption}]",
+                        text_style="note",
+                        image_data_uri=img_uri,
+                        image_caption=caption,
+                    )
+                )
+                continue
+
+            # Embedded Excel Component (<ws:excel> / <excel:excelComponent>)
+            excel_els = reg_el.xpath("./*[local-name()='excel' or local-name()='excelComponent']")
+            if excel_els:
+                ex_el = excel_els[0]
+                ref = ex_el.get("item-idref")
+                rows_xl: list[list[Any]] = []
+                if ref and ref in rels:
+                    tgt = rels[ref].lstrip("/")
+                    if tgt not in zf.namelist() and f"mathcad/{tgt}" in zf.namelist():
+                        tgt = f"mathcad/{tgt}"
+                    if tgt in zf.namelist():
+                        try:
+                            rows_xl = read_xlsx_rows(zf.read(tgt))
+                        except Exception:
+                            rows_xl = []
+                hdrs = [str(c) for c in rows_xl[0]] if rows_xl else ["Col1"]
+                body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
+                regions.append(
+                    Region(
+                        id=f"r{rid_attr}",
+                        kind="table",
+                        page=page_num,
+                        x=x_mm,
+                        y=y_mm,
+                        width=max(w_mm, 120.0),
+                        table_name=ex_el.get("name") or f"Excel_{rid_attr}",
+                        headers=hdrs,
+                        rows=body_rows,
+                    )
+                )
+                continue
+
+            # Native Table region (<ws:table>)
+            tbl_els = reg_el.xpath("./*[local-name()='table']")
+            if tbl_els:
+                t_el = tbl_els[0]
+                t_name = t_el.get("name") or f"Table_{rid_attr}"
+                t_hdrs: list[str] = []
+                t_units: list[str] = []
+                t_rows: list[list[Any]] = []
+                for col_el in t_el.xpath(".//*[local-name()='column']"):
+                    t_hdrs.append(col_el.get("name") or f"C{len(t_hdrs)+1}")
+                    t_units.append(col_el.get("unit") or "")
+                for row_el in t_el.xpath(".//*[local-name()='row']"):
+                    cells = ["".join(c.itertext()).strip() for c in row_el.xpath("./*[local-name()='cell']")]
+                    if cells:
+                        t_rows.append(cells)
+                if not t_hdrs and t_rows:
+                    t_hdrs = [f"C{i+1}" for i in range(len(t_rows[0]))]
+                regions.append(
+                    Region(
+                        id=f"r{rid_attr}",
+                        kind="table",
+                        page=page_num,
+                        x=x_mm,
+                        y=y_mm,
+                        width=max(w_mm, 120.0),
+                        table_name=t_name,
+                        headers=t_hdrs,
+                        column_units=t_units,
+                        rows=t_rows,
                     )
                 )
                 continue

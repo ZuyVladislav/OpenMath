@@ -406,7 +406,10 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def _trig_rad(x: Any) -> float:
         if isinstance(x, pint.Quantity):
-            return float(x.to("rad").magnitude) if not x.dimensionless else float(x.magnitude)
+            try:
+                return float(x.to("rad").magnitude)
+            except Exception:
+                return float(x.to(ureg.dimensionless).magnitude)
         return float(x)
 
     def logspace_fn(a: Any, b: Any, n: Any) -> np.ndarray:
@@ -431,6 +434,95 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         vec = vecs[:, idx]
         return np.real(vec) if np.all(np.abs(np.imag(vec)) < 1e-10) else vec
 
+    # --- Matrix norms, condition numbers, decompositions ---
+    def norm_fn(M: Any) -> float:
+        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float)))
+
+    def norm1_fn(M: Any) -> float:
+        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord=1))
+
+    def norm2_fn(M: Any) -> float:
+        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord=2))
+
+    def norme_fn(M: Any) -> float:
+        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord="fro"))
+
+    def normi_fn(M: Any) -> float:
+        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord=np.inf))
+
+    def cond1_fn(M: Any) -> float:
+        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p=1))
+
+    def cond2_fn(M: Any) -> float:
+        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p=2))
+
+    def conde_fn(M: Any) -> float:
+        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p="fro"))
+
+    def condi_fn(M: Any) -> float:
+        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p=np.inf))
+
+    def rank_fn(M: Any) -> int:
+        return int(np.linalg.matrix_rank(np.asarray(_mag(M), dtype=float)))
+
+    def cholesky_fn(M: Any) -> np.ndarray:
+        return np.linalg.cholesky(np.asarray(_mag(M), dtype=float))
+
+    def geninv_fn(M: Any) -> np.ndarray:
+        return np.linalg.pinv(np.asarray(_mag(M), dtype=float))
+
+    def rref_fn(M: Any) -> np.ndarray:
+        import sympy as _sp
+        mat = _sp.Matrix(np.asarray(_mag(M), dtype=float).tolist())
+        red, _ = mat.rref()
+        return np.array(red.tolist(), dtype=float)
+
+    def hlookup_fn(z: Any, M: Any, r_idx: Any) -> np.ndarray:
+        arr = np.asarray(_mag(M), dtype=object)
+        if arr.ndim == 1:
+            arr = arr.reshape(1, -1)
+        row_out = int(_strip_dimless(r_idx)) - origin
+        matches = []
+        for c in range(arr.shape[1]):
+            cell = arr[0, c]
+            if cell == z or (isinstance(cell, (int, float)) and isinstance(z, (int, float)) and abs(cell - z) < 1e-9):
+                matches.append(arr[row_out, c])
+        if not matches:
+            raise ValueError(f"hlookup: value {z!r} not found in first row")
+        try:
+            return np.array(matches, dtype=float)
+        except Exception:
+            return np.array(matches, dtype=object)
+
+    # --- Extended statistics & distributions ---
+    def gmean_fn(v: Any) -> float:
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        return float(sp_stats.gmean(arr))
+
+    def hmean_fn(v: Any) -> float:
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        return float(sp_stats.hmean(arr))
+
+    def mode_fn(v: Any) -> float:
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        res = sp_stats.mode(arr, keepdims=True)
+        return float(res.mode[0])
+
+    def skew_fn(v: Any) -> float:
+        return float(sp_stats.skew(np.asarray(_mag(v), dtype=float).ravel()))
+
+    def kurt_fn(v: Any) -> float:
+        return float(sp_stats.kurtosis(np.asarray(_mag(v), dtype=float).ravel()))
+
+    def percentile_fn(v: Any, p: Any) -> float:
+        return float(np.percentile(np.asarray(_mag(v), dtype=float).ravel(), float(_strip_dimless(p)) * 100.0))
+
+    def combin_fn(n: Any, k: Any) -> int:
+        return math.comb(int(round(float(_strip_dimless(n)))), int(round(float(_strip_dimless(k)))))
+
+    def permut_fn(n: Any, k: Any) -> int:
+        return math.perm(int(round(float(_strip_dimless(n)))), int(round(float(_strip_dimless(k)))))
+
     return {
         "ORIGIN": origin,
         "mrange": mrange,
@@ -444,6 +536,53 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "angle": angle_fn,
         "sinc": sinc_fn,
         "eigenvec": eigenvec_fn,
+        "norm": norm_fn,
+        "norm1": norm1_fn,
+        "norm2": norm2_fn,
+        "norme": norme_fn,
+        "normi": normi_fn,
+        "cond1": cond1_fn,
+        "cond2": cond2_fn,
+        "conde": conde_fn,
+        "condi": condi_fn,
+        "rank": rank_fn,
+        "cholesky": cholesky_fn,
+        "geninv": geninv_fn,
+        "rref": rref_fn,
+        "hlookup": hlookup_fn,
+        "gmean": gmean_fn,
+        "hmean": hmean_fn,
+        "mode": mode_fn,
+        "skew": skew_fn,
+        "kurt": kurt_fn,
+        "percentile": percentile_fn,
+        "combin": combin_fn,
+        "permut": permut_fn,
+        "Gamma": lambda x: math.gamma(float(_strip_dimless(x))),
+        "erf": lambda x: math.erf(float(_strip_dimless(x))),
+        "erfc": lambda x: math.erfc(float(_strip_dimless(x))),
+        "dbinom": lambda k, n, p: float(sp_stats.binom.pmf(int(_strip_dimless(k)), int(_strip_dimless(n)), float(_strip_dimless(p)))),
+        "pbinom": lambda k, n, p: float(sp_stats.binom.cdf(int(_strip_dimless(k)), int(_strip_dimless(n)), float(_strip_dimless(p)))),
+        "qbinom": lambda q, n, p: float(sp_stats.binom.ppf(float(_strip_dimless(q)), int(_strip_dimless(n)), float(_strip_dimless(p)))),
+        "dpois": lambda k, lam: float(sp_stats.poisson.pmf(int(_strip_dimless(k)), float(_strip_dimless(lam)))),
+        "ppois": lambda k, lam: float(sp_stats.poisson.cdf(int(_strip_dimless(k)), float(_strip_dimless(lam)))),
+        "qpois": lambda q, lam: float(sp_stats.poisson.ppf(float(_strip_dimless(q)), float(_strip_dimless(lam)))),
+        "dexp": lambda x, r: float(sp_stats.expon.pdf(float(_strip_dimless(x)), scale=1.0 / float(_strip_dimless(r)))),
+        "pexp": lambda x, r: float(sp_stats.expon.cdf(float(_strip_dimless(x)), scale=1.0 / float(_strip_dimless(r)))),
+        "qexp": lambda q, r: float(sp_stats.expon.ppf(float(_strip_dimless(q)), scale=1.0 / float(_strip_dimless(r)))),
+        "dt": lambda x, d: float(sp_stats.t.pdf(float(_strip_dimless(x)), df=float(_strip_dimless(d)))),
+        "pt": lambda x, d: float(sp_stats.t.cdf(float(_strip_dimless(x)), df=float(_strip_dimless(d)))),
+        "qt": lambda q, d: float(sp_stats.t.ppf(float(_strip_dimless(q)), df=float(_strip_dimless(d)))),
+        "dchisq": lambda x, d: float(sp_stats.chi2.pdf(float(_strip_dimless(x)), df=float(_strip_dimless(d)))),
+        "pchisq": lambda x, d: float(sp_stats.chi2.cdf(float(_strip_dimless(x)), df=float(_strip_dimless(d)))),
+        "qchisq": lambda q, d: float(sp_stats.chi2.ppf(float(_strip_dimless(q)), df=float(_strip_dimless(d)))),
+        "dF": lambda x, d1, d2: float(sp_stats.f.pdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
+        "pF": lambda x, d1, d2: float(sp_stats.f.cdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
+        "qF": lambda q, d1, d2: float(sp_stats.f.ppf(float(_strip_dimless(q)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
+        "dunif": lambda x, a, b: float(sp_stats.uniform.pdf(float(_strip_dimless(x)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
+        "punif": lambda x, a, b: float(sp_stats.uniform.cdf(float(_strip_dimless(x)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
+        "qunif": lambda q, a, b: float(sp_stats.uniform.ppf(float(_strip_dimless(q)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
+        "R_inf": ureg.Quantity(10973731.568160, "1 / m"),
         "euler_gamma": 0.5772156649015329,
         "Z_set": "Z",
         "R_set": "R",
