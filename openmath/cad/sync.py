@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import copy
+import csv
+import io
+import json
 import math
 import pathlib
+import shutil
+import tempfile
+import zipfile
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
+from openmath.batch import _safe_human_filename, apply_inputs, load_template
 from openmath.cad.base import (
     CadBridge,
     CadBridgeError,
@@ -310,3 +317,153 @@ def import_cad_to_worksheet(
         parameters=list(cad_by_ws_name.values()),
     )
     return ws, report
+
+
+def batch_cad_variants(
+    template: Worksheet | str | pathlib.Path,
+    cad_template: str | pathlib.Path,
+    variants: list[dict[str, Any]],
+    out_dir: str | pathlib.Path,
+    *,
+    names: Sequence[str] | None = None,
+    role: Literal["output", "input", "all"] = "output",
+    name_map: Mapping[str, str] | None = None,
+    unit_map: Mapping[str, str] | None = None,
+    emit_macro: bool = False,
+    include_omath: bool = False,
+) -> list[dict[str, Any]]:
+    """Batch-generate N parametric CAD models (.FCStd / .json) from a Worksheet template and variants.
+
+    For each variant:
+    1. Applies input overrides to the calculation template and evaluates all regions with Pint units.
+    2. Clones `cad_template` to a clean human-readable filename inside `out_dir`.
+    3. Exports computed engineering outputs into the cloned CAD model (and optional `.FCMacro`).
+    4. Writes `summary.json` and Excel-ready `summary.csv` (UTF-8-SIG, `;`).
+    """
+    ws_tpl = template if isinstance(template, Worksheet) else load_template(template)
+    cad_src = pathlib.Path(cad_template).resolve()
+    if not cad_src.is_file():
+        raise CadBridgeError(f"CAD template file not found: {cad_src}")
+
+    out_root = pathlib.Path(out_dir).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    cad_ext = cad_src.suffix
+
+    summary: list[dict[str, Any]] = []
+    for idx, item in enumerate(variants, 1):
+        label = str(item.get("name") or f"Вариант {idx}")
+        inputs = dict(item.get("inputs") or {})
+        ws_var = apply_inputs(ws_tpl, inputs)
+        ws_var.title = f"{ws_tpl.title} - {label}" if ws_tpl.title else label
+        ws_eval = evaluate_worksheet(ws_var)
+
+        target_cad = out_root / _safe_human_filename(label, cad_ext)
+        shutil.copy2(cad_src, target_cad)
+
+        report = export_worksheet_to_cad(
+            ws_eval,
+            target_cad,
+            names=names,
+            role=role,
+            name_map=name_map,
+            unit_map=unit_map,
+            rebuild=True,
+            save=True,
+            emit_macro=emit_macro,
+        )
+
+        files_written: dict[str, str] = {"cad": target_cad.name}
+        if report.macro_path:
+            files_written["macro"] = pathlib.Path(report.macro_path).name
+        if include_omath:
+            omath_path = out_root / _safe_human_filename(label, ".omath.json")
+            omath_path.write_text(ws_eval.to_json(indent=2), encoding="utf-8")
+            files_written["omath"] = omath_path.name
+
+        param_map = {
+            p.name: {"value": p.value, "unit": p.unit}
+            for p in report.parameters
+        }
+        summary.append(
+            {
+                "variant": label,
+                "inputs": inputs,
+                "updated": report.updated,
+                "missing": report.missing_in_target,
+                "parameters": param_map,
+                "files": files_written,
+            }
+        )
+
+    (out_root / "summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    if summary:
+        param_keys: list[str] = []
+        for row in summary:
+            for k in row["parameters"].keys():
+                if k not in param_keys:
+                    param_keys.append(k)
+
+        fieldnames = ["variant", "cad_file"]
+        for k in param_keys:
+            fieldnames.append(k)
+            fieldnames.append(f"{k} [unit]")
+
+        with (out_root / "summary.csv").open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
+            writer.writeheader()
+            for row in summary:
+                flat: dict[str, Any] = {
+                    "variant": row["variant"],
+                    "cad_file": row["files"].get("cad", ""),
+                }
+                for k in param_keys:
+                    pinfo = row["parameters"].get(k) or {}
+                    flat[k] = pinfo.get("value", "")
+                    flat[f"{k} [unit]"] = pinfo.get("unit", "")
+                writer.writerow(flat)
+
+    return summary
+
+
+def batch_cad_variants_zip_bytes(
+    template: Worksheet,
+    cad_template_bytes: bytes,
+    cad_filename: str,
+    variants: list[dict[str, Any]],
+    *,
+    names: Sequence[str] | None = None,
+    role: Literal["output", "input", "all"] = "output",
+    name_map: Mapping[str, str] | None = None,
+    unit_map: Mapping[str, str] | None = None,
+    emit_macro: bool = False,
+    include_omath: bool = False,
+) -> tuple[bytes, list[dict[str, Any]]]:
+    """Run batch_cad_variants into an in-memory ZIP archive for REST API download."""
+    with tempfile.TemporaryDirectory(prefix="openmath_cad_batch_") as tmp:
+        tmp_root = pathlib.Path(tmp)
+        ext = pathlib.Path(cad_filename or "model.FCStd").suffix or ".FCStd"
+        tpl_path = tmp_root / f"template{ext}"
+        tpl_path.write_bytes(cad_template_bytes)
+        out_dir = tmp_root / "out"
+        summary = batch_cad_variants(
+            template=template,
+            cad_template=tpl_path,
+            variants=variants,
+            out_dir=out_dir,
+            names=names,
+            role=role,
+            name_map=name_map,
+            unit_map=unit_map,
+            emit_macro=emit_macro,
+            include_omath=include_omath,
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted(out_dir.iterdir()):
+                if item.is_file():
+                    zf.write(item, arcname=item.name)
+        return buf.getvalue(), summary

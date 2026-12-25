@@ -13,10 +13,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import pathlib
 import sys
 from typing import Any
 
 from openmath import __version__
+from openmath.batch import extract_outputs, load_template
+from openmath.cad.sync import (
+    batch_cad_variants,
+    detect_cad_bridge,
+    export_worksheet_to_cad,
+    import_cad_to_worksheet,
+)
+from openmath.models import Worksheet
 from openmath.service import (
     batch_variants_service,
     create_sheet_service,
@@ -168,6 +177,57 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["variants", "out_dir"],
         },
     },
+    {
+        "name": "cad_sync_variables",
+        "description": (
+            "Bidirectional parametric CAD variable sync between OpenMath worksheets and "
+            "KOMPAS-3D (.m3d/.a3d), FreeCAD (.FCStd: Spreadsheet, VarSet, Sketcher, PartDesign), "
+            "or JSON manifests. Supports actions: inspect, export, import, batch."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["inspect", "export", "import", "batch"],
+                    "description": "CAD sync operation to execute.",
+                },
+                "cad_path": {
+                    "type": "string",
+                    "description": "Path to CAD model (.m3d, .a3d, .FCStd) or JSON parameter manifest.",
+                },
+                "sheet_path": {
+                    "type": "string",
+                    "description": "Path to .omath.json or .mcdx worksheet (for export/import/batch).",
+                },
+                "worksheet": {
+                    "type": "object",
+                    "description": "Inline OpenMath worksheet object (alternative to sheet_path).",
+                },
+                "backend": {
+                    "type": "string",
+                    "enum": ["auto", "kompas3d", "freecad", "json"],
+                    "default": "auto",
+                },
+                "names": {"type": "array", "items": {"type": "string"}},
+                "role": {"type": "string", "enum": ["output", "input", "all"], "default": "output"},
+                "name_map": {"type": "object", "description": "Variable rename map between OpenMath and CAD."},
+                "unit_map": {"type": "object", "description": "Explicit target unit map per variable."},
+                "rebuild": {"type": "boolean", "default": True},
+                "save": {"type": "boolean", "default": True},
+                "emit_macro": {"type": "boolean", "default": False},
+                "only_inputs": {"type": "boolean", "default": True},
+                "out_sheet_path": {"type": "string", "description": "Optional output path for imported .omath.json."},
+                "variants": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Variant definitions for action='batch'.",
+                },
+                "out_dir": {"type": "string", "description": "Output directory for action='batch'."},
+            },
+            "required": ["action", "cad_path"],
+        },
+    },
 ]
 
 
@@ -229,6 +289,93 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             outputs=args.get("outputs"),
             formats=args.get("formats", ["omath", "mcdx", "pdf", "docx"]),
         )
+
+    if name == "cad_sync_variables":
+        action = str(args["action"]).strip().lower()
+        cad_path = args["cad_path"]
+        backend = args.get("backend", "auto")
+
+        if action == "inspect":
+            bridge = detect_cad_bridge(cad_path, backend=backend)
+            params = bridge.read_variables(cad_path, unit_map=args.get("unit_map"))
+            return {
+                "ok": True,
+                "action": "inspect",
+                "backend": bridge.backend_name,
+                "diagnostics": bridge.diagnostics(),
+                "parameters": [p.model_dump() for p in params],
+            }
+
+        ws_obj = args.get("worksheet")
+        if ws_obj is not None:
+            ws = Worksheet.model_validate(ws_obj)
+        elif args.get("sheet_path"):
+            ws = load_template(args["sheet_path"])
+        else:
+            raise ValueError(f"Action '{action}' requires 'sheet_path' or 'worksheet'.")
+
+        if action == "export":
+            report = export_worksheet_to_cad(
+                ws,
+                cad_path,
+                backend=backend,
+                names=args.get("names"),
+                role=args.get("role", "output"),
+                name_map=args.get("name_map"),
+                unit_map=args.get("unit_map"),
+                rebuild=bool(args.get("rebuild", True)),
+                save=bool(args.get("save", True)),
+                emit_macro=bool(args.get("emit_macro", False)),
+            )
+            return {"ok": True, "action": "export", "report": report.model_dump()}
+
+        if action == "import":
+            ws_eval, report = import_cad_to_worksheet(
+                ws,
+                cad_path,
+                backend=backend,
+                names=args.get("names"),
+                name_map=args.get("name_map"),
+                unit_map=args.get("unit_map"),
+                only_inputs=bool(args.get("only_inputs", True)),
+                recalculate=True,
+            )
+            out_sheet = args.get("out_sheet_path")
+            if out_sheet:
+                out_p = pathlib.Path(out_sheet)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(ws_eval.to_json(indent=2), encoding="utf-8")
+            return {
+                "ok": True,
+                "action": "import",
+                "report": report.model_dump(),
+                "outputs": extract_outputs(ws_eval),
+                "out_sheet_path": str(pathlib.Path(out_sheet).resolve()) if out_sheet else None,
+            }
+
+        if action == "batch":
+            if not args.get("variants") or not args.get("out_dir"):
+                raise ValueError("Action 'batch' requires 'variants' and 'out_dir'.")
+            summary = batch_cad_variants(
+                template=ws,
+                cad_template=cad_path,
+                variants=args["variants"],
+                out_dir=args["out_dir"],
+                names=args.get("names"),
+                role=args.get("role", "output"),
+                name_map=args.get("name_map"),
+                unit_map=args.get("unit_map"),
+                emit_macro=bool(args.get("emit_macro", False)),
+            )
+            return {
+                "ok": True,
+                "action": "batch",
+                "count": len(summary),
+                "out_dir": str(pathlib.Path(args["out_dir"]).resolve()),
+                "summary": summary,
+            }
+
+        raise ValueError(f"Unsupported cad_sync_variables action: '{action}'")
 
     raise KeyError(f"Unknown tool: {name}")
 
