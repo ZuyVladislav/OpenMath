@@ -102,7 +102,18 @@ export async function fetchPdfBlob(ws: Worksheet, signal?: AbortSignal): Promise
   return await res.blob();
 }
 
-export async function downloadExport(ws: Worksheet, format: "mcdx" | "pdf" | "docx"): Promise<void> {
+export type ExportFormat = "mcdx" | "pdf" | "docx" | "latex" | "markdown" | "html";
+
+const EXPORT_EXT: Record<ExportFormat, string> = {
+  mcdx: "mcdx",
+  pdf: "pdf",
+  docx: "docx",
+  latex: "tex",
+  markdown: "md",
+  html: "html",
+};
+
+export async function downloadExport(ws: Worksheet, format: ExportFormat): Promise<void> {
   const res = await fetch(`${API_BASE}/api/export/${format}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -120,7 +131,7 @@ export async function downloadExport(ws: Worksheet, format: "mcdx" | "pdf" | "do
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${baseName || "OpenMath"}.${format}`;
+  a.download = `${baseName || "OpenMath"}.${EXPORT_EXT[format]}`;
   a.click();
   URL.revokeObjectURL(url);
 }

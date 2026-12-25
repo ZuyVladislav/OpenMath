@@ -1,5 +1,5 @@
 """2D (multi-curve, dual-Y, markers, log10 decade grid), Quiver (2D vector field),
-Contour, and 3D Surface vector SVG plots.
+Polar r(theta), Histogram, Contour, and 3D Surface vector SVG plots.
 """
 
 from __future__ import annotations
@@ -1055,6 +1055,324 @@ def build_surface3d_svg(
     return "\n".join(lines)
 
 
+def build_polar_svg(
+    curves: list[dict[str, Any]],
+    title: str = "",
+    r_label: str = "r",
+    width: int = 560,
+    height: int = 360,
+) -> str:
+    """Render a crisp engineering polar plot r(theta) with concentric rings and 30-deg spokes."""
+    valid_curves = [c for c in curves if c.get("theta_rad") and c.get("r")]
+    all_r = [abs(float(rv)) for c in valid_curves for rv in c.get("r", []) if math.isfinite(rv)]
+    if not valid_curves or not all_r:
+        return build_plot_svg([], title=title, x_label="θ", y_label=r_label, width=width, height=height)
+
+    r_max_raw = max(all_r)
+    if r_max_raw <= 1e-12:
+        r_max_raw = 1.0
+    ring_ticks = [t for t in _nice_ticks(0.0, r_max_raw, 5) if t > 0]
+    if not ring_ticks:
+        ring_ticks = [r_max_raw * 0.25, r_max_raw * 0.5, r_max_raw * 0.75, r_max_raw]
+    r_max = max(r_max_raw, ring_ticks[-1])
+
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_block_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 8
+
+    colors = ["#111111", "#1B4F72", "#1E6B3A", "#B02A37", "#6C3483"]
+    dash_patterns = ["", "6,3", "2,2", "8,3,2,3", "4,4"]
+
+    legend_items: list[tuple[str, str, str, float]] = []
+    if len(valid_curves) > 1:
+        for idx, c_item in enumerate(valid_curves):
+            lbl = str(c_item.get("label", f"r{idx + 1}(θ)"))
+            if len(lbl) > 28:
+                lbl = lbl[:26] + "…"
+            item_w = 24.0 + len(lbl) * 5.6 + 14.0
+            legend_items.append((lbl, colors[idx % len(colors)], dash_patterns[idx % len(dash_patterns)], item_w))
+
+    legend_h = 18 if legend_items else 0
+    pad_t = int(round(title_block_h + legend_h + 18))
+    pad_b = 26
+    eff_height = max(height, pad_t + pad_b + 260)
+    avail_h = eff_height - pad_t - pad_b
+    radius = min((width - 110) / 2.0, avail_h / 2.0)
+    cx = width / 2.0
+    cy = pad_t + avail_h / 2.0
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    if legend_items:
+        row_w = sum(it[3] for it in legend_items) - 14.0
+        rx = max(20.0, (width - row_w) / 2.0)
+        ly = title_block_h + 12.0
+        for lbl, col, dash, item_w in legend_items:
+            dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+            lines.append(
+                f'<line x1="{rx:.1f}" y1="{ly - 3:.1f}" x2="{rx + 18:.1f}" y2="{ly - 3:.1f}" '
+                f'stroke="{col}" stroke-width="1.9"{dash_attr}/>'
+            )
+            lines.append(
+                f'<text x="{rx + 22:.1f}" y="{ly:.1f}" font-family="Arial, DejaVu Sans, sans-serif" '
+                f'font-size="9.5" fill="#111111">{html.escape(lbl)}</text>'
+            )
+            rx += item_w
+
+    # Concentric circles + radius labels along 15 deg ray
+    lbl_angle = math.radians(15.0)
+    for idx, rt in enumerate(ring_ticks):
+        rr = (rt / r_max) * radius
+        is_outer = idx == len(ring_ticks) - 1
+        stroke_col = "#111111" if is_outer else "#D0D0D0"
+        stroke_w = "1.1" if is_outer else "0.75"
+        lines.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rr:.2f}" fill="none" '
+            f'stroke="{stroke_col}" stroke-width="{stroke_w}" data-polar-ring="1"/>'
+        )
+        lx = cx + rr * math.cos(lbl_angle)
+        ly = cy - rr * math.sin(lbl_angle)
+        lines.append(
+            f'<text x="{lx + 3:.1f}" y="{ly - 2:.1f}" font-family="Arial, DejaVu Sans, sans-serif" '
+            f'font-size="8.8" fill="#444444">{html.escape(_fmt_tick(rt))}</text>'
+        )
+
+    # Radial spokes every 30 degrees with degree labels
+    for deg in range(0, 360, 30):
+        ang = math.radians(deg)
+        x2 = cx + radius * math.cos(ang)
+        y2 = cy - radius * math.sin(ang)
+        is_cardinal = deg % 90 == 0
+        lines.append(
+            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{x2:.2f}" y2="{y2:.2f}" '
+            f'stroke="{"#999999" if is_cardinal else "#DCDCDC"}" stroke-width="{"0.9" if is_cardinal else "0.7"}" data-polar-spoke="{deg}"/>'
+        )
+        lx = cx + (radius + 14.0) * math.cos(ang)
+        ly = cy - (radius + 14.0) * math.sin(ang) + 3.2
+        if deg in (90, 270):
+            anchor = "middle"
+        elif 90 < deg < 270:
+            anchor = "end"
+        else:
+            anchor = "start"
+        lines.append(
+            f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" fill="#111111">{deg}°</text>'
+        )
+
+    # Polar curves
+    for idx, c_item in enumerate(valid_curves):
+        thetas = c_item.get("theta_rad", [])
+        rs = c_item.get("r", [])
+        pts: list[str] = []
+        for th, rv in zip(thetas, rs):
+            if math.isfinite(th) and math.isfinite(rv):
+                px = cx + (rv / r_max) * radius * math.cos(th)
+                py = cy - (rv / r_max) * radius * math.sin(th)
+                pts.append(f"{px:.2f},{py:.2f}")
+        if len(pts) >= 2:
+            col = colors[idx % len(colors)]
+            dash = dash_patterns[idx % len(dash_patterns)]
+            dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+            lines.append(
+                f'<polyline fill="none" stroke="{col}" stroke-width="1.9"{dash_attr} points="{" ".join(pts)}"/>'
+            )
+
+    if r_label:
+        lines.append(
+            f'<text x="{width - 14}" y="{eff_height - 10}" text-anchor="end" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" fill="#444444">'
+            f'r_max = {html.escape(_fmt_tick(r_max))} ({html.escape(r_label)})</text>'
+        )
+
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
+def build_histogram_svg(
+    edges: list[float],
+    counts: list[int],
+    mean_val: float,
+    std_val: float,
+    n_total: int,
+    title: str = "",
+    x_label: str = "x",
+    y_label: str = "Частота",
+    width: int = 560,
+    height: int = 330,
+) -> str:
+    """Render a crisp engineering histogram SVG with mean/std annotation and mean marker line."""
+    if len(edges) < 2 or not counts:
+        return build_plot_svg([], title=title, x_label=x_label, y_label=y_label, width=width, height=height)
+
+    xmin, xmax = float(edges[0]), float(edges[-1])
+    if abs(xmax - xmin) < 1e-12:
+        xmin -= 0.5
+        xmax += 0.5
+    ymax_raw = max(counts) if counts else 1
+    ymax = max(1.0, float(ymax_raw) * 1.14)
+    xticks = _nice_ticks(xmin, xmax, 6)
+    yticks = _nice_ticks(0.0, ymax, 5)
+    yticks = [yt for yt in yticks if yt >= 0]
+    ymin_d, ymax_d = 0.0, max(ymax, yticks[-1] if yticks else ymax)
+    xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
+
+    max_y_chars = max((len(_fmt_tick(yt)) for yt in yticks), default=2)
+    pad_l = max(56, min(84, int(26 + max_y_chars * 5.8)))
+    pad_r = 22
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    pad_t = int(round((len(title_lines) * (title_fs + 3.5) + 12) if title_lines else 18))
+    pad_b = 46
+    eff_height = max(height, pad_t + pad_b + 185)
+    plot_w = width - pad_l - pad_r
+    plot_h = eff_height - pad_t - pad_b
+
+    def sx(xv: float) -> float:
+        return pad_l + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * plot_w
+
+    def sy(yv: float) -> float:
+        return pad_t + plot_h - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * plot_h
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    # Gridlines & ticks
+    for yt in yticks:
+        yp = sy(yt)
+        if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
+            lines.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#E4E4E4" stroke-width="0.75"/>')
+            lines.append(f'<line x1="{pad_l - 4}" y1="{yp:.1f}" x2="{pad_l}" y2="{yp:.1f}" stroke="#000000" stroke-width="0.9"/>')
+            lines.append(
+                f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{_fmt_tick(yt)}</text>'
+            )
+
+    last_x_r = -1e9
+    for xt in xticks:
+        xp = sx(xt)
+        if pad_l - 0.5 <= xp <= pad_l + plot_w + 0.5:
+            lines.append(f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" stroke="#EEEEEE" stroke-width="0.65"/>')
+            lines.append(f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 4}" stroke="#000000" stroke-width="0.9"/>')
+            lbl = _fmt_tick(xt)
+            est_w = len(lbl) * 5.8
+            if xp - est_w / 2 >= last_x_r + 5:
+                lines.append(
+                    f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
+                    f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{html.escape(lbl)}</text>'
+                )
+                last_x_r = xp + est_w / 2
+
+    # Histogram bars
+    base_y = sy(0.0)
+    for i, cnt in enumerate(counts):
+        x0 = sx(float(edges[i]))
+        x1 = sx(float(edges[i + 1]))
+        bw = max(1.0, x1 - x0 - 1.2)
+        bx = x0 + 0.6
+        by = sy(float(cnt))
+        bh = max(0.0, base_y - by)
+        lines.append(
+            f'<rect x="{bx:.2f}" y="{by:.2f}" width="{bw:.2f}" height="{bh:.2f}" '
+            f'fill="#1B4F72" fill-opacity="0.78" stroke="#111111" stroke-width="0.8" data-hist-bar="{i}"/>'
+        )
+
+    # Vertical dashed mean line
+    if math.isfinite(mean_val) and xmin_d <= mean_val <= xmax_d:
+        mx = sx(mean_val)
+        lines.append(
+            f'<line x1="{mx:.2f}" y1="{pad_t}" x2="{mx:.2f}" y2="{pad_t + plot_h}" '
+            f'stroke="#C62828" stroke-width="1.4" stroke-dasharray="5,3" data-hist-mean="1"/>'
+        )
+
+    # Outer plot box
+    lines.append(f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#000000" stroke-width="1.2"/>')
+
+    # Clean monochrome stats annotation badge (top-right inside plot)
+    stat_lines = [
+        f"N = {n_total}",
+        f"mean = {_fmt_tick(mean_val)}",
+        f"std = {_fmt_tick(std_val)}",
+    ]
+    box_w = max(len(s) for s in stat_lines) * 6.0 + 16.0
+    box_h = len(stat_lines) * 13.5 + 8.0
+    bx_s = pad_l + plot_w - box_w - 6.0
+    by_s = pad_t + 6.0
+    lines.append(
+        f'<rect x="{bx_s:.1f}" y="{by_s:.1f}" width="{box_w:.1f}" height="{box_h:.1f}" rx="2" '
+        f'fill="#FFFFFF" fill-opacity="0.93" stroke="#333333" stroke-width="0.8"/>'
+    )
+    for si, stxt in enumerate(stat_lines):
+        lines.append(
+            f'<text x="{bx_s + 8.0:.1f}" y="{by_s + 13.5 + si * 13.5:.1f}" '
+            f'font-family="Consolas, DejaVu Sans Mono, monospace" font-size="9.5" fill="#111111">{html.escape(stxt)}</text>'
+        )
+
+    # Axis labels
+    lines.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{eff_height - 10}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(x_label)}</text>'
+    )
+    lines.append(
+        f'<text x="14" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 14 {pad_t + plot_h / 2:.1f})" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(y_label)}</text>'
+    )
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
+def _flatten_numeric_samples(val: Any) -> tuple[list[float], pint.Unit | None]:
+    """Extract a flat list of finite floats (and optional Pint unit) from arrays/vectors/matrices."""
+    unit_obj: pint.Unit | None = None
+    raw = val
+    if isinstance(val, pint.Quantity):
+        unit_obj = val.units
+        raw = val.magnitude
+    if isinstance(raw, np.ndarray):
+        arr = np.ravel(raw)
+        out = [float(x) for x in arr if isinstance(x, (int, float, np.number)) and math.isfinite(float(x))]
+        return out, unit_obj
+    if isinstance(raw, (list, tuple)):
+        out: list[float] = []
+        for item in raw:
+            sub, sub_u = _flatten_numeric_samples(item)
+            if unit_obj is None and sub_u is not None:
+                unit_obj = sub_u
+            if sub_u is not None and unit_obj is not None and sub_u != unit_obj:
+                try:
+                    q_arr = get_ureg().Quantity(sub, sub_u).to(unit_obj).magnitude
+                    out.extend(float(v) for v in q_arr if math.isfinite(float(v)))
+                except Exception:
+                    out.extend(sub)
+            else:
+                out.extend(sub)
+        return out, unit_obj
+    if isinstance(raw, (int, float, np.number)):
+        fv = float(raw)
+        return ([fv] if math.isfinite(fv) else []), unit_obj
+    return [], unit_obj
 def _extract_range(
     expr_min: str,
     expr_max: str,
@@ -1085,9 +1403,166 @@ def evaluate_plot_region(
     eval_expr: Callable[[str, dict[str, Any]], Any],
     env: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
-    """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Contour, or 3D Surface plots."""
+    """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Polar, Histogram, Contour, or 3D Surface plots."""
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
+
+    # --- Polar plot r(theta) ---
+    if ptype == "polar":
+        th_min_expr = region.x_min if (region.x_min and region.x_min.strip()) else "0"
+        th_max_expr = region.x_max if (region.x_max and region.x_max.strip()) else "2*pi"
+        t0, t1, t_unit_obj = _extract_range(th_min_expr, th_max_expr, region.x_unit, eval_expr, env)
+        x_u_raw = (region.x_unit or "").strip().lower()
+        is_deg = (
+            x_u_raw in ("deg", "degree", "degrees", "°")
+            or (t_unit_obj is not None and str(t_unit_obj) == "degree")
+            or (abs(t1 - t0) > 25.0 and x_u_raw not in ("rad", "radian", "radians"))
+        )
+        n_pts = max(48, min(int(region.samples or 180), 1000))
+        thetas_input = np.linspace(t0, t1, n_pts)
+        exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
+        if not exprs:
+            exprs = ["1 + 0.5 * cos(3 * theta)"]
+
+        r_unit_obj = parse_unit(region.y_unit) if region.y_unit else None
+        detected_r_unit = r_unit_obj
+        var_name = region.plot_var or "theta"
+        curves: list[dict[str, Any]] = []
+
+        for expr in exprs:
+            th_rad_list: list[float] = []
+            r_list: list[float] = []
+            for tv in thetas_input:
+                th_rad = math.radians(float(tv)) if is_deg else float(tv)
+                th_arg = ureg.Quantity(float(tv), ureg.deg) if is_deg else float(tv)
+                local_env = dict(env)
+                local_env[var_name] = th_arg
+                local_env.setdefault("theta", th_arg)
+                local_env.setdefault("phi", th_arg)
+                local_env.setdefault("x", th_arg)
+                try:
+                    rv = eval_expr(expr, local_env)
+                    if isinstance(rv, pint.Quantity):
+                        if detected_r_unit is None:
+                            detected_r_unit = rv.units
+                        r_num = float(rv.to(detected_r_unit).magnitude)
+                    else:
+                        r_num = float(rv)
+                    if math.isfinite(r_num):
+                        th_rad_list.append(round(th_rad, 6))
+                        r_list.append(round(r_num, 6))
+                except Exception:
+                    continue
+            curves.append({"label": expr, "theta_rad": th_rad_list, "r": r_list})
+
+        r_u_str = format_unit_short(detected_r_unit) if detected_r_unit is not None else ""
+        rl_base = region.y_label if (region.y_label and region.y_label != "y") else "r"
+        rl = f"{rl_base} [{r_u_str}]" if r_u_str and "[" not in rl_base else rl_base
+        svg = build_polar_svg(curves, title=region.plot_title, r_label=rl)
+        all_r = [abs(v) for c in curves for v in c.get("r", []) if math.isfinite(v)]
+        grid_payload = {
+            "type": "polar",
+            "curves": curves,
+            "r_max": max(all_r) if all_r else 1.0,
+            "r_unit": r_u_str,
+            "r_label": rl,
+            "angle_unit": "deg" if is_deg else "rad",
+        }
+        return [], svg, grid_payload
+
+    # --- Histogram plot ---
+    if ptype == "histogram":
+        expr = (region.plot_exprs[0] if region.plot_exprs else "").strip()
+        samples_list: list[float] = []
+        detected_u: pint.Unit | None = parse_unit(region.x_unit) if region.x_unit else None
+
+        # 1) Try evaluating expression directly as a vector/matrix/list in env
+        if expr:
+            try:
+                direct_val = eval_expr(expr, env)
+                direct_nums, direct_u = _flatten_numeric_samples(direct_val)
+                if len(direct_nums) >= 2:
+                    if detected_u is not None and direct_u is not None and direct_u != detected_u:
+                        q_conv = ureg.Quantity(direct_nums, direct_u).to(detected_u).magnitude
+                        samples_list = [float(v) for v in q_conv if math.isfinite(float(v))]
+                    else:
+                        if detected_u is None:
+                            detected_u = direct_u
+                        samples_list = direct_nums
+            except Exception:
+                samples_list = []
+
+        # 2) Fallback: sample expression as f(x) across [x_min, x_max]
+        if len(samples_list) < 2:
+            expr_eff = expr or "sin(x) + 0.35 * cos(3 * x)"
+            x0, x1, x_u_obj = _extract_range(region.x_min or "0", region.x_max or "10", region.x_unit, eval_expr, env)
+            n_sample = 240
+            grid = np.linspace(x0, x1, n_sample)
+            var_name = region.plot_var or "x"
+            for xv in grid:
+                local_env = dict(env)
+                local_env[var_name] = ureg.Quantity(float(xv), x_u_obj) if x_u_obj is not None else float(xv)
+                try:
+                    yv = eval_expr(expr_eff, local_env)
+                    if isinstance(yv, pint.Quantity):
+                        if detected_u is None:
+                            detected_u = yv.units
+                        num = float(yv.to(detected_u).magnitude)
+                    else:
+                        num = float(yv)
+                    if math.isfinite(num):
+                        samples_list.append(num)
+                except Exception:
+                    continue
+
+        if not samples_list:
+            svg = build_histogram_svg([], [], 0.0, 0.0, 0, title=region.plot_title, x_label=region.x_label or "x")
+            return [], svg, {"type": "histogram", "edges": [], "counts": [], "mean": 0.0, "std": 0.0, "n": 0}
+
+        arr = np.asarray(samples_list, dtype=float)
+        n_tot = int(arr.size)
+        mean_val = float(np.mean(arr))
+        std_val = float(np.std(arr, ddof=1)) if n_tot > 1 else 0.0
+
+        # Auto bins via Sturges rule unless user explicitly picked 3..45 bins in region.samples
+        raw_bins = int(region.samples or 0)
+        if 3 <= raw_bins <= 45:
+            bins_n = raw_bins
+        else:
+            bins_n = max(5, min(28, int(round(1.0 + 3.322 * math.log10(max(n_tot, 2))))))
+
+        counts_arr, edges_arr = np.histogram(arr, bins=bins_n)
+        counts = [int(c) for c in counts_arr.tolist()]
+        edges = [round(float(e), 6) for e in edges_arr.tolist()]
+
+        x_u_str = format_unit_short(detected_u) if detected_u is not None else ""
+        xl_base = region.x_label or "Значение"
+        xl = f"{xl_base} [{x_u_str}]" if x_u_str and "[" not in xl_base else xl_base
+        yl = region.y_label if (region.y_label and region.y_label != "y") else "Частота"
+
+        svg = build_histogram_svg(
+            edges,
+            counts,
+            mean_val,
+            std_val,
+            n_tot,
+            title=region.plot_title,
+            x_label=xl,
+            y_label=yl,
+        )
+        grid_payload = {
+            "type": "histogram",
+            "edges": edges,
+            "counts": counts,
+            "mean": round(mean_val, 6),
+            "std": round(std_val, 6),
+            "n": n_tot,
+            "bins": bins_n,
+            "x_unit": x_u_str,
+            "x_label": xl,
+            "y_label": yl,
+        }
+        return [], svg, grid_payload
 
     # --- 2D Vector field / Quiver plot (u(x, y), v(x, y)) ---
     if ptype == "quiver":

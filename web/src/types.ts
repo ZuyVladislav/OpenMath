@@ -41,18 +41,31 @@ export interface EvalResult {
   plot_svg?: string | null;
   plot_series?: Array<{ label: string; x: number[]; y: number[]; axis?: "y1" | "y2" }> | null;
   plot_grid?: {
-    type: "contour" | "surface3d" | "quiver";
-    x: number[];
-    y: number[];
+    type: "contour" | "surface3d" | "quiver" | "polar" | "histogram";
+    x?: number[];
+    y?: number[];
     z?: Array<Array<number | null>>;
     u?: Array<Array<number | null>>;
     v?: Array<Array<number | null>>;
     mag?: Array<Array<number | null>>;
+    curves?: Array<{ label: string; theta_rad: number[]; r: number[] }>;
+    edges?: number[];
+    counts?: number[];
+    mean?: number;
+    std?: number;
+    n?: number;
+    bins?: number;
+    r_max?: number;
+    r_unit?: string;
+    r_label?: string;
+    angle_unit?: "rad" | "deg";
     x_unit?: string;
     y_unit?: string;
     z_unit?: string;
     v_unit?: string;
     v_label?: string;
+    x_label?: string;
+    y_label?: string;
     u_expr?: string;
     v_expr?: string;
     z_min?: number;
@@ -91,7 +104,7 @@ export interface Region {
   rows: Array<Array<string | number>>;
   column_units: string[];
 
-  plot_type?: "xy" | "contour" | "surface3d" | "quiver";
+  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram";
   plot_title: string;
   plot_exprs: string[];
   plot_secondary_exprs?: string[];

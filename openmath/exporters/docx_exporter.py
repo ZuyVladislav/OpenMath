@@ -261,10 +261,120 @@ def _render_plot_png(region: Region) -> bytes | None:
         font_sm = font
         font_xs = font
 
-    # Quiver / Contour / 3D Surface rendering from plot_grid
+    # Polar / Histogram / Quiver / Contour / 3D Surface rendering from plot_grid
     if region.result.plot_grid:
         g = region.result.plot_grid
         gtype = g.get("type")
+
+        if gtype == "polar":
+            curves = [cv for cv in (g.get("curves") or []) if cv.get("theta_rad") and cv.get("r")]
+            all_r = [abs(float(rv)) for cv in curves for rv in cv.get("r", []) if isinstance(rv, (int, float)) and math.isfinite(rv)]
+            if not curves or not all_r:
+                return None
+            w, h = 1120, 720
+            img = Image.new("RGB", (w, h), "white")
+            draw = ImageDraw.Draw(img)
+            r_max_raw = max(all_r) or 1.0
+            ring_ticks = [t for t in _nice_ticks(0.0, r_max_raw, 5) if t > 0]
+            if not ring_ticks:
+                ring_ticks = [r_max_raw * 0.25, r_max_raw * 0.5, r_max_raw * 0.75, r_max_raw]
+            r_max = max(r_max_raw, ring_ticks[-1])
+            cx, cy = w // 2, h // 2 + 16
+            radius = min(w - 220, h - 150) // 2
+
+            for idx, rt in enumerate(ring_ticks):
+                rr = int(round((rt / r_max) * radius))
+                col = (0, 0, 0) if idx == len(ring_ticks) - 1 else (208, 208, 208)
+                draw.ellipse([(cx - rr, cy - rr), (cx + rr, cy + rr)], outline=col, width=2 if idx == len(ring_ticks) - 1 else 1)
+                ang_l = math.radians(15.0)
+                draw.text((cx + rr * math.cos(ang_l) + 5, cy - rr * math.sin(ang_l) - 12), _fmt_tick(rt), fill=(68, 68, 68), font=font_xs)
+
+            for deg in range(0, 360, 30):
+                ang = math.radians(deg)
+                x2 = cx + radius * math.cos(ang)
+                y2 = cy - radius * math.sin(ang)
+                draw.line([(cx, cy), (x2, y2)], fill=(150, 150, 150) if deg % 90 == 0 else (220, 220, 220), width=1)
+                lx = cx + (radius + 26) * math.cos(ang) - 14
+                ly = cy - (radius + 26) * math.sin(ang) - 8
+                draw.text((lx, ly), f"{deg}°", fill=(0, 0, 0), font=font_sm)
+
+            palette = [(17, 17, 17), (27, 79, 114), (30, 107, 58), (176, 42, 55), (108, 52, 131)]
+            for idx, cv in enumerate(curves):
+                pts = [
+                    (cx + (rv / r_max) * radius * math.cos(th), cy - (rv / r_max) * radius * math.sin(th))
+                    for th, rv in zip(cv.get("theta_rad") or [], cv.get("r") or [])
+                    if isinstance(th, (int, float)) and isinstance(rv, (int, float)) and math.isfinite(th) and math.isfinite(rv)
+                ]
+                if len(pts) >= 2:
+                    draw.line(pts, fill=palette[idx % len(palette)], width=3)
+
+            if region.plot_title:
+                draw.text((w // 2 - len(region.plot_title) * 5, 16), region.plot_title, fill=(0, 0, 0), font=font)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+
+        if gtype == "histogram":
+            edges = g.get("edges") or []
+            counts = g.get("counts") or []
+            if len(edges) < 2 or not counts:
+                return None
+            mean_val = float(g.get("mean") or 0.0)
+            std_val = float(g.get("std") or 0.0)
+            n_tot = int(g.get("n") or sum(counts))
+            w, h = 1120, 660
+            img = Image.new("RGB", (w, h), "white")
+            draw = ImageDraw.Draw(img)
+            pad_l, pad_r, pad_t, pad_b = 110, 48, 62, 82
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            xmin, xmax = float(edges[0]), float(edges[-1])
+            if abs(xmax - xmin) < 1e-12:
+                xmin -= 0.5
+                xmax += 0.5
+            ymax = max(1.0, float(max(counts)) * 1.14)
+            xticks = _nice_ticks(xmin, xmax, 6)
+            yticks = [yt for yt in _nice_ticks(0.0, ymax, 5) if yt >= 0]
+            xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
+            ymin_d, ymax_d = 0.0, max(ymax, yticks[-1] if yticks else ymax)
+
+            def hsx(xv: float) -> float:
+                return pad_l + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
+
+            def hsy(yv: float) -> float:
+                return pad_t + ph - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
+
+            for yt in yticks:
+                yp = hsy(yt)
+                draw.line([(pad_l, yp), (pad_l + pw, yp)], fill=(230, 230, 230), width=1)
+                draw.text((20, yp - 9), _fmt_tick(yt), fill=(0, 0, 0), font=font_sm)
+            for xt in xticks:
+                xp = hsx(xt)
+                draw.line([(xp, pad_t), (xp, pad_t + ph)], fill=(238, 238, 238), width=1)
+                draw.text((xp - 16, pad_t + ph + 10), _fmt_tick(xt), fill=(0, 0, 0), font=font_sm)
+
+            base_y = hsy(0.0)
+            for idx, cnt in enumerate(counts):
+                bx0 = hsx(float(edges[idx])) + 1
+                bx1 = hsx(float(edges[idx + 1])) - 1
+                by = hsy(float(cnt))
+                draw.rectangle([(bx0, by), (max(bx0 + 2, bx1), base_y)], fill=(27, 79, 114), outline=(0, 0, 0), width=1)
+
+            if math.isfinite(mean_val) and xmin_d <= mean_val <= xmax_d:
+                mx = hsx(mean_val)
+                draw.line([(mx, pad_t), (mx, pad_t + ph)], fill=(198, 40, 40), width=2)
+
+            draw.rectangle([(pad_l, pad_t), (pad_l + pw, pad_t + ph)], outline=(0, 0, 0), width=2)
+            box_x, box_y = pad_l + pw - 210, pad_t + 12
+            draw.rectangle([(box_x, box_y), (box_x + 196, box_y + 78)], fill=(255, 255, 255), outline=(50, 50, 50), width=1)
+            draw.text((box_x + 12, box_y + 8), f"N = {n_tot}", fill=(0, 0, 0), font=font_sm)
+            draw.text((box_x + 12, box_y + 30), f"mean = {_fmt_tick(mean_val)}", fill=(0, 0, 0), font=font_sm)
+            draw.text((box_x + 12, box_y + 52), f"std = {_fmt_tick(std_val)}", fill=(0, 0, 0), font=font_sm)
+            if region.plot_title:
+                draw.text((pad_l + pw // 2 - len(region.plot_title) * 5, 16), region.plot_title, fill=(0, 0, 0), font=font)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+
         xs = g.get("x") or []
         ys = g.get("y") or []
 

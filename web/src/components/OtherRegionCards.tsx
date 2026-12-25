@@ -337,8 +337,10 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     const relX = (e.clientX - rect.left) / rect.width;
     const relY = (e.clientY - rect.top) / rect.height;
 
-    if (ptype === "contour" && region.result?.plot_grid && region.result.plot_grid.z) {
+    if (ptype === "contour" && region.result?.plot_grid && region.result.plot_grid.z && region.result.plot_grid.x && region.result.plot_grid.y) {
       const g = region.result.plot_grid;
+      const gx = g.x!;
+      const gy = g.y!;
       const leftRatio = 62 / 560;
       const rightRatio = 1 - 86 / 560;
       const topRatio = (region.plot_title ? 34 : 18) / 330;
@@ -349,21 +351,23 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       }
       const nx = (relX - leftRatio) / (rightRatio - leftRatio);
       const ny = 1 - (relY - topRatio) / (botRatio - topRatio);
-      const ix = Math.max(0, Math.min(g.x.length - 1, Math.round(nx * (g.x.length - 1))));
-      const iy = Math.max(0, Math.min(g.y.length - 1, Math.round(ny * (g.y.length - 1))));
+      const ix = Math.max(0, Math.min(gx.length - 1, Math.round(nx * (gx.length - 1))));
+      const iy = Math.max(0, Math.min(gy.length - 1, Math.round(ny * (gy.length - 1))));
       const zv = g.z?.[iy]?.[ix];
       setHoverInfo({
         lines: [
-          `${region.plot_var || "x"} = ${g.x[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}`,
-          `${region.plot_var_y || "y"} = ${g.y[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
+          `${region.plot_var || "x"} = ${gx[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}`,
+          `${region.plot_var_y || "y"} = ${gy[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
           `${region.z_label || "z"} = ${zv != null ? zv.toPrecision(4) : "—"}${g.z_unit ? " " + g.z_unit : ""}`,
         ],
       });
       return;
     }
 
-    if (ptype === "quiver" && region.result?.plot_grid && region.result.plot_grid.u && region.result.plot_grid.v) {
+    if (ptype === "quiver" && region.result?.plot_grid && region.result.plot_grid.u && region.result.plot_grid.v && region.result.plot_grid.x && region.result.plot_grid.y) {
       const g = region.result.plot_grid;
+      const gx = g.x!;
+      const gy = g.y!;
       const leftRatio = 64 / 560;
       const rightRatio = 1 - 92 / 560;
       const topRatio = (region.plot_title ? 36 : 22) / 340;
@@ -374,17 +378,70 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       }
       const nx = (relX - leftRatio) / (rightRatio - leftRatio);
       const ny = 1 - (relY - topRatio) / (botRatio - topRatio);
-      const ix = Math.max(0, Math.min(g.x.length - 1, Math.round(nx * (g.x.length - 1))));
-      const iy = Math.max(0, Math.min(g.y.length - 1, Math.round(ny * (g.y.length - 1))));
+      const ix = Math.max(0, Math.min(gx.length - 1, Math.round(nx * (gx.length - 1))));
+      const iy = Math.max(0, Math.min(gy.length - 1, Math.round(ny * (gy.length - 1))));
       const uv = g.u?.[iy]?.[ix];
       const vv = g.v?.[iy]?.[ix];
       const mv = g.mag?.[iy]?.[ix];
       const vu = g.v_unit ? " " + g.v_unit : "";
       setHoverInfo({
         lines: [
-          `${region.plot_var || "x"} = ${g.x[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}, ${region.plot_var_y || "y"} = ${g.y[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
+          `${region.plot_var || "x"} = ${gx[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}, ${region.plot_var_y || "y"} = ${gy[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
           `u = ${uv != null ? uv.toPrecision(4) : "—"}${vu}, v = ${vv != null ? vv.toPrecision(4) : "—"}${vu}`,
           `|V| = ${mv != null ? mv.toPrecision(4) : "—"}${vu}`,
+        ],
+      });
+      return;
+    }
+
+    if (ptype === "histogram" && region.result?.plot_grid?.edges && region.result.plot_grid.counts) {
+      const g = region.result.plot_grid;
+      const edges = g.edges!;
+      const counts = g.counts!;
+      const leftRatio = 62 / 560;
+      const rightRatio = 1 - 22 / 560;
+      if (relX < leftRatio || relX > rightRatio || counts.length === 0) {
+        setHoverInfo(null);
+        return;
+      }
+      const norm = Math.max(0, Math.min(0.9999, (relX - leftRatio) / (rightRatio - leftRatio)));
+      const bIdx = Math.min(counts.length - 1, Math.floor(norm * counts.length));
+      const e0 = edges[bIdx];
+      const e1 = edges[bIdx + 1];
+      setHoverInfo({
+        pctX: relX * 100,
+        lines: [
+          `[${e0.toPrecision(4)} .. ${e1.toPrecision(4)}]${g.x_unit ? " " + g.x_unit : ""}`,
+          `count = ${counts[bIdx]} (N = ${g.n ?? ""})`,
+          `mean = ${(g.mean ?? 0).toPrecision(4)}, std = ${(g.std ?? 0).toPrecision(4)}`,
+        ],
+      });
+      return;
+    }
+
+    if (ptype === "polar" && region.result?.plot_grid?.curves?.length) {
+      const g = region.result.plot_grid;
+      const cv = g.curves![0];
+      if (!cv.theta_rad.length) return;
+      const dx = relX - 0.5;
+      const dy = -(relY - 0.54);
+      let ang = Math.atan2(dy, dx);
+      if (ang < 0) ang += Math.PI * 2;
+      let bestI = 0;
+      let bestD = Infinity;
+      cv.theta_rad.forEach((th, i) => {
+        const thNorm = ((th % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const d = Math.abs(thNorm - ang);
+        if (d < bestD) {
+          bestD = d;
+          bestI = i;
+        }
+      });
+      const deg = ((cv.theta_rad[bestI] * 180) / Math.PI).toFixed(1);
+      setHoverInfo({
+        lines: [
+          `θ = ${deg}° (${cv.theta_rad[bestI].toPrecision(4)} rad)`,
+          `${cv.label} = ${(cv.r[bestI] ?? 0).toPrecision(4)}${g.r_unit ? " " + g.r_unit : ""}`,
         ],
       });
       return;
@@ -484,15 +541,19 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       {region.result?.plot_svg && (
         <div className="om-plot-toolbar" onMouseDown={(e) => e.stopPropagation()}>
           <span className="om-plot-type-tag">
-            {ptype === "quiver"
-              ? "Quiver 2D"
-              : ptype === "contour"
-                ? "Contour"
-                : ptype === "surface3d"
-                  ? "3D Surface"
-                  : region.log_x || region.log_y
-                    ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
-                    : "2D XY"}
+            {ptype === "polar"
+              ? "Polar r(θ)"
+              : ptype === "histogram"
+                ? "Histogram"
+                : ptype === "quiver"
+                  ? "Quiver 2D"
+                  : ptype === "contour"
+                    ? "Contour"
+                    : ptype === "surface3d"
+                      ? "3D Surface"
+                      : region.log_x || region.log_y
+                        ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
+                        : "2D XY"}
           </span>
           <button
             type="button"
@@ -543,9 +604,29 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
             <select
               value={ptype}
               onChange={(e) => {
-                const nextType = e.target.value as "xy" | "contour" | "surface3d" | "quiver";
+                const nextType = e.target.value as
+                  | "xy"
+                  | "polar"
+                  | "histogram"
+                  | "contour"
+                  | "surface3d"
+                  | "quiver";
                 const updates: Partial<Region> = { plot_type: nextType };
-                if (nextType === "quiver") {
+                if (nextType === "polar") {
+                  updates.plot_exprs = ["1 + 0.5 * cos(3 * theta)"];
+                  updates.plot_var = "theta";
+                  updates.x_min = "0";
+                  updates.x_max = "2*pi";
+                  updates.y_label = "r";
+                  updates.samples = 180;
+                } else if (nextType === "histogram") {
+                  updates.plot_exprs = ["sin(x) + 0.35 * cos(3 * x)"];
+                  updates.x_min = "0";
+                  updates.x_max = "20";
+                  updates.x_label = "x";
+                  updates.y_label = "Частота";
+                  updates.samples = 0;
+                } else if (nextType === "quiver") {
                   if (region.plot_exprs.length < 2) {
                     updates.plot_exprs = ["-y", "x"];
                   }
@@ -567,6 +648,8 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               }}
             >
               <option value="xy">2D XY</option>
+              <option value="polar">Полярный r(θ)</option>
+              <option value="histogram">Гистограмма</option>
               <option value="quiver">Векторное поле (Quiver)</option>
               <option value="contour">Контур (Contour)</option>
               <option value="surface3d">3D Поверхность</option>
@@ -635,7 +718,13 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
             </>
           ) : (
             <label>
-              {ptype === "xy" ? "Функции Y1 (;):" : "z(x, y):"}
+              {ptype === "xy"
+                ? "Функции Y1 (;):"
+                : ptype === "polar"
+                  ? "r(θ) (;):"
+                  : ptype === "histogram"
+                    ? "Данные / f(x):"
+                    : "z(x, y):"}
               <input
                 className="om-mini-input om-w-140"
                 value={region.plot_exprs.join("; ")}
@@ -646,6 +735,24 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                       .split(";")
                       .map((s) => s.trim())
                       .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+          )}
+          {ptype === "histogram" && (
+            <label>
+              Бины (0=авто):
+              <input
+                type="number"
+                min={0}
+                max={45}
+                className="om-mini-input om-w-45"
+                value={region.samples > 45 ? 0 : region.samples}
+                onChange={(e) =>
+                  onChange({
+                    ...region,
+                    samples: Math.max(0, Math.min(45, Number(e.target.value) || 0)),
                   })
                 }
               />
@@ -705,7 +812,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               onChange={(e) => onChange({ ...region, x_max: e.target.value })}
             />
           </label>
-          {ptype !== "xy" && (
+          {ptype !== "xy" && ptype !== "polar" && ptype !== "histogram" && (
             <>
               <label>
                 Y от:

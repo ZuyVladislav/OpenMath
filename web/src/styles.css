@@ -43,17 +43,19 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
+  gap: 8px;
+  padding: 6px 12px;
   border-bottom: 1px solid #eef0f3;
+  flex-wrap: nowrap;
+  overflow-x: auto;
 }
 
 .om-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  flex: 1;
+  min-width: 195px;
+  flex: 1 1 220px;
 }
 
 .om-logo {
@@ -62,6 +64,7 @@ body,
   justify-content: center;
   width: 26px;
   height: 26px;
+  flex-shrink: 0;
   border: 1.5px solid var(--border-strong);
   font-weight: 700;
   font-size: 16px;
@@ -69,11 +72,12 @@ body,
 
 .om-title-input {
   border: 1px solid transparent;
-  padding: 4px 8px;
-  font-size: 14px;
+  padding: 4px 6px;
+  font-size: 13.5px;
   font-weight: 600;
   width: 100%;
-  max-width: 420px;
+  min-width: 90px;
+  max-width: 340px;
   color: var(--text-main);
   background: transparent;
 }
@@ -87,8 +91,22 @@ body,
 .om-top-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 5px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.om-top-actions .om-select {
+  max-width: 175px;
+  padding: 4px 6px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.om-top-actions .om-btn {
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .om-select,

@@ -658,4 +658,66 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W12: Polar & Histogram plots, Publication Export (.tex/.md/.html), and EN Ready status", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Add Polar Plot and Histogram from the Plots ribbon tab -> verify SVG elements rendered
+    await page.getByRole("button", { name: "Графики" }).click();
+    await page.getByRole("button", { name: "+ Полярный график" }).click();
+    await expect(page.locator('svg [data-polar-ring="1"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator('svg [data-polar-spoke="90"]')).toHaveCount(1);
+    await expect(page.locator(".om-plot-type-tag", { hasText: "Polar r(θ)" })).toBeVisible();
+
+    await page.getByRole("button", { name: "+ Гистограмма" }).click();
+    await expect(page.locator('svg [data-hist-bar="0"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-plot-type-tag", { hasText: "Histogram" })).toBeVisible();
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 2. Test publication export dropdown (.tex, .md, .html)
+    const pubSelect = page.getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)");
+    for (const [opt, extRe] of [
+      ["latex", /\.tex$/i],
+      ["markdown", /\.md$/i],
+      ["html", /\.html$/i],
+    ] as const) {
+      const dlPromise = page.waitForEvent("download");
+      await pubSelect.selectOption(opt);
+      const dl = await dlPromise;
+      expect(dl.suggestedFilename()).toMatch(extRe);
+    }
+
+    // 3. Switch to EN -> verify status badge translates ("Ready" / "Evaluated") and Plots buttons translate
+    await page.getByRole("button", { name: "Переключить язык интерфейса (RU / EN)" }).click();
+    await expect(page.getByRole("button", { name: "+ Polar Plot" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "+ Histogram" })).toBeVisible();
+    await expect(page.locator(".om-status")).not.toContainText("Готов");
+    // Reload example to verify Ready status in EN
+    await page.getByLabel("Инженерные примеры").selectOption("shaft_machine_design");
+    await expect(page.locator(".om-status")).toHaveText("Ready", { timeout: 10_000 });
+    // Restore RU
+    await page.getByRole("button", { name: "Переключить язык интерфейса (RU / EN)" }).click();
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

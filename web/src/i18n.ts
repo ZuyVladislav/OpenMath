@@ -7,6 +7,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
   "top.import": { ru: "Импорт .mcdx / .json", en: "Import .mcdx / .json" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
+  "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
   "top.hotkeys": { ru: "Шпаргалка горячих клавиш", en: "Keyboard Shortcuts" },
   "top.themeToggle": { ru: "Переключить тему интерфейса", en: "Toggle UI Theme" },
@@ -47,10 +48,18 @@ const DICT: Record<string, { ru: string; en: string }> = {
 
   // Plots tab
   "plot.addXy": { ru: "+ 2D График XY", en: "+ 2D XY Plot" },
+  "plot.addPolar": { ru: "+ Полярный график", en: "+ Polar Plot" },
+  "plot.addHistogram": { ru: "+ Гистограмма", en: "+ Histogram" },
   "plot.addQuiver": { ru: "+ Векторное поле (Quiver)", en: "+ Vector Field (Quiver)" },
   "plot.addContour": { ru: "+ Контур (Contour)", en: "+ Contour Plot" },
   "plot.addSurface": { ru: "+ 3D Поверхность", en: "+ 3D Surface" },
   "plot.addFunc": { ru: "+ Задать f(x)", en: "+ Define f(x)" },
+
+  // Status labels
+  "status.ready": { ru: "Готов", en: "Ready" },
+  "status.evaluating": { ru: "Вычисление...", en: "Evaluating..." },
+  "status.evaluated": { ru: "Пересчитано", en: "Evaluated" },
+  "status.loadingExample": { ru: "Загрузка примера...", en: "Loading example..." },
 
   // Document tab
   "doc.grid": { ru: "Сетка A4", en: "A4 Grid" },
