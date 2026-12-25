@@ -550,6 +550,8 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "alpha_fs": 7.2973525693e-3,
         "NaN": float("nan"),
         "nan": float("nan"),
+        "Φ": lambda x: (np.where(np.asarray(x.magnitude if isinstance(x, pint.Quantity) else x) >= 0, 1.0, 0.0) if isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) else (1.0 if float(_strip_if_dimensionless(x)) >= 0.0 else 0.0)),
+        "Heaviside": lambda x: (np.where(np.asarray(x.magnitude if isinstance(x, pint.Quantity) else x) >= 0, 1.0, 0.0) if isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) else (1.0 if float(_strip_if_dimensionless(x)) >= 0.0 else 0.0)),
         # Math functions
         "sin": lambda x: _math_unary(math.sin, x),
         "Sin": lambda x: _math_unary(math.sin, x),
@@ -1123,6 +1125,8 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "log": lambda x, b=10: sp.log(x, b),
         "exp": sp.exp,
         "abs": sp.Abs,
+        "Φ": sp.Heaviside,
+        "Heaviside": sp.Heaviside,
     }
     if "==" in s:
         l_part, r_part = s.split("==", 1)

@@ -78,6 +78,7 @@ _SAFE_BUILTINS = {
     "all": all,
     "print": print,
     "Exception": Exception,
+    "RuntimeError": RuntimeError,
     "ValueError": ValueError,
     "ZeroDivisionError": ZeroDivisionError,
     "TypeError": TypeError,
@@ -124,7 +125,7 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         arr_u = arr.units if isinstance(arr, pint.Quantity) else None
         raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
         val_u = val.units if isinstance(val, pint.Quantity) else None
-        if raw_arr is None:
+        if raw_arr is None or callable(raw_arr):
             mat = np.zeros((r + 1, c + 1), dtype=object if isinstance(val, (str, np.ndarray, list)) else float)
             u_out = val_u
         else:
@@ -153,7 +154,7 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
                         obj_mat[rr, cc] = ureg.Quantity(float(mat[rr, cc]), u_out) if mat[rr, cc] != 0 else 0.0
                 obj_mat[r, c] = val
                 return obj_mat
-        if u_out is None and val_u is not None and raw_arr is None:
+        if u_out is None and val_u is not None and (raw_arr is None or callable(raw_arr)):
             mat[r, c] = float(val.magnitude)
             return ureg.Quantity(mat, val_u)
         if u_out is None and val_u is not None:
@@ -178,7 +179,7 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
     val_u = val.units if isinstance(val, pint.Quantity) else None
 
-    if raw_arr is None:
+    if raw_arr is None or callable(raw_arr):
         is_obj = isinstance(val, (str, np.ndarray, list, dict))
         vec = np.zeros(i + 1, dtype=object if is_obj else float)
         if val_u is not None and not is_obj:
@@ -195,9 +196,16 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     if arr_u is not None and val_u is not None:
         vec[i] = float(val.to(arr_u).magnitude)
         return ureg.Quantity(vec, arr_u)
-    if arr_u is None and val_u is not None and np.all(vec == 0):
-        vec[i] = float(val.magnitude)
-        return ureg.Quantity(vec, val_u)
+    if arr_u is None and val_u is not None:
+        all_zero = (
+            bool(np.all(vec == 0))
+            if vec.dtype != object
+            else all(isinstance(x, (int, float, np.number)) and x == 0 for x in vec.flat)
+        )
+        if all_zero:
+            vec = np.zeros(len(vec), dtype=float)
+            vec[i] = float(val.magnitude)
+            return ureg.Quantity(vec, val_u)
     v_store = float(val.magnitude) if isinstance(val, pint.Quantity) else val
     if isinstance(v_store, (str, np.ndarray, list, dict)) and vec.dtype != object:
         vec = vec.astype(object)
@@ -499,7 +507,19 @@ def _transpile_mathcad_program(
             continue
         indent = len(raw) - len(raw.lstrip(" \t"))
         py_indent = " " * (4 + indent)
-        line = stripped.replace("←", "=").replace(":=", "=")
+        # Local function definition inside Mathcad program: `f(x) ← expr` -> `f = lambda x: expr`
+        loc_fn = re.match(
+            r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)\s*(?:←|:=)\s*(.+)$",
+            stripped,
+        )
+        if loc_fn and not re.match(r"^(if|elif|while|for|return|matrix)\b", loc_fn.group(1)):
+            p_list = [p.strip() for p in loc_fn.group(2).split(",") if p.strip()]
+            if p_list and all(re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", p) for p in p_list):
+                line = f"{loc_fn.group(1)} = lambda {', '.join(p_list)}: {loc_fn.group(3).strip()}"
+            else:
+                line = stripped.replace("←", "=").replace(":=", "=")
+        else:
+            line = stripped.replace("←", "=").replace(":=", "=")
         line = re.sub(r"^else\s+if\b", "elif", line)
         line = re.sub(r"\belseif\b", "elif", line)
         line = re.sub(r"^also\s+if\b", "if", line)
@@ -586,7 +606,7 @@ def execute_program_block(
     }
     # Inject unit constants commonly used in engineering calculations
     for u_sym in (
-        "mm", "cm", "m", "km", "kg", "g", "s", "ms", "min", "hour",
+        "mm", "cm", "m", "km", "kg", "g", "tonne", "metric_ton", "s", "ms", "min", "hour",
         "N", "kN", "MN", "Pa", "kPa", "MPa", "GPa",
         "W", "kW", "MW", "J", "kJ", "deg", "rad", "rpm", "Hz", "V", "A", "ohm",
         "inch", "ft", "psi", "ksi", "kip", "lbf", "lb", "tf",

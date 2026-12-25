@@ -30,6 +30,10 @@ The following PTC Mathcad Prime behaviors rely on undisclosed proprietary intern
 ### 2.4 External OS / COM / Proprietary Add-In Integrations & Unbundled External Files
 - Worksheets depending on Windows COM automation objects, external `.dll` user-defined functions (such as NIST REFPROP `rp_*` / `REFPROP` or CoolProp `HAProp` external wrappers), proprietary PTC Creo/Windchill live links, external `<ws:include>` referenced `.mcdx` libraries, or local `READCSV`/`READEXCEL` data files absent from the `.mcdx` archive cannot reproduce cached external outputs without the original external binaries or files.
 
+### 2.5 Partial Differential Equations (`Pdesolve`)
+- OpenMath implements `Pdesolve` / `pdesolve` (`openmath/engine/pdesolve.py`) for 1D parabolic (first-order in time, e.g. heat/diffusion/advection-diffusion) and 1D hyperbolic (second-order in time, e.g. wave equation) PDEs with Dirichlet and Neumann boundary conditions via the Method of Lines (finite differences in space + `scipy.integrate.solve_ivp` in time) with full Pint unit propagation, returning a callable 2D-interpolated solution `u(x, t)`.
+- Higher-dimensional (2D/3D) coupled PDE systems and implicit algebraic-differential boundary constraints remain outside the current 1D MOL solver scope.
+
 ## 3. Active Engineering Backlog Categories
 
 Tracked by `tools/corpus_benchmark.py`:
@@ -54,3 +58,4 @@ Tracked by `tools/corpus_benchmark.py`:
 | W1 Baseline | `open_train` (74 sheets) | 73 / 74 (1 timeout) | 10 | 658 / 1652 (39.83%) | 658 / 1639 (40.15%) | Range-indexed assignments, Pint unit/variable disambiguation, missing `<ml:*>` tags, display unit conversion |
 | W2 Pack 1 | `open_train` (74 sheets) | 74 / 74 (0 timeouts) | 26 | 1318 / 1695 (77.76%) | 1318 / 1680 (78.45%) | Identifier sanitization, explicit `UNIT` labels, partial `unitOverride` & coherent SI default, `<spec-table>`, `<excelComponent>`, `<tryCatch>`, auto-growing program arrays, vector norm/dot, heterogeneous `Quantity` matrix inverse, complex `sqrt(-1)` + range arrays |
 | W3 Pack 2 | `open_train` (74 sheets; 68 self-contained) | 74 / 74 (0 timeouts) | 34 | 1370 / 1695 (80.83%) [self-contained: 1351 / 1500 = 90.07%] | 1370 / 1679 (81.60%) [self-contained: 1351 / 1485 = 90.98%] | Vectorized `if_cond`/`min`/`max`/comparisons, symbolic `solve`/`substitute`/`float`/SymPy reserved symbol guards, 1D/2D recurrent range assignments & 2D range eval, scalar `det`, direct `Minimize`/`Maximize`/`QR`/`FFT`/`regress`/`CreateMesh`, program matrix algebra & USCS unit system, derivative-free Solve Block fallback |
+| W4 Final (`Pdesolve` + Pareto) | `open_train` (74 sheets; 68 self-contained) | 74 / 74 (0 timeouts) | 34 | 1376 / 1695 (81.18%) [self-contained: 1357 / 1500 = 90.47%] | 1376 / 1679 (81.95%) [self-contained: 1357 / 1485 = 91.38%] | 1D parabolic/hyperbolic `Pdesolve` (MOL + `solve_ivp` + Pint units), `rkfixed` RK4 ODE solver, `Φ`/`Heaviside` step function, local program lambdas (`f(x) ← expr`), unit-preserving self-named program arrays (`M(w)` -> `M[i] ← ...`) & `tonne` program constant |

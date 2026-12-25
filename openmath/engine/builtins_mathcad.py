@@ -22,6 +22,7 @@ from scipy import stats as sp_stats
 from openmath.engine.excel_io import make_excel_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
+from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
 from openmath.units import get_ureg
 
 
@@ -952,6 +953,35 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         # Mathcad regress header [3, 3, degree, c0, c1, ..., ck]
         return np.concatenate([np.array([3.0, 3.0, float(k)], dtype=float), coeffs_asc])
 
+    def rkfixed_fn(y0: Any, x1: Any, x2: Any, npoints: Any, deriv_fn: Callable[[Any, Any], Any]) -> np.ndarray:
+        """Mathcad rkfixed(ic, x1, x2, npoints, D): fixed-step 4th-order Runge-Kutta ODE solver."""
+        y_init = np.atleast_1d(np.asarray(_mag(y0), dtype=float)).ravel()
+        t_start = float(_mag(x1))
+        t_end = float(_mag(x2))
+        n_steps = max(1, min(int(round(float(_strip_dimless(npoints)))), 50_000))
+        h = (t_end - t_start) / n_steps
+        dim = len(y_init)
+        out = np.zeros((n_steps + 1, dim + 1), dtype=float)
+        t = t_start
+        y = y_init.copy()
+        out[0, 0] = t
+        out[0, 1:] = y
+
+        def _d(tv: float, yv: np.ndarray) -> np.ndarray:
+            yv_in = float(yv[0]) if (dim == 1 and np.isscalar(_mag(y0))) else yv
+            return np.atleast_1d(np.asarray(_mag(deriv_fn(tv, yv_in)), dtype=float)).ravel()
+
+        for k in range(1, n_steps + 1):
+            k1 = _d(t, y)
+            k2 = _d(t + 0.5 * h, y + 0.5 * h * k1)
+            k3 = _d(t + 0.5 * h, y + 0.5 * h * k2)
+            k4 = _d(t + h, y + h * k3)
+            y = y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+            t = t_start + k * h
+            out[k, 0] = t
+            out[k, 1:] = y
+        return out
+
     def create_mesh_fn(fn: Callable[..., Any], u0: Any = -5.0, u1: Any = 5.0, v0: Any = -5.0, v1: Any = 5.0, nu: Any = 20, nv: Any = 20) -> Any:
         """Mathcad CreateMesh(f, u0, u1, v0, v1, nu, nv): evaluate scalar surface z = f(u, v) on grid."""
         u_arr = np.linspace(float(_mag(u0)), float(_mag(u1)), max(2, int(round(float(_strip_dimless(nu)))) + 1))
@@ -1068,11 +1098,16 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "root": root,
         "lsolve": lsolve,
         "rkadapt": rkadapt,
+        "rkfixed": rkfixed_fn,
         "radau": radau_fn,
         "Radau": radau_fn,
         "bdf": bdf_fn,
         "odesolve": odesolve_fn,
         "Odesolve": odesolve_fn,
+        "pdesolve": pdesolve_fn,
+        "Pdesolve": pdesolve_fn,
+        "pdesolve_heat": pdesolve_heat,
+        "pdesolve_wave": pdesolve_wave,
         "linfit": linfit_fn,
         "genfit": genfit_fn,
         "loess": loess_fn,
