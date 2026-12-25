@@ -43,6 +43,7 @@ from openmath.cad.freecad_bridge import (
     FREECAD_SKETCH_CONSTRAINT_TYPES,
     FreeCADBridge,
     create_fcstd_template,
+    export_freecad_step_macro,
     generate_recompute_macro,
 )
 from openmath.cad.json_bridge import CAD_MANIFEST_SCHEMA, JsonManifestBridge
@@ -111,6 +112,7 @@ __all__ = [
     "create_fcstd_template",
     "detect_cad_bridge",
     "export_commercial_cad_table",
+    "export_freecad_step_macro",
     "export_gost_part_stl",
     "export_gost_profile_dxf",
     "export_worksheet_to_cad",

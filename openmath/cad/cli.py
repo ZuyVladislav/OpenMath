@@ -15,6 +15,7 @@ from openmath.cad.commercial_tables import (
 )
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
 from openmath.cad.dxf_profile import DXF_PROFILE_KINDS, export_gost_profile_dxf
+from openmath.cad.freecad_bridge import export_freecad_step_macro
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.cad.stl_export import STL_PART_KINDS, export_gost_part_stl
 from openmath.cad.sync import (
@@ -231,6 +232,17 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     p_tbl.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
     p_tbl.add_argument("-o", "--output", required=True, help="Output table file path (.txt, .xlsx, or .xml)")
 
+    # openmath cad step-macro
+    p_step = cad_sub.add_parser(
+        "step-macro",
+        help="Generate a headless FreeCAD .FCMacro script to build a 3D B-Rep GOST part and export STEP AP214",
+    )
+    p_step.add_argument("kind", choices=STL_PART_KINDS, help="GOST 3D part kind: shaft, ibeam, flange, plate")
+    p_step.add_argument("--sheet", default=None, help="Optional .omath.json or .mcdx worksheet for dimensions")
+    p_step.add_argument("--set", dest="params", default="", help="Comma-separated numeric dimension overrides in mm")
+    p_step.add_argument("--step-out", dest="step_out", default=None, help="Target .step file path inside the macro")
+    p_step.add_argument("-o", "--output", required=True, help="Output .FCMacro script path")
+
 
 def handle_cad_command(args: argparse.Namespace) -> int:
     """Execute `openmath cad ...` subcommand and print JSON summary."""
@@ -364,6 +376,20 @@ def handle_cad_command(args: argparse.Namespace) -> int:
                 names=_parse_csv(args.vars),
                 role=args.role,
                 unit_map=_parse_kv_pairs(args.unit) or None,
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "step-macro":
+            ws = load_template(args.sheet) if args.sheet else None
+            raw_params = _parse_kv_pairs(args.params)
+            parsed_params = {k: float(v) for k, v in raw_params.items()} if raw_params else None
+            info = export_freecad_step_macro(
+                args.kind,
+                args.output,
+                worksheet=ws,
+                params=parsed_params,
+                step_output_path=args.step_out,
             )
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
