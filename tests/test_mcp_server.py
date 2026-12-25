@@ -96,6 +96,7 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         "math_solve",
         "math_export",
         "math_batch_variants",
+        "cad_sync_variables",
     }
 
     # math_open_mcdx on real io.mcdx

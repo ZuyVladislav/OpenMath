@@ -15,7 +15,9 @@ from openmath.cad.base import (
     normalize_cad_parameters,
 )
 from openmath.cad.freecad_bridge import (
+    FREECAD_PARTDESIGN_PROPS,
     FREECAD_PROPERTY_UNITS,
+    FREECAD_SKETCH_CONSTRAINT_TYPES,
     FreeCADBridge,
     create_fcstd_template,
     generate_recompute_macro,
@@ -29,6 +31,8 @@ from openmath.cad.kompas3d import (
     Win32KompasAdapter,
 )
 from openmath.cad.sync import (
+    batch_cad_variants,
+    batch_cad_variants_zip_bytes,
     detect_cad_bridge,
     export_worksheet_to_cad,
     extract_worksheet_cad_parameters,
@@ -37,7 +41,9 @@ from openmath.cad.sync import (
 
 __all__ = [
     "CAD_MANIFEST_SCHEMA",
+    "FREECAD_PARTDESIGN_PROPS",
     "FREECAD_PROPERTY_UNITS",
+    "FREECAD_SKETCH_CONSTRAINT_TYPES",
     "KOMPAS_API5_TOP_PART",
     "CadBridge",
     "CadBridgeError",
@@ -52,6 +58,8 @@ __all__ = [
     "KompasComAdapter",
     "KompasRawVariable",
     "Win32KompasAdapter",
+    "batch_cad_variants",
+    "batch_cad_variants_zip_bytes",
     "convert_parameter_for_cad",
     "create_fcstd_template",
     "detect_cad_bridge",

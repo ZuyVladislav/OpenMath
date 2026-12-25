@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from openmath import __version__
 from openmath.batch import batch_variants_zip_bytes
+from openmath.cad.api import router as cad_router
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.docx_exporter import export_docx
@@ -217,6 +218,8 @@ def create_app() -> FastAPI:
             formats=(),
         )
         return summary
+
+    app.include_router(cad_router)
 
     @app.post("/mcp")
     async def mcp_streamable_http(request: Request):
