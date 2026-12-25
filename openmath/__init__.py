@@ -10,9 +10,18 @@ from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
 from openmath.models import Region, Worksheet
+from openmath.plugins import (
+    list_plugins,
+    load_entry_point_plugins,
+    load_plugins_from_dir,
+    plugin_function,
+    register_plugin_function,
+)
+from openmath.sdk import Sheet, import_jupyter_notebook
 
 __all__ = [
     "__version__",
+    "Sheet",
     "Worksheet",
     "Region",
     "evaluate_worksheet",
@@ -23,4 +32,10 @@ __all__ = [
     "export_pdf",
     "export_docx",
     "batch_variants",
+    "import_jupyter_notebook",
+    "register_plugin_function",
+    "plugin_function",
+    "load_plugins_from_dir",
+    "load_entry_point_plugins",
+    "list_plugins",
 ]

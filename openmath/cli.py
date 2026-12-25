@@ -22,6 +22,13 @@ from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
+from openmath.plugins import (
+    format_plugins_table,
+    list_plugins,
+    load_entry_point_plugins,
+    load_plugins_from_dir,
+)
+from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
 
 
@@ -55,9 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx or .omath.json into .omath.json, .mcdx, .pdf, .docx, .tex, .md, .html, or .scad",
+        help="Convert .mcdx, .omath.json, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .tex, .md, .html, or .scad",
     )
-    p_conv.add_argument("input", help="Input .omath.json or .mcdx")
+    p_conv.add_argument("input", help="Input .omath.json, .mcdx, or Jupyter .ipynb")
     p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .tex, .md, .html, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
@@ -111,6 +118,18 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--sig", dest="sig_path", help="Explicit path to .omath.sig.json")
     p_ver.add_argument("--strict", action="store_true", help="Also fail if worksheet has lint errors")
     p_ver.add_argument("--json", dest="as_json", action="store_true", help="Output verification report as JSON")
+
+    # plugins
+    p_plug = sub.add_parser("plugins", help="Manage and inspect custom OpenMath function plugins")
+    plug_sub = p_plug.add_subparsers(dest="plugins_command", required=True)
+    p_plug_list = plug_sub.add_parser("list", help="List registered OpenMath plugin functions")
+    p_plug_list.add_argument("--dir", dest="plugin_dir", default="", help="Optional directory to load .py plugins from")
+    p_plug_list.add_argument(
+        "--entry-points",
+        action="store_true",
+        help="Also discover installed Python entry_points(group='openmath.plugins')",
+    )
+    p_plug_list.add_argument("--json", dest="as_json", action="store_true", help="Output plugin list as JSON")
 
     # cad
     register_cad_subparser(sub)
@@ -167,7 +186,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "convert":
-        ws_raw = load_template(args.input)
+        in_path = pathlib.Path(args.input)
+        if in_path.suffix.lower() == ".ipynb":
+            ws_raw = import_jupyter_notebook(in_path)
+        else:
+            ws_raw = load_template(args.input)
         if args.lint:
             report = lint_worksheet(ws_raw, source=str(args.input), strict=bool(args.strict))
             print(format_lint_report_text(report))
@@ -270,6 +293,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_verify_report_text(rep))
         return 0 if rep.ok else 1
+
+    if args.command == "plugins":
+        if args.plugins_command == "list":
+            if args.plugin_dir:
+                load_plugins_from_dir(args.plugin_dir)
+            if args.entry_points:
+                load_entry_point_plugins()
+            items = list_plugins()
+            if args.as_json:
+                print(json.dumps({"plugins": items}, ensure_ascii=False, indent=2))
+            else:
+                print(format_plugins_table(items))
+            return 0
 
     if args.command == "cad":
         return handle_cad_command(args)
