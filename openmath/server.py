@@ -6,9 +6,9 @@ import pathlib
 import tempfile
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -19,6 +19,7 @@ from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
+from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -177,6 +178,17 @@ def create_app() -> FastAPI:
             formats=(),
         )
         return summary
+
+    @app.post("/mcp")
+    async def mcp_streamable_http(request: Request):
+        body = await request.json()
+        if isinstance(body, list):
+            responses = [r for r in (handle_jsonrpc_message(item) for item in body) if r is not None]
+            return JSONResponse(content=responses, status_code=200 if responses else 202)
+        resp = handle_jsonrpc_message(body)
+        if resp is None:
+            return Response(status_code=202)
+        return JSONResponse(content=resp)
 
     # Serve built Vite frontend if present
     if WEB_DIST_DIR.exists() and (WEB_DIST_DIR / "index.html").exists():
