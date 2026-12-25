@@ -146,4 +146,78 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failed404).toEqual([]);
   });
+
+  test("W6 UX: live CSV table import, Ctrl+F sheet search, error navigator, and GOST/SP function catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // Switch to GOST example which contains a live TableRegionCard
+    await page.getByLabel("Инженерные примеры").selectOption("gost_beam_and_3d_plate");
+    await expect(page.locator(".om-table-card").first()).toBeVisible({ timeout: 10_000 });
+
+    // 1. Live Table CSV import directly in TableRegionCard + auto-fit toggle
+    await expect(page.getByRole("button", { name: "Импорт CSV/XLSX" }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Экспорт CSV" }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Автоширина" }).first()).toBeVisible();
+    const csvPayload = Buffer.from(
+      "\uFEFFПараметр;Нагрузка [kN/m];Пролет [m]\r\nБалка 1;16.5;6.0\r\nБалка 2;22.0;7.2\r\n",
+      "utf-8"
+    );
+    await page
+      .locator(".om-table-card input[type='file']")
+      .first()
+      .setInputFiles({ name: "beam_loads.csv", mimeType: "text/csv", buffer: csvPayload });
+    await expect(page.locator(".om-table-note").first()).toContainText("Загружено: 2×3", {
+      timeout: 8_000,
+    });
+    await expect(page.locator(".om-table-card input.om-cell-unit").nth(1)).toHaveValue("kN/m");
+
+    // 2. Engineering / GOST / SP / ODE function catalog dropdown
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    await expect(page.getByRole("dialog", { name: "Каталог функций" })).toBeVisible();
+    await page.locator(".om-fn-search-input").fill("sp_concrete");
+    await page.locator(".om-fn-item").first().click();
+    await expect(page.locator(".om-res-tex", { hasText: "14.5" }).first()).toBeVisible({
+      timeout: 8_000,
+    });
+
+    // 3. Ctrl+F quick sheet search across variables and text
+    await page.keyboard.press("Control+f");
+    await expect(page.getByRole("search", { name: "Поиск по листу" })).toBeVisible();
+    await page.locator(".om-search-input").fill("sigma_max");
+    await expect(page.locator(".om-search-count")).toContainText("1 /");
+    await page.locator(".om-search-input").press("Enter");
+    await expect(page.locator(".om-region-search-hit").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("search", { name: "Поиск по листу" })).toHaveCount(0);
+
+    // 4. Error navigator drawer (badge + jump to broken formula)
+    await page.getByRole("button", { name: "+ Формула" }).click();
+    const brokenCard = page.locator(".om-region").last();
+    await brokenCard.scrollIntoViewIfNeeded();
+    const brokenField = brokenCard.locator("math-field");
+    await brokenField.click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("err := missing_var + 1", { delay: 20 });
+    await expect(page.locator(".om-error-pill-bad")).toContainText("Ошибок: 1", {
+      timeout: 8_000,
+    });
+    await page.locator(".om-error-pill-bad").click();
+    await expect(page.getByRole("region", { name: "Навигация по ошибкам расчёта" })).toBeVisible();
+    await page.locator(".om-error-row").first().click();
+    await expect(brokenCard).toHaveClass(/om-region-selected/);
+
+    expect(consoleErrors).toEqual([]);
+  });
 });

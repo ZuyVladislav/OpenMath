@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MathfieldElement } from "mathlive";
 import {
   downloadExport,
@@ -9,6 +9,7 @@ import {
   loadExample,
 } from "./api";
 import { BatchModal } from "./components/BatchModal";
+import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
 import type { ExampleMeta, Region, RegionKind, Worksheet } from "./types";
@@ -203,6 +204,12 @@ export const App: React.FC = () => {
   const [minPages, setMinPages] = useState<number>(1);
   const [status, setStatus] = useState<string>("Готов");
   const [showBatch, setShowBatch] = useState(false);
+  const [showErrorsPanel, setShowErrorsPanel] = useState(false);
+  const [activeErrorIdx, setActiveErrorIdx] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchIdx, setSearchIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [recoveryBanner, setRecoveryBanner] = useState<{
     title: string;
     savedAt: string;
@@ -570,7 +577,92 @@ export const App: React.FC = () => {
     [minPages, worksheet.regions, cursor, commitWorksheet]
   );
 
-  // Mathcad Prime 1-to-1 keyboard shortcuts + multi-select clipboard + click-and-type
+  const focusAndScrollToRegion = useCallback((region: Region) => {
+    setSelectedIds([region.id]);
+    setCursor(null);
+    if (region.kind === "math") {
+      setAutoFocusId(region.id);
+    } else {
+      setAutoFocusId(null);
+    }
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-region-id="${region.id}"]`);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }, []);
+
+  const errorRegions = useMemo(() => {
+    return [...worksheet.regions]
+      .filter((r) => r.result && !r.result.ok)
+      .sort((a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x);
+  }, [worksheet.regions]);
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const sorted = [...worksheet.regions].sort(
+      (a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x
+    );
+    return sorted.filter((r) => {
+      const hayParts: string[] = [
+        r.expression || "",
+        r.alias || "",
+        r.text || "",
+        r.table_name || "",
+        (r.headers || []).join(" "),
+        (r.rows || []).flat().map(String).join(" "),
+        r.plot_title || "",
+        (r.plot_exprs || []).join(" "),
+        (r.plot_secondary_exprs || []).join(" "),
+        (r.plot_markers || []).join(" "),
+        r.program_target || "",
+        r.program_code || "",
+        (r.constraints || []).join(" "),
+        r.area_title || "",
+        r.result?.display_value || "",
+        r.result?.unit || "",
+        r.result?.error || "",
+      ];
+      return hayParts.join(" ").toLowerCase().includes(q);
+    });
+  }, [worksheet.regions, searchQuery]);
+
+  const searchMatchIds = useMemo(() => searchMatches.map((r) => r.id), [searchMatches]);
+
+  const jumpToSearchMatch = useCallback(
+    (idx: number) => {
+      if (searchMatches.length === 0) return;
+      const wrapped = ((idx % searchMatches.length) + searchMatches.length) % searchMatches.length;
+      setSearchIdx(wrapped);
+      focusAndScrollToRegion(searchMatches[wrapped]);
+    },
+    [searchMatches, focusAndScrollToRegion]
+  );
+
+  const jumpToError = useCallback(
+    (idx: number) => {
+      if (errorRegions.length === 0) return;
+      const wrapped = ((idx % errorRegions.length) + errorRegions.length) % errorRegions.length;
+      setActiveErrorIdx(wrapped);
+      focusAndScrollToRegion(errorRegions[wrapped]);
+    },
+    [errorRegions, focusAndScrollToRegion]
+  );
+
+  const handlePickCatalogFunction = useCallback(
+    (entry: FunctionEntry) => {
+      if (entry.regionKind === "solve") {
+        addRegion("solve");
+        return;
+      }
+      addRegion("math", entry.snippet);
+    },
+    [addRegion]
+  );
+
+  // Mathcad Prime 1-to-1 keyboard shortcuts + Ctrl+F sheet search + multi-select clipboard + click-and-type
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -582,12 +674,31 @@ export const App: React.FC = () => {
       const ctrl = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
+      if (ctrl && !e.shiftKey && !e.altKey && key === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 20);
+        return;
+      }
+
       if (e.key === "F9") {
         e.preventDefault();
         triggerEvaluate(worksheet);
         return;
       }
       if (e.key === "Escape") {
+        if (searchOpen) {
+          setSearchOpen(false);
+          setSearchQuery("");
+          return;
+        }
+        if (showErrorsPanel) {
+          setShowErrorsPanel(false);
+          return;
+        }
         setSelectedIds([]);
         setCursor(null);
         return;
@@ -668,6 +779,8 @@ export const App: React.FC = () => {
     selectedId,
     selectedIds,
     cursor,
+    searchOpen,
+    showErrorsPanel,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -851,6 +964,33 @@ export const App: React.FC = () => {
           <div className="om-tabs-right">
             <button
               type="button"
+              className={`om-tool ${searchOpen ? "om-tool-active" : ""}`}
+              title="Поиск по переменным и тексту листа (Ctrl+F)"
+              onClick={() => {
+                setSearchOpen((v) => !v);
+                window.setTimeout(() => searchInputRef.current?.focus(), 20);
+              }}
+            >
+              Поиск
+            </button>
+            <button
+              type="button"
+              className={`om-error-pill ${
+                errorRegions.length > 0 ? "om-error-pill-bad" : "om-error-pill-ok"
+              }`}
+              title="Показать список ошибок расчёта и перейти к проблемным блокам"
+              onClick={() => {
+                if (errorRegions.length > 0) {
+                  setShowErrorsPanel((v) => !v);
+                } else {
+                  setShowErrorsPanel(false);
+                }
+              }}
+            >
+              Ошибок: {errorRegions.length}
+            </button>
+            <button
+              type="button"
               className="om-tool"
               disabled={past.length === 0}
               title="Отменить (Ctrl+Z)"
@@ -889,6 +1029,7 @@ export const App: React.FC = () => {
               <button type="button" className="om-tool" onClick={() => addRegion("area")}>
                 + Область (Area)
               </button>
+              <FunctionCatalogDropdown onPick={handlePickCatalogFunction} />
               <select
                 className="om-select"
                 defaultValue=""
@@ -1304,11 +1445,127 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {searchOpen && (
+        <div className="om-search-bar" role="search" aria-label="Поиск по листу">
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="om-search-input"
+            placeholder="Поиск переменной, формулы, текста или ячейки..."
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setSearchIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToSearchMatch(e.shiftKey ? searchIdx - 1 : searchIdx + 1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                setSearchOpen(false);
+                setSearchQuery("");
+              }
+            }}
+          />
+          <span className="om-search-count">
+            {searchQuery.trim()
+              ? searchMatches.length > 0
+                ? `${Math.min(searchIdx + 1, searchMatches.length)} / ${searchMatches.length}`
+                : "0 совпадений"
+              : "Введите запрос"}
+          </span>
+          <button
+            type="button"
+            className="om-mini-btn"
+            disabled={searchMatches.length === 0}
+            title="Предыдущее совпадение (Shift+Enter)"
+            onClick={() => jumpToSearchMatch(searchIdx - 1)}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            disabled={searchMatches.length === 0}
+            title="Следующее совпадение (Enter)"
+            onClick={() => jumpToSearchMatch(searchIdx + 1)}
+          >
+            ↓
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            title="Закрыть поиск (Esc)"
+            onClick={() => {
+              setSearchOpen(false);
+              setSearchQuery("");
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {showErrorsPanel && errorRegions.length > 0 && (
+        <div className="om-error-drawer" role="region" aria-label="Навигация по ошибкам расчёта">
+          <div className="om-error-drawer-head">
+            <strong>Ошибки расчёта ({errorRegions.length})</strong>
+            <div className="om-error-drawer-nav">
+              <button
+                type="button"
+                className="om-mini-btn"
+                onClick={() => jumpToError(activeErrorIdx - 1)}
+              >
+                ↑ Пред.
+              </button>
+              <button
+                type="button"
+                className="om-mini-btn"
+                onClick={() => jumpToError(activeErrorIdx + 1)}
+              >
+                ↓ След.
+              </button>
+              <button
+                type="button"
+                className="om-mini-btn"
+                onClick={() => setShowErrorsPanel(false)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          <div className="om-error-drawer-list">
+            {errorRegions.map((errReg, idx) => {
+              const title =
+                errReg.expression ||
+                errReg.plot_title ||
+                errReg.program_target ||
+                errReg.table_name ||
+                errReg.id;
+              return (
+                <button
+                  key={errReg.id}
+                  type="button"
+                  className={`om-error-row ${selectedId === errReg.id ? "om-error-row-active" : ""}`}
+                  onClick={() => jumpToError(idx)}
+                >
+                  <span className="om-error-row-loc">Стр. {errReg.page || 1}</span>
+                  <code className="om-error-row-expr">{title.slice(0, 40)}</code>
+                  <span className="om-error-row-msg">{errReg.result?.error || "Ошибка вычисления"}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="om-workspace">
         <UnitsPalette onInsertLatex={handleInsertLatex} />
         <MathCanvas
           worksheet={worksheet}
           selectedIds={selectedIds}
+          searchMatchIds={searchMatchIds}
           autoFocusId={autoFocusId}
           cursor={cursor}
           zoom={zoom}

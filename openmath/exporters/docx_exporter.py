@@ -133,15 +133,50 @@ def _add_blank_line(body: etree._Element) -> None:
     _add_run(p, "")
 
 
+def _compute_docx_col_widths_dxa(
+    headers: list[str],
+    rows: list[list[Any]],
+    ncols: int,
+    total_dxa: int = 9350,
+) -> list[int]:
+    """Auto-fit DOCX column widths in twips (dxa) based on header & content lengths."""
+    if ncols <= 1:
+        return [total_dxa]
+    weights: list[float] = []
+    for ci in range(ncols):
+        max_len = 5.0
+        if ci < len(headers):
+            max_len = max(max_len, len(str(headers[ci])) * 1.15)
+        for row in rows[:200]:
+            if ci < len(row):
+                txt = str(row[ci])
+                longest_line = max((len(ln) for ln in txt.splitlines()), default=0)
+                max_len = max(max_len, float(longest_line))
+        weights.append(min(max_len, 42.0))
+
+    min_dxa = min(900, int(total_dxa / (ncols * 1.7)))
+    w_sum = sum(weights) or float(ncols)
+    widths = [max(min_dxa, int(round(total_dxa * (w / w_sum)))) for w in weights]
+    cur_sum = sum(widths)
+    if cur_sum != total_dxa:
+        scale = total_dxa / max(cur_sum, 1)
+        widths = [max(450, int(round(w * scale))) for w in widths]
+        diff = total_dxa - sum(widths)
+        widest_idx = max(range(ncols), key=lambda idx: widths[idx])
+        widths[widest_idx] += diff
+    return widths
+
+
 def _add_table(body: etree._Element, headers: list[str], rows: list[list[Any]]) -> None:
-    """Add a classic white-background table with thin black borders (no gray fills)."""
+    """Add a classic white-background table with thin black borders, auto-fitted columns, and repeating GOST header."""
     ncols = max(len(headers), max((len(r) for r in rows), default=1))
-    col_w = int(9350 / max(ncols, 1))
+    col_widths = _compute_docx_col_widths_dxa(headers, rows, ncols, total_dxa=9350)
+    total_w = sum(col_widths)
 
     tbl = etree.SubElement(body, f"{_W}tbl")
     tblpr = etree.SubElement(tbl, f"{_W}tblPr")
     tblw = etree.SubElement(tblpr, f"{_W}tblW")
-    tblw.set(f"{_W}w", str(col_w * ncols))
+    tblw.set(f"{_W}w", str(total_w))
     tblw.set(f"{_W}type", "dxa")
     jc = etree.SubElement(tblpr, f"{_W}jc")
     jc.set(f"{_W}val", "center")
@@ -154,6 +189,10 @@ def _add_table(body: etree._Element, headers: list[str], rows: list[list[Any]]) 
         b.set(f"{_W}space", "0")
         b.set(f"{_W}color", "000000")
 
+    # Strict ECMA-376 CT_TblPr order: tblBorders -> tblLayout -> tblCellMar
+    layout = etree.SubElement(tblpr, f"{_W}tblLayout")
+    layout.set(f"{_W}type", "fixed")
+
     cell_mar = etree.SubElement(tblpr, f"{_W}tblCellMar")
     for side, val in (("top", "60"), ("left", "100"), ("bottom", "60"), ("right", "100")):
         m = etree.SubElement(cell_mar, f"{_W}{side}")
@@ -161,9 +200,9 @@ def _add_table(body: etree._Element, headers: list[str], rows: list[list[Any]]) 
         m.set(f"{_W}type", "dxa")
 
     grid = etree.SubElement(tbl, f"{_W}tblGrid")
-    for _ in range(ncols):
+    for cw in col_widths:
         gc = etree.SubElement(grid, f"{_W}gridCol")
-        gc.set(f"{_W}w", str(col_w))
+        gc.set(f"{_W}w", str(cw))
 
     def _emit_row(cells: list[Any], is_header: bool) -> None:
         tr = etree.SubElement(tbl, f"{_W}tr")
@@ -175,7 +214,7 @@ def _add_table(body: etree._Element, headers: list[str], rows: list[list[Any]]) 
             tc = etree.SubElement(tr, f"{_W}tc")
             tcpr = etree.SubElement(tc, f"{_W}tcPr")
             tcw = etree.SubElement(tcpr, f"{_W}tcW")
-            tcw.set(f"{_W}w", str(col_w))
+            tcw.set(f"{_W}w", str(col_widths[c_idx]))
             tcw.set(f"{_W}type", "dxa")
             txt = str(cells[c_idx]) if c_idx < len(cells) else ""
             p = _make_p(tc, jc="center" if is_header else "left", space_before=0, space_after=0, line=240)
