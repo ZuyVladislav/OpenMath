@@ -11,9 +11,10 @@ build/
 .mypy_cache/
 .ruff_cache/
 
-# Node / Frontend
+# Node / Frontend / Desktop
 web/node_modules/
 web/dist/
+desktop/src-tauri/target/
 npm-debug.log*
 
 # Local outputs & temporary artifacts
