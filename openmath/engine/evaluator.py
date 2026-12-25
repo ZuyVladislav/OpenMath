@@ -15,6 +15,7 @@ import ast
 import copy
 import math
 import re
+import time
 import unicodedata
 from typing import Any
 
@@ -753,19 +754,26 @@ def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str])
             b_num = float(b_val.to(x_unit).magnitude) if x_unit is not None and isinstance(b_val, pint.Quantity) else float(b_val)
 
             # Probe midpoint to discover integrand unit
+            integrand_tree = ast.parse(integrand_src, mode="eval")
+            dv_int = defined_vars | {var_name}
+            use_fast_int = not any(k in integrand_src for k in ("summation(", "mproduct(", "integrate(", "diff("))
             mid = 0.5 * (a_num + b_num)
             probe_env = dict(env)
             probe_env[var_name] = ureg.Quantity(mid, x_unit) if x_unit is not None else mid
-            probe_y = _eval_ast_expr(integrand_src, probe_env, defined_vars | {var_name})
+            probe_y = _eval_parsed_ast(integrand_tree, probe_env, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, probe_env, dv_int)
             y_unit = probe_y.units if isinstance(probe_y, pint.Quantity) else None
 
+            t0_quad = time.monotonic()
+            le_int = dict(env)
+
             def _f(xv: float) -> float:
-                le = dict(env)
-                le[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
-                yv = _eval_ast_expr(integrand_src, le, defined_vars | {var_name})
+                if (time.monotonic() - t0_quad) > 4.0:
+                    raise RuntimeError("Numerical integral exceeded 4.0s time budget")
+                le_int[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
+                yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
                 return float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
 
-            val, _err = sp_integrate.quad(_f, a_num, b_num)
+            val, _err = sp_integrate.quad(_f, a_num, b_num, limit=40)
             if y_unit is not None and x_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, y_unit * x_unit))
             if y_unit is not None:
@@ -824,7 +832,10 @@ def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str])
                 acc = None
                 le = dict(env)
                 dv = defined_vars | {var_name}
-                for idx in it_vals:
+                t0_sum = time.monotonic()
+                for s_i, idx in enumerate(it_vals):
+                    if (s_i & 63) == 0 and (time.monotonic() - t0_sum) > 4.0:
+                        raise RuntimeError(f"{fname} exceeded 4.0s time budget")
                     le[var_name] = int(round(float(idx))) if float(idx).is_integer() else float(idx)
                     term = _eval_parsed_ast(body_tree, le, dv)
                     if acc is None:
@@ -834,12 +845,15 @@ def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str])
                 return acc if acc is not None else (1.0 if is_prod else 0.0)
             start = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)))))
             end = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars)))))
-            if end - start > 100_000:
+            if end - start > 25_000:
                 raise RuntimeError(f"{fname} range too large ({end - start + 1} iterations)")
             acc = None
             le = dict(env)
             dv = defined_vars | {var_name}
-            for idx in range(start, end + 1):
+            t0_sum = time.monotonic()
+            for s_i, idx in enumerate(range(start, end + 1)):
+                if (s_i & 63) == 0 and (time.monotonic() - t0_sum) > 4.0:
+                    raise RuntimeError(f"{fname} exceeded 4.0s time budget")
                 le[var_name] = idx
                 term = _eval_parsed_ast(body_tree, le, dv)
                 if acc is None:
@@ -1238,10 +1252,12 @@ def _eval_symbolic(
     )
     for sym in free_syms:
         sname = str(sym)
-        if sname in solve_vars:
+        sname_n = unicodedata.normalize("NFKC", sname)
+        if sname in solve_vars or sname_n in solve_vars:
             continue
-        if sname in env:
-            val = env[sname]
+        env_key = sname if sname in env else (sname_n if sname_n in env else None)
+        if env_key is not None:
+            val = env[env_key]
             if isinstance(val, pint.Quantity) and not isinstance(val.magnitude, np.ndarray):
                 try:
                     env_subs[sym] = sp.Float(float(val.to_base_units().magnitude))
@@ -1265,15 +1281,16 @@ def _eval_symbolic(
             if is_system:
                 target_syms = [sp.Symbol(a) for a in op_args] if op_args else sorted(free_syms - set(env_subs.keys()), key=str)
                 eqs_sub = [eq.subs(env_subs) for eq in res] if env_subs else res
-                sol = sp.solve(eqs_sub, target_syms, dict=True)
+                sol = sp.solve(eqs_sub, target_syms, dict=True, simplify=False, check=False)
                 res = sol[0] if isinstance(sol, list) and sol else sol
             else:
                 var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
                 eq_sub = res.subs(env_subs) if env_subs else res
-                sol = sp.solve(eq_sub, var)
+                sol = sp.solve(eq_sub, var, simplify=False, check=False)
                 res = sol
         elif op_name == "simplify":
-            res = sp.simplify(res.subs(env_subs) if env_subs and not is_system else res)
+            cand = res.subs(env_subs) if env_subs and not is_system else res
+            res = sp.simplify(cand) if (not isinstance(cand, sp.Basic) or sp.count_ops(cand) <= 120) else cand
         elif op_name == "expand":
             res = sp.expand(res)
         elif op_name == "factor":
@@ -1813,7 +1830,10 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                         [float(x.magnitude) if isinstance(x, pint.Quantity) else x for x in live_arr],
                                         dtype=object if any(isinstance(x, (str, np.ndarray, list, pint.Quantity)) for x in live_arr) else float,
                                     )
-                                for iv in rng:
+                                t0_rng1 = time.monotonic()
+                                for r_idx1, iv in enumerate(rng):
+                                    if (r_idx1 & 31) == 0 and (time.monotonic() - t0_rng1) > 5.0:
+                                        raise RuntimeError("1D range assignment exceeded 5.0s time budget")
                                     le[ivar] = int(round(float(iv)))
                                     pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
                                     val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
@@ -1940,9 +1960,14 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                                 le2 = dict(env)
                                 le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
+                                t0_rng2 = time.monotonic()
+                                r_cnt2 = 0
                                 if iv1 is not None and iv1 == iv2:
                                     # Same range variable in both indices (e.g. diagonal `M[n, n] := 3*n + 0.1`)
                                     for (v1, p1), (_, p2) in zip(coords_r, coords_c):
+                                        r_cnt2 += 1
+                                        if (r_cnt2 & 31) == 0 and (time.monotonic() - t0_rng2) > 5.0:
+                                            raise RuntimeError("2D range assignment exceeded 5.0s time budget")
                                         le2[iv1] = int(round(float(v1)))
                                         val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
                                         if isinstance(val_ij, pint.Quantity):
@@ -1959,6 +1984,9 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                         if iv1:
                                             le2[iv1] = int(round(float(v1)))
                                         for v2, p2 in coords_c:
+                                            r_cnt2 += 1
+                                            if (r_cnt2 & 31) == 0 and (time.monotonic() - t0_rng2) > 5.0:
+                                                raise RuntimeError("2D range assignment exceeded 5.0s time budget")
                                             if iv2:
                                                 le2[iv2] = int(round(float(v2)))
                                             val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
