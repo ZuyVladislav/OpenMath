@@ -25,6 +25,7 @@ from openmath.exporters.html_exporter import worksheet_to_html
 from openmath.exporters.latex_exporter import worksheet_to_latex
 from openmath.exporters.markdown_exporter import worksheet_to_markdown
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.exporters.xlsx_exporter import worksheet_to_xlsx_bytes
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
@@ -286,6 +287,15 @@ def create_app() -> FastAPI:
             content=html_src.encode("utf-8"),
             media_type="text/html; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="OpenMath Report.html"'},
+        )
+
+    @app.post("/api/export/xlsx")
+    def api_export_xlsx(worksheet: Worksheet) -> Response:
+        xlsx_bytes = worksheet_to_xlsx_bytes(worksheet, auto_evaluate=True)
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Report.xlsx"'},
         )
 
     @app.post("/api/batch/zip")

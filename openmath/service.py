@@ -222,6 +222,10 @@ def export_sheet_service(
         from openmath.exporters.markdown_exporter import export_markdown
 
         export_markdown(ws_eval, dst)
+    elif fmt == "xlsx":
+        from openmath.exporters.xlsx_exporter import export_xlsx
+
+        export_xlsx(ws_eval, dst, auto_evaluate=False)
     elif fmt in ("html", "htm"):
         from openmath.exporters.html_exporter import export_html
 

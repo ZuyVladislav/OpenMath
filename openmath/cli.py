@@ -18,6 +18,7 @@ from openmath.exporters.html_exporter import export_html
 from openmath.exporters.latex_exporter import export_latex
 from openmath.exporters.markdown_exporter import export_markdown
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.exporters.xlsx_exporter import export_xlsx
 from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
@@ -28,6 +29,7 @@ from openmath.plugins import (
     load_entry_point_plugins,
     load_plugins_from_dir,
 )
+from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffold_project
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
 
@@ -55,17 +57,17 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--validate", action="store_true", help="Run XSD/OPC validation")
 
     # export
-    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.tex/.md/.html/.omath.json")
+    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.tex/.md/.html/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
-    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .tex, .md, .html, .json)")
+    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .json)")
 
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx, .omath.json, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .tex, .md, .html, or .scad",
+        help="Convert .mcdx, .omath.json, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, or .scad",
     )
     p_conv.add_argument("input", help="Input .omath.json, .mcdx, or Jupyter .ipynb")
-    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .tex, .md, .html, .scad)")
+    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
     p_conv.add_argument(
@@ -119,6 +121,22 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--strict", action="store_true", help="Also fail if worksheet has lint errors")
     p_ver.add_argument("--json", dest="as_json", action="store_true", help="Output verification report as JSON")
 
+    # new (project/sheet scaffolding)
+    p_new = sub.add_parser(
+        "new",
+        help="Scaffold a new GOST calculation sheet from a built-in engineering template",
+    )
+    p_new.add_argument(
+        "template",
+        nargs="?",
+        choices=tuple(SCAFFOLD_CATALOG.keys()),
+        help="Template name: gost-report, sopromat-beam, cad-part, batch-study",
+    )
+    p_new.add_argument("-o", "--output", help="Output .omath.json path or target directory")
+    p_new.add_argument("--title", default=None, help="Custom calculation title")
+    p_new.add_argument("--author", default=None, help="Custom author name")
+    p_new.add_argument("--list", dest="list_templates", action="store_true", help="List available templates")
+
     # plugins
     p_plug = sub.add_parser("plugins", help="Manage and inspect custom OpenMath function plugins")
     plug_sub = p_plug.add_subparsers(dest="plugins_command", required=True)
@@ -171,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
             export_pdf(ws, out)
         elif suf == ".docx":
             export_docx(ws, out)
+        elif suf == ".xlsx":
+            export_xlsx(ws, out, auto_evaluate=False)
         elif suf == ".tex":
             export_latex(ws, out)
         elif suf == ".md":
@@ -206,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
             export_pdf(ws, out)
         elif suf == ".docx":
             export_docx(ws, out)
+        elif suf == ".xlsx":
+            export_xlsx(ws, out, auto_evaluate=False)
         elif suf == ".tex":
             export_latex(ws, out)
         elif suf == ".md":
@@ -293,6 +315,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_verify_report_text(rep))
         return 0 if rep.ok else 1
+
+    if args.command == "new":
+        if args.list_templates or not args.template:
+            print(json.dumps({"templates": list_scaffold_templates()}, ensure_ascii=False, indent=2))
+            return 0
+        if not args.output:
+            print("Error: -o/--output is required when generating a template.", file=sys.stderr)
+            return 2
+        info = scaffold_project(args.template, args.output, title=args.title, author=args.author)
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return 0
 
     if args.command == "plugins":
         if args.plugins_command == "list":
