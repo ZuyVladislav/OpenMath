@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import cmath
 import math
+import time
 from typing import Any, Callable
 
 import numpy as np
@@ -25,6 +26,7 @@ from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
+from openmath.engine.uncertainty import make_uncertainty_builtins
 from openmath.units import get_ureg
 
 
@@ -222,7 +224,10 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return out_obj
         arrA = np.asarray(rawA, dtype=float)
         arrb = np.asarray(rawb, dtype=float)
-        x = np.linalg.solve(arrA, arrb)
+        if arrA.ndim == 2 and arrA.shape[0] != arrA.shape[1]:
+            x, *_ = np.linalg.lstsq(arrA, arrb, rcond=None)
+        else:
+            x = np.linalg.solve(arrA, arrb)
         if ub is not None and uA is not None:
             return ureg.Quantity(x, ub / uA)
         if ub is not None:
@@ -239,8 +244,11 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         n = max(2, int(round(float(_strip_dimless(n_points)))))
         y_init = np.atleast_1d(np.asarray(_mag(y0), dtype=float)).ravel()
         t_eval = np.linspace(t_start, t_end, n + 1)
+        t0_wall = time.monotonic()
 
         def _rhs(t: float, y: np.ndarray) -> np.ndarray:
+            if (time.monotonic() - t0_wall) > 4.0:
+                raise RuntimeError("rkadapt exceeded 4.0s time budget")
             out = deriv_fn(t, y if len(y) > 1 else float(y[0]))
             return np.atleast_1d(np.asarray(_mag(out), dtype=float)).ravel()
 
@@ -1483,4 +1491,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_interp_builtins(),
         **make_fem_builtins(origin=origin),
         **make_control_dsp_builtins(),
+        **make_uncertainty_builtins(),
     }
