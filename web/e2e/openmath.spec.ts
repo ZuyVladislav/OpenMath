@@ -797,4 +797,82 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W14: GOST Title Page toggle, Snippets library (builtin + custom save), and SHA-256 Sign-off & Verify", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Toggle GOST Title Page on Document & GOST tab and verify PDF downloads cleanly
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    const titlePageBtn = page.getByRole("button", { name: "Титульный лист ГОСТ" });
+    await expect(titlePageBtn).toBeVisible();
+    await titlePageBtn.click();
+    await expect(titlePageBtn).toHaveClass(/om-tool-active/);
+    const pdfDlPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "PDF 2D" }).click();
+    const pdfDl = await pdfDlPromise;
+    expect(pdfDl.suggestedFilename().toLowerCase()).toMatch(/\.pdf$/);
+
+    // 2. Open Snippets tab in left palette -> insert built-in snippet + save selected block as custom snippet
+    await page.getByRole("tab", { name: "Сниппеты" }).click();
+    const snippetsPanel = page.getByLabel("Библиотека сниппетов");
+    await expect(snippetsPanel).toBeVisible();
+    await expect(snippetsPanel).toContainText("Проверка прочности σ ≤ Ry");
+    await expect(snippetsPanel).toContainText("Шапка раздела");
+    await expect(snippetsPanel).toContainText("Расчёт по ГОСТ");
+
+    const beforeRegions = await page.locator(".om-region").count();
+    await snippetsPanel.getByRole("button", { name: /Проверка прочности/ }).click();
+    await expect(page.locator(".om-region")).toHaveCount(beforeRegions + 4);
+    await expect(page.locator(".om-res-tex", { hasText: "1.6" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // Save selected blocks as custom snippet -> persisted in localStorage
+    await snippetsPanel.locator("input[type='text']").fill("Мой расчётный блок");
+    await snippetsPanel.getByRole("button", { name: /\+ Сохранить/ }).click();
+    await expect(snippetsPanel).toContainText("Мой расчётный блок");
+
+    // 3. Sign-off (SHA-256) modal -> Sign -> Verify OK -> Tamper formula -> Verify detects mismatch
+    await page.getByRole("button", { name: /Утвердить \(SHA-256\)/ }).click();
+    const signDialog = page.getByRole("dialog", { name: "Контрольный штамп SHA-256" });
+    await expect(signDialog).toBeVisible();
+    await signDialog.getByRole("button", { name: "Подписать лист (SHA-256)" }).click();
+    await expect(signDialog.locator(".om-signoff-stamp-card")).toContainText("Combined SHA-256", {
+      timeout: 10_000,
+    });
+    await signDialog.getByRole("button", { name: "Проверить целостность (Verify)" }).click();
+    await expect(signDialog.locator(".om-verify-ok")).toContainText("Целостность подтверждена", {
+      timeout: 10_000,
+    });
+    await signDialog.getByRole("button", { name: "✕" }).click();
+    await expect(page.getByRole("button", { name: /✓ Утвердить \(SHA-256\)/ })).toBeVisible();
+
+    // Tamper with a formula -> open Signoff modal -> Verify detects mismatch
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByRole("button", { name: "+ Формула" }).click();
+    await page.getByRole("button", { name: /✓ Утвердить \(SHA-256\)/ }).click();
+    await signDialog.getByRole("button", { name: "Проверить целостность (Verify)" }).click();
+    await expect(signDialog.locator(".om-verify-fail")).toContainText("расхождение целостности", {
+      timeout: 10_000,
+    });
+    await signDialog.getByRole("button", { name: "✕" }).click();
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

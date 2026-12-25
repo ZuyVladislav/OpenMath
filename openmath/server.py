@@ -30,6 +30,7 @@ from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
+from openmath.signoff import sign_worksheet, verify_worksheet
 
 ROOT_DIR = (
     pathlib.Path(getattr(sys, "_MEIPASS"))
@@ -52,6 +53,18 @@ class DiffRequest(BaseModel):
     new_worksheet: Worksheet
     include_unchanged: bool = True
     format: str = "json"
+
+
+class SignRequest(BaseModel):
+    worksheet: Worksheet
+    author: str = ""
+    role: str = "Инженер-расчетчик"
+    comment: str = ""
+
+
+class VerifyRequest(BaseModel):
+    worksheet: Worksheet
+    strict: bool = False
 
 
 def create_app() -> FastAPI:
@@ -121,6 +134,27 @@ def create_app() -> FastAPI:
                 content=diff_to_markdown(rep).encode("utf-8"),
                 media_type="text/markdown; charset=utf-8",
             )
+        return rep.model_dump()
+
+    @app.post("/api/sign")
+    def api_sign(req: SignRequest) -> dict[str, Any]:
+        ws_signed, stamp, _sig = sign_worksheet(
+            req.worksheet,
+            author=req.author,
+            role=req.role,
+            comment=req.comment,
+            embed=True,
+            save_sheet=False,
+            write_sidecar=False,
+        )
+        return {
+            "worksheet": ws_signed.model_dump(),
+            "signoff": stamp.model_dump(),
+        }
+
+    @app.post("/api/verify")
+    def api_verify(req: VerifyRequest) -> dict[str, Any]:
+        rep = verify_worksheet(req.worksheet, strict=req.strict)
         return rep.model_dump()
 
     @app.get("/api/examples")

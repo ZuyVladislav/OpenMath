@@ -9,6 +9,8 @@ import type {
   CadTemplateInfo,
   ExampleMeta,
   LintReport,
+  SignWorksheetResponse,
+  VerifyReport,
   Worksheet,
   WorksheetDiffReport,
 } from "./types";
@@ -152,6 +154,32 @@ export async function downloadDiffReport(
   a.download = `${baseName || "OpenMath"} Diff.${format}`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export async function signWorksheetApi(
+  worksheet: Worksheet,
+  author: string,
+  role: string,
+  comment = ""
+): Promise<SignWorksheetResponse> {
+  const res = await fetch(`${API_BASE}/api/sign`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worksheet, author, role, comment }),
+  });
+  return handleJson<SignWorksheetResponse>(res);
+}
+
+export async function verifyWorksheetApi(
+  worksheet: Worksheet,
+  strict = false
+): Promise<VerifyReport> {
+  const res = await fetch(`${API_BASE}/api/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worksheet, strict }),
+  });
+  return handleJson<VerifyReport>(res);
 }
 
 export type ExportFormat = "mcdx" | "pdf" | "docx" | "latex" | "markdown" | "html";
