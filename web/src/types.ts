@@ -373,3 +373,27 @@ export interface ScaffoldTemplateInfo {
   description: string;
   extra_files: string[];
 }
+
+export interface DesignCheckItem {
+  id: string;
+  label: string;
+  expression: string;
+  kind: "inequality" | "verdict" | "utilization" | "safety_factor";
+  status: "PASS" | "FAIL";
+  value?: unknown;
+  display_value: string;
+  unit: string;
+  utilization_pct?: number | null;
+  margin?: number | null;
+  message: string;
+}
+
+export interface DesignChecksReport {
+  title: string;
+  total_checks: number;
+  passed: number;
+  failed: number;
+  ok: boolean;
+  max_utilization_pct?: number | null;
+  checks: DesignCheckItem[];
+}

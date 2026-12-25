@@ -8,6 +8,8 @@ import type {
   CadStlPreviewResponse,
   CadTemplateGenerateResponse,
   CadTemplateInfo,
+  DesignCheckItem,
+  DesignChecksReport,
   ExampleMeta,
   LintReport,
   ScaffoldTemplateInfo,
@@ -475,4 +477,126 @@ export async function downloadCadTable(
   a.click();
   URL.revokeObjectURL(url);
   return fname;
+}
+
+function buildFallbackDesignChecks(worksheet: Worksheet): DesignChecksReport {
+  const checks: DesignCheckItem[] = [];
+  const ineqRe = /(<=|>=|≤|≥|<|>)/;
+  const passTokens = ["ok", "pass", "годен", "проходит", "выполнено", "обеспечена", "да", "true"];
+  const failTokens = ["fail", "не годен", "не проходит", "перегруз", "превыш", "нет", "false"];
+  const utilRe = /^(util|k_isp|eta_load|load_ratio)/i;
+  const sfRe = /^(k_safety|k_def|k_sf|k_st|k_z|k_h|k_f|n_safety|sf_|fos|safety_factor|sf$)/i;
+
+  for (const r of worksheet.regions) {
+    if (r.kind !== "math" || !r.result || !r.result.ok) continue;
+    const expr = (r.expression || "").trim();
+    const assignIdx = expr.indexOf(":=");
+    const label = (r.alias || (assignIdx > 0 ? expr.slice(0, assignIdx) : r.id)).trim();
+    const disp = String(r.result.display_value ?? "").trim();
+    const lowDisp = disp.toLowerCase();
+    const numVal = Number(r.result.display_value);
+
+    if (
+      ineqRe.test(expr) &&
+      (lowDisp === "true" || lowDisp === "false" || numVal === 0 || numVal === 1)
+    ) {
+      const ok = lowDisp === "true" || numVal === 1;
+      checks.push({
+        id: r.id,
+        label,
+        expression: expr,
+        kind: "inequality",
+        status: ok ? "PASS" : "FAIL",
+        value: r.result.value,
+        display_value: disp,
+        unit: r.result.unit || "",
+        message: ok ? "Условие выполнено" : "Условие нарушено",
+      });
+    } else if (
+      /if_cond\s*\(/i.test(expr) ||
+      passTokens.some((tok) => lowDisp === tok) ||
+      failTokens.some((tok) => lowDisp === tok)
+    ) {
+      const isFail = failTokens.some((tok) => lowDisp.includes(tok));
+      const isPass = !isFail && passTokens.some((tok) => lowDisp.includes(tok));
+      if (isPass || isFail) {
+        checks.push({
+          id: r.id,
+          label,
+          expression: expr,
+          kind: "verdict",
+          status: isPass ? "PASS" : "FAIL",
+          value: r.result.value,
+          display_value: disp,
+          unit: r.result.unit || "",
+          message: disp,
+        });
+      }
+    } else if (utilRe.test(label) && Number.isFinite(numVal)) {
+      const utilPct = Math.round(numVal * 1000) / 10;
+      const ok = numVal <= 1.0 + 1e-9;
+      checks.push({
+        id: r.id,
+        label,
+        expression: expr,
+        kind: "utilization",
+        status: ok ? "PASS" : "FAIL",
+        value: numVal,
+        display_value: disp,
+        unit: r.result.unit || "",
+        utilization_pct: utilPct,
+        margin: Math.round((1 - numVal) * 1000) / 1000,
+        message: ok ? "В пределах допуска" : "Перегрузка (> 100%)",
+      });
+    } else if (sfRe.test(label) && Number.isFinite(numVal) && numVal > 0) {
+      const utilPct = Math.round((100 / numVal) * 10) / 10;
+      const ok = numVal >= 1.0 - 1e-9;
+      checks.push({
+        id: r.id,
+        label,
+        expression: expr,
+        kind: "safety_factor",
+        status: ok ? "PASS" : "FAIL",
+        value: numVal,
+        display_value: disp,
+        unit: r.result.unit || "",
+        utilization_pct: utilPct,
+        margin: Math.round((numVal - 1) * 1000) / 1000,
+        message: ok ? "Запас обеспечен" : "Недостаточный запас (< 1.0)",
+      });
+    }
+  }
+  const passed = checks.filter((c) => c.status === "PASS").length;
+  const failed = checks.length - passed;
+  const utils = checks
+    .map((c) => c.utilization_pct)
+    .filter((u): u is number => typeof u === "number" && Number.isFinite(u));
+  return {
+    title: worksheet.title,
+    total_checks: checks.length,
+    passed,
+    failed,
+    ok: failed === 0,
+    max_utilization_pct: utils.length > 0 ? Math.max(...utils) : null,
+    checks,
+  };
+}
+
+export async function fetchDesignChecks(
+  worksheet: Worksheet
+): Promise<{ report: DesignChecksReport; fallback: boolean }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/checks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(worksheet),
+    });
+    if (res.status === 404 || res.status === 405 || res.status === 501) {
+      return { report: buildFallbackDesignChecks(worksheet), fallback: true };
+    }
+    const report = await handleJson<DesignChecksReport>(res);
+    return { report, fallback: false };
+  } catch {
+    return { report: buildFallbackDesignChecks(worksheet), fallback: true };
+  }
 }

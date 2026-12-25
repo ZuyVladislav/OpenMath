@@ -1219,4 +1219,93 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W20: Design Checks Drawer, Arrow-key block nudge + Undo, Distribute Y, and Edit History popover", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Design Checks drawer -> verify normative checks appear & 1-click navigation works
+    await page.getByRole("button", { name: "Проверки", exact: true }).click();
+    const checksDrawer = page.getByLabel("Нормативные проверки листа");
+    await expect(checksDrawer).toBeVisible();
+    await expect(checksDrawer).toContainText("PASS:", { timeout: 10_000 });
+    const firstCheckRow = checksDrawer.locator("tbody tr.om-vars-row").first();
+    await expect(firstCheckRow).toBeVisible({ timeout: 10_000 });
+    await firstCheckRow.click();
+
+    // 2. Keyboard arrow nudge on selected block + Shift+Arrow (1mm) + Ctrl+Z undo
+    const qCard = page.locator('.om-region[data-region-id="r_q"]');
+    await qCard.click({ position: { x: 4, y: 12 } });
+    const posBefore = await qCard.evaluate((el) => ({
+      left: parseFloat(window.getComputedStyle(el).left),
+      top: parseFloat(window.getComputedStyle(el).top),
+    }));
+    await page.keyboard.press("ArrowRight");
+    const posAfterGrid = await qCard.evaluate((el) => ({
+      left: parseFloat(window.getComputedStyle(el).left),
+      top: parseFloat(window.getComputedStyle(el).top),
+    }));
+    expect(posAfterGrid.left).toBeGreaterThan(posBefore.left + 8);
+
+    await page.keyboard.press("Shift+ArrowDown");
+    const posAfterFine = await qCard.evaluate((el) => ({
+      left: parseFloat(window.getComputedStyle(el).left),
+      top: parseFloat(window.getComputedStyle(el).top),
+    }));
+    expect(posAfterFine.top).toBeGreaterThan(posAfterGrid.top + 1);
+    expect(posAfterFine.top).toBeLessThan(posAfterGrid.top + 10);
+
+    // Undo fine nudge
+    await page.keyboard.press("Control+z");
+    const posAfterUndo = await qCard.evaluate((el) => ({
+      left: parseFloat(window.getComputedStyle(el).left),
+      top: parseFloat(window.getComputedStyle(el).top),
+    }));
+    expect(Math.abs(posAfterUndo.top - posAfterGrid.top)).toBeLessThan(1.5);
+
+    // 3. Multi-select 3 blocks -> Distribute Y on Document & GOST tab
+    // Click r_L (right column) first so its inspector doesn't cover r_q (left column);
+    // once 2 blocks are selected, single-block inspector hides so r_Wx is fully unobstructed.
+    const rL = page.locator('.om-region[data-region-id="r_L"]');
+    const rW = page.locator('.om-region[data-region-id="r_W"]');
+    await rL.click({ position: { x: 4, y: 12 } });
+    await qCard.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
+    await rW.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    const distBtn = page.getByRole("button", { name: "↕ Распределить по Y" });
+    await expect(distBtn).toBeVisible();
+    await distBtn.click();
+
+    // 4. Open Edit History popover -> jump back to Revision #1 in 1 click
+    await page.getByRole("button", { name: "История правок" }).click();
+    const histDialog = page.getByRole("dialog", { name: "История правок" });
+    await expect(histDialog).toBeVisible();
+    await expect(histDialog.locator(".om-history-item").first()).toBeVisible();
+    await histDialog.locator(".om-history-item", { hasText: "#1" }).first().click();
+    await expect(histDialog).toHaveCount(0);
+    const posRestored = await qCard.evaluate((el) => ({
+      left: parseFloat(window.getComputedStyle(el).left),
+      top: parseFloat(window.getComputedStyle(el).top),
+    }));
+    expect(Math.abs(posRestored.left - posBefore.left)).toBeLessThan(1.5);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
