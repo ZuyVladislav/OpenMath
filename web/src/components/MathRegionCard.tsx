@@ -31,30 +31,39 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   onFocusMathField,
 }) => {
   const mfRef = useRef<MathfieldElement | null>(null);
+  const didAutoFocusRef = useRef(false);
+  const onFocusRef = useRef(onFocusMathField);
+  onFocusRef.current = onFocusMathField;
   const [rawMode, setRawMode] = useState(false);
 
-  // Auto-focus newly clicked-to-create MathLive field and place caret at the end
+  // Auto-focus newly clicked-to-create MathLive field strictly ONCE and place caret at the end
   useEffect(() => {
-    const mf = mfRef.current;
-    if (autoFocus && mf) {
-      const targetVal = region.latex || region.expression;
-      if (targetVal && mf.value !== targetVal) {
-        mf.value = targetVal;
-      }
-      mf.focus();
-      const moveEnd = () => {
-        try {
-          mf.executeCommand("moveToMathfieldEnd");
-        } catch {
-          // ignore if MathLive command not ready
-        }
-      };
-      moveEnd();
-      const raf = window.requestAnimationFrame(moveEnd);
-      onFocusMathField(mf);
-      return () => window.cancelAnimationFrame(raf);
+    if (!autoFocus) {
+      didAutoFocusRef.current = false;
+      return;
     }
-  }, [autoFocus, onFocusMathField]);
+    const mf = mfRef.current;
+    if (!mf || didAutoFocusRef.current) return;
+    didAutoFocusRef.current = true;
+
+    const targetVal = region.latex || region.expression;
+    if (targetVal && mf.value !== targetVal) {
+      mf.value = targetVal;
+    }
+    mf.focus();
+    const moveEnd = () => {
+      if (document.activeElement !== mf) return;
+      try {
+        mf.executeCommand("moveToMathfieldEnd");
+      } catch {
+        // ignore if MathLive command not ready
+      }
+    };
+    moveEnd();
+    const raf = window.requestAnimationFrame(moveEnd);
+    onFocusRef.current(mf);
+    return () => window.cancelAnimationFrame(raf);
+  }, [autoFocus, region.id]);
 
   // Keep MathLive element synced when switching examples or importing .mcdx
   useEffect(() => {

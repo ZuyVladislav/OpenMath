@@ -540,8 +540,8 @@ def build_surface3d_svg(
     cos_e, sin_e = math.cos(el), math.sin(el)
 
     cx = width * 0.45
-    cy = height * 0.56
-    scale = min(width, height) * 0.36
+    cy = height * 0.59
+    scale = min(width, height) * 0.34
 
     def proj(nx: float, ny: float, nz: float) -> tuple[float, float, float]:
         # Normalized [-1, 1] coordinates
@@ -610,9 +610,10 @@ def build_surface3d_svg(
     px_lbl = proj(0.0, -1.25, -0.75)
     py_lbl = proj(1.25, 0.0, -0.75)
     pz_lbl = proj(-1.12, -1.12, 0.82)
+    pz_y = max(40.0, pz_lbl[1])
     lines.append(f'<text x="{px_lbl[0]:.1f}" y="{px_lbl[1]:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" fill="#111111">{html.escape(x_label)} [{_fmt_tick(xmin)}..{_fmt_tick(xmax)}]</text>')
     lines.append(f'<text x="{py_lbl[0]:.1f}" y="{py_lbl[1]:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" fill="#111111">{html.escape(y_label)} [{_fmt_tick(ymin)}..{_fmt_tick(ymax)}]</text>')
-    lines.append(f'<text x="{pz_lbl[0]:.1f}" y="{pz_lbl[1]:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#111111">{html.escape(z_label)}</text>')
+    lines.append(f'<text x="{pz_lbl[0]:.1f}" y="{pz_y:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#111111">{html.escape(z_label)}</text>')
 
     # Colorbar on the right
     cb_x = width - 74
