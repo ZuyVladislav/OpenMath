@@ -305,4 +305,73 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test("W4: Linter drawer, CAD GOST 3D templates + Doctor tab, and Batch XLSX/CSV variants upload", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Switch to strict GOST flange example -> Lint passes cleanly (0 errors, 0 warnings)
+    await page.getByLabel("Инженерные примеры").selectOption("gost_bolt_flange_joint");
+    await expect(page.locator(".om-title-input")).toHaveValue(/фланцев/i, { timeout: 10_000 });
+    await page.getByRole("button", { name: "Проверить лист (Lint)" }).click();
+    const lintDrawer = page.getByRole("region", { name: "Результаты проверки листа (Lint)" });
+    await expect(lintDrawer).toBeVisible({ timeout: 8_000 });
+    await expect(lintDrawer).toContainText("Лист прошёл проверку");
+
+    // 2. Open CAD 3D modal -> GOST 3D Templates + DXF/OpenSCAD + Doctor tab
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+    await expect(cadDialog.getByLabel("Диагностика CAD Doctor")).toContainText("FreeCAD headless: OK", {
+      timeout: 8_000,
+    });
+    await expect(cadDialog.locator(".om-tpl-card")).toHaveCount(4);
+    await cadDialog.locator(".om-tpl-card", { hasText: "flange" }).click();
+    const fcstdDlPromise = page.waitForEvent("download");
+    await cadDialog
+      .getByRole("button", { name: /Сгенерировать \.FCStd из текущего листа/i })
+      .click();
+    const fcstdDl = await fcstdDlPromise;
+    expect(fcstdDl.suggestedFilename().toLowerCase()).toMatch(/flange\.fcstd$/);
+    await expect(cadDialog.locator(".om-cad-status")).toContainText("Сгенерирован ГОСТ-шаблон");
+
+    // Download 2D DXF cross-section & OpenSCAD script
+    const dxfDlPromise = page.waitForEvent("download");
+    await cadDialog.getByRole("button", { name: "Скачать 2D DXF сечение" }).click();
+    const dxfDl = await dxfDlPromise;
+    expect(dxfDl.suggestedFilename().toLowerCase()).toMatch(/\.dxf$/);
+
+    const scadDlPromise = page.waitForEvent("download");
+    await cadDialog.getByRole("button", { name: "Скачать OpenSCAD (.scad)" }).click();
+    const scadDl = await scadDlPromise;
+    expect(scadDl.suggestedFilename().toLowerCase()).toMatch(/\.scad$/);
+
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+
+    // 3. BatchModal: upload CSV variants file -> populates JSON & previews table
+    await page.getByRole("button", { name: "Пакет вариантов" }).click();
+    const batchModal = page.locator(".om-modal");
+    const variantsCsv = Buffer.from(
+      "\uFEFFВариант;D_outer [mm];t_flange [mm]\r\nФланец Ду100;220;20\r\nФланец Ду150;285;24\r\n",
+      "utf-8"
+    );
+    await batchModal
+      .locator("input[type='file']")
+      .setInputFiles({ name: "flange_variants.csv", mimeType: "text/csv", buffer: variantsCsv });
+    await expect(batchModal).toContainText("Загружено вариантов: 2", { timeout: 8_000 });
+    await expect(batchModal.locator(".om-batch-json")).toHaveValue(/Фланец Ду150/);
+    await batchModal.getByRole("button", { name: "✕" }).click();
+
+    expect(consoleErrors).toEqual([]);
+  });
 });

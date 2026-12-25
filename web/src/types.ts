@@ -199,3 +199,56 @@ export interface CadImportResponse {
   worksheet: Worksheet;
   report: CadSyncReport;
 }
+
+export interface LintIssue {
+  code: string;
+  severity: "error" | "warning" | "info";
+  region_id: string;
+  page: number;
+  message: string;
+  suggestion: string;
+}
+
+export interface LintReport {
+  source: string;
+  title: string;
+  ok: boolean;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  region_count: number;
+  issues: LintIssue[];
+}
+
+export interface CadDoctorReport {
+  status: string;
+  platform?: Record<string, unknown>;
+  pint?: { ok?: boolean; version?: string };
+  lxml?: { available?: boolean; version?: string };
+  pywin32?: { available?: boolean; applicable?: boolean };
+  kompas3d?: { available?: boolean; note?: string };
+  freecad?: {
+    archive_engine_available?: boolean;
+    native_freecad_available?: boolean;
+    freecadcmd_available?: boolean;
+  };
+  recommendations?: string[];
+}
+
+export interface CadTemplateInfo {
+  kind: string;
+  title: string;
+  standard: string;
+  description: string;
+  parameters: CadParameter[];
+}
+
+export interface CadTemplateGenerateResponse {
+  kind: string;
+  title: string;
+  standard: string;
+  container: string;
+  parameters_written: number;
+  fcstd_base64: string;
+  macro_text?: string;
+}

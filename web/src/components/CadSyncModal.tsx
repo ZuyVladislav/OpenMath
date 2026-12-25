@@ -1,6 +1,21 @@
-import React, { useMemo, useRef, useState } from "react";
-import { exportWorksheetToCad, importCadToWorksheet, inspectCadFile } from "../api";
-import type { CadParameter, CadSyncReport, Worksheet } from "../types";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  downloadCadDxf,
+  downloadCadOpenScad,
+  exportWorksheetToCad,
+  fetchCadDoctor,
+  fetchCadTemplates,
+  generateCadTemplate,
+  importCadToWorksheet,
+  inspectCadFile,
+} from "../api";
+import type {
+  CadDoctorReport,
+  CadParameter,
+  CadSyncReport,
+  CadTemplateInfo,
+  Worksheet,
+} from "../types";
 
 interface CadSyncModalProps {
   worksheet: Worksheet;
@@ -41,6 +56,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   onApplyWorksheet,
   onClose,
 }) => {
+  const [modalTab, setModalTab] = useState<"sync" | "templates">("sync");
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [cadFilename, setCadFilename] = useState<string>("");
   const [cadKind, setCadKind] = useState<"fcstd" | "json" | null>(null);
@@ -57,9 +73,43 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<boolean>(false);
 
-  // Map worksheet aliases and variable names for instant visual matching
+  // GOST Templates + Doctor state
+  const [doctor, setDoctor] = useState<CadDoctorReport | null>(null);
+  const [templates, setTemplates] = useState<CadTemplateInfo[]>([]);
+  const [selectedTplKind, setSelectedTplKind] = useState<string>("flange");
+  const [dxfKind, setDxfKind] = useState<"ibeam" | "channel" | "angle" | "flange" | "pipe" | "box">("flange");
+  const [tplLoading, setTplLoading] = useState<boolean>(false);
+  const [tplMacro, setTplMacro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (modalTab !== "templates") return;
+    if (doctor && templates.length > 0) return;
+    let active = true;
+    setTplLoading(true);
+    setError(null);
+    Promise.all([fetchCadDoctor(), fetchCadTemplates()])
+      .then(([doc, tpls]) => {
+        if (!active) return;
+        setDoctor(doc);
+        setTemplates(tpls);
+        if (tpls.length > 0 && !tpls.some((t) => t.kind === selectedTplKind)) {
+          setSelectedTplKind(tpls[0].kind);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (active) setTplLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [modalTab, doctor, templates.length, selectedTplKind]);
+
+  // Map worksheet aliases and variable names for instant visual matching & template overrides
   const sheetVarMap = useMemo(() => {
-    const map = new Map<string, { role: string; display: string }>();
+    const map = new Map<string, { role: string; display: string; numVal?: number; unit: string }>();
     for (const r of worksheet.regions) {
       if (r.kind !== "math") continue;
       const lhs = r.alias || r.expression.split(":=")[0]?.trim() || "";
@@ -67,13 +117,36 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
       const disp = r.result?.display_value
         ? `${r.result.display_value}${r.result.unit ? " " + r.result.unit : ""}`
         : r.expression;
+      const numVal =
+        typeof r.result?.value === "number" && Number.isFinite(r.result.value)
+          ? r.result.value
+          : undefined;
       map.set(lhs, {
         role: r.alias_role === "input" ? "IN" : r.alias_role === "output" ? "OUT" : "VAR",
         display: disp,
+        numVal,
+        unit: r.result?.unit || r.result_unit || "",
       });
     }
     return map;
   }, [worksheet.regions]);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.kind === selectedTplKind) || templates[0] || null,
+    [templates, selectedTplKind]
+  );
+
+  const matchedTemplateOverrides = useMemo(() => {
+    const out: Record<string, unknown> = {};
+    if (!activeTemplate) return out;
+    for (const p of activeTemplate.parameters) {
+      const m = sheetVarMap.get(p.name);
+      if (m && m.numVal !== undefined) {
+        out[p.name] = m.unit ? [m.numVal, m.unit] : m.numVal;
+      }
+    }
+    return out;
+  }, [activeTemplate, sheetVarMap]);
 
   const loadCadFile = async (file: File) => {
     setError(null);
@@ -166,10 +239,10 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     }
   };
 
-  const handleDownloadMacro = () => {
-    if (!macroText) return;
-    const base = (cadFilename || "OpenMath").replace(/\.fcstd$/i, "").replace(/_/g, " ").trim();
-    triggerBlobDownload(new Blob([macroText], { type: "text/plain;charset=utf-8" }), `${base || "Model"}.FCMacro`);
+  const handleDownloadMacro = (txt: string | null, prefix: string) => {
+    if (!txt) return;
+    const base = prefix.replace(/\.fcstd$/i, "").replace(/_/g, " ").trim();
+    triggerBlobDownload(new Blob([txt], { type: "text/plain;charset=utf-8" }), `${base || "Model"}.FCMacro`);
   };
 
   const handleImportFromCad = async () => {
@@ -201,6 +274,70 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     }
   };
 
+  const handleGenerateGostTemplate = async () => {
+    if (!activeTemplate) return;
+    setError(null);
+    setBusy(true);
+    setTplMacro(null);
+    try {
+      const res = await generateCadTemplate(activeTemplate.kind, matchedTemplateOverrides, true);
+      const outName = `OpenMath ${activeTemplate.kind}.FCStd`;
+      triggerBlobDownload(base64ToBlob(res.fcstd_base64, "application/octet-stream"), outName);
+      setTplMacro(res.macro_text || null);
+      const ovKeys = Object.keys(matchedTemplateOverrides);
+      setStatusMsg(
+        `Сгенерирован ГОСТ-шаблон ${outName} (${res.parameters_written} парам.` +
+          (ovKeys.length > 0 ? `, подставлено из листа: ${ovKeys.join(", ")})` : ")")
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadDxf = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const dxfParams: Record<string, number> = {};
+      if (dxfKind === "flange") {
+        for (const k of ["D_outer", "D_bolt", "d_bore", "d_hole", "n_bolts"]) {
+          const m = sheetVarMap.get(k);
+          if (m && m.numVal !== undefined) dxfParams[k] = m.numVal;
+        }
+      }
+      const ibeamMatch = sheetVarMap.get("N_ibeam") || sheetVarMap.get("profile_no");
+      const profile =
+        dxfKind === "ibeam" && ibeamMatch?.numVal ? String(Math.round(ibeamMatch.numVal)) : null;
+      const fname = await downloadCadDxf({ kind: dxfKind, profile, params: dxfParams });
+      setStatusMsg(`Скачан 2D чертёж сечения ГОСТ (DXF R12): ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadOpenScad = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const kind = (activeTemplate?.kind || "generic") as
+        | "generic"
+        | "shaft"
+        | "flange"
+        | "ibeam"
+        | "plate";
+      const fname = await downloadCadOpenScad(worksheet, kind);
+      setStatusMsg(`Сгенерирован параметрический скрипт OpenSCAD: ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
       <div
@@ -210,142 +347,356 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="om-modal-header">
-          <h3>CAD 3D — Двусторонняя синхронизация (FreeCAD / КОМПАС-3D / JSON)</h3>
+          <h3>CAD 3D — Параметрический мост (FreeCAD / КОМПАС-3D / ГОСТ-шаблоны)</h3>
           <button type="button" className="om-btn" onClick={onClose}>
             ✕
           </button>
         </div>
 
-        <p className="om-modal-note">
-          Загрузите параметрическую модель <code>.FCStd</code> (FreeCAD) или манифест{" "}
-          <code>.json</code>, чтобы просмотреть переменные модели, передать результаты расчёта в
-          3D-модель или загрузить геометрию обратно в лист OpenMath.
-        </p>
-
-        <div
-          className={`om-cad-dropzone ${dragOver ? "om-table-drop-active" : ""}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOver(true);
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={handleDrop}
-        >
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".fcstd,.FCStd,.json"
-            style={{ display: "none" }}
-            onChange={handleFileChange}
-          />
+        <div className="om-cad-tabs" role="tablist">
           <button
             type="button"
-            className="om-btn"
-            disabled={busy}
-            onClick={() => fileRef.current?.click()}
+            role="tab"
+            aria-selected={modalTab === "sync"}
+            className={`om-tab ${modalTab === "sync" ? "om-tab-active" : ""}`}
+            onClick={() => {
+              setModalTab("sync");
+              setError(null);
+            }}
           >
-            Выбрать .FCStd / .json
+            Синхронизация файла
           </button>
-          <span className="om-cad-file-meta">
-            {cadFilename
-              ? `${cadFilename} · бэкенд: ${backendName || cadKind}`
-              : "Перетащите .FCStd или .json сюда (либо экспортируйте текущий расчёт в JSON-манифест)"}
-          </span>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "templates"}
+            className={`om-tab ${modalTab === "templates" ? "om-tab-active" : ""}`}
+            onClick={() => {
+              setModalTab("templates");
+              setError(null);
+            }}
+          >
+            ГОСТ-шаблоны 3D + DXF/OpenSCAD + Doctor
+          </button>
         </div>
 
-        <div className="om-cad-actions">
-          <div className="om-cad-options">
-            <label className="om-inline-field">
-              Экспорт ролей:
-              <select
-                value={exportRole}
-                onChange={(e) => setExportRole(e.target.value as "output" | "all" | "input")}
-              >
-                <option value="all">Все (IN + OUT)</option>
-                <option value="output">Только выходные (OUT)</option>
-                <option value="input">Только входные (IN)</option>
-              </select>
-            </label>
-            <label className="om-check-label">
+        {modalTab === "sync" && (
+          <>
+            <p className="om-modal-note">
+              Загрузите параметрическую модель <code>.FCStd</code> (FreeCAD) или манифест{" "}
+              <code>.json</code>, чтобы просмотреть переменные модели, передать результаты расчёта в
+              3D-модель или загрузить геометрию обратно в лист OpenMath.
+            </p>
+
+            <div
+              className={`om-cad-dropzone ${dragOver ? "om-table-drop-active" : ""}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+            >
               <input
-                type="checkbox"
-                checked={onlyInputs}
-                onChange={(e) => setOnlyInputs(e.target.checked)}
+                ref={fileRef}
+                type="file"
+                accept=".fcstd,.FCStd,.json"
+                style={{ display: "none" }}
+                onChange={handleFileChange}
               />
-              Импорт только в IN-переменные
-            </label>
-          </div>
-          <div className="om-batch-btns">
-            <button
-              type="button"
-              className="om-btn"
-              disabled={busy || !cadKind}
-              onClick={handleImportFromCad}
-            >
-              Загрузить размеры из CAD в лист
-            </button>
-            <button
-              type="button"
-              className="om-btn om-btn-primary"
-              disabled={busy}
-              onClick={handleExportToCad}
-            >
-              {busy ? "Синхронизация..." : "Передать расчёт в CAD"}
-            </button>
-            {macroText && (
-              <button type="button" className="om-btn" onClick={handleDownloadMacro}>
-                Скачать .FCMacro
+              <button
+                type="button"
+                className="om-btn"
+                disabled={busy}
+                onClick={() => fileRef.current?.click()}
+              >
+                Выбрать .FCStd / .json
               </button>
-            )}
-          </div>
-        </div>
+              <span className="om-cad-file-meta">
+                {cadFilename
+                  ? `${cadFilename} · бэкенд: ${backendName || cadKind}`
+                  : "Перетащите .FCStd или .json сюда (либо экспортируйте текущий расчёт в JSON-манифест)"}
+              </span>
+            </div>
 
-        {statusMsg && <div className="om-cad-status">{statusMsg}</div>}
-        {error && <div className="om-error-banner">{error}</div>}
+            <div className="om-cad-actions">
+              <div className="om-cad-options">
+                <label className="om-inline-field">
+                  Экспорт ролей:
+                  <select
+                    value={exportRole}
+                    onChange={(e) => setExportRole(e.target.value as "output" | "all" | "input")}
+                  >
+                    <option value="all">Все (IN + OUT)</option>
+                    <option value="output">Только выходные (OUT)</option>
+                    <option value="input">Только входные (IN)</option>
+                  </select>
+                </label>
+                <label className="om-check-label">
+                  <input
+                    type="checkbox"
+                    checked={onlyInputs}
+                    onChange={(e) => setOnlyInputs(e.target.checked)}
+                  />
+                  Импорт только в IN-переменные
+                </label>
+              </div>
+              <div className="om-batch-btns">
+                <button
+                  type="button"
+                  className="om-btn"
+                  disabled={busy || !cadKind}
+                  onClick={handleImportFromCad}
+                >
+                  Загрузить размеры из CAD в лист
+                </button>
+                <button
+                  type="button"
+                  className="om-btn om-btn-primary"
+                  disabled={busy}
+                  onClick={handleExportToCad}
+                >
+                  {busy ? "Синхронизация..." : "Передать расчёт в CAD"}
+                </button>
+                {macroText && (
+                  <button
+                    type="button"
+                    className="om-btn"
+                    onClick={() => handleDownloadMacro(macroText, cadFilename || "Model")}
+                  >
+                    Скачать .FCMacro
+                  </button>
+                )}
+              </div>
+            </div>
 
-        {params.length > 0 && (
-          <div className="om-batch-preview">
-            <table className="om-eng-table">
-              <thead>
-                <tr>
-                  <th>Переменная CAD</th>
-                  <th>Значение</th>
-                  <th>Ед.</th>
-                  <th>В листе OpenMath</th>
-                  <th>Источник / Примечание</th>
-                </tr>
-              </thead>
-              <tbody>
-                {params.map((p) => {
-                  const match = sheetVarMap.get(p.name);
-                  return (
-                    <tr key={p.name}>
-                      <td>
-                        <code>{p.name}</code>
-                      </td>
-                      <td>{p.value}</td>
-                      <td>{p.unit || "—"}</td>
-                      <td>
-                        {match ? (
-                          <span>
-                            <strong>[{match.role}]</strong> {match.display}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td>{p.comment || p.source || "—"}</td>
+            {statusMsg && <div className="om-cad-status">{statusMsg}</div>}
+            {error && <div className="om-error-banner">{error}</div>}
+
+            {params.length > 0 && (
+              <div className="om-batch-preview">
+                <table className="om-eng-table">
+                  <thead>
+                    <tr>
+                      <th>Переменная CAD</th>
+                      <th>Значение</th>
+                      <th>Ед.</th>
+                      <th>В листе OpenMath</th>
+                      <th>Источник / Примечание</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody>
+                    {params.map((p) => {
+                      const match = sheetVarMap.get(p.name);
+                      return (
+                        <tr key={p.name}>
+                          <td>
+                            <code>{p.name}</code>
+                          </td>
+                          <td>{p.value}</td>
+                          <td>{p.unit || "—"}</td>
+                          <td>
+                            {match ? (
+                              <span>
+                                <strong>[{match.role}]</strong> {match.display}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td>{p.comment || p.source || "—"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {lastReport && lastReport.skipped && lastReport.skipped.length > 0 && (
+              <div className="om-cad-skipped">
+                Пропущено (нет соответствия): {lastReport.skipped.join(", ")}
+              </div>
+            )}
+          </>
         )}
 
-        {lastReport && lastReport.skipped && lastReport.skipped.length > 0 && (
-          <div className="om-cad-skipped">
-            Пропущено (нет соответствия): {lastReport.skipped.join(", ")}
+        {modalTab === "templates" && (
+          <div className="om-cad-tpl-pane">
+            {doctor && (
+              <div className="om-doctor-badges" aria-label="Диагностика CAD Doctor">
+                <span
+                  className={`om-doc-badge ${
+                    doctor.freecad?.archive_engine_available ? "om-doc-ok" : "om-doc-warn"
+                  }`}
+                >
+                  FreeCAD headless: {doctor.freecad?.archive_engine_available ? "OK" : "OFF"}
+                </span>
+                <span className={`om-doc-badge ${doctor.pint?.ok ? "om-doc-ok" : "om-doc-warn"}`}>
+                  Pint: {doctor.pint?.ok ? "OK" : "OFF"}
+                </span>
+                <span
+                  className={`om-doc-badge ${doctor.lxml?.available ? "om-doc-ok" : "om-doc-warn"}`}
+                >
+                  lxml: {doctor.lxml?.available ? "OK" : "OFF"}
+                </span>
+                <span
+                  className={`om-doc-badge ${
+                    doctor.kompas3d?.available ? "om-doc-ok" : "om-doc-muted"
+                  }`}
+                >
+                  КОМПАС-3D COM: {doctor.kompas3d?.available ? "OK" : "нет"}
+                </span>
+                <span
+                  className={`om-doc-badge ${
+                    doctor.freecad?.freecadcmd_available ? "om-doc-ok" : "om-doc-muted"
+                  }`}
+                >
+                  FreeCADCmd: {doctor.freecad?.freecadcmd_available ? "OK" : "нет"}
+                </span>
+              </div>
+            )}
+
+            {tplLoading && <div className="om-modal-note">Загрузка ГОСТ-шаблонов и CAD Doctor...</div>}
+
+            {templates.length > 0 && (
+              <div className="om-tpl-grid">
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.kind}
+                    type="button"
+                    className={`om-tpl-card ${
+                      activeTemplate?.kind === tpl.kind ? "om-tpl-card-active" : ""
+                    }`}
+                    onClick={() => {
+                      setSelectedTplKind(tpl.kind);
+                      if (tpl.kind === "flange" || tpl.kind === "ibeam") {
+                        setDxfKind(tpl.kind);
+                      }
+                      setTplMacro(null);
+                    }}
+                  >
+                    <div className="om-tpl-card-head">
+                      <strong>{tpl.title}</strong>
+                      <code>{tpl.kind}</code>
+                    </div>
+                    <div className="om-tpl-std">{tpl.standard}</div>
+                    <div className="om-tpl-desc">{tpl.description}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeTemplate && (
+              <>
+                <div className="om-cad-actions">
+                  <span className="om-cad-file-meta">
+                    Параметров шаблона: {activeTemplate.parameters.length} · совпадений с текущим
+                    листом: <strong>{Object.keys(matchedTemplateOverrides).length}</strong>
+                  </span>
+                  <div className="om-batch-btns">
+                    <button
+                      type="button"
+                      className="om-btn om-btn-primary"
+                      disabled={busy}
+                      onClick={handleGenerateGostTemplate}
+                    >
+                      {busy
+                        ? "Генерация..."
+                        : `Сгенерировать .FCStd из текущего листа (${activeTemplate.kind})`}
+                    </button>
+                    <button
+                      type="button"
+                      className="om-btn"
+                      disabled={busy}
+                      onClick={handleDownloadOpenScad}
+                    >
+                      Скачать OpenSCAD (.scad)
+                    </button>
+                    {tplMacro && (
+                      <button
+                        type="button"
+                        className="om-btn"
+                        onClick={() => handleDownloadMacro(tplMacro, `OpenMath ${activeTemplate.kind}`)}
+                      >
+                        Скачать .FCMacro
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="om-cad-actions">
+                  <label className="om-inline-field">
+                    2D сечение ГОСТ (DXF R12):
+                    <select
+                      aria-label="Профиль 2D DXF"
+                      value={dxfKind}
+                      onChange={(e) =>
+                        setDxfKind(
+                          e.target.value as "ibeam" | "channel" | "angle" | "flange" | "pipe" | "box"
+                        )
+                      }
+                    >
+                      <option value="flange">Фланец ГОСТ 33259 (flange)</option>
+                      <option value="ibeam">Двутавр ГОСТ 8239 (ibeam)</option>
+                      <option value="channel">Швеллер ГОСТ 8240 (channel)</option>
+                      <option value="angle">Уголок ГОСТ 8509 (angle)</option>
+                      <option value="pipe">Труба круглая (pipe)</option>
+                      <option value="box">Профильная труба (box)</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="om-btn"
+                    disabled={busy}
+                    onClick={handleDownloadDxf}
+                  >
+                    Скачать 2D DXF сечение
+                  </button>
+                </div>
+
+                {statusMsg && <div className="om-cad-status">{statusMsg}</div>}
+                {error && <div className="om-error-banner">{error}</div>}
+
+                <div className="om-batch-preview">
+                  <table className="om-eng-table">
+                    <thead>
+                      <tr>
+                        <th>Параметр</th>
+                        <th>По умолчанию</th>
+                        <th>Подстановка из листа</th>
+                        <th>Описание</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeTemplate.parameters.map((p) => {
+                        const match = sheetVarMap.get(p.name);
+                        return (
+                          <tr key={p.name}>
+                            <td>
+                              <code>{p.name}</code>
+                            </td>
+                            <td>
+                              {p.value} {p.unit}
+                            </td>
+                            <td>
+                              {match ? (
+                                <strong>
+                                  [{match.role}] {match.display}
+                                </strong>
+                              ) : (
+                                "по умолчанию"
+                              )}
+                            </td>
+                            <td>{p.comment || "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
