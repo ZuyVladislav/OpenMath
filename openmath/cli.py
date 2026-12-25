@@ -8,6 +8,7 @@ import pathlib
 import sys
 
 from openmath.batch import batch_variants, load_template
+from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.pdf_exporter import export_pdf
@@ -50,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     p_batch.add_argument("--outputs", default="", help="Comma-separated output variable/alias names")
     p_batch.add_argument("--formats", default="omath,mcdx,pdf,docx", help="Comma-separated formats: omath,mcdx,pdf,docx")
     p_batch.add_argument("--out-dir", required=True, help="Output directory")
+
+    # cad
+    register_cad_subparser(sub)
 
     args = parser.parse_args(argv)
 
@@ -109,6 +113,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Generated {len(rows)} variants in {pathlib.Path(args.out_dir).resolve()}")
         return 0
+
+    if args.command == "cad":
+        return handle_cad_command(args)
 
     return 1
 

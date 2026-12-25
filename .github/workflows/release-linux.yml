@@ -1,0 +1,139 @@
+name: Linux Release (Standalone .deb & AppImage)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-linux:
+    name: Build Standalone OpenMath Linux (.deb + AppImage, zero Python required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux packaging utilities and DejaVu fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev fonts-dejavu-core file curl desktop-file-utils
+
+      - name: Set up Python 3.12 (build-time only)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install OpenMath and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pyinstaller
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web frontend bundle
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Cache appimagetool
+        id: cache-appimagetool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/appimagetool
+          key: appimagetool-x86_64-continuous-v1
+
+      - name: Download appimagetool if not cached
+        if: steps.cache-appimagetool.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/appimagetool
+          curl -fsSL -o ~/.cache/appimagetool/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x ~/.cache/appimagetool/appimagetool-x86_64.AppImage
+
+      - name: Validate desktop entry and build .deb + .AppImage
+        run: |
+          desktop-file-validate packaging/linux/openmath.desktop
+          APPIMAGETOOL="${HOME}/.cache/appimagetool/appimagetool-x86_64.AppImage" \
+            bash packaging/linux/build_linux_bundle.sh --skip-web --python "$(which python)"
+
+      - name: Inspect .deb metadata (verify zero Python dependency)
+        run: |
+          DEB_FILE="$(ls dist/linux/openmath_*_amd64.deb | head -n 1)"
+          dpkg-deb --info "${DEB_FILE}"
+          dpkg-deb --contents "${DEB_FILE}" | head -n 40
+          DEPENDS_LINE="$(dpkg-deb -f "${DEB_FILE}" Depends)"
+          echo "DEB Depends: ${DEPENDS_LINE}"
+          if echo "${DEPENDS_LINE}" | grep -qi "python"; then
+            echo "ERROR: .deb package must not depend on system Python!" >&2
+            exit 1
+          fi
+
+      - name: Smoke-test standalone binary in clean environment without system Python
+        run: |
+          set -euo pipefail
+          DEB_FILE="$(ls dist/linux/openmath_*_amd64.deb | head -n 1)"
+          APPIMAGE_FILE="$(ls dist/linux/OpenMath-*-x86_64.AppImage | head -n 1)"
+
+          # Unpack .deb into an isolated directory and run under `env -i PATH=/usr/bin:/bin`
+          UNPACK_DIR="/tmp/openmath-deb-smoke"
+          rm -rf "${UNPACK_DIR}"
+          dpkg-deb -x "${DEB_FILE}" "${UNPACK_DIR}"
+
+          # 1. Version & CLI check in clean env
+          VERSION_OUT="$(env -i PATH=/usr/bin:/bin HOME=/tmp "${UNPACK_DIR}/opt/openmath/openmath-backend/openmath-backend" --version)"
+          echo "Standalone version output: ${VERSION_OUT}"
+          echo "${VERSION_OUT}" | grep -q "^OpenMath "
+
+          # 2. Live HTTP API + Web UI + calculation smoke test in clean env
+          env -i PATH=/usr/bin:/bin HOME=/tmp \
+            "${UNPACK_DIR}/opt/openmath/openmath-backend/openmath-backend" \
+            serve --host 127.0.0.1 --port 8791 &
+          SERVER_PID=$!
+          trap 'kill "${SERVER_PID}" >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8791/api/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          curl -fsS http://127.0.0.1:8791/api/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:8791/ | grep -qi "openmath"
+          curl -fsS http://127.0.0.1:8791/api/examples | grep -q "shaft_machine_design"
+          curl -fsS -X POST http://127.0.0.1:8791/api/evaluate \
+            -H "Content-Type: application/json" \
+            --data-binary @examples/shaft_machine_design.omath.json | grep -q '"d_std"'
+
+          kill "${SERVER_PID}" >/dev/null 2>&1 || true
+          wait "${SERVER_PID}" 2>/dev/null || true
+
+          # 3. Smoke-test portable .AppImage in clean env (no FUSE required via APPIMAGE_EXTRACT_AND_RUN=1)
+          APPIMAGE_VER="$(env -i PATH=/usr/bin:/bin HOME=/tmp APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGE_FILE}" --version)"
+          echo "AppImage version output: ${APPIMAGE_VER}"
+          echo "${APPIMAGE_VER}" | grep -q "^OpenMath "
+
+      - name: Upload standalone Linux packages (.deb & .AppImage)
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenMath-Linux-x86_64
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.AppImage
+            dist/linux/SHA256SUMS.txt
+          if-no-files-found: error
