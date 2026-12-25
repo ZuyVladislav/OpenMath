@@ -9,11 +9,13 @@ import sys
 
 from openmath.batch import load_template
 from openmath.cad.base import CadBridgeError
+from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
 from openmath.cad.sync import (
     detect_cad_bridge,
     export_worksheet_to_cad,
     import_cad_to_worksheet,
 )
+from openmath.cad.templates import TEMPLATE_CATALOG, generate_cad_template, list_cad_templates
 
 
 def _parse_kv_pairs(raw: str | None) -> dict[str, str]:
@@ -113,6 +115,46 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     )
     p_ins.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
 
+    # openmath cad template
+    p_tpl = cad_sub.add_parser(
+        "template",
+        help="Generate parametric GOST 3D starter .FCStd templates (shaft, ibeam, flange, plate)",
+    )
+    p_tpl.add_argument(
+        "kind",
+        nargs="?",
+        choices=tuple(sorted(TEMPLATE_CATALOG.keys())),
+        help="Template kind: shaft, ibeam, flange, plate",
+    )
+    p_tpl.add_argument("-o", "--output", help="Output .FCStd or .json path")
+    p_tpl.add_argument(
+        "--container",
+        default="both",
+        choices=("both", "spreadsheet", "varset", "partdesign"),
+        help="FreeCAD parameter container layout (default: both)",
+    )
+    p_tpl.add_argument(
+        "--set",
+        dest="overrides",
+        default="",
+        help="Comma-separated parameter overrides (e.g. d_shaft=45,L_total=400)",
+    )
+    p_tpl.add_argument("--emit-macro", action="store_true", help="Also write FreeCAD .FCMacro next to .FCStd")
+    p_tpl.add_argument("--list", action="store_true", help="List available GOST CAD templates")
+
+    # openmath cad doctor
+    p_doc = cad_sub.add_parser(
+        "doctor",
+        help="Inspect CAD bridge readiness (Pint, lxml, FreeCAD, FreeCADCmd, pywin32, KOMPAS-3D)",
+    )
+    p_doc.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format (default: text)",
+    )
+    p_doc.add_argument("--json", dest="as_json", action="store_true", help="Shorthand for --format json")
+
 
 def handle_cad_command(args: argparse.Namespace) -> int:
     """Execute `openmath cad ...` subcommand and print JSON summary."""
@@ -162,6 +204,36 @@ def handle_cad_command(args: argparse.Namespace) -> int:
                 "parameters": [p.model_dump() for p in params],
             }
             print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "template":
+            if args.list or not args.kind:
+                print(json.dumps(list_cad_templates(), ensure_ascii=False, indent=2))
+                return 0
+            if not args.output:
+                raise ValueError("Option -o/--output is required when generating a CAD template.")
+            raw_ov = _parse_kv_pairs(args.overrides)
+            parsed_ov: dict[str, object] = {}
+            for k, v in raw_ov.items():
+                parts = v.split(None, 1)
+                num = float(parts[0])
+                parsed_ov[k] = (num, parts[1]) if len(parts) == 2 else num
+            info = generate_cad_template(
+                args.kind,
+                args.output,
+                container=args.container,
+                overrides=parsed_ov or None,
+                emit_macro=bool(args.emit_macro),
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "doctor":
+            report = run_cad_doctor()
+            if args.as_json or args.format == "json":
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                print(format_cad_doctor_text(report))
             return 0
 
     except (CadBridgeError, ValueError) as exc:
