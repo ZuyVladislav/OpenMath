@@ -343,3 +343,15 @@ export interface SignWorksheetResponse {
   worksheet: Worksheet;
   signoff: SignoffStamp;
 }
+
+export interface CadStlPreviewResponse {
+  kind: string;
+  triangle_count?: number;
+  triangles?: number;
+  volume_mm3: number;
+  volume_cm3?: number;
+  is_watertight?: boolean;
+  watertight?: boolean;
+  binary?: boolean;
+  stl_base64: string;
+}

@@ -2602,3 +2602,69 @@ body,
   font-family: Consolas, "Courier New", monospace;
   word-break: break-all;
 }
+
+/* 3D STL Interactive Viewer (HTML5 Canvas) */
+.om-stl-viewer {
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.om-stl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.om-stl-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.om-stl-pill {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-stl-ok {
+  color: #065f46;
+  border-color: #059669;
+  background: #ecfdf5;
+}
+
+.om-stl-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.om-stl-canvas {
+  width: 100%;
+  height: 290px;
+  display: block;
+  cursor: grab;
+}
+
+.om-stl-canvas:active {
+  cursor: grabbing;
+}
+
+.om-stl-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 4px 10px;
+  border-top: 1px solid var(--border-subtle);
+}

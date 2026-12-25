@@ -189,6 +189,22 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "fn.catSolvers": { ru: "ОДУ / УРЧП / Решатели", en: "ODE / PDE / Solvers" },
   "fn.catData": { ru: "Аппроксимация / Excel", en: "Fitting / Excel" },
 
+  // 3D STL Viewer & Commercial CAD Tables
+  "stl.loading": { ru: "Построение 3D STL-сетки...", en: "Building 3D STL mesh..." },
+  "stl.empty": { ru: "Выберите ГОСТ-деталь для 3D STL предпросмотра", en: "Select a GOST part for 3D STL preview" },
+  "stl.triangles": { ru: "Треугольников", en: "Triangles" },
+  "stl.wireframe": { ru: "Каркас", en: "Wireframe" },
+  "stl.reset": { ru: "Сброс", en: "Reset" },
+  "stl.download": { ru: "↓ Скачать .STL", en: "↓ Download .STL" },
+  "stl.dragHint": {
+    ru: "Потяните мышью для вращения 3D-модели · Колесо мыши — зум",
+    en: "Drag to rotate 3D mesh · Mouse wheel to zoom",
+  },
+  "cad.commercialTables": {
+    ru: "Таблицы параметров САПР (SolidWorks / Inventor / T-FLEX):",
+    en: "Commercial CAD Parameter Tables (SolidWorks / Inventor / T-FLEX):",
+  },
+
   // Search / Errors / Lint / Variables
   "search.placeholder": {
     ru: "Поиск переменной, формулы, текста или ячейки...",
