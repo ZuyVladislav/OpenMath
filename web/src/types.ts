@@ -265,3 +265,46 @@ export interface CadTemplateGenerateResponse {
   fcstd_base64: string;
   macro_text?: string;
 }
+
+export type DiffStatus =
+  | "unchanged"
+  | "value_changed"
+  | "formula_changed"
+  | "unit_changed"
+  | "added"
+  | "removed"
+  | "error_introduced"
+  | "error_fixed";
+
+export interface RegionDiffItem {
+  key: string;
+  label: string;
+  region_id_old: string;
+  region_id_new: string;
+  kind: string;
+  alias: string;
+  status: DiffStatus;
+  old_expression: string;
+  new_expression: string;
+  old_value?: unknown;
+  new_value?: unknown;
+  old_display: string;
+  new_display: string;
+  old_unit: string;
+  new_unit: string;
+  delta_abs?: number | null;
+  delta_pct?: number | null;
+  old_error?: string | null;
+  new_error?: string | null;
+}
+
+export interface WorksheetDiffReport {
+  old_title: string;
+  new_title: string;
+  old_source: string;
+  new_source: string;
+  total_items: number;
+  changed_count: number;
+  summary: Record<string, number>;
+  items: RegionDiffItem[];
+}

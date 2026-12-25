@@ -12,6 +12,12 @@ import {
 } from "./api";
 import { BatchModal } from "./components/BatchModal";
 import { CadSyncModal } from "./components/CadSyncModal";
+import {
+  ContextMenu,
+  type ContextInsertKind,
+  type ContextMenuState,
+} from "./components/ContextMenu";
+import { DiffModal } from "./components/DiffModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
@@ -213,6 +219,9 @@ export const App: React.FC = () => {
   const [showBatch, setShowBatch] = useState(false);
   const [showCad, setShowCad] = useState(false);
   const [showHotkeys, setShowHotkeys] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
   const [reportMode, setReportMode] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
   const [splitPdf, setSplitPdf] = useState(false);
@@ -1005,6 +1014,66 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleToggleSlider = useCallback((id: string) => {
+    setSliderRegionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleContextInsertAt = useCallback(
+    (page: number, xMm: number, yMm: number, kind: ContextInsertKind) => {
+      const baseKind: RegionKind = kind === "polar" ? "plot" : kind;
+      let reg: Region = {
+        ...makeBlankRegion(baseKind, yMm, page),
+        x: xMm,
+        y: yMm,
+        page,
+      };
+      if (kind === "polar") {
+        reg = {
+          ...reg,
+          plot_type: "polar",
+          plot_title: "Полярная диаграмма r(θ)",
+          plot_exprs: ["1 + 0.5 * cos(3 * theta)"],
+          plot_var: "theta",
+          x_min: "0",
+          x_max: "2*pi",
+          y_label: "r",
+          samples: 180,
+        };
+      }
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: [...prev.regions, reg],
+      }));
+      setSelectedIds([reg.id]);
+      setCursor(null);
+      if (kind === "math") {
+        setAutoFocusId(reg.id);
+      }
+    },
+    [commitWorksheet]
+  );
+
+  const handleCopyLatex = useCallback((region: Region) => {
+    const tex = region.latex || region.expression || "";
+    if (!tex) return;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      void navigator.clipboard.writeText(tex).catch(() => {});
+    }
+    setStatus("LaTeX скопирован");
+  }, []);
+
+  const handleToggleSubstitution = useCallback(
+    (region: Region) => {
+      handleUpdateRegion({ ...region, show_substitution: !region.show_substitution }, true);
+    },
+    [handleUpdateRegion]
+  );
+
   const ps = worksheet.page_settings;
   const totalVarsCount = useMemo(
     () => extractWorksheetVariables(worksheet.regions).length,
@@ -1205,6 +1274,14 @@ export const App: React.FC = () => {
               }}
             >
               {t("ctrl.splitPdf")}
+            </button>
+            <button
+              type="button"
+              className={`om-tool ${showDiff ? "om-tool-active" : ""}`}
+              title="Сравнить текущий расчёт с базовой ревизией или примером (Semantic Diff)"
+              onClick={() => setShowDiff(true)}
+            >
+              {t("ctrl.diff")}
             </button>
             <button
               type="button"
@@ -1976,6 +2053,9 @@ export const App: React.FC = () => {
           zoom={zoom}
           minPages={minPages}
           showRulers={showRulers && !reportMode}
+          sliderRegionIds={reportMode ? undefined : sliderRegionIds}
+          onToggleSlider={reportMode ? undefined : handleToggleSlider}
+          onOpenContextMenu={reportMode ? undefined : setContextMenu}
           onZoomChange={setZoom}
           onSelect={handleSelect}
           onSelectMany={(ids) => {
@@ -2019,6 +2099,25 @@ export const App: React.FC = () => {
         />
       )}
       {showHotkeys && <HotkeysModal onClose={() => setShowHotkeys(false)} />}
+      {showDiff && (
+        <DiffModal
+          worksheet={worksheet}
+          examples={examples}
+          onClose={() => setShowDiff(false)}
+        />
+      )}
+      {contextMenu && (
+        <ContextMenu
+          menu={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onInsertAt={handleContextInsertAt}
+          onDuplicate={handleDuplicateRegion}
+          onDelete={handleDeleteRegion}
+          onCopyLatex={handleCopyLatex}
+          onToggleSubstitution={handleToggleSubstitution}
+          onToggleSlider={handleToggleSlider}
+        />
+      )}
     </div>
     </I18nContext.Provider>
   );

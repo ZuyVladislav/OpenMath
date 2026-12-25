@@ -23,6 +23,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "ctrl.reportMode": { ru: "Вид отчёта", en: "Report View" },
   "ctrl.print": { ru: "Печать (Ctrl+P)", en: "Print (Ctrl+P)" },
   "ctrl.splitPdf": { ru: "PDF Split", en: "PDF Split" },
+  "ctrl.diff": { ru: "Сравнить (Diff)", en: "Compare (Diff)" },
   "ctrl.variables": { ru: "Переменные", en: "Variables" },
   "ctrl.lint": { ru: "Проверить лист (Lint)", en: "Lint Sheet" },
   "ctrl.lintBusy": { ru: "Проверка...", en: "Checking..." },
@@ -60,6 +61,51 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "status.evaluating": { ru: "Вычисление...", en: "Evaluating..." },
   "status.evaluated": { ru: "Пересчитано", en: "Evaluated" },
   "status.loadingExample": { ru: "Загрузка примера...", en: "Loading example..." },
+
+  // Context menu (right click)
+  "ctx.insertAt": { ru: "Вставить в точку курсора", en: "Insert at cursor" },
+  "ctx.addMath": { ru: "+ Формула", en: "+ Formula" },
+  "ctx.addText": { ru: "+ Текст", en: "+ Text" },
+  "ctx.addTable": { ru: "+ Таблица", en: "+ Table" },
+  "ctx.addPlot": { ru: "+ График XY", en: "+ 2D XY Plot" },
+  "ctx.addPolar": { ru: "+ Полярный график", en: "+ Polar Plot" },
+  "ctx.addArea": { ru: "+ Область (Area)", en: "+ Collapsible Area" },
+  "ctx.addProgram": { ru: "+ Программа", en: "+ Program Block" },
+  "ctx.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
+  "ctx.delete": { ru: "✕ Удалить", en: "✕ Delete" },
+  "ctx.copyLatex": { ru: "Копировать LaTeX", en: "Copy LaTeX" },
+  "ctx.toggleSub": { ru: "Вкл/выкл подстановку", en: "Toggle Substitution" },
+  "ctx.toggleSlider": { ru: "Вкл/выкл ползунок", en: "Toggle What-If Slider" },
+
+  // What-If Slider
+  "slider.btn": { ru: "Ползунок", en: "Slider" },
+  "slider.min": { ru: "Мин", en: "Min" },
+  "slider.max": { ru: "Макс", en: "Max" },
+  "slider.step": { ru: "Шаг", en: "Step" },
+
+  // Revision Diff Modal
+  "diff.title": { ru: "Сравнение ревизий расчёта (Semantic Diff)", en: "Worksheet Revision Diff" },
+  "diff.pickFile": { ru: "Загрузить базовый (.omath.json / .mcdx)", en: "Load Baseline (.omath.json / .mcdx)" },
+  "diff.pickExample": { ru: "Сравнить с примером...", en: "Compare against example..." },
+  "diff.showUnchanged": { ru: "Показать без изменений", en: "Show unchanged" },
+  "diff.dlHtml": { ru: "↓ HTML Diff", en: "↓ HTML Diff" },
+  "diff.dlMd": { ru: "↓ Markdown Diff", en: "↓ Markdown Diff" },
+  "diff.empty": {
+    ru: "Выберите базовый файл или официальный пример выше для сравнения с текущим листом.",
+    en: "Load a baseline file or select an official example above to compare with the current sheet.",
+  },
+  "diff.noChanges": {
+    ru: "Отличий не обнаружено — ревизии совпадают.",
+    en: "No differences detected — revisions match.",
+  },
+  "diff.colParam": { ru: "Параметр", en: "Parameter" },
+  "diff.colStatus": { ru: "Статус", en: "Status" },
+  "diff.colOld": { ru: "Было", en: "Old" },
+  "diff.colNew": { ru: "Стало", en: "New" },
+  "diff.colDelta": { ru: "Δ абс.", en: "Δ abs" },
+  "diff.colPct": { ru: "Δ %", en: "Δ %" },
+  "diff.total": { ru: "Всего", en: "Total" },
+  "diff.changed": { ru: "Изменено", en: "Changed" },
 
   // Document tab
   "doc.grid": { ru: "Сетка A4", en: "A4 Grid" },

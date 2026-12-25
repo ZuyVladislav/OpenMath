@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { MathfieldElement } from "mathlive";
 import type { Region, Worksheet } from "../types";
-import { MathRegionCard } from "./MathRegionCard";
+import { MathRegionCard, parseNumericDefinition } from "./MathRegionCard";
+import type { ContextMenuState } from "./ContextMenu";
 import {
   AreaRegionCard,
   PlotRegionCard,
@@ -34,6 +35,9 @@ interface MathCanvasProps {
   zoom: number;
   minPages: number;
   showRulers?: boolean;
+  sliderRegionIds?: Set<string>;
+  onToggleSlider?: (id: string) => void;
+  onOpenContextMenu?: (menu: ContextMenuState) => void;
   onZoomChange?: (nextZoom: number) => void;
   onSelect: (id: string | null, additive?: boolean) => void;
   onSelectMany: (ids: string[]) => void;
@@ -67,6 +71,9 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   zoom,
   minPages,
   showRulers = true,
+  sliderRegionIds,
+  onToggleSlider,
+  onOpenContextMenu,
   onZoomChange,
   onSelect,
   onSelectMany,
@@ -338,7 +345,25 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 minHeight: `${pageHpx}px`,
                 backgroundSize: ps.show_grid ? `${gridPx}px ${gridPx}px` : undefined,
               }}
-              onMouseDown={(e) => startPageMarqueeOrCursor(e, pageNum, pageRegions)}
+              onMouseDown={(e) => {
+                if (e.button === 2) return;
+                startPageMarqueeOrCursor(e, pageNum, pageRegions);
+              }}
+              onContextMenu={(e) => {
+                if (!onOpenContextMenu) return;
+                if (e.target !== e.currentTarget) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const pt = pagePointFromEvent(e, pageNum);
+                onOpenContextMenu({
+                  mode: "canvas",
+                  clientX: e.clientX,
+                  clientY: e.clientY,
+                  page: pt.page,
+                  xMm: pt.x,
+                  yMm: pt.y,
+                });
+              }}
               onDoubleClick={(e) => {
                 if (e.target === e.currentTarget) {
                   e.stopPropagation();
@@ -502,6 +527,20 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       e.stopPropagation();
                       onSelect(region.id, e.ctrlKey || e.metaKey || e.shiftKey);
                     }}
+                    onContextMenuCapture={(e) => {
+                      if (!onOpenContextMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelect(region.id);
+                      onOpenContextMenu({
+                        mode: "region",
+                        clientX: e.clientX,
+                        clientY: e.clientY,
+                        region,
+                        canSlider: Boolean(parseNumericDefinition(region)),
+                        sliderActive: Boolean(sliderRegionIds?.has(region.id)),
+                      });
+                    }}
                   >
                     <div
                       className="om-region-handle"
@@ -543,6 +582,8 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                         region={region}
                         selected={isPrimarySelected}
                         autoFocus={autoFocusId === region.id}
+                        sliderEnabled={Boolean(sliderRegionIds?.has(region.id))}
+                        onToggleSlider={onToggleSlider ? () => onToggleSlider(region.id) : undefined}
                         onChange={(u) => onUpdateRegion(u, true)}
                         onFocusMathField={onFocusMathField}
                       />
