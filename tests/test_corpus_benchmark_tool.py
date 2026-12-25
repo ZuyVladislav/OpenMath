@@ -165,3 +165,95 @@ def test_evaluate_corpus_dir_and_cli_json_output(tmp_path: pathlib.Path):
     summary_text = format_console_summary(report, top_n=5)
     assert "MCDX Corpus Benchmark" in summary_text
     assert "builtins" in summary_text
+    assert "Self-contained:" in summary_text
+
+
+def test_self_contained_excludes_external_dll_csv_and_include(tmp_path: pathlib.Path):
+    corpus_dir = tmp_path / "ext_corpus"
+    corpus_dir.mkdir()
+
+    # 1) Pure self-contained worksheet (1/1 = 100%)
+    ws_pure = """<?xml version="1.0" encoding="utf-8"?>
+    <worksheet xmlns="http://schemas.mathsoft.com/worksheet50"
+               xmlns:ml="http://schemas.mathsoft.com/math50">
+      <regions>
+        <region region-id="0" left="10" top="10" width="200">
+          <math resultRef="1">
+            <ml:eval><ml:apply><ml:plus/><ml:real>20</ml:real><ml:real>22</ml:real></ml:apply></ml:eval>
+          </math>
+        </region>
+      </regions>
+    </worksheet>"""
+    res_pure = """<?xml version="1.0" encoding="utf-8"?>
+    <results xmlns="http://schemas.mathsoft.com/result50"
+             xmlns:ml="http://schemas.mathsoft.com/math50">
+      <resultData result-id="1"><ml:real>42</ml:real></resultData>
+    </results>"""
+    _make_minimal_mcdx(corpus_dir / "pure.mcdx", ws_pure, res_pure)
+
+    # 2) External DLL worksheet (REFPROP rp_REFPROP)
+    ws_dll = """<?xml version="1.0" encoding="utf-8"?>
+    <worksheet xmlns="http://schemas.mathsoft.com/worksheet50"
+               xmlns:ml="http://schemas.mathsoft.com/math50">
+      <regions>
+        <region region-id="0" left="10" top="10" width="200">
+          <math resultRef="1">
+            <ml:eval><ml:apply><ml:id>rp_REFPROP</ml:id><ml:real>300</ml:real></ml:apply></ml:eval>
+          </math>
+        </region>
+      </regions>
+    </worksheet>"""
+    _make_minimal_mcdx(corpus_dir / "ext_dll.mcdx", ws_dll, res_pure)
+
+    # 3) External <reference href="..."/> worksheet (Mathcad Prime Include Worksheet)
+    ws_inc = """<?xml version="1.0" encoding="utf-8"?>
+    <worksheet xmlns="http://schemas.mathsoft.com/worksheet50"
+               xmlns:ml="http://schemas.mathsoft.com/math50">
+      <regions>
+        <region region-id="0" left="10" top="10" width="200">
+          <reference item-idref="R1" href="shared_library.mcdx"/>
+        </region>
+        <region region-id="1" left="10" top="40" width="200">
+          <math resultRef="1">
+            <ml:eval><ml:id>ext_const</ml:id></ml:eval>
+          </math>
+        </region>
+      </regions>
+    </worksheet>"""
+    _make_minimal_mcdx(corpus_dir / "ext_inc.mcdx", ws_inc, res_pure)
+
+    # 4) Missing local READCSV worksheet
+    ws_csv = """<?xml version="1.0" encoding="utf-8"?>
+    <worksheet xmlns="http://schemas.mathsoft.com/worksheet50"
+               xmlns:ml="http://schemas.mathsoft.com/math50">
+      <regions>
+        <region region-id="0" left="10" top="10" width="200">
+          <math resultRef="1">
+            <ml:eval><ml:apply><ml:id>READCSV</ml:id><ml:str>nonexistent_data.csv</ml:str></ml:apply></ml:eval>
+          </math>
+        </region>
+      </regions>
+    </worksheet>"""
+    _make_minimal_mcdx(corpus_dir / "ext_csv.mcdx", ws_csv, res_pure)
+
+    report = evaluate_corpus_dir(corpus_dir)
+    s = report["summary"]
+    sc = s["self_contained"]
+
+    assert s["total_files"] == 4
+    assert s["matched"] == 1
+    assert s["total_numeric_cached"] == 4
+
+    assert sc["total_files"] == 1
+    assert sc["excluded_external_files"] == 3
+    assert sc["exact_100pct_files"] == 1
+    assert sc["matched"] == 1
+    assert sc["total_numeric_cached"] == 1
+    assert sc["match_rate_pct"] == 100.0
+    assert sc["excluded_reasons"]["external_dll_addin"] == 1
+    assert sc["excluded_reasons"]["external_include"] == 1
+    assert sc["excluded_reasons"]["external_file_io"] == 1
+
+    txt = format_console_summary(report, top_n=5)
+    assert "Self-contained:" in txt
+    assert "excluded_ext=3" in txt

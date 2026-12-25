@@ -86,6 +86,87 @@ _UNDEF_NAME_RE = re.compile(
 
 _FUNC_CALL_RE = re.compile(r"\b([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(")
 
+_EXTERNAL_FILE_IO_RE = re.compile(
+    r"\b(READCSV|READEXCEL|READFILE|READPRN|READBIN|READBMP|READRGB|READWAV|READIMAGE|READTEXT|GETFILE)\s*\(",
+    re.IGNORECASE,
+)
+
+_EXTERNAL_DLL_FN_RE = re.compile(
+    r"\b(rp_[A-Za-z0-9_]+|REFPROP[A-Za-z0-9_]*|FluidProp|HAProp|HAPropsSI|PropsSI|CoolProp[A-Za-z0-9_]*)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def detect_external_dependencies(
+    path: pathlib.Path,
+    ws_raw: Any,
+    failures: list[dict[str, Any]],
+) -> list[str]:
+    """Detect non-self-contained external dependencies (includes, missing files, external DLLs)."""
+    reasons: set[str] = set()
+
+    # 1. Inspect raw worksheet XML for external <include>/<reference> / <oleObject> references
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            if "mathcad/worksheet.xml" in zf.namelist():
+                raw_xml = zf.read("mathcad/worksheet.xml")
+                root = etree.fromstring(raw_xml)
+                for el in root.iter():
+                    if not isinstance(el.tag, str):
+                        continue
+                    ln = el.tag.rsplit("}", 1)[-1]
+                    if ln == "include" or (ln == "reference" and (el.get("href") or el.get("item-idref"))):
+                        reasons.add("external_include")
+                    elif ln in ("oleObject", "scriptableObject") and failures:
+                        reasons.add("external_com_ole")
+    except Exception:
+        pass
+
+    # 2. Scan worksheet expressions & program blocks for external DLL wrappers / file readers
+    has_file_io_call = False
+    for reg in getattr(ws_raw, "regions", []):
+        text = " ".join(
+            part
+            for part in (
+                getattr(reg, "expression", "") or "",
+                getattr(reg, "program_code", "") or "",
+            )
+            if part
+        )
+        if not text:
+            continue
+        if _EXTERNAL_DLL_FN_RE.search(text):
+            reasons.add("external_dll_addin")
+        if _EXTERNAL_FILE_IO_RE.search(text):
+            has_file_io_call = True
+
+    if has_file_io_call:
+        # Mark external_file_io when the worksheet actually depends on unbundled local files
+        # (indicated by a failure on READ* or missing file error, or any unresolved file path)
+        for fl in failures:
+            expr = fl.get("expression", "") or ""
+            err = (fl.get("error", "") or "").lower()
+            detail = fl.get("detail", "") or ""
+            if (
+                _EXTERNAL_FILE_IO_RE.search(expr)
+                or "filenotfounderror" in err
+                or "no such file" in err
+                or "cannot open" in err
+                or "does not exist" in err
+                or detail.startswith("missing_fn:READ")
+            ):
+                reasons.add("external_file_io")
+                break
+        else:
+            # Even if READ* itself had no cached resultRef, downstream failures may cascade from it
+            if any(
+                fl.get("category") in ("cascading_dependency", "builtins")
+                for fl in failures
+            ):
+                reasons.add("external_file_io")
+
+    return sorted(reasons)
+
 
 def first_numeric(val: Any) -> float | None:
     """Extract the first numeric scalar from an evaluated OpenMath value."""
@@ -317,6 +398,8 @@ def evaluate_single_mcdx(
             "match_rate_pct": 0.0,
             "eval_only_total": 0,
             "eval_only_matched": 0,
+            "is_self_contained": True,
+            "external_dependency_reasons": [],
             "category_counts": {"reader_xml_tags": 1},
             "missing_functions": {},
             "failures": [
@@ -368,6 +451,8 @@ def evaluate_single_mcdx(
             "match_rate_pct": 0.0,
             "eval_only_total": 0,
             "eval_only_matched": 0,
+            "is_self_contained": True,
+            "external_dependency_reasons": [],
             "category_counts": {"builtins": n_total},
             "missing_functions": {},
             "failures": [
@@ -478,6 +563,7 @@ def evaluate_single_mcdx(
             }
         )
 
+    ext_reasons = detect_external_dependencies(p, ws_raw, failures)
     rate = round(100.0 * matched / total, 2) if total > 0 else 100.0
     return {
         "filename": p.name,
@@ -492,6 +578,8 @@ def evaluate_single_mcdx(
         "eval_only_matched": eval_only_matched,
         "has_solve_block": has_solve_block,
         "has_program_block": has_program_block,
+        "is_self_contained": len(ext_reasons) == 0,
+        "external_dependency_reasons": ext_reasons,
         "category_counts": dict(cat_counts),
         "missing_functions": dict(missing_fns),
         "failures": failures,
@@ -646,6 +734,17 @@ def evaluate_corpus_dir(
     exact_100pct_files = 0
     timed_out_files = 0
 
+    sc_files = 0
+    sc_readable = 0
+    sc_exact_100 = 0
+    sc_total_numeric = 0
+    sc_matched = 0
+    sc_eval_only_total = 0
+    sc_eval_only_matched = 0
+    sc_prng_count = 0
+    ext_excluded_files = 0
+    ext_reasons_counter: collections.Counter[str] = collections.Counter()
+
     worker = _PersistentEvalWorker(rel_tol=rel_tol, abs_tol=abs_tol) if (timeout_sec and timeout_sec > 0) else None
     try:
         for idx, fpath in enumerate(files, start=1):
@@ -667,8 +766,25 @@ def evaluate_corpus_dir(
             eval_only_total += res.get("eval_only_total", 0)
             eval_only_matched += res.get("eval_only_matched", 0)
 
-            if res["status"] == "ok" and res["total"] > 0 and res["matched"] == res["total"]:
+            is_exact = res["status"] == "ok" and res["total"] > 0 and res["matched"] == res["total"]
+            if is_exact:
                 exact_100pct_files += 1
+
+            if res.get("is_self_contained", True):
+                sc_files += 1
+                if res["status"] == "ok":
+                    sc_readable += 1
+                if is_exact:
+                    sc_exact_100 += 1
+                sc_total_numeric += res["total"]
+                sc_matched += res["matched"]
+                sc_eval_only_total += res.get("eval_only_total", 0)
+                sc_eval_only_matched += res.get("eval_only_matched", 0)
+                sc_prng_count += res.get("category_counts", {}).get("prng_or_define_cache", 0)
+            else:
+                ext_excluded_files += 1
+                for rsn in res.get("external_dependency_reasons", []):
+                    ext_reasons_counter[rsn] += 1
 
             for cat, cnt in res.get("category_counts", {}).items():
                 agg_cats[cat] += cnt
@@ -719,8 +835,13 @@ def evaluate_corpus_dir(
     adj_total = max(0, total_numeric - prng_count)
     adj_rate = round(100.0 * total_matched / adj_total, 2) if adj_total > 0 else 0.0
 
+    sc_match_rate = round(100.0 * sc_matched / sc_total_numeric, 2) if sc_total_numeric > 0 else 0.0
+    sc_eval_rate = round(100.0 * sc_eval_only_matched / sc_eval_only_total, 2) if sc_eval_only_total > 0 else 0.0
+    sc_adj_total = max(0, sc_total_numeric - sc_prng_count)
+    sc_adj_rate = round(100.0 * sc_matched / sc_adj_total, 2) if sc_adj_total > 0 else 0.0
+
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "corpus_name": cdir.name,
         "tolerances": {"rel_tol": rel_tol, "abs_tol": abs_tol},
         "elapsed_sec": round(time.perf_counter() - t_all, 2),
@@ -739,6 +860,21 @@ def evaluate_corpus_dir(
             "eval_only_match_rate_pct": eval_only_rate,
             "non_prng_adjusted_total": adj_total,
             "non_prng_adjusted_match_rate_pct": adj_rate,
+            "self_contained": {
+                "total_files": sc_files,
+                "readable_files": sc_readable,
+                "exact_100pct_files": sc_exact_100,
+                "excluded_external_files": ext_excluded_files,
+                "excluded_reasons": dict(ext_reasons_counter),
+                "total_numeric_cached": sc_total_numeric,
+                "matched": sc_matched,
+                "match_rate_pct": sc_match_rate,
+                "eval_only_total": sc_eval_only_total,
+                "eval_only_matched": sc_eval_only_matched,
+                "eval_only_match_rate_pct": sc_eval_rate,
+                "non_prng_adjusted_total": sc_adj_total,
+                "non_prng_adjusted_match_rate_pct": sc_adj_rate,
+            },
         },
         "pareto_categories": pareto,
         "top_missing_functions": dict(missing_fns.most_common(30)),
@@ -749,6 +885,7 @@ def evaluate_corpus_dir(
 def format_console_summary(report: dict[str, Any], top_n: int = 10) -> str:
     """Render a compact human-readable Pareto table from a benchmark report."""
     s = report["summary"]
+    sc = s.get("self_contained")
     lines = [
         f"=== MCDX Corpus Benchmark: {report['corpus_name']} ===",
         (
@@ -767,9 +904,18 @@ def format_console_summary(report: dict[str, Any], top_n: int = 10) -> str:
             f"Parity (excl. PRNG):   {s['matched']}/{s['non_prng_adjusted_total']} "
             f"({s['non_prng_adjusted_match_rate_pct']}%)"
         ),
-        "",
-        f"Top-{top_n} Pareto Failure Categories:",
     ]
+    if sc is not None:
+        lines.append(
+            f"Self-contained:        {sc['matched']}/{sc['total_numeric_cached']} "
+            f"({sc['match_rate_pct']}%) | files={sc['total_files']}/{s['total_files']} "
+            f"({sc['exact_100pct_files']} exact 100%, excluded_ext={sc['excluded_external_files']})"
+        )
+        lines.append(
+            f"Self-cont (excl.PRNG): {sc['matched']}/{sc['non_prng_adjusted_total']} "
+            f"({sc['non_prng_adjusted_match_rate_pct']}%)"
+        )
+    lines.extend(["", f"Top-{top_n} Pareto Failure Categories:"])
     for idx, item in enumerate(report["pareto_categories"][:top_n], start=1):
         lines.append(
             f"  {idx:>2}. {item['category']:<24} {item['failures']:>5} "
