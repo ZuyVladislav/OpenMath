@@ -52,6 +52,21 @@ export async function importMcdxFile(file: File): Promise<Worksheet> {
   return handleJson<Worksheet>(res);
 }
 
+export async function importTableFile(file: File): Promise<{
+  table_name: string;
+  headers: string[];
+  rows: string[][];
+  column_units: string[];
+}> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/table`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson(res);
+}
+
 export async function downloadExport(ws: Worksheet, format: "mcdx" | "pdf" | "docx"): Promise<void> {
   const res = await fetch(`${API_BASE}/api/export/${format}`, {
     method: "POST",

@@ -3,6 +3,7 @@ import type { MathfieldElement } from "mathlive";
 import type { Region, Worksheet } from "../types";
 import { MathRegionCard } from "./MathRegionCard";
 import {
+  AreaRegionCard,
   PlotRegionCard,
   ProgramRegionCard,
   SolveRegionCard,
@@ -149,6 +150,40 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
       >
         {pages.map((pageNum) => {
           const pageRegions = worksheet.regions.filter((r) => (r.page || 1) === pageNum);
+          const areas = pageRegions
+            .filter((r) => r.kind === "area")
+            .sort((a, b) => a.y - b.y);
+
+          const areaChildCount = new Map<string, number>();
+          for (const area of areas) {
+            const hMm = area.area_height_mm ?? 70;
+            const cnt = pageRegions.filter(
+              (r) => r.id !== area.id && r.kind !== "area" && r.y > area.y && r.y < area.y + hMm
+            ).length;
+            areaChildCount.set(area.id, cnt);
+          }
+
+          const isHiddenByCollapsedArea = (r: Region): boolean => {
+            if (r.kind === "area") return false;
+            return areas.some((a) => {
+              if (!a.area_collapsed) return false;
+              const hMm = a.area_height_mm ?? 70;
+              return r.y > a.y && r.y < a.y + hMm;
+            });
+          };
+
+          const visualOffsetMm = (r: Region): number => {
+            let offset = 0;
+            for (const a of areas) {
+              if (!a.area_collapsed || a.id === r.id) continue;
+              const hMm = a.area_height_mm ?? 70;
+              if (r.y >= a.y + hMm) {
+                offset += Math.max(0, hMm - 14);
+              }
+            }
+            return offset;
+          };
+
           return (
             <div
               key={pageNum}
@@ -217,15 +252,38 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 {ps.paper_size} · ORIGIN={ps.origin ?? 0} · Стр. {pageNum}/{maxPage}
               </div>
 
+              {areas
+                .filter((a) => !a.area_collapsed)
+                .map((a) => {
+                  const hMm = a.area_height_mm ?? 70;
+                  const topMm = a.y - visualOffsetMm(a);
+                  return (
+                    <div
+                      key={`area_box_${a.id}`}
+                      className="om-area-boundary"
+                      style={{
+                        left: `${Math.round(a.x * PX_PER_MM)}px`,
+                        top: `${Math.round(topMm * PX_PER_MM)}px`,
+                        width: `${Math.round(a.width * PX_PER_MM)}px`,
+                        height: `${Math.round(hMm * PX_PER_MM)}px`,
+                      }}
+                    />
+                  );
+                })}
+
               {pageRegions.map((region) => {
+                if (isHiddenByCollapsedArea(region)) return null;
                 const isSelected = selectedId === region.id;
+                const displayY = Math.max(5, region.y - visualOffsetMm(region));
                 return (
                   <div
                     key={region.id}
-                    className={`om-region ${isSelected ? "om-region-selected" : ""}`}
+                    className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
+                      isSelected ? "om-region-selected" : ""
+                    }`}
                     style={{
                       left: `${Math.round(region.x * PX_PER_MM)}px`,
-                      top: `${Math.round(region.y * PX_PER_MM)}px`,
+                      top: `${Math.round(displayY * PX_PER_MM)}px`,
                       width: `${Math.round(region.width * PX_PER_MM)}px`,
                     }}
                     onMouseDown={(e) => {
@@ -309,6 +367,14 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       <ProgramRegionCard
                         region={region}
                         selected={isSelected}
+                        onChange={(u) => onUpdateRegion(u, true)}
+                      />
+                    )}
+                    {region.kind === "area" && (
+                      <AreaRegionCard
+                        region={region}
+                        selected={isSelected}
+                        childCount={areaChildCount.get(region.id) ?? 0}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />
                     )}

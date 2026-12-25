@@ -15,8 +15,9 @@ import type { ExampleMeta, Region, RegionKind, Worksheet } from "./types";
 type RibbonTab = "math" | "matrices" | "plots" | "document";
 
 function estimateRegionHeightMm(r: Region): number {
+  if (r.kind === "area") return 14;
   if (r.kind === "plot") return 82;
-  if (r.kind === "table") return 18 + Math.max(1, r.rows.length) * 8;
+  if (r.kind === "table") return 24 + Math.max(1, r.rows.length) * 8;
   if (r.kind === "solve") return 46;
   if (r.kind === "program") return 26 + Math.max(2, (r.program_code || "").split("\n").length) * 6;
   if (r.kind === "text") return 12 + Math.max(1, (r.text || "").split("\n").length) * 5;
@@ -57,7 +58,7 @@ function makeBlankRegion(kind: RegionKind, y: number, page: number, presetExpr?:
     page,
     x: 20,
     y,
-    width: kind === "plot" || kind === "table" ? 165 : 145,
+    width: kind === "plot" || kind === "table" || kind === "area" ? 165 : 145,
     expression: presetExpr || "",
     latex: "",
     operator: "define_eval",
@@ -68,19 +69,34 @@ function makeBlankRegion(kind: RegionKind, y: number, page: number, presetExpr?:
     text: "",
     text_style: "body",
     table_name: "Таблица данных",
-    headers: ["Параметр", "Значение", "Ед. изм."],
-    rows: [["a", "10", "мм"]],
-    column_units: [],
+    headers: ["Параметр", "Значение", "Коэф."],
+    rows: [["1", "10", "1.0"]],
+    column_units: ["", "mm", ""],
+    plot_type: "xy",
     plot_title: "График f(x)",
     plot_exprs: ["sin(x)"],
+    plot_secondary_exprs: [],
+    plot_markers: [],
     plot_var: "x",
+    plot_var_y: "y",
     x_min: "0",
     x_max: "6.28",
+    y_min: "-3",
+    y_max: "3",
     x_unit: "",
     y_unit: "",
+    y2_unit: "",
+    z_unit: "",
     x_label: "x",
     y_label: "y",
+    y2_label: "",
+    z_label: "z",
     samples: 100,
+    azimuth: 40,
+    elevation: 28,
+    area_title: "Вспомогательные выкладки (ГОСТ / расчёт)",
+    area_collapsed: false,
+    area_height_mm: 65,
     solve_mode: "find",
     guesses: { x: "1" },
     constraints: ["x^2 = 9"],
@@ -540,6 +556,28 @@ export const App: React.FC = () => {
               <button type="button" className="om-tool" onClick={() => addRegion("program")}>
                 + Программа
               </button>
+              <button type="button" className="om-tool" onClick={() => addRegion("area")}>
+                + Область (Area)
+              </button>
+              <select
+                className="om-select"
+                defaultValue=""
+                aria-label="Сортамент ГОСТ"
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  addRegion("math", e.target.value);
+                  e.target.value = "";
+                }}
+              >
+                <option value="" disabled>
+                  + ГОСТ-сортамент...
+                </option>
+                <option value='W_b := gost_ibeam("20", "Wx")'>Двутавр №20 Wx (ГОСТ 8239)</option>
+                <option value='N_prof := gost_pick_ibeam(210 cm^3)'>Подбор двутавра по Wx</option>
+                <option value='W_ch := gost_channel("16", "Wx")'>Швеллер №16 Wx (ГОСТ 8240)</option>
+                <option value='A_ang := gost_angle("63x5", "A")'>Уголок 63×5 A (ГОСТ 8509)</option>
+                <option value='R_y := gost_steel("С245", "Ry")'>Сталь С245 Ry (ГОСТ 27772)</option>
+              </select>
               <button
                 type="button"
                 className="om-tool"
@@ -580,6 +618,13 @@ export const App: React.FC = () => {
               >
                 + СЛАУ lsolve
               </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => addRegion("math", 'D := READEXCEL("data.xlsx", "Sheet1", "A1:C5")')}
+              >
+                + READEXCEL
+              </button>
               <label className="om-inline-field">
                 ORIGIN:
                 <select
@@ -597,6 +642,60 @@ export const App: React.FC = () => {
             <div className="om-tool-group">
               <button type="button" className="om-tool" onClick={() => addRegion("plot")}>
                 + 2D График XY
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
+                    ? Math.min(200, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "contour",
+                    plot_title: "Контурная карта z(x, y)",
+                    plot_exprs: ["sin(x) * cos(y)"],
+                    x_min: "-3",
+                    x_max: "3",
+                    y_min: "-3",
+                    y_max: "3",
+                    samples: 22,
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedId(reg.id);
+                }}
+              >
+                + Контур (Contour)
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
+                    ? Math.min(200, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "surface3d",
+                    plot_title: "3D Поверхность z(x, y)",
+                    plot_exprs: ["sin(sqrt(x^2 + y^2))"],
+                    x_min: "-4",
+                    x_max: "4",
+                    y_min: "-4",
+                    y_max: "4",
+                    samples: 22,
+                    azimuth: 40,
+                    elevation: 28,
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedId(reg.id);
+                }}
+              >
+                + 3D Поверхность
               </button>
               <button
                 type="button"

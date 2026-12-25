@@ -610,7 +610,83 @@ body,
 .om-w-45 { width: 45px; }
 .om-w-55 { width: 55px; }
 .om-w-65 { width: 65px; }
+.om-w-100 { width: 100px; }
 .om-w-140 { width: 140px; }
+
+.om-table-units-row th {
+  background: #ffffff;
+  border-top: none;
+  padding: 1px 4px;
+}
+
+.om-cell-unit {
+  font-size: 11px;
+  font-style: italic;
+  text-align: center;
+  color: #1b4f72;
+}
+
+.om-plot-3d-drag {
+  cursor: grab;
+}
+
+.om-plot-3d-drag:active {
+  cursor: grabbing;
+}
+
+.om-area-boundary {
+  position: absolute;
+  border: 1px dashed #6b7280;
+  border-top: none;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.om-region-area {
+  z-index: 4;
+}
+
+.om-area-card {
+  border-top: 1.5px solid #111827;
+  border-bottom: 1.5px solid #111827;
+  background: #ffffff;
+  padding: 2px 6px;
+}
+
+.om-area-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.om-area-toggle {
+  width: 20px;
+  height: 20px;
+  border: 1px solid #111827;
+  background: #ffffff;
+  color: #111827;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.om-area-title-input {
+  flex: 1;
+  border: none;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #111827;
+  background: transparent;
+}
+
+.om-area-meta {
+  font-size: 11px;
+  color: #4b5563;
+  white-space: nowrap;
+}
 
 .om-mini-btn {
   font-size: 11px;

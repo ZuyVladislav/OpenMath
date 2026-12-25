@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { importTableFile } from "../api";
 import type { Region } from "../types";
 
 interface CardProps {
@@ -40,6 +41,12 @@ export const TextRegionCard: React.FC<CardProps> = ({ region, selected, onChange
 };
 
 export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [importErr, setImportErr] = useState<string | null>(null);
+
+  const colCount = Math.max(region.headers.length, region.rows[0]?.length || 2);
+  const units = Array.from({ length: colCount }, (_, i) => region.column_units?.[i] || "");
+
   const updateCell = (rIdx: number, cIdx: number, val: string) => {
     const nextRows = region.rows.map((row, ri) =>
       ri === rIdx ? row.map((cell, ci) => (ci === cIdx ? val : cell)) : row
@@ -48,21 +55,88 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
   };
 
   const updateHeader = (cIdx: number, val: string) => {
-    const next = region.headers.map((h, i) => (i === cIdx ? val : h));
+    const next = Array.from({ length: colCount }, (_, i) => (i === cIdx ? val : region.headers[i] || `Col_${i + 1}`));
     onChange({ ...region, headers: next });
   };
 
+  const updateUnit = (cIdx: number, val: string) => {
+    const nextUnits = units.map((u, i) => (i === cIdx ? val : u));
+    onChange({ ...region, column_units: nextUnits });
+  };
+
   const addRow = () => {
-    const cols = Math.max(region.headers.length, region.rows[0]?.length || 2);
-    onChange({ ...region, rows: [...region.rows, Array(cols).fill("")] });
+    onChange({ ...region, rows: [...region.rows, Array(colCount).fill("")] });
   };
 
   const addCol = () => {
     onChange({
       ...region,
-      headers: [...region.headers, `Col ${region.headers.length + 1}`],
+      headers: [...region.headers, `Col_${colCount + 1}`],
+      column_units: [...units, ""],
       rows: region.rows.map((r) => [...r, ""]),
     });
+  };
+
+  // Excel clipboard paste (TSV / multi-row paste)
+  const handleCellPaste = (e: React.ClipboardEvent<HTMLInputElement>, startR: number, startC: number) => {
+    const text = e.clipboardData.getData("text/plain");
+    if (!text || (!text.includes("\t") && !text.includes("\n"))) return;
+    e.preventDefault();
+    const pastedRows = text
+      .replace(/\r/g, "")
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => line.split("\t"));
+    if (pastedRows.length === 0) return;
+
+    const neededRows = Math.max(region.rows.length, startR + pastedRows.length);
+    const neededCols = Math.max(colCount, startC + Math.max(...pastedRows.map((r) => r.length)));
+    const nextHeaders = Array.from({ length: neededCols }, (_, i) => region.headers[i] || `Col_${i + 1}`);
+    const nextUnits = Array.from({ length: neededCols }, (_, i) => units[i] || "");
+    const nextRows: Array<Array<string | number>> = Array.from({ length: neededRows }, (_, ri) =>
+      Array.from({ length: neededCols }, (_, ci) => region.rows[ri]?.[ci] ?? "")
+    );
+    pastedRows.forEach((pRow, dr) => {
+      pRow.forEach((val, dc) => {
+        nextRows[startR + dr][startC + dc] = val.trim();
+      });
+    });
+    onChange({ ...region, headers: nextHeaders, column_units: nextUnits, rows: nextRows });
+  };
+
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportErr(null);
+    try {
+      const parsed = await importTableFile(file);
+      onChange({
+        ...region,
+        table_name: parsed.table_name || region.table_name,
+        headers: parsed.headers,
+        rows: parsed.rows,
+        column_units: parsed.column_units,
+      });
+    } catch (err) {
+      setImportErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleExportCsv = () => {
+    const hdrLine = region.headers
+      .map((h, i) => (units[i] ? `${h} [${units[i]}]` : h))
+      .join(";");
+    const bodyLines = region.rows.map((r) => r.map((c) => String(c)).join(";"));
+    const csv = "\uFEFF" + [hdrLine, ...bodyLines].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(region.table_name || "table").replace(/[^\wА-Яа-я -]/g, "")}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -72,11 +146,24 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           type="text"
           className="om-table-title-input"
           value={region.table_name}
-          placeholder="Название таблицы / матрицы"
+          placeholder="Имя таблицы / матрицы (для формул)"
           onChange={(e) => onChange({ ...region, table_name: e.target.value })}
         />
         {selected && (
-          <div className="om-table-actions">
+          <div className="om-table-actions" onMouseDown={(e) => e.stopPropagation()}>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".xlsx,.csv,.tsv"
+              style={{ display: "none" }}
+              onChange={handleImportExcel}
+            />
+            <button type="button" className="om-mini-btn" onClick={() => fileRef.current?.click()}>
+              Excel / CSV
+            </button>
+            <button type="button" className="om-mini-btn" onClick={handleExportCsv}>
+              Скачать CSV
+            </button>
             <button type="button" className="om-mini-btn" onClick={addRow}>
               + Строка
             </button>
@@ -100,6 +187,18 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
                 </th>
               ))}
             </tr>
+            <tr className="om-table-units-row">
+              {units.map((u, ci) => (
+                <th key={ci} title="Единица измерения столбца (например mm, kN, MPa)">
+                  <input
+                    className="om-cell-input om-cell-unit"
+                    value={u}
+                    placeholder="[ед.]"
+                    onChange={(e) => updateUnit(ci, e.target.value)}
+                  />
+                </th>
+              ))}
+            </tr>
           </thead>
         )}
         <tbody>
@@ -110,6 +209,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
                   <input
                     className="om-cell-input"
                     value={String(cell)}
+                    onPaste={(e) => handleCellPaste(e, ri, ci)}
                     onChange={(e) => updateCell(ri, ci, e.target.value)}
                   />
                 </td>
@@ -118,44 +218,108 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           ))}
         </tbody>
       </table>
+      {importErr && <div className="om-error-banner">{importErr}</div>}
     </div>
   );
 };
 
 export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
   const [hoverInfo, setHoverInfo] = useState<{
-    pctX: number;
-    xVal: number;
-    readings: Array<{ label: string; y: number }>;
+    pctX?: number;
+    lines: string[];
   } | null>(null);
+  const drag3dRef = useRef<{ startX: number; startY: number; az: number; el: number } | null>(null);
+
+  const ptype = region.plot_type || "xy";
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const series = region.result?.plot_series;
-    if (!series || series.length === 0 || !series[0].x.length) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    // SVG inner plot margins (64/560 left, 24/560 right)
-    const leftRatio = 64 / 560;
-    const rightRatio = 1 - 24 / 560;
-    const rel = (e.clientX - rect.left) / rect.width;
-    if (rel < leftRatio || rel > rightRatio) {
-      setHoverInfo(null);
+    const relX = (e.clientX - rect.left) / rect.width;
+    const relY = (e.clientY - rect.top) / rect.height;
+
+    if (ptype === "contour" && region.result?.plot_grid) {
+      const g = region.result.plot_grid;
+      const leftRatio = 62 / 560;
+      const rightRatio = 1 - 86 / 560;
+      const topRatio = (region.plot_title ? 34 : 18) / 330;
+      const botRatio = 1 - 46 / 330;
+      if (relX < leftRatio || relX > rightRatio || relY < topRatio || relY > botRatio) {
+        setHoverInfo(null);
+        return;
+      }
+      const nx = (relX - leftRatio) / (rightRatio - leftRatio);
+      const ny = 1 - (relY - topRatio) / (botRatio - topRatio);
+      const ix = Math.max(0, Math.min(g.x.length - 1, Math.round(nx * (g.x.length - 1))));
+      const iy = Math.max(0, Math.min(g.y.length - 1, Math.round(ny * (g.y.length - 1))));
+      const zv = g.z[iy]?.[ix];
+      setHoverInfo({
+        lines: [
+          `${region.plot_var || "x"} = ${g.x[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}`,
+          `${region.plot_var_y || "y"} = ${g.y[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
+          `${region.z_label || "z"} = ${zv != null ? zv.toPrecision(4) : "—"}${g.z_unit ? " " + g.z_unit : ""}`,
+        ],
+      });
       return;
     }
-    const norm = (rel - leftRatio) / (rightRatio - leftRatio);
-    const xs = series[0].x;
-    const idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
-    const readings = series.map((s) => ({
-      label: s.label,
-      y: s.y[Math.min(idx, s.y.length - 1)] ?? 0,
-    }));
-    setHoverInfo({ pctX: rel * 100, xVal: xs[idx], readings });
+
+    if (ptype === "xy") {
+      const series = region.result?.plot_series;
+      if (!series || series.length === 0 || !series[0].x.length) return;
+      const hasY2 = series.some((s) => s.axis === "y2");
+      const leftRatio = 64 / 560;
+      const rightRatio = 1 - (hasY2 ? 66 : 24) / 560;
+      if (relX < leftRatio || relX > rightRatio) {
+        setHoverInfo(null);
+        return;
+      }
+      const norm = (relX - leftRatio) / (rightRatio - leftRatio);
+      const xs = series[0].x;
+      const idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
+      const out: string[] = [
+        `${region.plot_var || "x"} = ${xs[idx].toPrecision(4)}${region.x_unit ? " " + region.x_unit : ""}`,
+      ];
+      for (const s of series) {
+        const yv = s.y[Math.min(idx, s.y.length - 1)] ?? 0;
+        const u = s.axis === "y2" ? region.y2_unit || "" : region.y_unit || "";
+        const tag = s.axis === "y2" ? " [Y2]" : "";
+        out.push(`${s.label}${tag} = ${yv.toPrecision(4)}${u ? " " + u : ""}`);
+      }
+      setHoverInfo({ pctX: relX * 100, lines: out });
+    }
+  };
+
+  const handle3dMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (ptype !== "surface3d") return;
+    e.stopPropagation();
+    drag3dRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      az: region.azimuth ?? 40,
+      el: region.elevation ?? 28,
+    };
+    const onMove = (ev: MouseEvent) => {
+      const d = drag3dRef.current;
+      if (!d) return;
+      const nextAz = Math.round(((d.az + (ev.clientX - d.startX) * 0.6) % 360 + 360) % 360);
+      const nextEl = Math.max(5, Math.min(82, Math.round(d.el + (ev.clientY - d.startY) * 0.4)));
+      onChange({ ...region, azimuth: nextAz, elevation: nextEl });
+    };
+    const onUp = () => {
+      drag3dRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   return (
     <div className="om-plot-card">
       {region.result?.plot_svg ? (
         <div
-          className="om-plot-interactive"
+          className={`om-plot-interactive ${ptype === "surface3d" ? "om-plot-3d-drag" : ""}`}
+          title={ptype === "surface3d" ? "Потяните мышью для вращения 3D-поверхности" : undefined}
+          onMouseDown={ptype === "surface3d" ? handle3dMouseDown : undefined}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverInfo(null)}
         >
@@ -165,17 +329,12 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
           />
           {hoverInfo && (
             <>
-              <div className="om-plot-crosshair" style={{ left: `${hoverInfo.pctX}%` }} />
+              {hoverInfo.pctX !== undefined && (
+                <div className="om-plot-crosshair" style={{ left: `${hoverInfo.pctX}%` }} />
+              )}
               <div className="om-plot-tooltip">
-                <span>
-                  {region.plot_var || "x"} = <strong>{hoverInfo.xVal.toPrecision(4)}</strong>
-                  {region.x_unit ? ` ${region.x_unit}` : ""}
-                </span>
-                {hoverInfo.readings.map((rd) => (
-                  <span key={rd.label}>
-                    {rd.label} = <strong>{rd.y.toPrecision(4)}</strong>
-                    {region.y_unit ? ` ${region.y_unit}` : ""}
-                  </span>
+                {hoverInfo.lines.map((ln, idx) => (
+                  <span key={idx}>{ln}</span>
                 ))}
               </div>
             </>
@@ -190,6 +349,29 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       {selected && (
         <div className="om-region-inspector om-inspector-wrap" onMouseDown={(e) => e.stopPropagation()}>
           <label>
+            Тип:
+            <select
+              value={ptype}
+              onChange={(e) => {
+                const nextType = e.target.value as "xy" | "contour" | "surface3d";
+                const updates: Partial<Region> = { plot_type: nextType };
+                if (nextType !== "xy" && (!region.plot_exprs[0] || !region.plot_exprs[0].includes("y"))) {
+                  updates.plot_exprs = ["sin(x) * cos(y)"];
+                  updates.x_min = "-3";
+                  updates.x_max = "3";
+                  updates.y_min = "-3";
+                  updates.y_max = "3";
+                  updates.samples = 22;
+                }
+                onChange({ ...region, ...updates });
+              }}
+            >
+              <option value="xy">2D XY</option>
+              <option value="contour">Контур (Contour)</option>
+              <option value="surface3d">3D Поверхность</option>
+            </select>
+          </label>
+          <label>
             Заголовок:
             <input
               className="om-mini-input om-w-140"
@@ -198,7 +380,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
             />
           </label>
           <label>
-            Функции (через ;):
+            {ptype === "xy" ? "Функции Y1 (;):" : "z(x, y):"}
             <input
               className="om-mini-input om-w-140"
               value={region.plot_exprs.join("; ")}
@@ -213,34 +395,84 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               }
             />
           </label>
+          {ptype === "xy" && (
+            <>
+              <label>
+                Правая ось Y2 (;):
+                <input
+                  className="om-mini-input om-w-140"
+                  placeholder="w(x)"
+                  value={(region.plot_secondary_exprs || []).join("; ")}
+                  onChange={(e) =>
+                    onChange({
+                      ...region,
+                      plot_secondary_exprs: e.target.value
+                        .split(";")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </label>
+              <label>
+                Допуски (;):
+                <input
+                  className="om-mini-input om-w-100"
+                  placeholder="sigma_adm"
+                  value={(region.plot_markers || []).join("; ")}
+                  onChange={(e) =>
+                    onChange({
+                      ...region,
+                      plot_markers: e.target.value
+                        .split(";")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </label>
+            </>
+          )}
           <label>
-            Аргумент:
+            X от:
             <input
-              className="om-mini-input om-w-45"
-              value={region.plot_var}
-              onChange={(e) => onChange({ ...region, plot_var: e.target.value })}
-            />
-          </label>
-          <label>
-            От:
-            <input
-              className="om-mini-input om-w-65"
+              className="om-mini-input om-w-55"
               value={region.x_min}
               onChange={(e) => onChange({ ...region, x_min: e.target.value })}
             />
           </label>
           <label>
-            До:
+            до:
             <input
-              className="om-mini-input om-w-65"
+              className="om-mini-input om-w-55"
               value={region.x_max}
               onChange={(e) => onChange({ ...region, x_max: e.target.value })}
             />
           </label>
+          {ptype !== "xy" && (
+            <>
+              <label>
+                Y от:
+                <input
+                  className="om-mini-input om-w-55"
+                  value={region.y_min ?? "-3"}
+                  onChange={(e) => onChange({ ...region, y_min: e.target.value })}
+                />
+              </label>
+              <label>
+                до:
+                <input
+                  className="om-mini-input om-w-55"
+                  value={region.y_max ?? "3"}
+                  onChange={(e) => onChange({ ...region, y_max: e.target.value })}
+                />
+              </label>
+            </>
+          )}
           <label>
             Ед. X:
             <input
-              className="om-mini-input om-w-55"
+              className="om-mini-input om-w-45"
               value={region.x_unit}
               onChange={(e) => onChange({ ...region, x_unit: e.target.value })}
             />
@@ -248,26 +480,122 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
           <label>
             Ед. Y:
             <input
-              className="om-mini-input om-w-55"
+              className="om-mini-input om-w-45"
               value={region.y_unit}
               onChange={(e) => onChange({ ...region, y_unit: e.target.value })}
             />
           </label>
-          <label className="om-check-label">
+          {ptype === "xy" && (
+            <>
+              <label>
+                Ед. Y2:
+                <input
+                  className="om-mini-input om-w-45"
+                  value={region.y2_unit || ""}
+                  onChange={(e) => onChange({ ...region, y2_unit: e.target.value })}
+                />
+              </label>
+              <label className="om-check-label">
+                <input
+                  type="checkbox"
+                  checked={Boolean(region.log_x)}
+                  onChange={(e) => onChange({ ...region, log_x: e.target.checked })}
+                />
+                Log X
+              </label>
+              <label className="om-check-label">
+                <input
+                  type="checkbox"
+                  checked={Boolean(region.log_y)}
+                  onChange={(e) => onChange({ ...region, log_y: e.target.checked })}
+                />
+                Log Y
+              </label>
+            </>
+          )}
+          {ptype === "surface3d" && (
+            <>
+              <label>
+                Азимут ({region.azimuth ?? 40}°):
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  value={region.azimuth ?? 40}
+                  onChange={(e) => onChange({ ...region, azimuth: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                Наклон ({region.elevation ?? 28}°):
+                <input
+                  type="range"
+                  min={5}
+                  max={82}
+                  value={region.elevation ?? 28}
+                  onChange={(e) => onChange({ ...region, elevation: Number(e.target.value) })}
+                />
+              </label>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface AreaCardProps extends CardProps {
+  childCount: number;
+}
+
+export const AreaRegionCard: React.FC<AreaCardProps> = ({
+  region,
+  selected,
+  childCount,
+  onChange,
+}) => {
+  const collapsed = Boolean(region.area_collapsed);
+  const heightMm = region.area_height_mm ?? 70;
+  return (
+    <div className={`om-area-card ${collapsed ? "om-area-collapsed" : "om-area-expanded"}`}>
+      <div className="om-area-bar">
+        <button
+          type="button"
+          className="om-area-toggle"
+          title={collapsed ? "Развернуть область" : "Свернуть область (формулы продолжат вычисляться)"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange({ ...region, area_collapsed: !collapsed });
+          }}
+        >
+          {collapsed ? "▸" : "▾"}
+        </button>
+        <input
+          className="om-area-title-input"
+          value={region.area_title ?? "Сворачиваемая область"}
+          onChange={(e) => onChange({ ...region, area_title: e.target.value })}
+          onMouseDown={(e) => e.stopPropagation()}
+        />
+        <span className="om-area-meta">
+          {collapsed
+            ? `Свёрнуто блоков: ${childCount} (активны в расчёте)`
+            : `Область · ${childCount} блок(ов)`}
+        </span>
+      </div>
+      {selected && !collapsed && (
+        <div className="om-region-inspector" onMouseDown={(e) => e.stopPropagation()}>
+          <label>
+            Высота области (мм):
             <input
-              type="checkbox"
-              checked={Boolean(region.log_x)}
-              onChange={(e) => onChange({ ...region, log_x: e.target.checked })}
+              type="number"
+              min={25}
+              max={240}
+              step={5}
+              className="om-mini-input om-w-65"
+              value={heightMm}
+              onChange={(e) =>
+                onChange({ ...region, area_height_mm: Math.max(25, Math.min(240, Number(e.target.value) || 70)) })
+              }
             />
-            Log X
-          </label>
-          <label className="om-check-label">
-            <input
-              type="checkbox"
-              checked={Boolean(region.log_y)}
-              onChange={(e) => onChange({ ...region, log_y: e.target.checked })}
-            />
-            Log Y
           </label>
         </div>
       )}

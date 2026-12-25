@@ -252,6 +252,16 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     if not s:
         return s
 
+    # Preserve string literals verbatim (for READEXCEL/READCSV/gost_steel("09Г2С", "Ry"), etc.)
+    str_literals: list[str] = []
+
+    def _mask_str(m: re.Match[str]) -> str:
+        idx = len(str_literals)
+        str_literals.append(m.group(0))
+        return f"__OMSTR_{idx}__"
+
+    s = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', _mask_str, s)
+
     # Replace math set symbols BEFORE NFKC (since NFKC turns ℤ->Z, ℝ->R, ℂ->C)
     s = s.replace("ℤ", "Z_set").replace("ℝ", "R_set").replace("ℂ", "C_set").replace("ℚ", "Q_set")
     s = s.replace("∞", "inf")
@@ -322,6 +332,8 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
         return tok
 
     s = re.sub(r"[A-Za-zА-Яа-яЁёΑ-Ωα-ω°_][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_°]*", _unit_alias_sub, s)
+    for idx, lit in enumerate(str_literals):
+        s = s.replace(f"__OMSTR_{idx}__", lit)
     return s
 
 
@@ -757,6 +769,10 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
             region.result = EvalResult(ok=True, display_value=region.text)
             continue
 
+        if region.kind == "area":
+            region.result = EvalResult(ok=True, display_value=region.area_title or "Area")
+            continue
+
         if region.kind == "table":
             try:
                 # Bind table columns and matrix to environment if table_name is given
@@ -991,12 +1007,18 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "plot":
             try:
-                series, svg = evaluate_plot_region(region, _eval_helper, env)
+                series, svg, plot_grid = evaluate_plot_region(region, _eval_helper, env)
+                disp = (
+                    f"{region.plot_type} grid"
+                    if plot_grid is not None
+                    else f"{len(series)} curve(s)"
+                )
                 region.result = EvalResult(
                     ok=True,
-                    display_value=f"{len(series)} curve(s)",
+                    display_value=disp,
                     plot_svg=svg,
-                    plot_series=series,
+                    plot_series=series or None,
+                    plot_grid=plot_grid,
                 )
             except Exception as exc:
                 region.result = EvalResult(ok=False, error=str(exc))
