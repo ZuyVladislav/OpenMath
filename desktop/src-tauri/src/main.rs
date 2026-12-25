@@ -38,8 +38,19 @@ fn candidate_binaries() -> Vec<(String, Vec<String>)> {
             }
         }
     }
+    // 1. Prefer bundled standalone sidecar next to the desktop executable (zero Python required)
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            for rel in [
+                PathBuf::from("openmath-backend.exe"),
+                PathBuf::from("openmath-backend").join("openmath-backend.exe"),
+                PathBuf::from("openmath-backend"),
+            ] {
+                let candidate = dir.join(rel);
+                if candidate.exists() {
+                    list.push((candidate.to_string_lossy().to_string(), serve_args.clone()));
+                }
+            }
             roots.push(dir.to_path_buf());
         }
     }

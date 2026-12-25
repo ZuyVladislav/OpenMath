@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import pathlib
+import sys
 import zipfile
 from typing import Any
 
 from lxml import etree
 
-XSD_DIR = pathlib.Path(__file__).resolve().parent / "xsd"
+XSD_DIR = (
+    pathlib.Path(getattr(sys, "_MEIPASS")) / "openmath" / "mcdx" / "xsd"
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
+    else pathlib.Path(__file__).resolve().parent / "xsd"
+)
 
 
 def validate_mcdx_archive(path: str | pathlib.Path) -> dict[str, Any]:
