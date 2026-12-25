@@ -288,6 +288,7 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         # Conditionals
         "if_cond": lambda cond, a, b: a if cond else b,
         "Q": make_quantity,
+        "__om_unit__": lambda u: make_quantity(1.0, u),
     }
     env.update(make_mathcad_builtins(origin=origin))
     return env
@@ -437,13 +438,26 @@ def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str])
                 return simplify_quantity(ureg.Quantity(val, x_unit))
             return float(val)
 
-        if fname == "diff" and len(tree.body.args) in (2, 3):
+        if fname == "diff" and len(tree.body.args) in (2, 3, 4):
             body_src = ast.unparse(tree.body.args[0])
             var_name = ast.unparse(tree.body.args[1]).strip()
-            if len(tree.body.args) == 3:
+            if len(tree.body.args) in (3, 4):
                 at_val = _eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)
+                order = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars))))) if len(tree.body.args) == 4 else 1
                 x_unit = at_val.units if isinstance(at_val, pint.Quantity) else None
                 x0 = float(at_val.magnitude) if isinstance(at_val, pint.Quantity) else float(at_val)
+                if order == 2:
+                    h = max(1e-4, abs(x0) * 1e-4)
+                    le_p, le_0, le_m = dict(env), dict(env), dict(env)
+                    le_p[var_name] = ureg.Quantity(x0 + h, x_unit) if x_unit is not None else (x0 + h)
+                    le_0[var_name] = ureg.Quantity(x0, x_unit) if x_unit is not None else x0
+                    le_m[var_name] = ureg.Quantity(x0 - h, x_unit) if x_unit is not None else (x0 - h)
+                    yp = _eval_ast_expr(body_src, le_p, defined_vars | {var_name})
+                    y0 = _eval_ast_expr(body_src, le_0, defined_vars | {var_name})
+                    ym = _eval_ast_expr(body_src, le_m, defined_vars | {var_name})
+                    denom = ureg.Quantity(h * h, x_unit ** 2) if x_unit is not None else (h * h)
+                    res = (yp - 2.0 * y0 + ym) / denom
+                    return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
                 h = max(1e-6, abs(x0) * 1e-6)
                 le_p = dict(env)
                 le_m = dict(env)
@@ -547,11 +561,13 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
                     not env.get("__vectorize_mode__")
                     and isinstance(left, np.ndarray)
                     and isinstance(right, np.ndarray)
-                    and left.ndim == 2
-                    and right.ndim == 2
-                    and left.shape[1] == right.shape[0]
                 ):
-                    return left @ right
+                    if left.ndim == 2 and right.ndim == 2 and left.shape[1] == right.shape[0]:
+                        return left @ right
+                    if left.ndim == 2 and right.ndim == 1 and left.shape[1] == right.shape[0]:
+                        return left @ right
+                    if left.ndim == 1 and right.ndim == 2 and left.shape[0] == right.shape[0]:
+                        return left @ right
                 return left * right
             if isinstance(node.op, ast.MatMult):
                 return left @ right
@@ -740,7 +756,15 @@ def _format_value(val: Any, target_unit: str, precision: int, env: dict[str, Any
         if np.issubdtype(val.dtype, np.number):
             arr_list = np.round(val, precision).tolist()
             return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
-        arr_list = val.tolist()
+        def _to_nested(x: Any) -> Any:
+            if isinstance(x, np.ndarray):
+                return [_to_nested(el) for el in x.tolist()]
+            if isinstance(x, list):
+                return [_to_nested(el) for el in x]
+            if isinstance(x, np.generic):
+                return x.item()
+            return x
+        arr_list = _to_nested(val)
         return arr_list, str(arr_list), "", str(arr_list)
 
     if isinstance(val, (list, tuple)):
@@ -874,6 +898,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     origin = int(ws.page_settings.origin or 0)
     env = _make_base_env(origin=origin)
     defined_vars: set[str] = set()
+    range_vars: set[str] = set()
 
     def _eval_helper(raw_expr: str, custom_env: dict[str, Any]) -> Any:
         pre = preprocess_expression(raw_expr, defined_vars | set(custom_env.keys()))
@@ -1010,6 +1035,8 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                         buf[k_i] = v_i
                                 common_u = None
                                 has_str = False
+                                has_nested = False
+                                range_vals_list: list[Any] = []
                                 for iv in rng:
                                     le = dict(env)
                                     le[ivar] = int(round(float(iv)))
@@ -1021,10 +1048,15 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                         val_i = val_i.to(common_u)
                                     elif isinstance(val_i, str):
                                         has_str = True
+                                    elif isinstance(val_i, (np.ndarray, list)):
+                                        has_nested = True
                                     buf[pos] = val_i
+                                    range_vals_list.append(val_i)
                                 max_pos = max(buf.keys()) if buf else -1
-                                if has_str:
-                                    out_arr: Any = np.array([buf.get(k, "") for k in range(max_pos + 1)], dtype=object)
+                                if has_nested or has_str:
+                                    out_arr: Any = np.empty(max_pos + 1, dtype=object)
+                                    for k in range(max_pos + 1):
+                                        out_arr[k] = buf.get(k, "" if has_str else None)
                                 elif common_u is not None:
                                     mags = [float(buf[k].to(common_u).magnitude) if k in buf and isinstance(buf[k], pint.Quantity) else float(buf.get(k, 0.0)) for k in range(max_pos + 1)]
                                     out_arr = get_ureg().Quantity(np.array(mags, dtype=float), common_u)
@@ -1033,7 +1065,14 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                     out_arr = np.array(mags, dtype=float)
                                 env[arr_name] = out_arr
                                 defined_vars.add(arr_name)
-                                jval, disp, u_short, res_tex = _format_value(out_arr, region.result_unit, precision, env)
+                                # Display values evaluated over the range (so 1..3 range doesn't prepend 0.0)
+                                disp_target = out_arr
+                                if not has_nested and not has_str and range_vals_list:
+                                    if common_u is not None:
+                                        disp_target = get_ureg().Quantity(np.array([float(v.to(common_u).magnitude) for v in range_vals_list], dtype=float), common_u)
+                                    else:
+                                        disp_target = np.array([float(v.magnitude if isinstance(v, pint.Quantity) else v) for v in range_vals_list], dtype=float)
+                                jval, disp, u_short, res_tex = _format_value(disp_target, region.result_unit, precision, env)
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
                             else:
@@ -1114,6 +1153,10 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                     env[lhs] = val
                     defined_vars.add(lhs)
+                    if "mrange(" in pre_rhs:
+                        range_vars.add(lhs)
+                    else:
+                        range_vars.discard(lhs)
                     jval, disp, u_short, res_tex = _format_value(val, region.result_unit, precision, env)
                     sub_tex = (
                         _build_substitution_latex(rhs, env, defined_vars - {lhs}, precision)
@@ -1133,7 +1176,29 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 # Pure evaluation region (`expr =` or bare `expr`)
                 eval_expr_raw = raw[:-1].strip() if raw.endswith("=") and not raw.endswith("==") else raw
                 pre = preprocess_expression(eval_expr_raw, defined_vars)
-                val = _eval_ast_expr(pre, env, defined_vars)
+                # Mathcad range-variable auto-iteration on evaluation (e.g. `Asl[i] =`, `1 - k[i] =`)
+                eval_tokens = set(re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", pre))
+                used_rvar = None
+                if pre.strip() not in range_vars:
+                    for rv in eval_tokens & range_vars:
+                        if f"[{rv}" in pre or f"({rv}" in pre:
+                            used_rvar = rv
+                            break
+                if used_rvar is not None and isinstance(env.get(used_rvar), (np.ndarray, list, tuple)):
+                    rvals = []
+                    for iv in env[used_rvar]:
+                        le = dict(env)
+                        le[used_rvar] = int(round(float(iv))) if float(iv).is_integer() else float(iv)
+                        rvals.append(_eval_ast_expr(pre, le, defined_vars))
+                    if rvals and all(isinstance(v, pint.Quantity) for v in rvals):
+                        cu = rvals[0].units
+                        val = get_ureg().Quantity(np.array([float(v.to(cu).magnitude) for v in rvals], dtype=float), cu)
+                    elif rvals and all(isinstance(v, (int, float, np.number)) for v in rvals):
+                        val = np.array([float(v) for v in rvals], dtype=float)
+                    else:
+                        val = np.array(rvals, dtype=object)
+                else:
+                    val = _eval_ast_expr(pre, env, defined_vars)
                 jval, disp, u_short, res_tex = _format_value(val, region.result_unit, precision, env)
                 sub_tex = (
                     _build_substitution_latex(eval_expr_raw, env, defined_vars, precision)

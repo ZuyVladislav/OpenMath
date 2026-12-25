@@ -15,6 +15,21 @@ from openmath.mcdx.reader import read_mcdx
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 
 
+def _first_numeric(val):
+    if isinstance(val, bool):
+        return 1.0 if val else 0.0
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, dict) and "real" in val:
+        return float(val["real"])
+    if isinstance(val, list):
+        for item in val:
+            num = _first_numeric(item)
+            if num is not None:
+                return num
+    return None
+
+
 def _score_mcdx_against_prime_cache(path: pathlib.Path) -> tuple[int, int, int]:
     """Return (matched, total_numeric_cached, error_count) for a real .mcdx sheet."""
     ws_raw = read_mcdx(path)
@@ -37,15 +52,7 @@ def _score_mcdx_against_prime_cache(path: pathlib.Path) -> tuple[int, int, int]:
         if not reg or not reg.result or not reg.result.ok:
             errored += 1
             continue
-        got = reg.result.value
-        if isinstance(got, bool):
-            got = 1.0 if got else 0.0
-        if isinstance(got, dict) and "real" in got:
-            got = float(got["real"])
-        if isinstance(got, list) and got:
-            first_el = got[0][0] if isinstance(got[0], list) and got[0] else got[0]
-            if isinstance(first_el, (int, float)):
-                got = float(first_el)
+        got = _first_numeric(reg.result.value)
         if isinstance(got, (int, float)) and (
             math.isclose(got, expected, rel_tol=1e-2, abs_tol=1e-3)
             or (math.isinf(got) and expected >= 1e300)
@@ -66,6 +73,9 @@ def test_100_percent_exact_sheets_against_prime_result_xml():
         "solve_as_function.mcdx",
         "Constants.mcdx",
         "trig.mcdx",
+        "matrices.mcdx",
+        "RC_torsion.mcdx",
+        "stack_augment_lookup.mcdx",
     ):
         matched, total, errored = _score_mcdx_against_prime_cache(FIXTURES / fname)
         assert errored == 0, f"{fname} had {errored} evaluation errors"
@@ -75,17 +85,24 @@ def test_100_percent_exact_sheets_against_prime_result_xml():
 def test_corpus_wide_numerical_parity_floor():
     """Verify aggregate numerical parity across all 15 real PTC Mathcad Prime fixtures."""
     total_matched = 0
+    total_errors = 0
     for p in sorted(FIXTURES.glob("*.mcdx")):
-        m, _t, _e = _score_mcdx_against_prime_cache(p)
+        m, _t, e = _score_mcdx_against_prime_cache(p)
         total_matched += m
+        total_errors += e
 
     m_breaks, _, _ = _score_mcdx_against_prime_cache(FIXTURES / "breaks-sets-logic.mcdx")
     m_const, _, _ = _score_mcdx_against_prime_cache(FIXTURES / "Constants.mcdx")
     m_rc, _, _ = _score_mcdx_against_prime_cache(FIXTURES / "RC_torsion.mcdx")
-    _, _, err_trig = _score_mcdx_against_prime_cache(FIXTURES / "trig.mcdx")
+    m_mat, _, _ = _score_mcdx_against_prime_cache(FIXTURES / "matrices.mcdx")
+    m_interp, _, _ = _score_mcdx_against_prime_cache(FIXTURES / "interpolation_prediction.mcdx")
+    m_stat, _, _ = _score_mcdx_against_prime_cache(FIXTURES / "statistics.mcdx")
 
+    assert total_errors == 0
     assert m_breaks == 23
     assert m_const == 19
-    assert m_rc >= 13
-    assert err_trig == 0
-    assert total_matched >= 280
+    assert m_rc == 19
+    assert m_mat == 111
+    assert m_interp >= 34
+    assert m_stat >= 65
+    assert total_matched >= 332

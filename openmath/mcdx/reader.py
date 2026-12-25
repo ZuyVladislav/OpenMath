@@ -127,6 +127,13 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         if len(children) >= 2:
             lhs = _parse_ml_node(children[0])
             rhs_el = children[1]
+            # Mathcad idiom `m := m` where RHS has labels="UNIT" resets variable back to physical unit
+            if (
+                localname(rhs_el.tag) == "id"
+                and "UNIT" in (rhs_el.get("labels") or "").upper()
+                and _extract_id_text(rhs_el) == lhs.strip()
+            ):
+                return f'{lhs} := __om_unit__("{lhs.strip()}")'
             if localname(rhs_el.tag) == "eval":
                 rhs_children = list(rhs_el)
                 rhs_expr = _parse_ml_node(rhs_children[0]) if rhs_children else ""
@@ -282,6 +289,21 @@ def _parse_ml_node(el: etree._Element | None) -> str:
                 else:
                     arg_list.append(_parse_ml_node(a))
             return f"{fn_name}({', '.join(arg_list)})"
+        if op_tag == "derivative" and len(args) >= 1:
+            lam = args[0]
+            var_s = "x"
+            body_s = ""
+            if localname(lam.tag) == "lambda":
+                lch = list(lam)
+                if len(lch) >= 2:
+                    var_s = _parse_ml_node(lch[0]).strip()
+                    body_s = _parse_ml_node(lch[1]).strip()
+            else:
+                body_s = _parse_ml_node(lam).strip()
+            order_s = _parse_ml_node(args[1]).strip() if len(args) >= 2 else "1"
+            if not order_s:
+                order_s = "1"
+            return f"diff({body_s}, {var_s}, {var_s}, {order_s})"
         if op_tag == "integral":
             # Definite integral
             if len(args) >= 3:
