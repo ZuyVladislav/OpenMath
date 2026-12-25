@@ -374,4 +374,98 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test("W8: Report/Print mode, Variables Drawer navigation, and Drag-and-Drop .omath.json", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Variables Drawer, filter by "sigma", click row -> highlights & selects region
+    await page.getByRole("button", { name: /Переменные \(\d+\)/ }).click();
+    const varsDrawer = page.getByLabel("Переменные листа");
+    await expect(varsDrawer).toBeVisible();
+    await expect(varsDrawer.locator(".om-vars-table")).toContainText("M_max");
+    await varsDrawer.locator("input[type='text']").fill("sigma");
+    await expect(varsDrawer.locator(".om-vars-table tbody tr").first()).toContainText("sigma");
+    await varsDrawer.locator(".om-vars-table tbody tr").first().click();
+    await expect(page.locator(".om-region-selected")).toHaveCount(1);
+
+    // 2. Toggle Report / Print preview mode -> hides palette, grid & edit controls, shows Ctrl+P Print button
+    await page.getByRole("button", { name: "Вид отчёта" }).click();
+    await expect(page.locator(".om-app")).toHaveClass(/om-report-mode/);
+    await expect(page.locator(".om-palette")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Печать (Ctrl+P)" })).toBeVisible();
+    // Exit Report mode back to edit mode
+    await page.getByRole("button", { name: "Вид отчёта" }).click();
+    await expect(page.locator(".om-app")).not.toHaveClass(/om-report-mode/);
+    await expect(page.locator(".om-palette")).toBeVisible();
+
+    // 3. Drag-and-Drop .omath.json directly onto the OpenMath window
+    const droppedSheet = JSON.stringify({
+      schema_version: "1.0",
+      title: "Лист из Drag-and-Drop",
+      author: "Инженер",
+      description: "",
+      page_settings: {
+        paper_size: "A4",
+        orientation: "portrait",
+        width_mm: 210,
+        height_mm: 297,
+        margin_top_mm: 15,
+        margin_bottom_mm: 15,
+        margin_left_mm: 20,
+        margin_right_mm: 10,
+        show_grid: true,
+        grid_step_mm: 5,
+        gost_frame: false,
+        gost_stamp: {
+          document_code: "DD-01",
+          title: "DnD",
+          organization: "",
+          author: "",
+          checker: "",
+          sheet_number: 1,
+          sheets_total: 1,
+        },
+        precision: 4,
+        origin: 0,
+      },
+      regions: [
+        {
+          id: "r_dnd1",
+          kind: "math",
+          page: 1,
+          x: 20,
+          y: 25,
+          width: 145,
+          expression: "a_dnd := 6 * 7",
+          operator: "define_eval",
+        },
+      ],
+      metadata: {},
+    });
+    const dataTransfer = await page.evaluateHandle((jsonText) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([jsonText], "dropped.omath.json", { type: "application/json" }));
+      return dt;
+    }, droppedSheet);
+    await page.locator(".om-app").dispatchEvent("drop", { dataTransfer });
+    await expect(page.locator(".om-title-input")).toHaveValue("Лист из Drag-and-Drop", {
+      timeout: 8_000,
+    });
+    await expect(page.locator(".om-res-tex", { hasText: "42" }).first()).toBeVisible({
+      timeout: 8_000,
+    });
+
+    expect(consoleErrors).toEqual([]);
+  });
 });
