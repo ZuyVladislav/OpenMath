@@ -16,6 +16,7 @@ import ast
 import io
 import math
 import re
+import time
 from contextlib import redirect_stdout
 from typing import Any
 
@@ -89,6 +90,12 @@ _SAFE_BUILTINS = {
 
 _FUNC_TARGET_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]*)\)$")
 _MAX_LOOP_STEPS = 80_000
+_MAX_PROGRAM_SECONDS = 9.0
+
+
+def _om_check_time(t0: float) -> None:
+    if (time.monotonic() - t0) > _MAX_PROGRAM_SECONDS:
+        raise RuntimeError(f"Program execution exceeded {_MAX_PROGRAM_SECONDS}s time budget")
 
 
 class SecurityError(RuntimeError):
@@ -353,6 +360,65 @@ def _om_iter_range(seq: Any) -> Any:
     return seq
 
 
+def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
+    """Pint-aware definite integral inside Mathcad program blocks."""
+    from scipy import integrate as sp_integrate
+
+    ureg = get_ureg()
+    x_unit = a.units if isinstance(a, pint.Quantity) else (b.units if isinstance(b, pint.Quantity) else None)
+    a_val = float(a.to(x_unit).magnitude) if (x_unit is not None and isinstance(a, pint.Quantity)) else float(a)
+    b_val = float(b.to(x_unit).magnitude) if (x_unit is not None and isinstance(b, pint.Quantity)) else float(b)
+    if x_unit is not None:
+        sample = fn(ureg.Quantity(0.5 * (a_val + b_val), x_unit))
+    else:
+        sample = fn(0.5 * (a_val + b_val))
+    f_unit = sample.units if isinstance(sample, pint.Quantity) else None
+
+    def _f_scalar(xv: float) -> float:
+        arg = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
+        val = fn(arg)
+        if isinstance(val, pint.Quantity):
+            return float(val.to(f_unit).magnitude if f_unit is not None else val.magnitude)
+        return float(val)
+
+    res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=40, epsabs=1e-5, epsrel=1e-5)
+    if f_unit is not None and x_unit is not None:
+        return ureg.Quantity(float(res_val), f_unit * x_unit)
+    if f_unit is not None:
+        return ureg.Quantity(float(res_val), f_unit)
+    if x_unit is not None:
+        return ureg.Quantity(float(res_val), x_unit)
+    return float(res_val)
+
+
+def _om_prog_cmp(op_code: str, left: Any, right: Any) -> bool:
+    """Pint-safe comparison inside Mathcad program blocks (handles Quantity vs 0)."""
+    ureg = get_ureg()
+    if isinstance(left, pint.Quantity) and not isinstance(right, pint.Quantity):
+        if isinstance(right, (int, float, np.number)) and float(right) == 0.0:
+            right = ureg.Quantity(0.0, left.units)
+        elif left.dimensionless:
+            left = float(left.to(ureg.dimensionless).magnitude)
+    elif isinstance(right, pint.Quantity) and not isinstance(left, pint.Quantity):
+        if isinstance(left, (int, float, np.number)) and float(left) == 0.0:
+            left = ureg.Quantity(0.0, right.units)
+        elif right.dimensionless:
+            right = float(right.to(ureg.dimensionless).magnitude)
+    if op_code == "==":
+        return bool(left == right)
+    if op_code == "!=":
+        return bool(left != right)
+    if op_code == "<":
+        return bool(left < right)
+    if op_code == "<=":
+        return bool(left <= right)
+    if op_code == ">":
+        return bool(left > right)
+    if op_code == ">=":
+        return bool(left >= right)
+    raise ValueError(f"Unsupported comparison operator: {op_code}")
+
+
 class _MathcadProgramRewriter(ast.NodeTransformer):
     """Rewrite Mathcad program AST for auto-growing array assignment, ORIGIN indexing, and implicit returns."""
 
@@ -394,7 +460,11 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             ast.Assign(
                 targets=[ast.Name(id="__om_steps__", ctx=ast.Store())],
                 value=ast.Constant(value=0),
-            )
+            ),
+            ast.Assign(
+                targets=[ast.Name(id="__om_t0__", ctx=ast.Store())],
+                value=ast.Call(func=ast.Name(id="__om_now__", ctx=ast.Load()), args=[], keywords=[]),
+            ),
         ]
         for aname in sorted(local_arrs - arg_names):
             # If array is not already passed/defined in globals, initialize to None
@@ -450,6 +520,68 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             )
         return node
 
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        # Rewrite `integrate(body, var, a, b)` -> `__om_integrate__(lambda var: body, a, b)`
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "integrate"
+            and len(node.args) == 4
+            and isinstance(node.args[1], ast.Name)
+        ):
+            var_name = node.args[1].id
+            body_expr = self.visit(node.args[0])
+            lo_expr = self.visit(node.args[2])
+            hi_expr = self.visit(node.args[3])
+            lam = ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=[ast.arg(arg=var_name)],
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=body_expr,
+            )
+            return ast.Call(
+                func=ast.Name(id="__om_integrate__", ctx=ast.Load()),
+                args=[lam, lo_expr, hi_expr],
+                keywords=[],
+            )
+        return self.generic_visit(node)
+
+    def visit_Compare(self, node: ast.Compare) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.Compare)
+        op_map = {
+            ast.Eq: "==",
+            ast.NotEq: "!=",
+            ast.Lt: "<",
+            ast.LtE: "<=",
+            ast.Gt: ">",
+            ast.GtE: ">=",
+        }
+        if all(type(op) in op_map for op in node.ops):
+            if len(node.ops) == 1:
+                return ast.Call(
+                    func=ast.Name(id="__om_cmp__", ctx=ast.Load()),
+                    args=[ast.Constant(value=op_map[type(node.ops[0])]), node.left, node.comparators[0]],
+                    keywords=[],
+                )
+            # Chained comparison `a < b <= c` -> `__om_cmp__("<", a, b) and __om_cmp__("<=", b, c)`
+            parts: list[ast.expr] = []
+            prev = node.left
+            for op, comp in zip(node.ops, node.comparators):
+                parts.append(
+                    ast.Call(
+                        func=ast.Name(id="__om_cmp__", ctx=ast.Load()),
+                        args=[ast.Constant(value=op_map[type(op)]), prev, comp],
+                        keywords=[],
+                    )
+                )
+                prev = comp
+            return ast.BoolOp(op=ast.And(), values=parts)
+        return node
+
     def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
         if isinstance(node.ctx, ast.Load):
             val_node = self.visit(node.value)
@@ -470,7 +602,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             keywords=[],
         )
         guard = ast.parse(
-            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')"
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\nif (__om_steps__ & 255) == 0: __om_check_time__(__om_t0__)"
         ).body
         node.body = guard + node.body
         return node
@@ -479,7 +611,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         node = self.generic_visit(node)  # type: ignore[assignment]
         assert isinstance(node, ast.While)
         guard = ast.parse(
-            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')"
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\nif (__om_steps__ & 255) == 0: __om_check_time__(__om_t0__)"
         ).body
         node.body = guard + node.body
         return node
@@ -602,6 +734,10 @@ def execute_program_block(
         "__om_iter__": _om_iter_range,
         "__om_mul__": _om_prog_mul,
         "__om_add__": _om_prog_add,
+        "__om_integrate__": _om_prog_integrate,
+        "__om_cmp__": _om_prog_cmp,
+        "__om_now__": time.monotonic,
+        "__om_check_time__": _om_check_time,
         "__om_unit__": lambda u_str: ureg.Quantity(1.0, parse_unit(u_str)),
     }
     # Inject unit constants commonly used in engineering calculations

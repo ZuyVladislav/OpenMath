@@ -60,7 +60,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             arr = np.array([s_val], dtype=float)
         else:
             n_steps = int(math.floor((e_val - s_val) / step + 1e-9)) + 1
-            n_steps = max(1, min(n_steps, 100_000))
+            n_steps = max(1, min(n_steps, 25_000))
             arr = s_val + step * np.arange(n_steps, dtype=float)
         return ureg.Quantity(arr, u) if u is not None else arr
 
@@ -135,11 +135,91 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return ureg.Quantity(sol, u) if u is not None else sol
 
     def lsolve(A: Any, b: Any) -> Any:
-        """Solve linear system A*x = b preserving units."""
+        """Solve linear system A*x = b preserving homogeneous or heterogeneous Pint units."""
         uA = _unit_of(A)
         ub = _unit_of(b)
-        arrA = np.asarray(_mag(A), dtype=float)
-        arrb = np.asarray(_mag(b), dtype=float)
+        rawA = _mag(A)
+        rawb = _mag(b)
+        arrA_obj = np.asarray(rawA)
+        arrb_obj = np.asarray(rawb)
+        if arrA_obj.dtype == object or arrb_obj.dtype == object:
+            # Heterogeneous Quantity matrix/vector (e.g. structural stiffness matrices mixing N/m, N, N*m)
+            n = arrA_obj.shape[0]
+            a_si = np.zeros((n, n), dtype=float)
+            a_units: list[list[pint.Unit | None]] = [[None] * n for _ in range(n)]
+            for r_i in range(n):
+                for c_i in range(n):
+                    el = arrA_obj[r_i, c_i]
+                    if isinstance(el, pint.Quantity):
+                        el_b = el.to_base_units()
+                        a_si[r_i, c_i] = float(el_b.magnitude)
+                        a_units[r_i][c_i] = el_b.units
+                    elif uA is not None:
+                        q_b = ureg.Quantity(float(el), uA).to_base_units()
+                        a_si[r_i, c_i] = float(q_b.magnitude)
+                        a_units[r_i][c_i] = q_b.units
+                    else:
+                        a_si[r_i, c_i] = float(el)
+            b_flat = arrb_obj.ravel()
+            b_si = np.zeros(n, dtype=float)
+            b_units: list[pint.Unit | None] = [None] * n
+            for r_i in range(n):
+                el = b_flat[r_i]
+                if isinstance(el, pint.Quantity):
+                    el_b = el.to_base_units()
+                    b_si[r_i] = float(el_b.magnitude)
+                    b_units[r_i] = el_b.units
+                elif ub is not None:
+                    q_b = ureg.Quantity(float(el), ub).to_base_units()
+                    b_si[r_i] = float(q_b.magnitude)
+                    b_units[r_i] = q_b.units
+                else:
+                    b_si[r_i] = float(el)
+            x_si = np.linalg.solve(a_si, b_si)
+            # Infer each x[j] unit from equations where both A[i, j] and b[i] carry units (or nonzero A[i, j])
+            x_units: list[pint.Unit | None] = [None] * n
+            for c_i in range(n):
+                for r_i in range(n):
+                    if abs(a_si[r_i, c_i]) > 0.0 and a_units[r_i][c_i] is not None:
+                        bu = b_units[r_i]
+                        if bu is not None:
+                            x_units[c_i] = bu / a_units[r_i][c_i]
+                            break
+                if x_units[c_i] is None:
+                    # Fallback: infer from any row with known row-unit consistency
+                    for r_i in range(n):
+                        if a_units[r_i][c_i] is not None and b_units[r_i] is not None:
+                            x_units[c_i] = b_units[r_i] / a_units[r_i][c_i]
+                            break
+            # Propagate row-consistent units when b[i] was zero without unit
+            for _ in range(3):
+                for r_i in range(n):
+                    row_u = b_units[r_i]
+                    if row_u is None:
+                        for c_i in range(n):
+                            if a_units[r_i][c_i] is not None and x_units[c_i] is not None:
+                                row_u = a_units[r_i][c_i] * x_units[c_i]
+                                break
+                    if row_u is not None:
+                        for c_i in range(n):
+                            if x_units[c_i] is None and a_units[r_i][c_i] is not None and abs(a_si[r_i, c_i]) > 0.0:
+                                x_units[c_i] = row_u / a_units[r_i][c_i]
+            non_none = [u for u in x_units if u is not None]
+            if not non_none:
+                return x_si
+            if len(non_none) == n and all(u == non_none[0] for u in non_none):
+                return ureg.Quantity(x_si, non_none[0])
+            out_obj = np.empty(n, dtype=object)
+            for c_i in range(n):
+                xu = x_units[c_i]
+                if xu is not None:
+                    q_x = ureg.Quantity(float(x_si[c_i]), xu)
+                    out_obj[c_i] = float(q_x.to(ureg.dimensionless).magnitude) if q_x.dimensionless else q_x
+                else:
+                    out_obj[c_i] = float(x_si[c_i])
+            return out_obj
+        arrA = np.asarray(rawA, dtype=float)
+        arrb = np.asarray(rawb, dtype=float)
         x = np.linalg.solve(arrA, arrb)
         if ub is not None and uA is not None:
             return ureg.Quantity(x, ub / uA)
@@ -324,11 +404,16 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def submatrix(M: Any, r1: Any, r2: Any, c1: Any, c2: Any) -> Any:
         u = _unit_of(M)
         arr = np.asarray(_mag(M))
+        was_1d = arr.ndim == 1
+        if was_1d:
+            arr = arr.reshape(-1, 1)
         ir1 = int(_strip_dimless(r1)) - origin
         ir2 = int(_strip_dimless(r2)) - origin + 1
         ic1 = int(_strip_dimless(c1)) - origin
         ic2 = int(_strip_dimless(c2)) - origin + 1
         sub = arr[ir1:ir2, ic1:ic2]
+        if was_1d and sub.ndim == 2 and sub.shape[1] == 1:
+            sub = sub.ravel()
         return ureg.Quantity(sub, u) if u is not None else sub
 
     def identity(n: Any) -> np.ndarray:
@@ -636,6 +721,150 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def rnorm(m: Any, mu: Any = 0.0, sigma: Any = 1.0) -> np.ndarray:
         rng = np.random.default_rng(42)
         return rng.normal(loc=float(_mag(mu)), scale=float(_mag(sigma)), size=int(_strip_dimless(m)))
+
+    # --- Additional Mathcad Prime probability distributions & outlier tests ---
+    def _dist_eval(fn_call: Callable[..., Any], x_or_p: Any, *params: Any) -> Any:
+        xv = _mag(x_or_p)
+        if isinstance(xv, np.ndarray):
+            return np.asarray(fn_call(np.asarray(xv, dtype=float), *params), dtype=float)
+        return float(fn_call(float(xv), *params))
+
+    def dbeta_fn(x: Any, s1: Any, s2: Any) -> Any:
+        return _dist_eval(sp_stats.beta.pdf, x, float(_strip_dimless(s1)), float(_strip_dimless(s2)))
+
+    def pbeta_fn(x: Any, s1: Any, s2: Any) -> Any:
+        return _dist_eval(sp_stats.beta.cdf, x, float(_strip_dimless(s1)), float(_strip_dimless(s2)))
+
+    def qbeta_fn(p: Any, s1: Any, s2: Any) -> Any:
+        return _dist_eval(sp_stats.beta.ppf, p, float(_strip_dimless(s1)), float(_strip_dimless(s2)))
+
+    def rbeta_fn(m: Any, s1: Any, s2: Any) -> np.ndarray:
+        return np.random.default_rng(42).beta(float(_strip_dimless(s1)), float(_strip_dimless(s2)), size=int(_strip_dimless(m)))
+
+    def dgamma_fn(x: Any, s: Any, scale: Any = 1.0) -> Any:
+        return _dist_eval(lambda v, a, sc: sp_stats.gamma.pdf(v, a, scale=sc), x, float(_strip_dimless(s)), float(_strip_dimless(scale)))
+
+    def pgamma_fn(x: Any, s: Any, scale: Any = 1.0) -> Any:
+        return _dist_eval(lambda v, a, sc: sp_stats.gamma.cdf(v, a, scale=sc), x, float(_strip_dimless(s)), float(_strip_dimless(scale)))
+
+    def qgamma_fn(p: Any, s: Any, scale: Any = 1.0) -> Any:
+        return _dist_eval(lambda v, a, sc: sp_stats.gamma.ppf(v, a, scale=sc), p, float(_strip_dimless(s)), float(_strip_dimless(scale)))
+
+    def rgamma_fn(m: Any, s: Any, scale: Any = 1.0) -> np.ndarray:
+        return np.random.default_rng(42).gamma(float(_strip_dimless(s)), scale=float(_strip_dimless(scale)), size=int(_strip_dimless(m)))
+
+    def dlogis_fn(x: Any, l: Any, s: Any) -> Any:
+        return _dist_eval(lambda v, loc, sc: sp_stats.logistic.pdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
+
+    def plogis_fn(x: Any, l: Any, s: Any) -> Any:
+        return _dist_eval(lambda v, loc, sc: sp_stats.logistic.cdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
+
+    def qlogis_fn(p: Any, l: Any, s: Any) -> Any:
+        return _dist_eval(lambda v, loc, sc: sp_stats.logistic.ppf(v, loc=loc, scale=sc), p, float(_strip_dimless(l)), float(_strip_dimless(s)))
+
+    def rlogis_fn(m: Any, l: Any, s: Any) -> np.ndarray:
+        return sp_stats.logistic.rvs(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)), random_state=42)
+
+    def dgeom_fn(k: Any, p: Any) -> Any:
+        # Mathcad Prime geometric distribution is 0-based: P(X=k) = p*(1-p)^k, k=0,1,2,...
+        return _dist_eval(lambda v, pr: sp_stats.geom.pmf(v, pr, loc=-1), k, float(_strip_dimless(p)))
+
+    def pgeom_fn(k: Any, p: Any) -> Any:
+        return _dist_eval(lambda v, pr: sp_stats.geom.cdf(v, pr, loc=-1), k, float(_strip_dimless(p)))
+
+    def qgeom_fn(q: Any, p: Any) -> Any:
+        return _dist_eval(lambda v, pr: sp_stats.geom.ppf(v, pr, loc=-1), q, float(_strip_dimless(p)))
+
+    def rgeom_fn(m: Any, p: Any) -> np.ndarray:
+        return sp_stats.geom.rvs(float(_strip_dimless(p)), loc=-1, size=int(_strip_dimless(m)), random_state=42).astype(float)
+
+    def dnbinom_fn(k: Any, size: Any, p: Any) -> Any:
+        return _dist_eval(sp_stats.nbinom.pmf, k, float(_strip_dimless(size)), float(_strip_dimless(p)))
+
+    def pnbinom_fn(k: Any, size: Any, p: Any) -> Any:
+        return _dist_eval(sp_stats.nbinom.cdf, k, float(_strip_dimless(size)), float(_strip_dimless(p)))
+
+    def qnbinom_fn(q: Any, size: Any, p: Any) -> Any:
+        return _dist_eval(sp_stats.nbinom.ppf, q, float(_strip_dimless(size)), float(_strip_dimless(p)))
+
+    def rnbinom_fn(m: Any, size: Any, p: Any) -> np.ndarray:
+        return sp_stats.nbinom.rvs(float(_strip_dimless(size)), float(_strip_dimless(p)), size=int(_strip_dimless(m)), random_state=42).astype(float)
+
+    def dhypergeom_fn(m_k: Any, a: Any, b: Any, n: Any) -> Any:
+        aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
+        return _dist_eval(lambda v: sp_stats.hypergeom.pmf(v, aa + bb, aa, nn), m_k)
+
+    def phypergeom_fn(m_k: Any, a: Any, b: Any, n: Any) -> Any:
+        aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
+        return _dist_eval(lambda v: sp_stats.hypergeom.cdf(v, aa + bb, aa, nn), m_k)
+
+    def qhypergeom_fn(p: Any, a: Any, b: Any, n: Any) -> Any:
+        aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
+        return _dist_eval(lambda v: sp_stats.hypergeom.ppf(v, aa + bb, aa, nn), p)
+
+    def rhypergeom_fn(m: Any, a: Any, b: Any, n: Any) -> np.ndarray:
+        aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
+        return sp_stats.hypergeom.rvs(aa + bb, aa, nn, size=int(_strip_dimless(m)), random_state=42).astype(float)
+
+    def dcauchy_fn(x: Any, l: Any, s: Any) -> Any:
+        return _dist_eval(lambda v, loc, sc: sp_stats.cauchy.pdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
+
+    def pcauchy_fn(x: Any, l: Any, s: Any) -> Any:
+        return _dist_eval(lambda v, loc, sc: sp_stats.cauchy.cdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
+
+    def qcauchy_fn(p: Any, l: Any, s: Any) -> Any:
+        return _dist_eval(lambda v, loc, sc: sp_stats.cauchy.ppf(v, loc=loc, scale=sc), p, float(_strip_dimless(l)), float(_strip_dimless(s)))
+
+    def rcauchy_fn(m: Any, l: Any, s: Any) -> np.ndarray:
+        return sp_stats.cauchy.rvs(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)), random_state=42)
+
+    def dlnorm_fn(x: Any, mu: Any, sigma: Any) -> Any:
+        return _dist_eval(lambda v, s, sc: sp_stats.lognorm.pdf(v, s, scale=sc), x, float(_strip_dimless(sigma)), math.exp(float(_strip_dimless(mu))))
+
+    def plnorm_fn(x: Any, mu: Any, sigma: Any) -> Any:
+        return _dist_eval(lambda v, s, sc: sp_stats.lognorm.cdf(v, s, scale=sc), x, float(_strip_dimless(sigma)), math.exp(float(_strip_dimless(mu))))
+
+    def qlnorm_fn(p: Any, mu: Any, sigma: Any) -> Any:
+        return _dist_eval(lambda v, s, sc: sp_stats.lognorm.ppf(v, s, scale=sc), p, float(_strip_dimless(sigma)), math.exp(float(_strip_dimless(mu))))
+
+    def rlnorm_fn(m: Any, mu: Any, sigma: Any) -> np.ndarray:
+        return np.random.default_rng(42).lognormal(mean=float(_strip_dimless(mu)), sigma=float(_strip_dimless(sigma)), size=int(_strip_dimless(m)))
+
+    def grubbs_fn(v: Any, p: Any = 0.95) -> Any:
+        """Mathcad Grubbs(v, p): iteratively remove two-sided Grubbs outliers at confidence p."""
+        u = _unit_of(v)
+        arr = np.asarray(_mag(v), dtype=float).ravel().tolist()
+        pv = float(_strip_dimless(p))
+        alpha = max(1e-12, min(1.0 - 1e-12, 1.0 - pv))
+        while len(arr) >= 3:
+            n = len(arr)
+            a_np = np.array(arr, dtype=float)
+            mean_v = float(np.mean(a_np))
+            sd_v = float(np.std(a_np, ddof=1))
+            if sd_v <= 0.0:
+                break
+            devs = np.abs(a_np - mean_v)
+            idx_max = int(np.argmax(devs))
+            g_stat = float(devs[idx_max] / sd_v)
+            t_crit = float(sp_stats.t.ppf(1.0 - alpha / (2.0 * n), df=n - 2))
+            g_crit = ((n - 1.0) / math.sqrt(n)) * math.sqrt((t_crit ** 2) / (n - 2.0 + t_crit ** 2))
+            if g_stat > g_crit:
+                arr.pop(idx_max)
+            else:
+                break
+        res = np.array(arr, dtype=float)
+        return ureg.Quantity(res, u) if u is not None else res
+
+    def three_sigma_fn(v: Any) -> Any:
+        """Mathcad ThreeSigma(v): remove elements lying outside mean +/- 3*stdev(sample)."""
+        u = _unit_of(v)
+        a_np = np.asarray(_mag(v), dtype=float).ravel()
+        if len(a_np) < 2:
+            return ureg.Quantity(a_np, u) if u is not None else a_np
+        mean_v = float(np.mean(a_np))
+        sd_v = float(np.std(a_np, ddof=1))
+        filtered = a_np[np.abs(a_np - mean_v) <= 3.0 * sd_v]
+        return ureg.Quantity(filtered, u) if u is not None else filtered
 
     # --- Signal processing (FFT) ---
     def cfft(v: Any) -> np.ndarray:
@@ -1091,6 +1320,46 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "Im": Im,
         "arg": arg,
         "conj": conj,
+        "conjugate": conj,
+        "hist": histogram_fn,
+        "time": lambda x=0: 0.0,
+        "Seed": lambda x=1: 0,
+        "seed": lambda x=1: 0,
+        "Grubbs": grubbs_fn,
+        "ThreeSigma": three_sigma_fn,
+        "dbeta": dbeta_fn,
+        "pbeta": pbeta_fn,
+        "qbeta": qbeta_fn,
+        "rbeta": rbeta_fn,
+        "dgamma": dgamma_fn,
+        "pgamma": pgamma_fn,
+        "qgamma": qgamma_fn,
+        "rgamma": rgamma_fn,
+        "rgam": rgamma_fn,
+        "dlogis": dlogis_fn,
+        "plogis": plogis_fn,
+        "qlogis": qlogis_fn,
+        "rlogis": rlogis_fn,
+        "dgeom": dgeom_fn,
+        "pgeom": pgeom_fn,
+        "qgeom": qgeom_fn,
+        "rgeom": rgeom_fn,
+        "dnbinom": dnbinom_fn,
+        "pnbinom": pnbinom_fn,
+        "qnbinom": qnbinom_fn,
+        "rnbinom": rnbinom_fn,
+        "dhypergeom": dhypergeom_fn,
+        "phypergeom": phypergeom_fn,
+        "qhypergeom": qhypergeom_fn,
+        "rhypergeom": rhypergeom_fn,
+        "dcauchy": dcauchy_fn,
+        "pcauchy": pcauchy_fn,
+        "qcauchy": qcauchy_fn,
+        "rcauchy": rcauchy_fn,
+        "dlnorm": dlnorm_fn,
+        "plnorm": plnorm_fn,
+        "qlnorm": qlnorm_fn,
+        "rlnorm": rlnorm_fn,
         "polar": polar_fn,
         "mag": mag_fn,
         "phase_deg": phase_deg_fn,
@@ -1133,6 +1402,13 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "contingtbl": contingtbl_fn,
         "Ftest": ftest_fn,
         "rweibull": rweibull_fn,
+        "dweibull": lambda x, s: float(sp_stats.weibull_min.pdf(float(_strip_dimless(x)), float(_strip_dimless(s)))),
+        "pweibull": lambda x, s: float(sp_stats.weibull_min.cdf(float(_strip_dimless(x)), float(_strip_dimless(s)))),
+        "qweibull": lambda q, s: float(sp_stats.weibull_min.ppf(float(_strip_dimless(q)), float(_strip_dimless(s)))),
+        "rbinom": lambda m, n, p: np.random.default_rng(42).binomial(int(round(float(_strip_dimless(n)))), float(_strip_dimless(p)), size=int(_strip_dimless(m))).astype(float),
+        "rF": lambda m, d1, d2: np.random.default_rng(42).f(float(_strip_dimless(d1)), float(_strip_dimless(d2)), size=int(_strip_dimless(m))),
+        "rchisq": lambda m, d: np.random.default_rng(42).chisquare(float(_strip_dimless(d)), size=int(_strip_dimless(m))),
+        "g_0": ureg.Quantity(9.80665, "m / s**2"),
         "rt": rt_fn,
         "histogram": histogram_fn,
         "variance": var_pop,
