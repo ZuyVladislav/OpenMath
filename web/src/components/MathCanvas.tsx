@@ -10,12 +10,22 @@ import {
   TextRegionCard,
 } from "./OtherRegionCards";
 
+export interface CanvasCursor {
+  page: number;
+  x: number;
+  y: number;
+}
+
 interface MathCanvasProps {
   worksheet: Worksheet;
   selectedId: string | null;
+  autoFocusId: string | null;
+  cursor: CanvasCursor | null;
   zoom: number;
   minPages: number;
   onSelect: (id: string | null) => void;
+  onSetCursor: (pos: CanvasCursor | null) => void;
+  onCreateAt: (page: number, x: number, y: number, kind?: "math" | "text", initialExpr?: string) => void;
   onUpdateRegion: (updated: Region, commitHistory?: boolean) => void;
   onDuplicateRegion: (id: string) => void;
   onDeleteRegion: (id: string) => void;
@@ -28,9 +38,13 @@ const PX_PER_MM = 96 / 25.4;
 export const MathCanvas: React.FC<MathCanvasProps> = ({
   worksheet,
   selectedId,
+  autoFocusId,
+  cursor,
   zoom,
   minPages,
   onSelect,
+  onSetCursor,
+  onCreateAt,
   onUpdateRegion,
   onDuplicateRegion,
   onDeleteRegion,
@@ -108,8 +122,24 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
+  const pagePointFromEvent = (e: React.MouseEvent<HTMLDivElement>, pageNum: number): CanvasCursor => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const step = ps.show_grid ? ps.grid_step_mm || 5 : 1;
+    const rawX = (e.clientX - rect.left) / (PX_PER_MM * zoom);
+    const rawY = (e.clientY - rect.top) / (PX_PER_MM * zoom);
+    const minX = ps.gost_frame ? 25 : 10;
+    const x = Math.max(minX, Math.min(pageWmm - 45, Math.round(rawX / step) * step));
+    const y = Math.max(10, Math.min(pageHmm - 30, Math.round(rawY / step) * step));
+    return { page: pageNum, x, y };
+  };
+
   return (
-    <div className="om-canvas-scroll" onMouseDown={() => onSelect(null)}>
+    <div
+      className="om-canvas-scroll"
+      onMouseDown={() => {
+        onSelect(null);
+      }}
+    >
       <div
         className="om-pages-zoom-wrap"
         style={{
@@ -128,7 +158,34 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 minHeight: `${pageHpx}px`,
                 backgroundSize: ps.show_grid ? `${gridPx}px ${gridPx}px` : undefined,
               }}
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) {
+                  e.stopPropagation();
+                  onSelect(null);
+                  onSetCursor(pagePointFromEvent(e, pageNum));
+                }
+              }}
+              onDoubleClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  e.stopPropagation();
+                  const pt = pagePointFromEvent(e, pageNum);
+                  onSetCursor(null);
+                  onCreateAt(pt.page, pt.x, pt.y, "math", "");
+                }
+              }}
             >
+              {cursor && cursor.page === pageNum && (
+                <div
+                  className="om-mathcad-crosshair"
+                  title="Печатайте формулу, нажмите «&quot;» для текста или кликните дважды"
+                  style={{
+                    left: `${Math.round(cursor.x * PX_PER_MM)}px`,
+                    top: `${Math.round(cursor.y * PX_PER_MM)}px`,
+                  }}
+                >
+                  +
+                </div>
+              )}
               {ps.header_text && (
                 <div className="om-page-header">{ps.header_text}</div>
               )}
@@ -215,6 +272,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       <MathRegionCard
                         region={region}
                         selected={isSelected}
+                        autoFocus={autoFocusId === region.id}
                         onChange={(u) => onUpdateRegion(u, true)}
                         onFocusMathField={onFocusMathField}
                       />

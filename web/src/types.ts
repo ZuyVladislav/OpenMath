@@ -79,6 +79,8 @@ export interface Region {
   x_label: string;
   y_label: string;
   samples: number;
+  log_x?: boolean;
+  log_y?: boolean;
 
   solve_mode: "find" | "minimize" | "maximize";
   guesses: Record<string, string>;

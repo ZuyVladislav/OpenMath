@@ -154,6 +154,28 @@ def test_user_function_and_svg_plot():
     assert p1.result.plot_svg and "<svg" in p1.result.plot_svg and "<polyline" in p1.result.plot_svg
     assert len(p1.result.plot_series[0]["x"]) == 40
 
+    # Log-scale plot verification
+    ws_log = Worksheet(
+        regions=[
+            Region(
+                id="p_log",
+                kind="plot",
+                y=20,
+                plot_title="Bode Log Scale",
+                plot_exprs=["100 / x"],
+                plot_var="x",
+                x_min="1",
+                x_max="1000",
+                log_x=True,
+                log_y=True,
+                samples=30,
+            )
+        ]
+    )
+    res_log = evaluate_worksheet(ws_log)
+    assert res_log.regions[0].result and res_log.regions[0].result.ok
+    assert "<polyline" in (res_log.regions[0].result.plot_svg or "")
+
 
 def test_mathlive_latex_to_canonical_expr():
     assert latex_to_expr(r"\sigma_{max} := \frac{M}{W_x}") == "σ_max := ((M)/(W_x))"

@@ -7,6 +7,7 @@ import type { Region } from "../types";
 interface MathRegionCardProps {
   region: Region;
   selected: boolean;
+  autoFocus?: boolean;
   onChange: (updated: Region) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
 }
@@ -23,11 +24,20 @@ function renderKatexHtml(tex: string): string {
 export const MathRegionCard: React.FC<MathRegionCardProps> = ({
   region,
   selected,
+  autoFocus,
   onChange,
   onFocusMathField,
 }) => {
   const mfRef = useRef<MathfieldElement | null>(null);
   const [rawMode, setRawMode] = useState(false);
+
+  // Auto-focus newly clicked-to-create MathLive field
+  useEffect(() => {
+    if (autoFocus && mfRef.current) {
+      mfRef.current.focus();
+      onFocusMathField(mfRef.current);
+    }
+  }, [autoFocus, onFocusMathField]);
 
   // Keep MathLive element synced when switching examples or importing .mcdx
   useEffect(() => {
@@ -92,10 +102,22 @@ export const MathRegionCard: React.FC<MathRegionCardProps> = ({
                 __html: renderKatexHtml(
                   region.operator === "symbolic"
                     ? `\\rightarrow ${res.symbolic_latex}`
-                    : `= ${res.latex || res.display_value}`
+                    : `= ${res.display_value}`
                 ),
               }}
             />
+            {region.operator !== "symbolic" && (
+              <input
+                type="text"
+                className="om-inline-unit"
+                title="Единицы вывода (как в Mathcad Prime — кликните и введите MPa, kN*m, mm...)"
+                aria-label="Единицы вывода"
+                placeholder={res.unit || "ед."}
+                value={region.result_unit}
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => onChange({ ...region, result_unit: e.target.value })}
+              />
+            )}
           </div>
         )}
       </div>
