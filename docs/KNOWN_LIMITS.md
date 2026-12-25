@@ -1,0 +1,54 @@
+# Known Limits & Pareto Engineering Policy
+
+This document records the explicit compatibility boundaries of OpenMath relative to PTC Mathcad Prime `.mcdx` files and defines the Pareto engineering rule governing engine improvements.
+
+## 1. Pareto Engineering Rule
+
+Engine work on external `.mcdx` compatibility follows a strict **80/20 Pareto rule**:
+
+1. Measure every failure on the open training corpus (`tools/corpus_benchmark.py`) before editing engine or reader code.
+2. Prioritize failure categories by **number of real cached evaluations recovered per unit of engineering effort** (XML reader tags, Pint unit aliases/conversions, common built-in functions, matrix/vector semantics, Solve Blocks, and Mathcad programs).
+3. **Time-box rule:** do not spend more than **35–45 minutes** chasing a single niche edge case or undocumented proprietary quirk. If a construct cannot be cleanly generalized within the budget, document it here with a deterministic fallback or clear diagnostic error and move to the next highest-impact Pareto category.
+4. Keep the closed blind test split strictly untouched during development so parity gains are verified independently against unseen worksheets.
+
+## 2. Hard Proprietary Boundaries (Non-Goals for Bit-Exact Matching)
+
+The following PTC Mathcad Prime behaviors rely on undisclosed proprietary internals and are **not** targets for bit-exact numerical matching:
+
+### 2.1 Proprietary Pseudo-Random Number Generator (PRNG)
+- Functions: `rnorm`, `runif`, `rbinom`, `rpois`, `rexp`, `rgam`, `rbeta`, `rcauchy`, `rchisq`, `rf`, `rgeom`, `rlogis`, `rlnorm`, `rnbinom`, `rt`, `rweib`, `rnd`, and `seed`.
+- PTC Mathcad Prime uses an undocumented internal PRNG stream. OpenMath implements statistically valid distributions via NumPy/SciPy (matching theoretical moments, quantiles, and PDF/CDF functions `d*`/`p*`/`q*`), but random sample realizations in `result.xml` will naturally differ from PTC's cached draws and propagate to any downstream calculations using those samples.
+
+### 2.2 Proprietary `Spline2` / `Binterp` Knot-Selection Heuristics
+- PTC Mathcad Prime's Data Analysis Extension `Spline2` uses proprietary adaptive knot placement and internal regularization heuristics that are not publicly specified.
+- OpenMath provides a clean-room weighted least-squares B-spline fit (`openmath/engine/mathcad_interp.py`) with `Binterp` and `DWS`, which yields smooth, engineering-valid fits, though exact coefficient values may deviate from PTC's internal heuristic on noisy datasets.
+
+### 2.3 Cached `define` Regions Without Live Evaluation (`result.xml` Snapshots)
+- Some `.mcdx` worksheets attach a `resultRef` entry in `mathcad/result.xml` to assignment-only (`:=`) or stale regions whose displayed value was captured under a different worksheet state or external file dependency.
+- OpenMath evaluates worksheets deterministically top-to-bottom, left-to-right from current definitions; `tools/corpus_benchmark.py` reports both aggregate parity and `eval_only` parity so assignment-cache artifacts are clearly separated from live evaluation mismatches.
+
+### 2.4 External OS / COM / Proprietary Add-In Integrations
+- Worksheets depending on Windows COM automation objects, external `.dll` user-defined functions (such as NIST REFPROP `rp_*` / `REFPROP` or CoolProp `HAProp` external wrappers), proprietary PTC Creo/Windchill live links, or local filesystem paths absent from the `.mcdx` archive cannot reproduce cached external outputs without the original external binaries or files.
+
+## 3. Active Engineering Backlog Categories
+
+Tracked by `tools/corpus_benchmark.py`:
+
+| Category | Scope |
+| --- | --- |
+| `reader_xml_tags` | Unhandled `<ml:*>` / `<ws:*>` XML constructs, syntax translation edge cases |
+| `pint_units` | Missing unit aliases, offset temperature units (`°C`/`°F`), display `unitOverride` scaling |
+| `solve_block` | `Given`/`Find`/`Minimize`/`Maximize`/`Odesolve` multi-variable and unit-aware blocks |
+| `programs` | Nested `if`/`else`/`for`/`while`/`break`/`continue`/`return`/`on error` and local mutation |
+| `builtins` | Standard Mathcad mathematical, statistical, signal-processing, and matrix built-ins |
+| `matrices_vectors` | `ORIGIN`-aware indexing, range variables, vectorization, column-major parsing |
+| `symbolic` | Symbolic `->` modifiers (`simplify`, `expand`, `factor`, `solve`, `substitute`, `float`) |
+| `prng_or_define_cache` | Documented proprietary PRNG/Spline2/cache boundaries (Section 2) |
+| `cascading_dependency` | Downstream `NameError` caused by an upstream definition failure |
+| `numeric_mismatch_other` | Remaining numerical discrepancies not explained by the categories above |
+
+## 4. Baseline Tracking (Open Training Corpus)
+
+| Wave | Corpus Split | Readable Files | Exact 100% Sheets | Matched / Total (All Cached) | Matched / Total (Excl. PRNG/Cache) | Top Pareto Focus |
+| --- | --- | --- | --- | --- | --- | --- |
+| W1 Baseline | `open_train` (74 sheets) | 73 / 74 (1 timeout) | 10 | 658 / 1652 (39.83%) | 658 / 1639 (40.15%) | Range-indexed assignments, Pint unit/variable disambiguation, missing `<ml:*>` tags, display unit conversion |
