@@ -1,6 +1,19 @@
 import type { BatchSummaryRow, BatchVariantItem, ExampleMeta, Worksheet } from "./types";
 
-const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+function resolveApiBase(): string {
+  const envBase = import.meta.env.VITE_API_BASE as string | undefined;
+  if (envBase) return envBase;
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol;
+    const host = window.location.hostname;
+    if (proto === "tauri:" || host === "tauri.localhost") {
+      return "http://127.0.0.1:8000";
+    }
+  }
+  return "";
+}
+
+const API_BASE = resolveApiBase();
 
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {

@@ -1,7 +1,213 @@
 # OpenMath
 
-Open-source engineering calculation notebook compatible with PTC Mathcad Prime (`.mcdx`), featuring a 2D WYSIWYG calculation canvas, physical unit checking (`Pint`), symbolic and numerical engine (`SymPy` + `NumPy` + `SciPy`), vector PDF and native OMML DOCX export, and batch variant generation.
+[![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
-## License
+**OpenMath** is an open-source engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
 
-MIT License. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Write live 2D mathematical formulas on A4 calculation sheets with automatic physical unit checking, symbolic algebra, Solve Blocks, programming blocks, 2D vector plots, clean GOST PDF and native Word OMML (`<m:oMath>`) DOCX export, batch variant generation (`batch_variants`), and a built-in Model Context Protocol (`openmath-mcp`) server.
+
+---
+
+## Key Capabilities
+
+| Capability | OpenMath Implementation |
+| --- | --- |
+| **2D WYSIWYG Math Canvas** | React + TypeScript + **MathLive** (`<math-field>`) + **KaTeX** on A4/Letter sheets with snap-to-grid, drag & drop positioning, optional **GOST 2.104-2006** title block frame, and debounced reactive top-to-bottom / left-to-right recalculation. |
+| **Physical Units & Dimensions** | Powered by **Pint** with full SI and engineering/GOST aliases (`mm`, `m`, `MPa`, `GPa`, `kN`, `kN·m`, `rpm`, `kW`, `rad/s`, `man_hour`, `machine_hour`, `RUB`, Cyrillic units `мм`, `МПа`, `кН`, `кВт`, `об/мин`), automatic conversion (`result_unit`), and strict dimensionality mismatch detection. |
+| **Symbolic & Numerical Engine** | **SymPy + NumPy + SciPy**: `:=` definitions, `=` evaluations, `->` symbolic transforms (`simplify`, `expand`, `factor`, `solve`, `diff`, `integrate`, `series`), matrices (`det`, `inv`, `transpose`, `cross`), numerical integration (`quad` with units), interpolation (`linterp`, `cspline`), and step-by-step numeric substitution in LaTeX. |
+| **Solve Blocks & Programs** | Mathcad-style `Given / Constraints / Find / Minimize / Maximize` blocks preserving physical units, plus sandboxed **Mathcad** (`←`, `if/else if/else`, `for`, `while`) and **Python** script blocks. |
+| **1-to-1 `.mcdx` Compatibility** | Native clean-room OPC/XML reader & writer (`worksheet50`, `math50`, `units10`, `result10`, `integration10`, `presentation10`, nested `FlowDocument*.XamlPackage` text regions, column-major matrices, Input/Output automation aliases) validated against Mathcad Prime XSD schemas. |
+| **Engineering Report Export** | Vector **PDF** (ReportLab, A4/Letter, Cyrillic TTF fonts, vector 2D plots, optional GOST 2.104 frame) and clean **Word DOCX** built on `lxml` with **native OMML (`<m:oMath>`) equations**, Word 365 compatibility, and crisp monochrome black-border tables (zero decorative shading fills). |
+| **Batch Variant Generator** | `batch_variants` (CLI, Python API, REST API, Web modal, MCP): feed an `.omath.json` or `.mcdx` template + JSON with N variants (e.g., 25 variants) -> recalculate and export `.omath.json`, `.mcdx`, `.pdf`, `.docx`, `summary.csv`, and `summary.json` in seconds. |
+| **Built-in MCP Server** | Standard **Model Context Protocol** (`openmath-mcp`, protocol `2025-03-26`) over `stdio` and `Streamable HTTP` (`POST /mcp`) exposing 6 stable tools over the unified Service API. |
+
+---
+
+## Architecture
+
+OpenMath separates the calculation engine from delivery layers through a single JSON-contract **Service API**, keeping CLI, REST API, Web/Desktop UI, and MCP completely consistent:
+
+```mermaid
+flowchart TD
+    Core["Core Engine (Python)<br/>SymPy · Pint · NumPy · SciPy · MCDX OPC/XML · PDF/DOCX OMML"]
+    Service["Unified Service API<br/>openmath/service.py (stable JSON contracts)"]
+    CLI["CLI (openmath)"]
+    API["FastAPI REST API (openmath serve)"]
+    MCP["MCP Server (openmath-mcp)<br/>stdio & Streamable HTTP (/mcp)"]
+    Web["2D WYSIWYG Web Canvas<br/>React · TypeScript · MathLive · KaTeX"]
+    Desktop["Desktop App Shell (desktop/)<br/>Tauri v2 (Windows / macOS / Linux)"]
+
+    Core --> Service
+    Service --> CLI
+    Service --> API
+    Service --> MCP
+    API --> Web
+    Web --> Desktop
+```
+
+---
+
+## Quick Start
+
+### 1. Install Python Backend & CLI
+
+```bash
+git clone https://github.com/ZuyVladislav/OpenMath.git
+cd OpenMath
+python -m venv .venv
+# Linux / macOS: source .venv/bin/activate
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
+
+### 2. Build the 2D WYSIWYG Web Frontend
+
+```bash
+cd web
+npm install
+npm run build
+cd ..
+```
+
+### 3. Launch OpenMath Studio
+
+```bash
+openmath serve --host 127.0.0.1 --port 8000
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. The app ships with three ready-to-run engineering templates selectable from the top bar.
+
+---
+
+## Included Engineering Examples
+
+1. **Strength of Materials (Sopromat)** — [`examples/beam_bending_sopromat.omath.json`](examples/beam_bending_sopromat.omath.json)
+   - Simply supported steel beam (`q := 14 kN/m`, `L := 4.5 m`, `E := 206 GPa`, `W_x := 232 cm^3`, `I_x := 2550 cm^4`): computes `M_max` (`kN·m`), bending stress `sigma` (`MPa`), safety factor `k_zap`, deflection `f_max` (`mm`), plots `M(x)` vector diagram, and solves for minimum rectangular section height `h_req` (`mm`) via a unit-aware **Solve Block**.
+2. **Machine Design (Gearbox Shaft)** — [`examples/shaft_machine_design.omath.json`](examples/shaft_machine_design.omath.json)
+   - Uses Russian GOST units (`P := 18 кВт`, `n := 750 об/мин`, `tau_adm := 25 МПа`), computes angular velocity `omega` (`rad/s`), torque `T` (`N·m`), required diameter `d_calc` (`mm`), selects a standard Ra40 diameter `d_std` inside a **Mathcad Program Block**, and verifies actual shear stress `tau_fact` (`MPa`).
+3. **Construction Costing (ENiR Earthwork)** — [`examples/enir_construction_earthwork.omath.json`](examples/enir_construction_earthwork.omath.json)
+   - Calculates excavation pit volume (`m³`), soil reference table, excavator machine-hours (`machine_hour`), number of shifts, and estimated work cost (`kRUB`).
+
+---
+
+## CLI Usage
+
+```bash
+# Evaluate a worksheet (.omath.json or .mcdx)
+openmath eval examples/beam_bending_sopromat.omath.json
+
+# Inspect and XSD-validate a Mathcad Prime .mcdx archive
+openmath inspect-mcdx tests/fixtures/io.mcdx --validate
+
+# Export to .mcdx, vector PDF, or native OMML DOCX
+openmath export examples/beam_bending_sopromat.omath.json -o "Beam Report.pdf"
+openmath export examples/beam_bending_sopromat.omath.json -o "Beam Report.docx"
+openmath export examples/beam_bending_sopromat.omath.json -o "Beam Sheet.mcdx"
+
+# Batch-generate 25 variants (.omath.json, .mcdx, .pdf, .docx + summary.csv/json)
+openmath batch \
+  --template examples/beam_bending_sopromat.omath.json \
+  --variants examples/beam_25_variants.json \
+  --outputs "M_max,sigma,k_zap,f_max" \
+  --formats "omath,mcdx,pdf,docx" \
+  --out-dir out_group
+```
+
+---
+
+## Python API
+
+```python
+from openmath import batch_variants, evaluate_worksheet, export_docx, export_pdf, read_mcdx, write_mcdx
+
+# 1. Open and recalculate a PTC Mathcad Prime .mcdx file without PTC Mathcad installed
+ws = read_mcdx("tests/fixtures/io.mcdx")
+evaluated = evaluate_worksheet(ws)
+
+# 2. Export to clean vector PDF, native OMML DOCX, or updated .mcdx
+export_pdf(evaluated, "Report.pdf")
+export_docx(evaluated, "Report.docx")
+write_mcdx(evaluated, "Updated.mcdx")
+
+# 3. Batch-generate variants from any .mcdx or .omath.json template
+summary = batch_variants(
+    template="examples/beam_bending_sopromat.omath.json",
+    variants=[
+        {"name": "Variant 01", "inputs": {"q": {"value": 12, "units": "kN/m"}, "L": {"value": 4.0, "units": "m"}}},
+        {"name": "Variant 02", "inputs": {"q": {"value": 16, "units": "kN/m"}, "L": {"value": 4.5, "units": "m"}}},
+    ],
+    outputs=["M_max", "sigma", "k_zap", "f_max"],
+    formats=("omath", "mcdx", "pdf", "docx"),
+    out_dir="out_variants",
+)
+```
+
+---
+
+## Model Context Protocol (MCP) Server (`openmath-mcp`)
+
+OpenMath includes a standards-compliant **Model Context Protocol** server (`protocolVersion: 2025-03-26`) supporting both **`stdio`** and **`Streamable HTTP`** transports.
+
+### Available MCP Tools
+
+| Tool | Description |
+| --- | --- |
+| `math_open_mcdx` | Open an `.mcdx` or `.omath.json` file, evaluate all regions, and return structured outputs & aliases. |
+| `math_create_sheet` | Create a new worksheet from region specs, evaluate it, and optionally save as `.omath.json` or `.mcdx`. |
+| `math_evaluate` | Recalculate a sheet with optional input overrides and dimensional verification. |
+| `math_solve` | Execute a unit-aware Solve Block (`find`, `minimize`, `maximize`). |
+| `math_export` | Export a worksheet to `.mcdx` (with XSD check), GOST `.pdf`, or native OMML `.docx`. |
+| `math_batch_variants` | Generate 1..100+ variants in `.omath.json` / `.mcdx` / `.pdf` / `.docx` + `summary.csv`. |
+
+### Connecting via `stdio`
+
+Add to any MCP-compatible client configuration:
+
+```json
+{
+  "mcpServers": {
+    "openmath": {
+      "command": "openmath-mcp",
+      "args": ["--transport", "stdio"]
+    }
+  }
+}
+```
+
+### Connecting via Streamable HTTP
+
+Start standalone on port `8766` (or use `/mcp` directly on `openmath serve`):
+
+```bash
+openmath-mcp --transport http --host 127.0.0.1 --port 8766
+```
+
+Endpoint: `POST http://127.0.0.1:8766/mcp` (standard JSON-RPC 2.0 MCP Streamable HTTP).
+
+---
+
+## Desktop Packaging (Tauri v2)
+
+The `desktop/` directory provides a lightweight Tauri v2 shell configured to host the built `web/dist` frontend and communicate with the local OpenMath FastAPI engine (`127.0.0.1:8000`):
+
+```bash
+cd web && npm run build
+cd ../desktop/src-tauri && cargo build --release
+```
+
+---
+
+## Testing
+
+```bash
+pytest -v
+cd web && npm run build
+```
+
+---
+
+## License & Attributions
+
+Released under the [MIT License](LICENSE). OpenMath contains zero proprietary PTC code or libraries. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for open-source library attributions.
