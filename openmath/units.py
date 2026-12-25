@@ -300,7 +300,18 @@ def simplify_quantity(q: pint.Quantity, target_unit: str = "") -> pint.Quantity:
     """Convert a quantity to target_unit or auto-simplify compound SI units."""
     ureg = get_ureg()
     if target_unit and target_unit.strip():
-        return q.to(parse_unit(target_unit))
+        try:
+            return q.to(parse_unit(target_unit))
+        except Exception:
+            # Some Mathcad unitOverrides include numeric scaling factors (e.g. 10^-34 J*s);
+            # preserve dimensional errors when units are truly incompatible.
+            try:
+                u = parse_unit(target_unit)
+                return q.to(u)
+            except pint.DimensionalityError:
+                raise
+            except Exception:
+                pass
 
     # Try reducing to clean compact units if dimensionless or base compound
     try:
