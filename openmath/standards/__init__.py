@@ -20,6 +20,13 @@ from openmath.standards.eurocode3 import (
     eurocode_pick_ipe,
     eurocode_steel,
 )
+from openmath.standards.geotechnics import (
+    footing_edge_pressure,
+    rankine_ka,
+    rankine_kp,
+    sp22_m_factors,
+    sp22_soil_resistance,
+)
 from openmath.standards.machine_elements import (
     bearing_life_l10h,
     gost_bearing,
@@ -27,6 +34,11 @@ from openmath.standards.machine_elements import (
     gost_thread,
 )
 from openmath.standards.materials import material_prop
+from openmath.standards.pressure_vessels import (
+    vessel_head_thickness,
+    vessel_mawp,
+    vessel_shell_thickness,
+)
 from openmath.standards.sections import (
     section_annulus,
     section_box,
@@ -35,6 +47,12 @@ from openmath.standards.sections import (
     section_tbeam,
 )
 from openmath.standards.thermophysics import air_prop, water_prop
+from openmath.standards.vibration import (
+    db_sum,
+    spl_db,
+    vib_natural_freq,
+    vib_transmissibility,
+)
 
 
 def make_standards_builtins() -> dict[str, Any]:
@@ -90,12 +108,39 @@ def make_standards_builtins() -> dict[str, Any]:
         "импеданс_rlc": rlc_impedance,
         "rlc_resonance": rlc_resonance,
         "резонанс_lc": rlc_resonance,
+        # Pressure vessels (GOST 34233.2 / ASME VIII)
+        "vessel_shell_thickness": vessel_shell_thickness,
+        "обечайка_толщина": vessel_shell_thickness,
+        "vessel_head_thickness": vessel_head_thickness,
+        "днище_толщина": vessel_head_thickness,
+        "vessel_mawp": vessel_mawp,
+        "сосуд_давление": vessel_mawp,
+        # Geotechnics & foundations (SP 22.13330)
+        "sp22_m_factors": sp22_m_factors,
+        "sp22_soil_resistance": sp22_soil_resistance,
+        "сп22_грунт_R": sp22_soil_resistance,
+        "rankine_ka": rankine_ka,
+        "рэнкин_ka": rankine_ka,
+        "rankine_kp": rankine_kp,
+        "рэнкин_kp": rankine_kp,
+        "footing_edge_pressure": footing_edge_pressure,
+        "давление_фундамента": footing_edge_pressure,
+        # Vibration & acoustics
+        "vib_natural_freq": vib_natural_freq,
+        "собств_частота": vib_natural_freq,
+        "vib_transmissibility": vib_transmissibility,
+        "вибропередача": vib_transmissibility,
+        "spl_db": spl_db,
+        "уровень_шума": spl_db,
+        "db_sum": db_sum,
+        "сумма_дб": db_sum,
     }
 
 
 __all__ = [
     "air_prop",
     "bearing_life_l10h",
+    "db_sum",
     "elec_3ph_current",
     "elec_voltage_drop",
     "elec_voltage_drop_pct",
@@ -104,6 +149,7 @@ __all__ = [
     "eurocode_ipe",
     "eurocode_pick_ipe",
     "eurocode_steel",
+    "footing_edge_pressure",
     "gost_bearing",
     "gost_cable_ampacity",
     "gost_cable_pick",
@@ -111,6 +157,8 @@ __all__ = [
     "gost_thread",
     "make_standards_builtins",
     "material_prop",
+    "rankine_ka",
+    "rankine_kp",
     "rlc_impedance",
     "rlc_resonance",
     "section_annulus",
@@ -118,5 +166,13 @@ __all__ = [
     "section_circle",
     "section_rect",
     "section_tbeam",
+    "sp22_m_factors",
+    "sp22_soil_resistance",
+    "spl_db",
+    "vessel_head_thickness",
+    "vessel_mawp",
+    "vessel_shell_thickness",
+    "vib_natural_freq",
+    "vib_transmissibility",
     "water_prop",
 ]
