@@ -7,7 +7,8 @@ name = "openmath-studio"
 version = "1.0.0"
 description = "Open Source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx), with physical units, 2D WYSIWYG canvas, PDF/DOCX (OMML) export, and batch variant generation."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [
     { name = "Vladislav Zyuzin", email = "vlados9597@mail.ru" },
 ]
@@ -28,7 +29,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

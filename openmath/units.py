@@ -1,0 +1,334 @@
+"""Engineering physical unit registry powered by Pint with SI and Russian GOST aliases."""
+
+from __future__ import annotations
+
+import math
+import re
+from functools import lru_cache
+from typing import Any
+
+import pint
+
+# Russian & engineering aliases normalized to Pint-compatible ASCII tokens
+UNIT_ALIASES: dict[str, str] = {
+    # Length
+    "мм": "mm",
+    "см": "cm",
+    "дм": "dm",
+    "м": "m",
+    "км": "km",
+    "мкм": "um",
+    "нм": "nm",
+    # Mass
+    "мг": "mg",
+    "г": "g",
+    "кг": "kg",
+    "т": "metric_ton",
+    "tonne": "metric_ton",
+    # Time
+    "мс": "ms",
+    "с": "s",
+    "сек": "s",
+    "мин": "min",
+    "ч": "hour",
+    "час": "hour",
+    "сут": "day",
+    "смена": "shift",
+    "смен": "shift",
+    # Force
+    "Н": "N",
+    "кН": "kN",
+    "МН": "MN",
+    "ГН": "GN",
+    "тс": "tf",
+    "кгс": "kgf",
+    # Pressure / Stress
+    "Па": "Pa",
+    "кПа": "kPa",
+    "МПа": "MPa",
+    "ГПа": "GPa",
+    "бар": "bar",
+    "атм": "atm",
+    "мм_рт_ст": "mmHg",
+    # Energy / Torque / Work
+    "Дж": "J",
+    "кДж": "kJ",
+    "МДж": "MJ",
+    "кВтч": "kWh",
+    "Нм": "N*m",
+    "кНм": "kN*m",
+    # Power
+    "Вт": "W",
+    "кВт": "kW",
+    "МВт": "MW",
+    "лс": "horsepower",
+    # Frequency / Rotation
+    "Гц": "Hz",
+    "кГц": "kHz",
+    "МГц": "MHz",
+    "об": "turn",
+    "rpm": "rpm",
+    # Angle
+    "рад": "rad",
+    "град": "deg",
+    "°": "deg",
+    # Volume / Flow
+    "л": "L",
+    "мл": "mL",
+    # Temperature (delta & absolute)
+    "К": "K",
+    "degC": "degC",
+    # Electrical
+    "А": "A",
+    "мА": "mA",
+    "В": "V",
+    "кВ": "kV",
+    "Ом": "ohm",
+    "кОм": "kohm",
+    "МОм": "Mohm",
+    "Ф": "F",
+    "мкФ": "uF",
+    "Гн": "H",
+    # Construction / Labor (ENiR)
+    "чел_ч": "man_hour",
+    "челч": "man_hour",
+    "маш_ч": "machine_hour",
+    "машч": "machine_hour",
+    "руб": "RUB",
+    "тыс_руб": "kRUB",
+}
+
+# Pretty formatting for display (English/International and optional Russian)
+PRETTY_UNIT_MAP: dict[str, str] = {
+    "millimeter": "mm",
+    "centimeter": "cm",
+    "decimeter": "dm",
+    "meter": "m",
+    "kilometer": "km",
+    "micrometer": "µm",
+    "kilogram": "kg",
+    "gram": "g",
+    "metric_ton": "t",
+    "second": "s",
+    "minute": "min",
+    "hour": "h",
+    "newton": "N",
+    "kilonewton": "kN",
+    "meganewton": "MN",
+    "pascal": "Pa",
+    "kilopascal": "kPa",
+    "megapascal": "MPa",
+    "gigapascal": "GPa",
+    "joule": "J",
+    "kilojoule": "kJ",
+    "megajoule": "MJ",
+    "watt": "W",
+    "kilowatt": "kW",
+    "megawatt": "MW",
+    "hertz": "Hz",
+    "radian": "rad",
+    "degree": "deg",
+    "revolutions_per_minute": "rpm",
+    "liter": "L",
+    "kelvin": "K",
+    "man_hour": "man·h",
+    "machine_hour": "mach·h",
+    "shift": "shift",
+    "RUB": "RUB",
+    "kRUB": "kRUB",
+}
+
+# Tokens recognized as bare unit symbols inside expressions
+KNOWN_UNIT_SYMBOLS: set[str] = {
+    # ASCII SI & engineering units
+    "mm", "cm", "dm", "m", "km", "um", "nm", "in", "ft", "yd", "mi",
+    "mg", "g", "kg", "tonne", "metric_ton", "lb", "lbm",
+    "ms", "s", "min", "hr", "hour", "day",
+    "N", "kN", "MN", "GN", "lbf", "kgf", "tf",
+    "Pa", "kPa", "MPa", "GPa", "bar", "atm", "psi", "ksi",
+    "J", "kJ", "MJ", "GJ", "Wh", "kWh",
+    "W", "kW", "MW", "GW", "hp",
+    "Hz", "kHz", "MHz", "GHz", "rpm",
+    "rad", "deg", "turn",
+    "L", "mL",
+    "K", "A", "mA", "V", "kV", "ohm", "kohm", "Mohm", "F", "uF", "H",
+    "man_hour", "machine_hour", "shift", "RUB", "kRUB",
+} | set(UNIT_ALIASES.keys())
+
+
+@lru_cache(maxsize=1)
+def get_ureg() -> pint.UnitRegistry:
+    """Create and configure the singleton engineering Pint UnitRegistry."""
+    ureg = pint.UnitRegistry(autoconvert_offset_to_baseunit=True)
+    # Custom engineering & construction (ENiR) units
+    ureg.define("tf = 1000 * kgf")
+    ureg.define("man_hour = [labor]")
+    ureg.define("machine_hour = [machine_time]")
+    ureg.define("shift = 8 * hour")
+    ureg.define("RUB = [currency]")
+    ureg.define("kRUB = 1000 * RUB")
+    ureg.define("rpm = 1 / minute")
+    return ureg
+
+
+def normalize_unit_expr(unit_str: str) -> str:
+    """Normalize Russian/engineering unit notation to a Pint-parsable expression."""
+    if not unit_str or not unit_str.strip():
+        return ""
+    s = unit_str.strip()
+    # Replace unicode multiplication/power symbols and Cyrillic compound units
+    s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
+    s = s.replace("−", "-").replace("–", "-")
+    s = s.replace("²", "**2").replace("³", "**3").replace("⁴", "**4")
+    s = s.replace("⁻¹", "**(-1)").replace("⁻²", "**(-2)").replace("⁻³", "**(-3)")
+    s = s.replace("^", "**")
+
+    # Handle Russian compound idioms before token replacement
+    s = re.sub(r"об\s*/\s*мин", "rpm", s)
+    s = re.sub(r"чел\.\s*-?\s*ч", "man_hour", s)
+    s = re.sub(r"чел\s*-\s*ч", "man_hour", s)
+    s = re.sub(r"маш\.\s*-?\s*ч", "machine_hour", s)
+    s = re.sub(r"маш\s*-\s*ч", "machine_hour", s)
+    s = re.sub(r"тыс\.\s*руб\.?", "kRUB", s)
+    s = re.sub(r"руб\.?", "RUB", s)
+    s = re.sub(r"кН\s*\*\s*м", "kN*m", s)
+    s = re.sub(r"МН\s*\*\s*м", "MN*m", s)
+    s = re.sub(r"(?<![кМГ])Н\s*\*\s*м", "N*m", s)
+    s = re.sub(r"мм\s*\*\*\s*4", "mm**4", s)
+    s = re.sub(r"см\s*\*\*\s*4", "cm**4", s)
+    s = re.sub(r"мм\s*\*\*\s*3", "mm**3", s)
+    s = re.sub(r"см\s*\*\*\s*3", "cm**3", s)
+    s = re.sub(r"мм\s*\*\*\s*2", "mm**2", s)
+    s = re.sub(r"см\s*\*\*\s*2", "cm**2", s)
+
+    # Replace individual unit tokens safely (longest first, word boundaries)
+    # Match Unicode word tokens
+    def _replace_tok(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        return UNIT_ALIASES.get(tok, tok)
+
+    s = re.sub(r"[A-Za-zА-Яа-яЁё°_]+", _replace_tok, s)
+    return s
+
+
+def parse_unit(unit_str: str) -> pint.Unit:
+    """Parse an engineering unit string into a Pint Unit object."""
+    ureg = get_ureg()
+    norm = normalize_unit_expr(unit_str)
+    if not norm:
+        return ureg.dimensionless
+    return ureg.parse_units(norm)
+
+
+def make_quantity(value: Any, unit_str: str = "") -> pint.Quantity:
+    """Create a Pint Quantity from numeric/array value and unit string."""
+    ureg = get_ureg()
+    if isinstance(value, pint.Quantity):
+        return value.to(parse_unit(unit_str)) if unit_str else value
+    unit = parse_unit(unit_str)
+    return ureg.Quantity(value, unit)
+
+
+def format_unit_short(unit: pint.Unit | str) -> str:
+    """Format a Pint unit cleanly for engineering display (e.g. 'MPa', 'kN·m', 'mm⁴')."""
+    if isinstance(unit, str):
+        if not unit.strip() or unit.strip() == "dimensionless":
+            return ""
+        try:
+            unit = parse_unit(unit)
+        except Exception:
+            return unit.strip()
+
+    if unit == get_ureg().dimensionless:
+        return ""
+
+    # Use Pint compact format '~P' and polish symbols
+    s = f"{unit:~P}"
+    if s in ("", "dimensionless"):
+        return ""
+    s = s.replace("metric_ton", "t")
+    s = s.replace("man_hour", "man·h")
+    s = s.replace("machine_hour", "mach·h")
+    s = s.replace("revolutions_per_minute", "rpm")
+    s = s.replace(" / ", "/")
+    s = s.replace(" * ", "·")
+    return s
+
+
+def unit_to_latex(unit: pint.Unit | str) -> str:
+    """Convert a unit string or Pint Unit to clean LaTeX upright mathrm notation."""
+    short = format_unit_short(unit)
+    if not short:
+        return ""
+    sup_map = {
+        "²": "^{2}",
+        "³": "^{3}",
+        "⁴": "^{4}",
+        "⁻¹": "^{-1}",
+        "⁻²": "^{-2}",
+        "⁻³": "^{-3}",
+        "⁻⁴": "^{-4}",
+    }
+    if "/" in short and short.count("/") == 1:
+        num, den = short.split("/", 1)
+        return rf"\frac{{{unit_to_latex(num)}}}{{{unit_to_latex(den)}}}"
+
+    parts = [p.strip() for p in short.split("·") if p.strip()]
+    latex_parts = []
+    for part in parts:
+        p = part
+        exp = ""
+        for k, v in sup_map.items():
+            if p.endswith(k):
+                p = p[: -len(k)]
+                exp = v
+                break
+        if "**" in p:
+            base, pw = p.split("**", 1)
+            p = base
+            exp = f"^{{{pw.strip('()')}}}"
+        elif "^" in p:
+            base, pw = p.split("^", 1)
+            p = base
+            exp = f"^{{{pw.strip('{}')}}}"
+        p_clean = p.replace("_", r"\_")
+        latex_parts.append(rf"\mathrm{{{p_clean}}}{exp}")
+    return r"\cdot ".join(latex_parts)
+
+
+def simplify_quantity(q: pint.Quantity, target_unit: str = "") -> pint.Quantity:
+    """Convert a quantity to target_unit or auto-simplify compound SI units."""
+    ureg = get_ureg()
+    if target_unit and target_unit.strip():
+        return q.to(parse_unit(target_unit))
+
+    # Try reducing to clean compact units if dimensionless or base compound
+    try:
+        q_red = q.to_reduced_units()
+    except Exception:
+        q_red = q
+
+    if q_red.dimensionless:
+        return q_red.to(ureg.dimensionless)
+
+    # Smart engineering auto-unit mapping by dimensionality
+    dim = q_red.dimensionality
+    preferred = [
+        (ureg.Pa.dimensionality, "Pa", [(1e9, "GPa"), (1e6, "MPa"), (1e3, "kPa"), (0, "Pa")]),
+        (ureg.N.dimensionality, "N", [(1e6, "MN"), (1e3, "kN"), (0, "N")]),
+        (ureg.W.dimensionality, "W", [(1e6, "MW"), (1e3, "kW"), (0, "W")]),
+        (ureg.J.dimensionality, "J", [(1e6, "MJ"), (1e3, "kJ"), (0, "J")]),
+    ]
+    for target_dim, base_u, tiers in preferred:
+        if dim == target_dim:
+            try:
+                base_q = q_red.to(base_u)
+                mag = abs(float(base_q.magnitude)) if not hasattr(base_q.magnitude, "__len__") else None
+                if mag is not None and math.isfinite(mag) and mag > 0:
+                    for threshold, u_name in tiers:
+                        if mag >= threshold:
+                            return base_q.to(u_name)
+                return base_q
+            except Exception:
+                pass
+    return q_red
