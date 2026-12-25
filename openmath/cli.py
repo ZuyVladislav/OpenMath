@@ -7,6 +7,7 @@ import json
 import pathlib
 import sys
 
+from openmath import __version__
 from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
@@ -29,6 +30,7 @@ from openmath.plugins import (
     load_entry_point_plugins,
     load_plugins_from_dir,
 )
+from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffold_project
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
@@ -39,6 +41,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="openmath",
         description="OpenMath — Open Source engineering calculation notebook & .mcdx engine",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"openmath {__version__}",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -155,6 +163,17 @@ def main(argv: list[str] | None = None) -> int:
     p_watch.add_argument("--strict", action="store_true", help="With --lint, treat warnings as errors")
     p_watch.add_argument("--interval", type=float, default=0.5, help="Polling interval in seconds (default: 0.5)")
     p_watch.add_argument("--once", action="store_true", help="Run a single rebuild cycle and exit")
+
+    # bundle (project portfolio builder)
+    p_bnd = sub.add_parser(
+        "bundle",
+        help="Assemble multiple .omath.json/.mcdx sheets into a project deliverable package (dir or .zip)",
+    )
+    p_bnd.add_argument("inputs", nargs="+", help="One or more .omath.json/.mcdx files or directories")
+    p_bnd.add_argument("-o", "--output", required=True, help="Output directory or .zip archive path")
+    p_bnd.add_argument("--pdf", action="store_true", help="Export PDF copies of all sheets into pdfs/")
+    p_bnd.add_argument("--strict", action="store_true", help="Fail bundle status on lint warnings as well")
+    p_bnd.add_argument("--title", default="Реестр инженерных расчетов OpenMath", help="Project title for index.html")
 
     # plugins
     p_plug = sub.add_parser("plugins", help="Manage and inspect custom OpenMath function plugins")
@@ -356,6 +375,17 @@ def main(argv: list[str] | None = None) -> int:
             once=bool(args.once),
         )
         return 0 if (events and events[-1].get("ok")) else 1
+
+    if args.command == "bundle":
+        manifest = build_project_bundle(
+            args.inputs,
+            args.output,
+            include_pdf=bool(args.pdf),
+            strict=bool(args.strict),
+            project_title=args.title,
+        )
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return 0 if manifest.get("ok") else 1
 
     if args.command == "plugins":
         if args.plugins_command == "list":

@@ -53,6 +53,14 @@ from openmath.standards.vibration import (
     vib_natural_freq,
     vib_transmissibility,
 )
+from openmath.standards.welds_springs import (
+    spring_natural_freq,
+    spring_shear_stress,
+    spring_stiffness,
+    spring_wahl_factor,
+    weld_fillet_capacity,
+    weld_fillet_leg,
+)
 
 
 def make_standards_builtins() -> dict[str, Any]:
@@ -134,6 +142,19 @@ def make_standards_builtins() -> dict[str, Any]:
         "уровень_шума": spl_db,
         "db_sum": db_sum,
         "сумма_дб": db_sum,
+        # Welds (SP 16.13330) & Helical Springs (GOST 13765)
+        "weld_fillet_capacity": weld_fillet_capacity,
+        "шов_несущая": weld_fillet_capacity,
+        "weld_fillet_leg": weld_fillet_leg,
+        "шов_катет": weld_fillet_leg,
+        "spring_stiffness": spring_stiffness,
+        "пружина_жесткость": spring_stiffness,
+        "spring_wahl_factor": spring_wahl_factor,
+        "пружина_валь": spring_wahl_factor,
+        "spring_shear_stress": spring_shear_stress,
+        "пружина_напряжение": spring_shear_stress,
+        "spring_natural_freq": spring_natural_freq,
+        "пружина_частота": spring_natural_freq,
     }
 
 
@@ -169,10 +190,16 @@ __all__ = [
     "sp22_m_factors",
     "sp22_soil_resistance",
     "spl_db",
+    "spring_natural_freq",
+    "spring_shear_stress",
+    "spring_stiffness",
+    "spring_wahl_factor",
     "vessel_head_thickness",
     "vessel_mawp",
     "vessel_shell_thickness",
     "vib_natural_freq",
     "vib_transmissibility",
     "water_prop",
+    "weld_fillet_capacity",
+    "weld_fillet_leg",
 ]
