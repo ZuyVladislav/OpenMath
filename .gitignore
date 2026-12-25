@@ -15,6 +15,7 @@ build/
 web/node_modules/
 web/dist/
 desktop/src-tauri/target/
+desktop/src-tauri/gen/
 *.tsbuildinfo
 npm-debug.log*
 
