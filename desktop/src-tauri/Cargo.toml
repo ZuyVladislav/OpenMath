@@ -3,7 +3,7 @@ name = "openmath-desktop"
 version = "1.0.0"
 description = "OpenMath native desktop shell (Tauri v2)"
 authors = ["Vladislav Zyuzin <vlados9597@mail.ru>"]
-license = "MIT"
+license = "Apache-2.0"
 edition = "2021"
 
 [build-dependencies]
