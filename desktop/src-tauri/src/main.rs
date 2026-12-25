@@ -81,7 +81,7 @@ fn candidate_binaries() -> Vec<(String, Vec<String>)> {
     list
 }
 
-fn spawn_openmath_backend() -> Option<Child> {
+fn spawn_openmath_backend(initial_file: Option<&str>) -> Option<Child> {
     if backend_ready() {
         return None;
     }
@@ -92,6 +92,9 @@ fn spawn_openmath_backend() -> Option<Child> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(fpath) = initial_file {
+            cmd.env("OPENMATH_INITIAL_FILE", fpath);
+        }
 
         #[cfg(target_os = "windows")]
         {
@@ -114,7 +117,14 @@ fn spawn_openmath_backend() -> Option<Child> {
 }
 
 fn main() {
-    let child = spawn_openmath_backend();
+    let initial_file = std::env::args()
+        .skip(1)
+        .find(|arg| {
+            let low = arg.to_lowercase();
+            (low.ends_with(".mcdx") || low.ends_with(".omath.json") || low.ends_with(".json"))
+                && std::path::Path::new(arg).is_file()
+        });
+    let child = spawn_openmath_backend(initial_file.as_deref());
 
     tauri::Builder::default()
         .manage(BackendChild(Mutex::new(child)))

@@ -43,6 +43,15 @@ export async function loadExample(id: string): Promise<Worksheet> {
   return handleJson<Worksheet>(res);
 }
 
+export async function fetchInitialFile(): Promise<{
+  has_file: boolean;
+  filename?: string;
+  worksheet?: Worksheet | null;
+}> {
+  const res = await fetch(`${API_BASE}/api/initial-file`);
+  return handleJson(res);
+}
+
 export async function importMcdxFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);

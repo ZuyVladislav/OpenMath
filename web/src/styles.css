@@ -696,6 +696,17 @@ body,
   z-index: 25;
 }
 
+.om-recovery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 12px;
+  background: #ffffff;
+  border-bottom: 1.5px solid #111827;
+  font-size: 12px;
+}
+
 .om-mini-btn {
   font-size: 11px;
   padding: 2px 6px;

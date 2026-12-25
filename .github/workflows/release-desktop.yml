@@ -71,6 +71,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist-portable | Out-Null
           Copy-Item desktop/src-tauri/target/release/openmath-desktop.exe "dist-portable/OpenMath Desktop.exe"
+          Copy-Item desktop/register_mcdx_association.ps1 "dist-portable/register_mcdx_association.ps1"
           Copy-Item -Recurse dist/openmath-backend "dist-portable/openmath-backend"
           Compress-Archive -Path "dist-portable/*" -DestinationPath "OpenMath-Windows-x64.zip" -Force
 
