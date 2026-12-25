@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  downloadCadDxf,
+  downloadCadOpenScad,
   exportWorksheetToCad,
   fetchCadDoctor,
   fetchCadTemplates,
@@ -75,6 +77,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [doctor, setDoctor] = useState<CadDoctorReport | null>(null);
   const [templates, setTemplates] = useState<CadTemplateInfo[]>([]);
   const [selectedTplKind, setSelectedTplKind] = useState<string>("flange");
+  const [dxfKind, setDxfKind] = useState<"ibeam" | "channel" | "angle" | "flange" | "pipe" | "box">("flange");
   const [tplLoading, setTplLoading] = useState<boolean>(false);
   const [tplMacro, setTplMacro] = useState<string | null>(null);
 
@@ -293,6 +296,48 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     }
   };
 
+  const handleDownloadDxf = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const dxfParams: Record<string, number> = {};
+      if (dxfKind === "flange") {
+        for (const k of ["D_outer", "D_bolt", "d_bore", "d_hole", "n_bolts"]) {
+          const m = sheetVarMap.get(k);
+          if (m && m.numVal !== undefined) dxfParams[k] = m.numVal;
+        }
+      }
+      const ibeamMatch = sheetVarMap.get("N_ibeam") || sheetVarMap.get("profile_no");
+      const profile =
+        dxfKind === "ibeam" && ibeamMatch?.numVal ? String(Math.round(ibeamMatch.numVal)) : null;
+      const fname = await downloadCadDxf({ kind: dxfKind, profile, params: dxfParams });
+      setStatusMsg(`Скачан 2D чертёж сечения ГОСТ (DXF R12): ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadOpenScad = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const kind = (activeTemplate?.kind || "generic") as
+        | "generic"
+        | "shaft"
+        | "flange"
+        | "ibeam"
+        | "plate";
+      const fname = await downloadCadOpenScad(worksheet, kind);
+      setStatusMsg(`Сгенерирован параметрический скрипт OpenSCAD: ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
       <div
@@ -331,7 +376,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
               setError(null);
             }}
           >
-            ГОСТ-шаблоны 3D + Doctor
+            ГОСТ-шаблоны 3D + DXF/OpenSCAD + Doctor
           </button>
         </div>
 
@@ -525,6 +570,9 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                     }`}
                     onClick={() => {
                       setSelectedTplKind(tpl.kind);
+                      if (tpl.kind === "flange" || tpl.kind === "ibeam") {
+                        setDxfKind(tpl.kind);
+                      }
                       setTplMacro(null);
                     }}
                   >
@@ -557,6 +605,14 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                         ? "Генерация..."
                         : `Сгенерировать .FCStd из текущего листа (${activeTemplate.kind})`}
                     </button>
+                    <button
+                      type="button"
+                      className="om-btn"
+                      disabled={busy}
+                      onClick={handleDownloadOpenScad}
+                    >
+                      Скачать OpenSCAD (.scad)
+                    </button>
                     {tplMacro && (
                       <button
                         type="button"
@@ -567,6 +623,36 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                       </button>
                     )}
                   </div>
+                </div>
+
+                <div className="om-cad-actions">
+                  <label className="om-inline-field">
+                    2D сечение ГОСТ (DXF R12):
+                    <select
+                      aria-label="Профиль 2D DXF"
+                      value={dxfKind}
+                      onChange={(e) =>
+                        setDxfKind(
+                          e.target.value as "ibeam" | "channel" | "angle" | "flange" | "pipe" | "box"
+                        )
+                      }
+                    >
+                      <option value="flange">Фланец ГОСТ 33259 (flange)</option>
+                      <option value="ibeam">Двутавр ГОСТ 8239 (ibeam)</option>
+                      <option value="channel">Швеллер ГОСТ 8240 (channel)</option>
+                      <option value="angle">Уголок ГОСТ 8509 (angle)</option>
+                      <option value="pipe">Труба круглая (pipe)</option>
+                      <option value="box">Профильная труба (box)</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="om-btn"
+                    disabled={busy}
+                    onClick={handleDownloadDxf}
+                  >
+                    Скачать 2D DXF сечение
+                  </button>
                 </div>
 
                 {statusMsg && <div className="om-cad-status">{statusMsg}</div>}

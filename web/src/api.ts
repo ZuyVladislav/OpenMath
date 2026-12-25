@@ -226,3 +226,62 @@ export async function generateCadTemplate(
   });
   return handleJson<CadTemplateGenerateResponse>(res);
 }
+
+export async function downloadCadDxf(payload: {
+  kind: "ibeam" | "channel" | "angle" | "flange" | "pipe" | "box";
+  profile?: string | null;
+  params?: Record<string, number> | null;
+}): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/cad/dxf`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      kind: payload.kind,
+      profile: payload.profile || null,
+      params: payload.params && Object.keys(payload.params).length > 0 ? payload.params : null,
+      include_axes: true,
+      include_label: true,
+      response_format: "dxf",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const fname = `OpenMath ${payload.kind}.dxf`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
+}
+
+export async function downloadCadOpenScad(
+  worksheet: Worksheet,
+  template: "generic" | "shaft" | "flange" | "ibeam" | "plate" = "generic"
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/cad/openscad`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      worksheet,
+      template,
+      role: "all",
+      response_format: "scad",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const fname = `OpenMath ${template}.scad`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
+}

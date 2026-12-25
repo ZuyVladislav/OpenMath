@@ -328,10 +328,10 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(lintDrawer).toBeVisible({ timeout: 8_000 });
     await expect(lintDrawer).toContainText("Лист прошёл проверку");
 
-    // 2. Open CAD 3D modal -> GOST 3D Templates + Doctor tab -> generate .FCStd flange from current sheet
+    // 2. Open CAD 3D modal -> GOST 3D Templates + DXF/OpenSCAD + Doctor tab
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
-    await cadDialog.getByRole("tab", { name: "ГОСТ-шаблоны 3D + Doctor" }).click();
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
     await expect(cadDialog.getByLabel("Диагностика CAD Doctor")).toContainText("FreeCAD headless: OK", {
       timeout: 8_000,
     });
@@ -344,6 +344,18 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     const fcstdDl = await fcstdDlPromise;
     expect(fcstdDl.suggestedFilename().toLowerCase()).toMatch(/flange\.fcstd$/);
     await expect(cadDialog.locator(".om-cad-status")).toContainText("Сгенерирован ГОСТ-шаблон");
+
+    // Download 2D DXF cross-section & OpenSCAD script
+    const dxfDlPromise = page.waitForEvent("download");
+    await cadDialog.getByRole("button", { name: "Скачать 2D DXF сечение" }).click();
+    const dxfDl = await dxfDlPromise;
+    expect(dxfDl.suggestedFilename().toLowerCase()).toMatch(/\.dxf$/);
+
+    const scadDlPromise = page.waitForEvent("download");
+    await cadDialog.getByRole("button", { name: "Скачать OpenSCAD (.scad)" }).click();
+    const scadDl = await scadDlPromise;
+    expect(scadDl.suggestedFilename().toLowerCase()).toMatch(/\.scad$/);
+
     await cadDialog.getByRole("button", { name: "✕" }).click();
 
     // 3. BatchModal: upload CSV variants file -> populates JSON & previews table
