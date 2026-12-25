@@ -4,6 +4,7 @@ import {
   downloadExport,
   evaluateWorksheet,
   fetchInitialFile,
+  importIpynbFile,
   importMcdxFile,
   lintWorksheetApi,
   listExamples,
@@ -21,6 +22,7 @@ import { DiffModal } from "./components/DiffModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
+import { NewSheetModal } from "./components/NewSheetModal";
 import { PdfSplitPane } from "./components/PdfSplitPane";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
@@ -222,6 +224,7 @@ export const App: React.FC = () => {
   const [showHotkeys, setShowHotkeys] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [showSignoff, setShowSignoff] = useState(false);
+  const [showNewSheet, setShowNewSheet] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
   const [reportMode, setReportMode] = useState(false);
@@ -900,13 +903,21 @@ export const App: React.FC = () => {
     async (file: File) => {
       setStatus(`Импорт ${file.name}...`);
       try {
-        if (file.name.toLowerCase().endsWith(".mcdx")) {
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith(".mcdx")) {
           const ws = await importMcdxFile(file);
           setPast((h) => [...h.slice(-49), worksheet]);
           setFuture([]);
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".ipynb")) {
+          const ws = await importIpynbFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован Jupyter ${file.name} (${ws.regions.length} блоков)`);
         } else {
           const txt = await file.text();
           const parsed = JSON.parse(txt) as Worksheet;
@@ -956,8 +967,13 @@ export const App: React.FC = () => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
-    // Only intercept worksheet files (.mcdx / .omath.json / .json); leave .xlsx/.csv/.fcstd to cards/modals
-    if (lower.endsWith(".mcdx") || lower.endsWith(".omath.json") || lower.endsWith(".json")) {
+    // Intercept worksheet & notebook files (.mcdx / .omath.json / .json / .ipynb); leave .xlsx/.csv/.fcstd to cards/modals
+    if (
+      lower.endsWith(".mcdx") ||
+      lower.endsWith(".omath.json") ||
+      lower.endsWith(".json") ||
+      lower.endsWith(".ipynb")
+    ) {
       e.preventDefault();
       await openWorksheetFile(file);
     }
@@ -1177,6 +1193,14 @@ export const App: React.FC = () => {
           </div>
 
           <div className="om-top-actions">
+            <button
+              type="button"
+              className="om-btn"
+              title="Создать новый расчёт из ГОСТ-шаблона или пустой лист"
+              onClick={() => setShowNewSheet(true)}
+            >
+              {t("top.newSheet")}
+            </button>
             <select
               className="om-select"
               defaultValue=""
@@ -1208,7 +1232,7 @@ export const App: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".mcdx,.json,.omath.json"
+              accept=".mcdx,.json,.omath.json,.ipynb"
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
@@ -2282,6 +2306,20 @@ export const App: React.FC = () => {
             setStatus("Лист подписан (SHA-256)");
           }}
           onClose={() => setShowSignoff(false)}
+        />
+      )}
+      {showNewSheet && (
+        <NewSheetModal
+          onCreated={(ws, tplName) => {
+            setPast((h) => [...h.slice(-49), worksheet]);
+            setFuture([]);
+            setWorksheet(ws);
+            setSelectedIds([]);
+            setMinPages(1);
+            setStatus(`Создан лист (${tplName})`);
+          }}
+          onOpenFilePicker={() => fileInputRef.current?.click()}
+          onClose={() => setShowNewSheet(false)}
         />
       )}
       {contextMenu && (

@@ -1079,4 +1079,73 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W18: New Sheet Wizard (+ Новый), Jupyter .ipynb Drag-and-Drop, and live truss2d SVG in fem_truss_2d_bridge", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open "+ Новый" wizard -> create a GOST report starter sheet
+    await page.getByRole("button", { name: "+ Новый" }).click();
+    const wizard = page.getByRole("dialog", { name: "Создать новый расчёт" });
+    await expect(wizard).toBeVisible();
+    await expect(wizard).toContainText("gost-report");
+    await expect(wizard).toContainText("sopromat-beam");
+    await wizard.locator(".om-tpl-card", { hasText: "gost-report" }).click();
+    await wizard.getByRole("button", { name: "Создать лист" }).click();
+    await expect(wizard).toHaveCount(0);
+    await expect(page.locator(".om-title-input")).toHaveValue(/ГОСТ 2\.104/i, { timeout: 10_000 });
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 2. Drag-and-Drop a Jupyter Notebook (.ipynb) onto the OpenMath window
+    const nbJson = JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [
+        { cell_type: "markdown", metadata: {}, source: ["# Jupyter Beam Check\n"] },
+        {
+          cell_type: "code",
+          execution_count: 1,
+          metadata: {},
+          outputs: [],
+          source: ["a_nb = 12\n", "b_nb = 5\n", "c_nb = a_nb * b_nb\n"],
+        },
+      ],
+    });
+    const dt = await page.evaluateHandle((txt) => {
+      const d = new DataTransfer();
+      d.items.add(new File([txt], "calc.ipynb", { type: "application/x-ipynb+json" }));
+      return d;
+    }, nbJson);
+    await page.locator(".om-app").dispatchEvent("drop", { dataTransfer: dt });
+    await expect(page.locator(".om-res-tex", { hasText: "60" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 3. Load fem_truss_2d_bridge example -> verify live 13-bar deformed 2D FEM truss SVG on page 2
+    await page.getByLabel("Инженерные примеры").selectOption("fem_truss_2d_bridge");
+    await expect(page.locator(".om-title-input")).toHaveValue(/фермы/i, { timeout: 10_000 });
+    await expect(page.locator('svg [data-truss-bar="12"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator('svg [data-truss-node="7"]').first()).toBeVisible();
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

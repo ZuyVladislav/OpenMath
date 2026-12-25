@@ -1785,9 +1785,9 @@ def evaluate_plot_region(
             if nodes_raw is None:
                 nodes_raw = res_obj.get("nodes") or env.get("nodes") or env.get("Nodes") or env.get("N_coords")
             if elems_raw is None:
-                elems_raw = res_obj.get("elements") or env.get("elements") or env.get("Elements") or env.get("bars")
+                elems_raw = res_obj.get("elements") or env.get("elements") or env.get("elems") or env.get("Elements") or env.get("bars")
             if sup_raw is None:
-                sup_raw = res_obj.get("supports") or env.get("supports") or env.get("Supports")
+                sup_raw = res_obj.get("supports") or env.get("supports") or env.get("sup") or env.get("Supports")
 
         nodes_m: list[list[float]] = []
         elems_idx: list[list[int]] = []
