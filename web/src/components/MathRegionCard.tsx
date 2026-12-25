@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import katex from "katex";
-import "mathlive";
-import type { MathfieldElement } from "mathlive";
+import { MathfieldElement } from "mathlive";
 import type { Region } from "../types";
+
+// Prevent MathLive from requesting missing sound assets (/assets/sounds/plonk.wav -> 404)
+MathfieldElement.soundsDirectory = null;
 
 interface MathRegionCardProps {
   region: Region;
@@ -31,11 +33,26 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   const mfRef = useRef<MathfieldElement | null>(null);
   const [rawMode, setRawMode] = useState(false);
 
-  // Auto-focus newly clicked-to-create MathLive field
+  // Auto-focus newly clicked-to-create MathLive field and place caret at the end
   useEffect(() => {
-    if (autoFocus && mfRef.current) {
-      mfRef.current.focus();
-      onFocusMathField(mfRef.current);
+    const mf = mfRef.current;
+    if (autoFocus && mf) {
+      const targetVal = region.latex || region.expression;
+      if (targetVal && mf.value !== targetVal) {
+        mf.value = targetVal;
+      }
+      mf.focus();
+      const moveEnd = () => {
+        try {
+          mf.executeCommand("moveToMathfieldEnd");
+        } catch {
+          // ignore if MathLive command not ready
+        }
+      };
+      moveEnd();
+      const raf = window.requestAnimationFrame(moveEnd);
+      onFocusMathField(mf);
+      return () => window.cancelAnimationFrame(raf);
     }
   }, [autoFocus, onFocusMathField]);
 

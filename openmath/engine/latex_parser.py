@@ -174,7 +174,9 @@ def latex_to_expr(latex: str) -> str:
     s = re.sub(r"\\(?:left|right|big|Big|bigg|Bigg)\b", "", s)
     s = s.replace(r"\,", " ").replace(r"\;", " ").replace(r"\:", " ").replace(r"\!", "")
     s = s.replace(r"\quad", " ").replace(r"\qquad", " ")
-    s = s.replace(r"\coloneqq", ":=").replace(r"\assign", ":=")
+    s = re.sub(r"\\placeholder(?:\[[^\]]*\])?\{[^}]*\}", "", s)
+    s = s.replace(r"\coloneqq", ":=").replace(r"\coloneq", ":=").replace(r"\assign", ":=")
+    s = s.replace(r"\_", "_")
     s = s.replace(r"\rightarrow", "->").replace(r"\to", "->")
     s = s.replace(r"\le", "<=").replace(r"\leq", "<=").replace(r"\ge", ">=").replace(r"\geq", ">=")
     s = s.replace(r"\neq", "!=").replace(r"\ne", "!=")
@@ -320,7 +322,8 @@ def _ast_expr_to_latex(expr: str) -> str | None:
             return str(node.value)
         if isinstance(node, ast.Name):
             if node.id in KNOWN_UNIT_SYMBOLS or node.id in UNIT_ALIASES:
-                return rf"\mathrm{{{node.id}}}"
+                unit_tex = node.id.replace("_", r"\_")
+                return rf"\mathrm{{{unit_tex}}}"
             return identifier_to_latex(node.id)
         if isinstance(node, ast.UnaryOp):
             inner = _emit(node.operand)
@@ -377,7 +380,8 @@ def _ast_expr_to_latex(expr: str) -> str | None:
                 if node.args[0].elts and isinstance(node.args[0].elts[0], ast.List):
                     rows = [" & ".join(_emit(c) for c in r.elts) for r in node.args[0].elts if isinstance(r, ast.List)]
                     return r"\begin{bmatrix} " + r" \\ ".join(rows) + r" \end{bmatrix}"
-            return rf"\mathrm{{{fn}}}\left({', '.join(args)}\right)"
+            fn_tex = fn.replace("_", r"\_")
+            return rf"\mathrm{{{fn_tex}}}\left({', '.join(args)}\right)"
         if isinstance(node, ast.Subscript):
             return rf"{_emit(node.value)}_{{{_emit(node.slice)}}}"
         return ast.unparse(node)

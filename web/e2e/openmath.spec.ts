@@ -5,10 +5,14 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     page,
   }) => {
     const consoleErrors: string[] = [];
+    const failed404: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
     page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failed404.push(`${res.status()} ${res.url()}`);
+    });
 
     await page.goto("/");
 
@@ -53,6 +57,15 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-mathcad-crosshair")).toBeVisible();
     await page.keyboard.type("z");
     await expect(page.locator(".om-region")).toHaveCount(beforeCount + 1);
+    // Continue typing ':= 12 kN' into auto-focused MathLive field (tests P0-1 \coloneq & P0-2 caret-at-end)
+    const createdField = page.locator(".om-region").last().locator("math-field");
+    await expect(createdField).toBeVisible();
+    await page.waitForTimeout(150);
+    await page.keyboard.type(":= 12 kN", { delay: 25 });
+    await expect(
+      page.locator(".om-region").last().locator(".om-res-tex", { hasText: "12" })
+    ).toBeVisible({ timeout: 8_000 });
+    await expect(page.locator(".om-region").last().locator(".om-error-banner")).toHaveCount(0);
 
     // 4. Test Document & GOST ribbon tab
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
@@ -107,11 +120,15 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await page.keyboard.press("Control+c");
     await page.keyboard.press("Control+v");
     await expect(page.locator(".om-region")).toHaveCount(beforeHotkeyCount + 2);
-    // Test Auto-Paginate A4 button on Document & GOST tab
+    // Test Auto-Paginate A4 & + Лист on first click (multi-page sheet)
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
     await page.getByRole("button", { name: "Авторазбивка A4" }).click();
     await expect(page.locator(".om-status")).toContainText("авторазбивка");
+    const pagesBefore = await page.locator(".om-page").count();
+    await page.getByRole("button", { name: "+ Лист" }).click();
+    await expect(page.locator(".om-page")).toHaveCount(pagesBefore + 1);
 
     expect(consoleErrors).toEqual([]);
+    expect(failed404).toEqual([]);
   });
 });
