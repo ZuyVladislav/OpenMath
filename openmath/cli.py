@@ -10,8 +10,10 @@ import sys
 from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.engine.evaluator import evaluate_worksheet
+from openmath.excel_io import load_variants_file
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
@@ -45,12 +47,23 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .json)")
 
     # batch
-    p_batch = sub.add_parser("batch", help="Batch-recalculate N variants from a template and variants JSON")
-    p_batch.add_argument("--template", required=True, help="Template .omath.json or .mcdx")
-    p_batch.add_argument("--variants", required=True, help="JSON file with array of variants")
+    p_batch = sub.add_parser(
+        "batch",
+        help="Batch-recalculate N variants from a template and variants (.json, .csv, or .xlsx)",
+    )
+    p_batch.add_argument("template_pos", nargs="?", help="Template .omath.json or .mcdx (positional)")
+    p_batch.add_argument("--template", dest="template_opt", help="Template .omath.json or .mcdx")
+    p_batch.add_argument("--variants", required=True, help="Variants file (.json, .csv, or .xlsx)")
+    p_batch.add_argument("--sheet", default="", help="Optional Excel sheet name/index when --variants is .xlsx")
     p_batch.add_argument("--outputs", default="", help="Comma-separated output variable/alias names")
     p_batch.add_argument("--formats", default="omath,mcdx,pdf,docx", help="Comma-separated formats: omath,mcdx,pdf,docx")
     p_batch.add_argument("--out-dir", required=True, help="Output directory")
+
+    # lint
+    p_lint = sub.add_parser("lint", help="Lint an .omath.json or .mcdx calculation sheet for engineering/layout issues")
+    p_lint.add_argument("input", help="Path to .omath.json or .mcdx")
+    p_lint.add_argument("--json", dest="as_json", action="store_true", help="Output report as JSON")
+    p_lint.add_argument("--strict", action="store_true", help="Treat warnings as failures (non-zero exit code)")
 
     # cad
     register_cad_subparser(sub)
@@ -101,11 +114,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "batch":
-        variants = json.loads(pathlib.Path(args.variants).read_text(encoding="utf-8"))
+        tpl_path = args.template_opt or args.template_pos
+        if not tpl_path:
+            print("Error: specify template path either positionally or via --template", file=sys.stderr)
+            return 2
+        variants = load_variants_file(args.variants, sheet=args.sheet)
         outputs = [x.strip() for x in args.outputs.split(",") if x.strip()] or None
         formats = tuple(x.strip() for x in args.formats.split(",") if x.strip())
         rows = batch_variants(
-            template=args.template,
+            template=tpl_path,
             variants=variants,
             out_dir=args.out_dir,
             outputs=outputs,
@@ -113,6 +130,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Generated {len(rows)} variants in {pathlib.Path(args.out_dir).resolve()}")
         return 0
+
+    if args.command == "lint":
+        report = lint_worksheet(args.input, strict=bool(args.strict))
+        if args.as_json:
+            print(report.model_dump_json(indent=2))
+        else:
+            print(format_lint_report_text(report))
+        return 0 if report.ok else 1
 
     if args.command == "cad":
         return handle_cad_command(args)
