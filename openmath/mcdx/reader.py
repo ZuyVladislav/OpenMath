@@ -77,7 +77,7 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         row_strs = ["[" + ", ".join(row) + "]" for row in grid]
         return "matrix([" + ", ".join(row_strs) + "])"
 
-    if tag == "define":
+    if tag == "define" or tag == "globalDefine":
         children = list(el)
         if len(children) >= 2:
             lhs = _parse_ml_node(children[0])
@@ -89,6 +89,23 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             rhs = _parse_ml_node(rhs_el)
             return f"{lhs} := {rhs}"
         return ""
+
+    if tag == "range":
+        children = list(el)
+        if len(children) == 2:
+            first, last = children[0], children[1]
+            if localname(first.tag) == "sequence":
+                seq_items = list(first)
+                if len(seq_items) >= 2:
+                    return f"mrange({_parse_ml_node(seq_items[0])}, {_parse_ml_node(last)}, {_parse_ml_node(seq_items[1])})"
+            return f"mrange({_parse_ml_node(first)}, {_parse_ml_node(last)})"
+        if len(children) == 3:
+            return f"mrange({_parse_ml_node(children[0])}, {_parse_ml_node(children[2])}, {_parse_ml_node(children[1])})"
+        return ""
+
+    if tag == "vectorize":
+        children = list(el)
+        return _parse_ml_node(children[0]) if children else ""
 
     if tag == "eval":
         children = list(el)
@@ -154,6 +171,19 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             return f"det({_parse_ml_node(args[0])})"
         if op_tag == "crossProduct" and len(args) == 2:
             return f"cross({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
+        if op_tag == "factorial" and len(args) == 1:
+            return f"factorial({_parse_ml_node(args[0])})"
+        if op_tag == "matcol" and len(args) == 2:
+            return f"matcol({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
+        if op_tag == "matrow" and len(args) == 2:
+            return f"matrow({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
+        if op_tag == "vectorize" and len(args) >= 1:
+            return _parse_ml_node(args[0])
+        if op_tag in ("and", "or", "xor") and len(args) >= 2:
+            py_op = {"and": " and ", "or": " or ", "xor": " ^ "}[op_tag]
+            return "(" + py_op.join(_parse_ml_node(a) for a in args) + ")"
+        if op_tag == "not" and len(args) == 1:
+            return f"(not ({_parse_ml_node(args[0])}))"
         if op_tag == "indexer" and len(args) >= 2:
             arr_s = _parse_ml_node(args[0])
             idx_s = ", ".join(_parse_ml_node(a) for a in args[1:])
@@ -303,6 +333,124 @@ def _iter_regions(container: etree._Element) -> list[etree._Element]:
     return found
 
 
+def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
+    """Translate a Mathcad Prime <ml:program> element into OpenMath Mathcad program lines."""
+    lines: list[str] = []
+    pad = " " * indent
+    for stmt in prog_el:
+        tag = localname(stmt.tag)
+        ch = list(stmt)
+        if tag == "localDefine" and len(ch) >= 2:
+            lines.append(f"{pad}{_parse_ml_node(ch[0])} ← {_parse_ml_node(ch[1])}")
+        elif tag == "return" and ch:
+            lines.append(f"{pad}return {_parse_ml_node(ch[0])}")
+        elif tag == "if" and len(ch) >= 2:
+            cond = _parse_ml_node(ch[0])
+            lines.append(f"{pad}if {cond}")
+            if localname(ch[1].tag) == "program":
+                lines.extend(_parse_program_node(ch[1], indent + 4))
+            else:
+                lines.append(f"{pad}    {_parse_ml_node(ch[1])}")
+            for extra in ch[2:]:
+                etag = localname(extra.tag)
+                if etag == "else":
+                    lines.append(f"{pad}else")
+                    ech = list(extra)
+                    if ech and localname(ech[0].tag) == "program":
+                        lines.extend(_parse_program_node(ech[0], indent + 4))
+                    elif ech:
+                        lines.append(f"{pad}    {_parse_ml_node(ech[0])}")
+        elif tag == "for" and len(ch) >= 3:
+            var_s = _parse_ml_node(ch[0])
+            iter_s = _parse_ml_node(ch[1])
+            lines.append(f"{pad}for {var_s} in {iter_s}")
+            if localname(ch[2].tag) == "program":
+                lines.extend(_parse_program_node(ch[2], indent + 4))
+            else:
+                lines.append(f"{pad}    {_parse_ml_node(ch[2])}")
+        elif tag == "while" and len(ch) >= 2:
+            lines.append(f"{pad}while {_parse_ml_node(ch[0])}")
+            if localname(ch[1].tag) == "program":
+                lines.extend(_parse_program_node(ch[1], indent + 4))
+            else:
+                lines.append(f"{pad}    {_parse_ml_node(ch[1])}")
+        else:
+            s = _parse_ml_node(stmt).strip()
+            if s:
+                lines.append(f"{pad}{s}")
+    return lines
+
+
+def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: float, y_mm: float, w_mm: float) -> Region:
+    """Translate a Mathcad Prime <ws:solveblock> into a native OpenMath Solve Block Region."""
+    guesses: dict[str, str] = {}
+    constraints: list[str] = []
+    targets: list[str] = []
+    target_units: dict[str, str] = {}
+    mode = "find"
+
+    for sub in sb_el.xpath(".//*[local-name()='region']"):
+        cat = (sub.get("solve-block-category") or "").lower()
+        math_els = sub.xpath("./*[local-name()='math']")
+        if not math_els or not len(math_els[0]):
+            continue
+        expr = _parse_ml_node(math_els[0][0]).strip()
+        if not expr:
+            continue
+        if "guess" in cat:
+            if ":=" in expr:
+                k, v = expr.split(":=", 1)
+                guesses[k.strip()] = v.strip()
+        elif "constraint" in cat:
+            constraints.append(expr.replace("==", "="))
+        elif "solver" in cat:
+            low = expr.lower()
+            if "minimize" in low:
+                mode = "minimize"
+            elif "maximize" in low:
+                mode = "maximize"
+            uo = _extract_unit_override(math_els[0])
+            # Extract target variable names inside Find(x, y)
+            import re as _re
+            m = _re.search(r"(?:find|minimize|maximize)\s*\(([^)]+)\)", expr, _re.IGNORECASE)
+            if m:
+                t_list = [t.strip() for t in m.group(1).split(",") if t.strip()]
+                targets.extend(t_list)
+                if uo and len(t_list) == 1:
+                    target_units[t_list[0]] = uo
+
+    if not targets:
+        targets = list(guesses.keys())
+
+    return Region(
+        id=f"r{reg_id}",
+        kind="solve",
+        page=page_num,
+        x=x_mm,
+        y=y_mm,
+        width=w_mm,
+        solve_mode=mode,  # type: ignore[arg-type]
+        guesses=guesses,
+        constraints=constraints,
+        targets=targets,
+        target_units=target_units,
+    )
+
+
+def _read_header_footer_text(zf: zipfile.ZipFile, part_name: str, rels_name: str) -> str:
+    if part_name not in zf.namelist():
+        return ""
+    rels = _parse_rels(zf, rels_name)
+    root = etree.fromstring(zf.read(part_name))
+    parts: list[str] = []
+    for t_el in root.xpath(".//*[local-name()='text']"):
+        ref = t_el.get("item-idref")
+        txt = _read_xaml_package(zf, rels[ref]) if (ref and ref in rels) else "".join(t_el.itertext()).strip()
+        if txt:
+            parts.append(txt)
+    return " | ".join(parts)
+
+
 def read_mcdx(path: str | pathlib.Path) -> Worksheet:
     """Import a PTC Mathcad Prime `.mcdx` file into an OpenMath `Worksheet`."""
     p = pathlib.Path(path).resolve()
@@ -327,6 +475,18 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
                     page_settings.precision = int(gen[0].get("precision", "4"))
                 except ValueError:
                     pass
+
+        if "mathcad/settings/calculation.xml" in zf.namelist():
+            calc = etree.fromstring(zf.read("mathcad/settings/calculation.xml"))
+            biv = calc.xpath(".//*[local-name()='builtInVariables']")
+            if biv and biv[0].get("array-origin"):
+                try:
+                    page_settings.origin = int(biv[0].get("array-origin", "0"))
+                except ValueError:
+                    pass
+
+        page_settings.header_text = _read_header_footer_text(zf, "mathcad/header.xml", "mathcad/_rels/header.xml.rels")
+        page_settings.footer_text = _read_header_footer_text(zf, "mathcad/footer.xml", "mathcad/_rels/footer.xml.rels")
 
         # Metadata from docProps/core.xml
         author = ""
@@ -382,6 +542,35 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
                 )
                 continue
 
+            # Solve block region (<ws:solveblock>)
+            sb_els = reg_el.xpath("./*[local-name()='solveblock']")
+            if sb_els:
+                regions.append(_parse_solveblock(sb_els[0], rid_attr, page_num, x_mm, y_mm, w_mm))
+                continue
+
+            # 2D Plot region (<ws:plot>)
+            plot_els = reg_el.xpath("./*[local-name()='plot']")
+            if plot_els:
+                p_el = plot_els[0]
+                title_els = p_el.xpath(".//*[local-name()='plotTitle']//text()")
+                ptitle = "".join(title_els).strip() or "XY Plot"
+                eq_els = p_el.xpath(".//*[local-name()='plotEquation']/*")
+                p_exprs = [_parse_ml_node(e) for e in eq_els if _parse_ml_node(e)] or ["x"]
+                regions.append(
+                    Region(
+                        id=f"r{rid_attr}",
+                        kind="plot",
+                        page=page_num,
+                        x=x_mm,
+                        y=y_mm,
+                        width=max(w_mm, 120.0),
+                        plot_title=ptitle,
+                        plot_exprs=p_exprs[:4],
+                        plot_var="x",
+                    )
+                )
+                continue
+
             # Math region
             math_els = reg_el.xpath("./*[local-name()='math']")
             if math_els:
@@ -392,11 +581,37 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
                     continue
                 root_expr_el = m_children[0]
                 root_tag = localname(root_expr_el.tag)
+
+                # Detect native <ml:program> inside <ml:define>
+                if root_tag == "define" and len(root_expr_el) >= 2:
+                    rhs_node = root_expr_el[1]
+                    prog_node = rhs_node if localname(rhs_node.tag) == "program" else (
+                        rhs_node[0] if localname(rhs_node.tag) == "eval" and len(rhs_node) and localname(rhs_node[0].tag) == "program" else None
+                    )
+                    if prog_node is not None:
+                        target_name = _parse_ml_node(root_expr_el[0]).strip()
+                        prog_lines = _parse_program_node(prog_node)
+                        regions.append(
+                            Region(
+                                id=f"r{rid_attr}",
+                                kind="program",
+                                page=page_num,
+                                x=x_mm,
+                                y=y_mm,
+                                width=w_mm,
+                                program_lang="mathcad",
+                                program_target=target_name,
+                                program_code="\n".join(prog_lines),
+                                program_result_unit=_extract_unit_override(m_el),
+                            )
+                        )
+                        continue
+
                 expr_str = _parse_ml_node(root_expr_el).strip()
                 unit_override = _extract_unit_override(m_el)
 
                 operator = "eval"
-                if root_tag == "define":
+                if root_tag in ("define", "globalDefine"):
                     has_eval = bool(root_expr_el.xpath("./*[local-name()='eval']"))
                     operator = "define_eval" if has_eval else "define"
                 elif root_tag == "symEval":

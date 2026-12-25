@@ -23,6 +23,7 @@ import sympy as sp
 from scipy import integrate as sp_integrate
 from scipy import interpolate as sp_interp
 
+from openmath.engine.builtins_mathcad import make_mathcad_builtins
 from openmath.engine.latex_parser import expr_to_latex, identifier_to_latex, latex_to_expr
 from openmath.engine.plotting import evaluate_plot_region
 from openmath.engine.program import execute_program_block
@@ -136,7 +137,7 @@ def _cspline_fn(xs, ys, xq):
     return get_ureg().Quantity(res, y_u) if y_u is not None else res
 
 
-def _make_base_env() -> dict[str, Any]:
+def _make_base_env(origin: int = 0) -> dict[str, Any]:
     ureg = get_ureg()
     env: dict[str, Any] = {
         "pi": math.pi,
@@ -193,6 +194,7 @@ def _make_base_env() -> dict[str, Any]:
         "if_cond": lambda cond, a, b: a if cond else b,
         "Q": make_quantity,
     }
+    env.update(make_mathcad_builtins(origin=origin))
     return env
 
 
@@ -205,8 +207,25 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     # Replace Unicode operators
     s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("−", "-").replace("–", "-")
+    s = s.replace("≡", ":=")
     s = s.replace("²", "**2").replace("³", "**3").replace("⁴", "**4")
     s = s.replace("^", "**")
+
+    # Mathcad range variable syntax: "start, second..end" or "start..end"
+    if ".." in s and "mrange(" not in s:
+        m_step = re.match(r"^([^,=]+),\s*([^.]+)\.\.(.+)$", s)
+        if m_step:
+            s = f"mrange({m_step.group(1).strip()}, {m_step.group(3).strip()}, {m_step.group(2).strip()})"
+        else:
+            m_simple = re.match(r"^([^.]+)\.\.(.+)$", s)
+            if m_simple:
+                s = f"mrange({m_simple.group(1).strip()}, {m_simple.group(2).strip()})"
+
+    # Postfix factorial: "5!" or "n!" -> "factorial(5)"
+    s = re.sub(r"(\b[A-Za-z0-9_]+)\s*!(?!=)", r"factorial(\1)", s)
+
+    # Imaginary literal: "4i" -> "4j" (when not followed by letters)
+    s = re.sub(r"(\d+(?:\.\d+)?)i\b", r"\1j", s)
 
     # Russian compound unit idioms
     s = re.sub(r"об\s*/\s*мин", "rpm", s)
@@ -423,10 +442,11 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
         if isinstance(node, ast.Subscript):
             target = _visit(node.value)
             idx = _visit(node.slice)
+            orig = int(env.get("ORIGIN", 0))
             if isinstance(idx, tuple):
-                idx = tuple(int(_strip_if_dimensionless(i)) for i in idx)
+                idx = tuple(int(_strip_if_dimensionless(i)) - orig for i in idx)
             else:
-                idx = int(_strip_if_dimensionless(idx))
+                idx = int(_strip_if_dimensionless(idx)) - orig
             return target[idx]
         if isinstance(node, ast.Call):
             fn = _visit(node.func)
@@ -507,7 +527,18 @@ def _format_value(val: Any, target_unit: str, precision: int) -> tuple[Any, str,
         full_tex = f"{val_tex}\\,{u_tex}" if u_tex else val_tex
         return round(fmag, max(precision + 2, 6)) if math.isfinite(fmag) else fmag, disp, u_short, full_tex
 
+    if isinstance(val, complex):
+        re_s = _format_scalar(val.real, precision)
+        im_s = _format_scalar(abs(val.imag), precision)
+        sign = "+" if val.imag >= 0 else "-"
+        disp = f"{re_s} {sign} {im_s}i"
+        return {"real": val.real, "imag": val.imag}, disp, "", disp
+
     if isinstance(val, np.ndarray):
+        if np.iscomplexobj(val):
+            arr_list = [{"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)} for z in val.ravel()]
+            disp = "[" + ", ".join(f"{z['real']:g}{'+' if z['imag']>=0 else ''}{z['imag']:g}i" for z in arr_list[:8]) + ("]" if len(arr_list) <= 8 else ", ...]")
+            return arr_list, disp, "", disp
         arr_list = np.round(val, precision).tolist()
         return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
 
@@ -638,7 +669,8 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     """
     ws = copy.deepcopy(worksheet)
     precision = ws.page_settings.precision or 4
-    env = _make_base_env()
+    origin = int(ws.page_settings.origin or 0)
+    env = _make_base_env(origin=origin)
     defined_vars: set[str] = set()
 
     def _eval_helper(raw_expr: str, custom_env: dict[str, Any]) -> Any:

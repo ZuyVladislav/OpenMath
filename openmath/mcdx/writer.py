@@ -177,6 +177,34 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             etree.SubElement(app, f"{_ML}determinant")
             app.append(_ast_to_ml(node.args[0], defined_vars))
             return app
+        if fn_name == "mrange" and len(node.args) in (2, 3):
+            rng = etree.Element(f"{_ML}range")
+            if len(node.args) == 3:
+                seq = etree.SubElement(rng, f"{_ML}sequence")
+                seq.append(_ast_to_ml(node.args[0], defined_vars))
+                seq.append(_ast_to_ml(node.args[2], defined_vars))
+                rng.append(_ast_to_ml(node.args[1], defined_vars))
+            else:
+                rng.append(_ast_to_ml(node.args[0], defined_vars))
+                rng.append(_ast_to_ml(node.args[1], defined_vars))
+            return rng
+        if fn_name == "factorial" and len(node.args) == 1:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}factorial")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            return app
+        if fn_name == "matcol" and len(node.args) == 2:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}matcol")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            app.append(_ast_to_ml(node.args[1], defined_vars))
+            return app
+        if fn_name == "matrow" and len(node.args) == 2:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}matrow")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            app.append(_ast_to_ml(node.args[1], defined_vars))
+            return app
         if fn_name == "transpose" and len(node.args) == 1:
             app = etree.Element(f"{_ML}apply")
             etree.SubElement(app, f"{_ML}transpose")
@@ -367,11 +395,11 @@ def _build_presentation_xml(ws: Worksheet) -> bytes:
     return _xml_bytes(root)
 
 
-def _build_calculation_xml() -> bytes:
+def _build_calculation_xml(origin: int = 0) -> bytes:
     root = etree.Element(f"{{{CALC_NS}}}calculation", nsmap={None: CALC_NS})
     root.set("cache-worksheet", "true")
     biv = etree.SubElement(root, f"{{{CALC_NS}}}builtInVariables")
-    biv.set("array-origin", "0")
+    biv.set("array-origin", str(origin))
     biv.set("convergence-tolerance", "0.001")
     biv.set("constraint-tolerance", "0.001")
     biv.set("prn-col-width", "8")
@@ -447,6 +475,144 @@ def _build_empty_header_footer(tag_name: str) -> bytes:
     root = etree.Element(f"{_WS}{tag_name}", nsmap=nsmap)
     etree.SubElement(root, f"{_WS}regions")
     return _xml_bytes(root)
+
+
+def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
+    """Emit a native Mathcad Prime <ml:program> tree from Mathcad program lines."""
+    prog = etree.Element(f"{_ML}program")
+    local_vars = set(defined_vars)
+    raw_lines = [ln for ln in (code or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    i = 0
+
+    def _emit_block(start_idx: int, min_indent: int, container: etree._Element) -> int:
+        idx = start_idx
+        while idx < len(raw_lines):
+            raw = raw_lines[idx]
+            ind = len(raw) - len(raw.lstrip(" \t"))
+            if ind < min_indent:
+                break
+            s = raw.strip()
+            if s.startswith("if "):
+                cond_s = s[3:].rstrip(":").strip()
+                if_el = etree.SubElement(container, f"{_ML}if")
+                if_el.append(_expr_to_ml(cond_s, local_vars))
+                then_prog = etree.SubElement(if_el, f"{_ML}program")
+                idx = _emit_block(idx + 1, ind + 1, then_prog)
+                if idx < len(raw_lines):
+                    nxt = raw_lines[idx]
+                    n_ind = len(nxt) - len(nxt.lstrip(" \t"))
+                    if n_ind == ind and nxt.strip().startswith("else") and not nxt.strip().startswith("else if"):
+                        else_el = etree.SubElement(if_el, f"{_ML}else")
+                        else_prog = etree.SubElement(else_el, f"{_ML}program")
+                        idx = _emit_block(idx + 1, ind + 1, else_prog)
+                continue
+            if s.startswith("for ") and " in " in s:
+                head = s[4:].rstrip(":").strip()
+                vname, it_expr = head.split(" in ", 1)
+                for_el = etree.SubElement(container, f"{_ML}for")
+                for_el.append(_ml_id(vname.strip(), label="VARIABLE"))
+                local_vars.add(vname.strip())
+                for_el.append(_expr_to_ml(it_expr.strip(), local_vars))
+                body_prog = etree.SubElement(for_el, f"{_ML}program")
+                idx = _emit_block(idx + 1, ind + 1, body_prog)
+                continue
+            if s.startswith("while "):
+                cond_s = s[6:].rstrip(":").strip()
+                w_el = etree.SubElement(container, f"{_ML}while")
+                w_el.append(_expr_to_ml(cond_s, local_vars))
+                body_prog = etree.SubElement(w_el, f"{_ML}program")
+                idx = _emit_block(idx + 1, ind + 1, body_prog)
+                continue
+            if s.startswith("return "):
+                ret_el = etree.SubElement(container, f"{_ML}return")
+                ret_el.append(_expr_to_ml(s[7:].strip(), local_vars))
+                idx += 1
+                continue
+            if "←" in s or ":=" in s:
+                sep = "←" if "←" in s else ":="
+                lhs, rhs = s.split(sep, 1)
+                ld = etree.SubElement(container, f"{_ML}localDefine")
+                ld.append(_ml_id(lhs.strip(), label="VARIABLE"))
+                local_vars.add(lhs.strip())
+                ld.append(_expr_to_ml(rhs.strip(), local_vars))
+                idx += 1
+                continue
+            container.append(_expr_to_ml(s, local_vars))
+            idx += 1
+        return idx
+
+    _emit_block(i, 0, prog)
+    return prog
+
+
+def _emit_solveblock_region(reg_el: etree._Element, region: Region, defined_vars: set[str], start_res_id: int) -> int:
+    """Emit a native Mathcad Prime <ws:solveblock> inside <ws:region>."""
+    sb = etree.SubElement(reg_el, f"{_WS}solveblock")
+    sub_regs = etree.SubElement(sb, f"{_WS}regions")
+    res_id = start_res_id
+    sub_idx = 0
+    y_cur = 18.0
+    local_vars = set(defined_vars)
+
+    for k, v in region.guesses.items():
+        sr = etree.SubElement(sub_regs, f"{_WS}region")
+        sr.set("region-id", f"{reg_el.get('region-id')}_g{sub_idx}")
+        sr.set("top", f"{y_cur:.2f}")
+        sr.set("left", "18.00")
+        sr.set("solve-block-category", "guess-value")
+        m_el = etree.SubElement(sr, f"{_WS}math", resultRef=str(res_id))
+        d_el = etree.SubElement(m_el, f"{_ML}define")
+        d_el.append(_ml_id(k, label="VARIABLE"))
+        local_vars.add(k)
+        d_el.append(_expr_to_ml(v, local_vars))
+        res_id += 1
+        sub_idx += 1
+        y_cur += 32.0
+
+    for c_str in region.constraints:
+        sr = etree.SubElement(sub_regs, f"{_WS}region")
+        sr.set("region-id", f"{reg_el.get('region-id')}_c{sub_idx}")
+        sr.set("top", f"{y_cur:.2f}")
+        sr.set("left", "18.00")
+        sr.set("solve-block-category", "constraint")
+        m_el = etree.SubElement(sr, f"{_WS}math", resultRef=str(res_id))
+        if "<=" in c_str or ">=" in c_str or "=" in c_str:
+            for sym, tag in (("<=", "lessOrEqual"), (">=", "greaterOrEqual"), ("==", "equal"), ("=", "equal")):
+                if sym in c_str:
+                    l_s, r_s = c_str.split(sym, 1)
+                    app = etree.SubElement(m_el, f"{_ML}apply")
+                    etree.SubElement(app, f"{_ML}{tag}")
+                    app.append(_expr_to_ml(l_s.strip(), local_vars))
+                    app.append(_expr_to_ml(r_s.strip(), local_vars))
+                    break
+        else:
+            m_el.append(_expr_to_ml(c_str, local_vars))
+        res_id += 1
+        sub_idx += 1
+        y_cur += 32.0
+
+    # Solver call: Find(targets...) =
+    sr = etree.SubElement(sub_regs, f"{_WS}region")
+    sr.set("region-id", f"{reg_el.get('region-id')}_s")
+    sr.set("top", f"{y_cur:.2f}")
+    sr.set("left", "18.00")
+    sr.set("solve-block-category", "solver")
+    m_el = etree.SubElement(sr, f"{_WS}math", resultRef=str(res_id))
+    fn_label = {"find": "Find", "minimize": "Minimize", "maximize": "Maximize"}.get(region.solve_mode, "Find")
+    ev = etree.SubElement(m_el, f"{_ML}eval")
+    app = etree.SubElement(ev, f"{_ML}apply")
+    app.append(_ml_id(fn_label, label="FUNCTION", contextual=True))
+    tgts = region.targets or list(region.guesses.keys())
+    if len(tgts) == 1:
+        app.append(_ml_id(tgts[0], label="VARIABLE", contextual=True))
+        t_unit = region.target_units.get(tgts[0], "")
+    else:
+        seq = etree.SubElement(app, f"{_ML}sequence")
+        for t in tgts:
+            seq.append(_ml_id(t, label="VARIABLE", contextual=True))
+        t_unit = ""
+    ev.append(_build_unit_override(t_unit))
+    return res_id + 1
 
 
 def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
@@ -563,8 +729,33 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     wrap = etree.SubElement(ireg, f"{{{INT_NS}}}outputAliases")
                 etree.SubElement(wrap, f"{{{INT_NS}}}alias").text = region.alias
 
+        elif region.kind == "solve":
+            math_res_counter = _emit_solveblock_region(reg_el, region, defined_vars, math_res_counter)
+            for t in (region.targets or list(region.guesses.keys())):
+                defined_vars.add(t)
+
+        elif region.kind == "program" and region.program_lang == "mathcad":
+            res_id = str(math_res_counter)
+            math_res_counter += 1
+            math_el = etree.SubElement(reg_el, f"{_WS}math")
+            math_el.set("resultRef", res_id)
+            def_el = etree.SubElement(math_el, f"{_ML}define")
+            tgt = (region.program_target or "prog_res").strip()
+            def_el.append(_ml_id(tgt, label="VARIABLE"))
+            defined_vars.add(tgt)
+            prog_ml = _build_ml_program(region.program_code, defined_vars)
+            if region.program_result_unit:
+                ev_el = etree.SubElement(def_el, f"{_ML}eval")
+                ev_el.append(prog_ml)
+                ev_el.append(_build_unit_override(region.program_result_unit))
+            else:
+                def_el.append(prog_ml)
+            rd = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
+            rd.set("result-id", res_id)
+            rd.set("calculation-status", "Synchronized")
+
         else:
-            # Render text, table, solve, program, plot descriptions as valid FlowDocument text regions
+            # Render text, table, python script, plot descriptions as valid FlowDocument text regions
             text_body = _region_as_text(region)
             rel_id = f"R{uuid.uuid4().hex[:16]}"
             pkg_name = f"mathcad/xaml/FlowDocument{idx}.XamlPackage"
@@ -638,7 +829,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         zf.writestr("mathcad/header.xml", _build_empty_header_footer("header"))
         zf.writestr("mathcad/footer.xml", _build_empty_header_footer("footer"))
         zf.writestr("mathcad/settings/presentation.xml", _build_presentation_xml(worksheet))
-        zf.writestr("mathcad/settings/calculation.xml", _build_calculation_xml())
+        zf.writestr("mathcad/settings/calculation.xml", _build_calculation_xml(worksheet.page_settings.origin))
 
     return dst
 
