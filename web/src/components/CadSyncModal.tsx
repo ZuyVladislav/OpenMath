@@ -2,17 +2,21 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   downloadCadDxf,
   downloadCadOpenScad,
+  downloadCadTable,
   exportWorksheetToCad,
   fetchCadDoctor,
+  fetchCadStlPreview,
   fetchCadTemplates,
   generateCadTemplate,
   importCadToWorksheet,
   inspectCadFile,
 } from "../api";
 import { useI18n } from "../i18n";
+import { StlPreview3D } from "./StlPreview3D";
 import type {
   CadDoctorReport,
   CadParameter,
+  CadStlPreviewResponse,
   CadSyncReport,
   CadTemplateInfo,
   Worksheet,
@@ -82,6 +86,35 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [dxfKind, setDxfKind] = useState<"ibeam" | "channel" | "angle" | "flange" | "pipe" | "box">("flange");
   const [tplLoading, setTplLoading] = useState<boolean>(false);
   const [tplMacro, setTplMacro] = useState<string | null>(null);
+  const [stlPreview, setStlPreview] = useState<CadStlPreviewResponse | null>(null);
+  const [stlLoading, setStlLoading] = useState<boolean>(false);
+
+  // Auto-load live 3D STL preview for the active GOST part using current worksheet dimensions
+  useEffect(() => {
+    if (modalTab !== "templates") return;
+    if (!["shaft", "ibeam", "flange", "plate"].includes(selectedTplKind)) return;
+    let active = true;
+    setStlLoading(true);
+    fetchCadStlPreview(
+      selectedTplKind as "shaft" | "ibeam" | "flange" | "plate",
+      worksheet
+    )
+      .then((res) => {
+        if (active) setStlPreview(res);
+      })
+      .catch((e) => {
+        if (active) {
+          setStlPreview(null);
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      })
+      .finally(() => {
+        if (active) setStlLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [modalTab, selectedTplKind, worksheet]);
 
   useEffect(() => {
     if (modalTab !== "templates") return;
@@ -340,6 +373,30 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     }
   };
 
+  const handleDownloadStl = () => {
+    if (!stlPreview?.stl_base64) return;
+    const outName = `OpenMath ${selectedTplKind}.stl`;
+    triggerBlobDownload(base64ToBlob(stlPreview.stl_base64, "model/stl"), outName);
+    const triCnt = stlPreview.triangle_count ?? stlPreview.triangles ?? 0;
+    setStatusMsg(`Скачана 3D-сетка STL (${triCnt} треуг.): ${outName}`);
+  };
+
+  const handleDownloadCommercialTable = async (
+    cadFormat: "solidworks" | "inventor" | "tflex",
+    fileFormat: "txt" | "xlsx" | "xml" | "auto"
+  ) => {
+    setError(null);
+    setBusy(true);
+    try {
+      const fname = await downloadCadTable(worksheet, cadFormat, fileFormat);
+      setStatusMsg(`Сформирована параметрическая таблица САПР: ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
       <div
@@ -591,6 +648,58 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
 
             {activeTemplate && (
               <>
+                <StlPreview3D
+                  stlBase64={stlPreview?.stl_base64 ?? null}
+                  partLabel={`${activeTemplate.title} (${activeTemplate.kind})`}
+                  loading={stlLoading}
+                  watertight={stlPreview?.is_watertight ?? stlPreview?.watertight}
+                  serverVolumeCm3={
+                    stlPreview?.volume_cm3 ??
+                    (stlPreview ? stlPreview.volume_mm3 / 1000 : undefined)
+                  }
+                  onDownloadStl={handleDownloadStl}
+                />
+
+                <div className="om-cad-actions">
+                  <span className="om-cad-file-meta">
+                    {t("cad.commercialTables")}
+                  </span>
+                  <div className="om-batch-btns">
+                    <button
+                      type="button"
+                      className="om-btn"
+                      disabled={busy}
+                      onClick={() => void handleDownloadCommercialTable("solidworks", "xlsx")}
+                    >
+                      SolidWorks (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      className="om-btn"
+                      disabled={busy}
+                      onClick={() => void handleDownloadCommercialTable("solidworks", "txt")}
+                    >
+                      SolidWorks (.txt)
+                    </button>
+                    <button
+                      type="button"
+                      className="om-btn"
+                      disabled={busy}
+                      onClick={() => void handleDownloadCommercialTable("inventor", "xml")}
+                    >
+                      Autodesk Inventor (.xml)
+                    </button>
+                    <button
+                      type="button"
+                      className="om-btn"
+                      disabled={busy}
+                      onClick={() => void handleDownloadCommercialTable("tflex", "txt")}
+                    >
+                      T-FLEX CAD (.txt)
+                    </button>
+                  </div>
+                </div>
+
                 <div className="om-cad-actions">
                   <span className="om-cad-file-meta">
                     Параметров шаблона: {activeTemplate.parameters.length} · совпадений с текущим

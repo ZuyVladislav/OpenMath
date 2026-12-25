@@ -5,6 +5,7 @@ import type {
   CadExportResponse,
   CadImportResponse,
   CadInspectResponse,
+  CadStlPreviewResponse,
   CadTemplateGenerateResponse,
   CadTemplateInfo,
   ExampleMeta,
@@ -381,6 +382,60 @@ export async function downloadCadOpenScad(
   }
   const blob = await res.blob();
   const fname = `OpenMath ${template}.scad`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
+}
+
+export async function fetchCadStlPreview(
+  kind: "shaft" | "ibeam" | "flange" | "plate",
+  worksheet: Worksheet
+): Promise<CadStlPreviewResponse> {
+  const res = await fetch(`${API_BASE}/api/cad/stl`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      kind,
+      worksheet,
+      binary: true,
+      segments: 28,
+      response_format: "json",
+    }),
+  });
+  return handleJson<CadStlPreviewResponse>(res);
+}
+
+export async function downloadCadTable(
+  worksheet: Worksheet,
+  format: "solidworks" | "inventor" | "tflex",
+  fileFormat: "txt" | "xlsx" | "xml" | "auto" = "auto"
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/cad/table`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      worksheet,
+      format,
+      file_format: fileFormat,
+      role: "all",
+      response_format: "file",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const ext =
+    fileFormat !== "auto"
+      ? fileFormat
+      : format === "inventor"
+        ? "xml"
+        : "txt";
+  const fname = `OpenMath ${format}.${ext}`;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

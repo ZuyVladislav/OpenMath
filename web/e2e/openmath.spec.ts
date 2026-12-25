@@ -955,4 +955,69 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W16: Interactive 3D STL viewer in CAD modal and SolidWorks/Inventor/T-FLEX table exports", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // Load GOST flange example so STL preview picks up flange dimensions from worksheet
+    await page.getByLabel("Инженерные примеры").selectOption("gost_bolt_flange_joint");
+    await expect(page.locator(".om-title-input")).toHaveValue(/фланцев/i, { timeout: 10_000 });
+
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+
+    // 1. Live 3D STL viewer renders flange mesh with triangle count, volume & Watertight badge
+    const stlViewer = cadDialog.getByLabel("Интерактивный 3D STL вьювер");
+    await expect(stlViewer).toBeVisible({ timeout: 10_000 });
+    await expect(stlViewer).toContainText(/Треугольников:\s*\d+/, { timeout: 10_000 });
+    await expect(stlViewer).toContainText("Watertight ✓");
+
+    // Rotate 3D mesh with mouse drag and download .stl
+    const canvas = stlViewer.locator("canvas.om-stl-canvas");
+    const cbox = await canvas.boundingBox();
+    expect(cbox).not.toBeNull();
+    if (cbox) {
+      await page.mouse.move(cbox.x + cbox.width * 0.5, cbox.y + cbox.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(cbox.x + cbox.width * 0.65, cbox.y + cbox.height * 0.42);
+      await page.mouse.up();
+    }
+    const stlDlPromise = page.waitForEvent("download");
+    await stlViewer.getByRole("button", { name: "↓ Скачать .STL" }).click();
+    const stlDl = await stlDlPromise;
+    expect(stlDl.suggestedFilename().toLowerCase()).toMatch(/flange\.stl$/);
+
+    // 2. Download commercial CAD tables: SolidWorks (.xlsx/.txt), Autodesk Inventor (.xml), T-FLEX (.txt)
+    for (const [btnName, extRe] of [
+      ["SolidWorks (.xlsx)", /\.xlsx$/i],
+      ["SolidWorks (.txt)", /\.txt$/i],
+      ["Autodesk Inventor (.xml)", /\.xml$/i],
+      ["T-FLEX CAD (.txt)", /\.txt$/i],
+    ] as const) {
+      const dlP = page.waitForEvent("download");
+      await cadDialog.getByRole("button", { name: btnName }).click();
+      const dl = await dlP;
+      expect(dl.suggestedFilename()).toMatch(extRe);
+    }
+
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
