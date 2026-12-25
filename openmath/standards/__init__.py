@@ -4,6 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from openmath.standards.electrical import (
+    elec_3ph_current,
+    elec_voltage_drop,
+    elec_voltage_drop_pct,
+    gost_cable_ampacity,
+    gost_cable_pick,
+    rlc_impedance,
+    rlc_resonance,
+)
 from openmath.standards.eurocode3 import (
     eurocode_hea,
     eurocode_heb,
@@ -67,22 +76,43 @@ def make_standards_builtins() -> dict[str, Any]:
         "сечение_тавр": section_tbeam,
         "section_box": section_box,
         "сечение_короб": section_box,
+        # Electrical engineering (PUE 7th ed. / GOST 31996 / AC RLC)
+        "elec_3ph_current": elec_3ph_current,
+        "ток_3ф": elec_3ph_current,
+        "elec_voltage_drop": elec_voltage_drop,
+        "elec_voltage_drop_pct": elec_voltage_drop_pct,
+        "потери_напряжения": elec_voltage_drop_pct,
+        "gost_cable_ampacity": gost_cable_ampacity,
+        "кабель_ток": gost_cable_ampacity,
+        "gost_cable_pick": gost_cable_pick,
+        "подбор_кабеля": gost_cable_pick,
+        "rlc_impedance": rlc_impedance,
+        "импеданс_rlc": rlc_impedance,
+        "rlc_resonance": rlc_resonance,
+        "резонанс_lc": rlc_resonance,
     }
 
 
 __all__ = [
     "air_prop",
     "bearing_life_l10h",
+    "elec_3ph_current",
+    "elec_voltage_drop",
+    "elec_voltage_drop_pct",
     "eurocode_hea",
     "eurocode_heb",
     "eurocode_ipe",
     "eurocode_pick_ipe",
     "eurocode_steel",
     "gost_bearing",
+    "gost_cable_ampacity",
+    "gost_cable_pick",
     "gost_key",
     "gost_thread",
     "make_standards_builtins",
     "material_prop",
+    "rlc_impedance",
+    "rlc_resonance",
     "section_annulus",
     "section_box",
     "section_circle",

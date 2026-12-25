@@ -32,6 +32,7 @@ from openmath.plugins import (
 from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffold_project
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
+from openmath.watcher import watch_worksheet
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,6 +137,24 @@ def main(argv: list[str] | None = None) -> int:
     p_new.add_argument("--title", default=None, help="Custom calculation title")
     p_new.add_argument("--author", default=None, help="Custom author name")
     p_new.add_argument("--list", dest="list_templates", action="store_true", help="List available templates")
+
+    # watch (auto-rebuild on save)
+    p_watch = sub.add_parser(
+        "watch",
+        help="Watch an .omath.json or .mcdx sheet and auto-rebuild PDF/DOCX/HTML/XLSX/MCDX outputs on change",
+    )
+    p_watch.add_argument("sheet", help="Path to .omath.json or .mcdx calculation sheet")
+    p_watch.add_argument(
+        "--to",
+        dest="targets",
+        action="append",
+        required=True,
+        help="Output target file path (repeatable, e.g. --to report.pdf --to report.html)",
+    )
+    p_watch.add_argument("--lint", action="store_true", help="Run engineering linter before exporting")
+    p_watch.add_argument("--strict", action="store_true", help="With --lint, treat warnings as errors")
+    p_watch.add_argument("--interval", type=float, default=0.5, help="Polling interval in seconds (default: 0.5)")
+    p_watch.add_argument("--once", action="store_true", help="Run a single rebuild cycle and exit")
 
     # plugins
     p_plug = sub.add_parser("plugins", help="Manage and inspect custom OpenMath function plugins")
@@ -326,6 +345,17 @@ def main(argv: list[str] | None = None) -> int:
         info = scaffold_project(args.template, args.output, title=args.title, author=args.author)
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0
+
+    if args.command == "watch":
+        events = watch_worksheet(
+            args.sheet,
+            args.targets,
+            run_lint=bool(args.lint),
+            strict_lint=bool(args.strict),
+            interval=float(args.interval),
+            once=bool(args.once),
+        )
+        return 0 if (events and events[-1].get("ok")) else 1
 
     if args.command == "plugins":
         if args.plugins_command == "list":
