@@ -1,0 +1,671 @@
+"""PTC Mathcad Prime (.mcdx) OPC/XML writer with XSD-conformant output.
+
+Produces valid `.mcdx` ZIP/OPC archives containing:
+- `[Content_Types].xml`, `_rels/.rels`, `mathcad/_rels/worksheet.xml.rels`
+- `docProps/core.xml`, `docProps/app.xml`
+- `mathcad/worksheet.xml` (ws:worksheet / ml:* AST / region coordinates in 96-DPI DIP)
+- `mathcad/result.xml` (cached synchronized calculation results)
+- `mathcad/integration.xml` (Input/Output aliases compatible with Mathcad Automation API)
+- `mathcad/settings/presentation.xml` & `mathcad/settings/calculation.xml`
+- `mathcad/header.xml` & `mathcad/footer.xml`
+- `mathcad/xaml/FlowDocument{N}.XamlPackage` nested ZIP packages for text regions
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import math
+import pathlib
+import re
+import uuid
+import zipfile
+from typing import Any
+
+from lxml import etree
+
+from openmath.engine.evaluator import preprocess_expression
+from openmath.mcdx.namespaces import (
+    A4_HEIGHT_PX,
+    APP_NS,
+    CALC_NS,
+    CP_NS,
+    CT_NS,
+    DC_NS,
+    INT_NS,
+    ML_NS,
+    P_NS,
+    PRES_NS,
+    PX_PER_MM,
+    R_NS,
+    REL_NS,
+    RES_NS,
+    U_NS,
+    VE_NS,
+    WS_NS,
+    XAML_NS,
+    XML_NS,
+    XSI_NS,
+)
+from openmath.models import Region, Worksheet
+from openmath.units import KNOWN_UNIT_SYMBOLS
+
+_ML = f"{{{ML_NS}}}"
+_WS = f"{{{WS_NS}}}"
+_U = f"{{{U_NS}}}"
+_XML_SPACE = f"{{{XML_NS}}}space"
+
+# Pint short unit -> Mathcad unitReference canonical name
+_MC_UNIT_MAP = {
+    "m": "meter",
+    "mm": "millimeter",
+    "cm": "centimeter",
+    "km": "kilometer",
+    "kg": "kilogram",
+    "g": "gram",
+    "s": "second",
+    "min": "minute",
+    "h": "hour",
+    "N": "newton",
+    "kN": "kilonewton",
+    "MN": "meganewton",
+    "Pa": "pascal",
+    "kPa": "kilopascal",
+    "MPa": "megapascal",
+    "GPa": "gigapascal",
+    "J": "joule",
+    "kJ": "kilojoule",
+    "W": "watt",
+    "kW": "kilowatt",
+    "MW": "megawatt",
+    "rad": "radian",
+    "deg": "degree",
+}
+
+
+def _xml_bytes(root: etree._Element) -> bytes:
+    return etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=False)
+
+
+def _ml_id(name: str, label: str = "VARIABLE", contextual: bool = False) -> etree._Element:
+    el = etree.Element(f"{_ML}id")
+    el.set("labels", label)
+    if contextual:
+        el.set("label-is-contextual", "true")
+    el.set(_XML_SPACE, "preserve")
+    el.text = name
+    return el
+
+
+def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
+    """Convert a Python AST expression into PTC Mathcad Prime <ml:*> XML."""
+    if isinstance(node, ast.Expression):
+        return _ast_to_ml(node.body, defined_vars)
+
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (int, float)):
+            el = etree.Element(f"{_ML}real")
+            val = node.value
+            if isinstance(val, float) and val.is_integer():
+                el.text = str(int(val))
+            else:
+                el.text = repr(val)
+            return el
+        el = etree.Element(f"{_ML}str")
+        el.text = str(node.value)
+        return el
+
+    if isinstance(node, ast.Name):
+        is_unit = (node.id in KNOWN_UNIT_SYMBOLS) and (node.id not in defined_vars)
+        return _ml_id(node.id, label="UNIT" if is_unit else "VARIABLE", contextual=True)
+
+    if isinstance(node, ast.UnaryOp):
+        if isinstance(node.op, ast.USub):
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}neg")
+            app.append(_ast_to_ml(node.operand, defined_vars))
+            return app
+        return _ast_to_ml(node.operand, defined_vars)
+
+    if isinstance(node, ast.BinOp):
+        op = node.op
+        # Detect number * unit -> <ml:apply><ml:scale/>...
+        if isinstance(op, ast.Mult) and isinstance(node.right, ast.Name):
+            if node.right.id in KNOWN_UNIT_SYMBOLS and node.right.id not in defined_vars:
+                app = etree.Element(f"{_ML}apply")
+                etree.SubElement(app, f"{_ML}scale")
+                lhs_el = _ast_to_ml(node.left, defined_vars)
+                if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub, ast.Mult)):
+                    par = etree.Element(f"{_ML}parens")
+                    par.append(lhs_el)
+                    lhs_el = par
+                app.append(lhs_el)
+                app.append(_ml_id(node.right.id, label="UNIT", contextual=True))
+                return app
+
+        tag_map = {
+            ast.Add: "plus",
+            ast.Sub: "minus",
+            ast.Mult: "mult",
+            ast.MatMult: "mult",
+            ast.Div: "div",
+            ast.Pow: "pow",
+        }
+        ml_op = tag_map.get(type(op), "mult")
+        app = etree.Element(f"{_ML}apply")
+        etree.SubElement(app, f"{_ML}{ml_op}")
+        app.append(_ast_to_ml(node.left, defined_vars))
+        app.append(_ast_to_ml(node.right, defined_vars))
+        return app
+
+    if isinstance(node, ast.Call):
+        fn_name = ast.unparse(node.func)
+        if fn_name == "matrix" and len(node.args) == 1 and isinstance(node.args[0], ast.List):
+            return _list_ast_to_ml_matrix(node.args[0], defined_vars)
+        if fn_name == "sqrt" and len(node.args) == 1:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}sqrt")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            return app
+        if fn_name == "abs" and len(node.args) == 1:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}absval")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            return app
+        if fn_name == "det" and len(node.args) == 1:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}determinant")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            return app
+        if fn_name == "transpose" and len(node.args) == 1:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}transpose")
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+            return app
+
+        app = etree.Element(f"{_ML}apply")
+        app.append(_ml_id(fn_name, label="FUNCTION", contextual=True))
+        if len(node.args) == 1:
+            app.append(_ast_to_ml(node.args[0], defined_vars))
+        elif len(node.args) > 1:
+            seq = etree.SubElement(app, f"{_ML}sequence")
+            for a in node.args:
+                seq.append(_ast_to_ml(a, defined_vars))
+        return app
+
+    if isinstance(node, ast.Subscript):
+        app = etree.Element(f"{_ML}apply")
+        etree.SubElement(app, f"{_ML}indexer")
+        app.append(_ast_to_ml(node.value, defined_vars))
+        app.append(_ast_to_ml(node.slice, defined_vars))
+        return app
+
+    if isinstance(node, ast.List):
+        return _list_ast_to_ml_matrix(node, defined_vars)
+
+    return _ml_id(ast.unparse(node), label="VARIABLE", contextual=True)
+
+
+def _list_ast_to_ml_matrix(list_node: ast.List, defined_vars: set[str]) -> etree._Element:
+    """Emit column-major <ml:matrix rows= cols=> element."""
+    if list_node.elts and isinstance(list_node.elts[0], ast.List):
+        rows = len(list_node.elts)
+        cols = len(list_node.elts[0].elts)
+        mat = etree.Element(f"{_ML}matrix", rows=str(rows), cols=str(cols))
+        for c in range(cols):
+            for r in range(rows):
+                row_node = list_node.elts[r]
+                if isinstance(row_node, ast.List) and c < len(row_node.elts):
+                    mat.append(_ast_to_ml(row_node.elts[c], defined_vars))
+        return mat
+    rows = len(list_node.elts)
+    mat = etree.Element(f"{_ML}matrix", rows=str(rows), cols="1")
+    for el in list_node.elts:
+        mat.append(_ast_to_ml(el, defined_vars))
+    return mat
+
+
+def _expr_to_ml(expr_str: str, defined_vars: set[str]) -> etree._Element:
+    pre = preprocess_expression(expr_str, defined_vars)
+    try:
+        tree = ast.parse(pre, mode="eval")
+        return _ast_to_ml(tree, defined_vars)
+    except Exception:
+        return _ml_id(expr_str.strip(), label="VARIABLE", contextual=True)
+
+
+def _build_unit_override(unit_str: str) -> etree._Element:
+    uo = etree.Element(f"{_ML}unitOverride")
+    if not unit_str or not unit_str.strip():
+        etree.SubElement(uo, f"{_ML}placeholder")
+    else:
+        uo.append(_expr_to_ml(unit_str.strip(), set()))
+    return uo
+
+
+def _build_xaml_package(text: str) -> bytes:
+    """Build a valid nested .XamlPackage ZIP archive for a Mathcad Prime text region."""
+    sec = etree.Element(
+        f"{{{XAML_NS}}}Section",
+        nsmap={None: XAML_NS},
+    )
+    sec.set(_XML_SPACE, "preserve")
+    sec.set("TextAlignment", "Left")
+    sec.set("FontFamily", "Tahoma")
+    sec.set("FontSize", "12")
+    sec.set("Foreground", "#FF000000")
+
+    lines = text.splitlines() if text else [""]
+    for line in lines:
+        p = etree.SubElement(sec, f"{{{XAML_NS}}}Paragraph")
+        run = etree.SubElement(p, f"{{{XAML_NS}}}Run")
+        run.text = line
+
+    doc_xaml = etree.tostring(sec, encoding="utf-8", xml_declaration=False)
+
+    ct = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />'
+        '<Default Extension="xaml" ContentType="application/vnd.ms-wpf.xaml+xml" />'
+        "</Types>"
+    ).encode("utf-8")
+
+    rels = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Type="http://schemas.microsoft.com/wpf/2005/10/xaml/entry" Target="/Xaml/Document.xaml" Id="Rxaml1" />'
+        "</Relationships>"
+    ).encode("utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as nzf:
+        nzf.writestr("[Content_Types].xml", ct)
+        nzf.writestr("_rels/.rels", rels)
+        nzf.writestr("Xaml/Document.xaml", doc_xaml)
+    return buf.getvalue()
+
+
+def _build_presentation_xml(ws: Worksheet) -> bytes:
+    ps = ws.page_settings
+    nsmap = {"ws": WS_NS, None: PRES_NS}
+    root = etree.Element(f"{{{PRES_NS}}}presentation", nsmap=nsmap)
+
+    m_top = ps.margin_top_mm * PX_PER_MM
+    m_bot = ps.margin_bottom_mm * PX_PER_MM
+    m_left = ps.margin_left_mm * PX_PER_MM
+    m_right = ps.margin_right_mm * PX_PER_MM
+
+    pm = etree.SubElement(root, f"{{{PRES_NS}}}pageModel")
+    pm.set("paper-code", ps.paper_size)
+    pm.set("grid-size", "Fine")
+    pm.set("orientation", "Landscape" if ps.orientation == "landscape" else "Portrait")
+    pm.set("margin-type", "Custom")
+    pm.set("page-margin", f"{m_left:.4f},{m_top:.4f},{m_right:.4f},{m_bot:.4f}")
+    pm.set("show-page-frame", "true" if ps.gost_frame else "false")
+    pm.set("show-header-frame", "false")
+    pm.set("spell-check-enabled", "false")
+
+    mr = etree.SubElement(root, f"{{{PRES_NS}}}mathRendering")
+    styles = etree.SubElement(mr, f"{{{PRES_NS}}}mathStyles")
+    for name, weight, style, color in [
+        ("Variable", "Normal", "Italic", "#FF000000"),
+        ("Unit", "Bold", "Italic", "#FF00008B"),
+        ("Constant", "Bold", "Italic", "#FF556B2F"),
+        ("Function", "Normal", "Normal", "#FF000000"),
+        ("System", "Bold", "Normal", "#FF000000"),
+        ("Keyword", "Bold", "Normal", "#FF000000"),
+    ]:
+        st = etree.SubElement(styles, f"{{{PRES_NS}}}mathStyle")
+        st.set("name", name)
+        st.set("font-family", "Mathcad UniMath Prime")
+        st.set("font-size", "14.666666666666668")
+        st.set("font-weight", weight)
+        st.set("font-style", style)
+        st.set("color", color)
+        st.set("font-stretch", "Normal")
+
+    fmt = etree.SubElement(mr, f"{{{PRES_NS}}}formatting")
+    fmt.set("FontFamily", "Arial")
+    fmt.set("FontSize", "10")
+    fmt.set("Bold", "false")
+    fmt.set("Italic", "false")
+    fmt.set("Underline", "false")
+    fmt.set("ForegroundColor", "#FF000000")
+    fmt.set("BackgroundColor", "#00FFFFFF")
+
+    ws_res = etree.SubElement(mr, f"{_WS}results")
+    gen = etree.SubElement(ws_res, f"{_WS}general")
+    gen.set("precision", str(ps.precision))
+    gen.set("show-trailing-zeros", "false")
+    gen.set("radix", "dec")
+    gen.set("zero-threshold", "15")
+    gen.set("imaginary-value", "i")
+    gen.set("exponential-threshold", "4")
+    mat = etree.SubElement(ws_res, f"{_WS}matrix")
+    mat.set("size", "12,12")
+    mat.set("offset", "0,0")
+    mat.set("show-indices", "false")
+    mat.set("expand-nested-arrays", "false")
+    unit_el = etree.SubElement(ws_res, f"{_WS}unit")
+    unit_el.set("simplify-units", "true")
+
+    tr = etree.SubElement(root, f"{{{PRES_NS}}}textRendering")
+    tr.set("ProofingLanguage", "en-us")
+    tstyles = etree.SubElement(tr, f"{{{PRES_NS}}}textStyles")
+    for name, fam, sz in [("areaLayoutStyle", "Arial", "10"), ("headerLayoutStyle", "Tahoma", "11"), ("footerLayoutStyle", "Tahoma", "11")]:
+        ts = etree.SubElement(tstyles, f"{{{PRES_NS}}}textStyle")
+        ts.set("name", name)
+        ts.set("font-family", fam)
+        ts.set("font-size", sz)
+        ts.set("font-weight", "Normal")
+        ts.set("font-style", "Normal")
+        ts.set("variants", "Normal")
+        ts.set("background", "#00FFFFFF")
+        ts.set("foreground", "#FF000000")
+
+    return _xml_bytes(root)
+
+
+def _build_calculation_xml() -> bytes:
+    root = etree.Element(f"{{{CALC_NS}}}calculation", nsmap={None: CALC_NS})
+    root.set("cache-worksheet", "true")
+    biv = etree.SubElement(root, f"{{{CALC_NS}}}builtInVariables")
+    biv.set("array-origin", "0")
+    biv.set("convergence-tolerance", "0.001")
+    biv.set("constraint-tolerance", "0.001")
+    biv.set("prn-col-width", "8")
+    biv.set("prn-precision", "4")
+    biv.set("random-seed", "1")
+    cb = etree.SubElement(root, f"{{{CALC_NS}}}calculationBehavior")
+    cb.set("automatic-recalculation", "true")
+    cb.set("strings-use-origin", "false")
+    cb.set("matrix-strict-singularity-check", "false")
+    cb.set("exact-boolean", "true")
+    cb.set("units-in-symbolics", "false")
+    cb.set("constants-in-symbolics", "false")
+    cb.set("symbolic-engine", "axiom")
+    units = etree.SubElement(root, f"{{{CALC_NS}}}units")
+    cur = etree.SubElement(units, f"{{{CALC_NS}}}currentUnitSystem")
+    cur.set("name", "si")
+    return _xml_bytes(root)
+
+
+def _build_core_xml(ws: Worksheet) -> bytes:
+    root = etree.Element(f"{{{CP_NS}}}coreProperties", nsmap={"cp": CP_NS, "dc": DC_NS})
+    creator = etree.SubElement(root, f"{{{DC_NS}}}creator")
+    creator.text = ws.author or "OpenMath User"
+    title = etree.SubElement(root, f"{{{DC_NS}}}title")
+    title.text = ws.title or "Worksheet"
+    lmb = etree.SubElement(root, f"{{{CP_NS}}}lastModifiedBy")
+    lmb.text = ws.author or "OpenMath User"
+    rev = etree.SubElement(root, f"{{{CP_NS}}}revision")
+    rev.text = "1"
+    return _xml_bytes(root)
+
+
+def _build_app_xml() -> bytes:
+    root = etree.Element(f"{{{APP_NS}}}properties", nsmap={"xsi": XSI_NS, None: APP_NS})
+    etree.SubElement(root, f"{{{APP_NS}}}appVersion").text = "7.0.0.0"
+    sv = etree.SubElement(root, f"{{{APP_NS}}}serializationVersion")
+    sv.set("architecture", "x64")
+    sv.set("Culture", "en-US")
+    sv.set("UiCulture", "en-US")
+    sv.text = "7.0.0.0"
+    etree.SubElement(root, f"{{{APP_NS}}}engineVersion").text = "7.0.0.30"
+    etree.SubElement(root, f"{{{APP_NS}}}build").text = "2021.02.16.002"
+    spl = etree.SubElement(root, f"{{{APP_NS}}}schemaPropertiesList")
+    for name, ver in [
+        ("App", "1.3.4"),
+        ("Calculation", "1.4.2"),
+        ("Integration", "1.3.1"),
+        ("Math", "5.7.0"),
+        ("Presentation", "1.7.1"),
+        ("Provenance", "1.3.1"),
+        ("Result", "1.5.1"),
+        ("SimpleTypes", "1.3.1"),
+        ("Units", "12.3.1"),
+        ("Worksheet", "5.7.0"),
+    ]:
+        sp_el = etree.SubElement(spl, f"{{{APP_NS}}}schemaProperties")
+        sp_el.set("name", name)
+        sp_el.set("version", ver)
+    return _xml_bytes(root)
+
+
+def _build_empty_header_footer(tag_name: str) -> bytes:
+    nsmap = {
+        "xsi": XSI_NS,
+        "ve": VE_NS,
+        "r": R_NS,
+        "ws": WS_NS,
+        "ml": ML_NS,
+        "u": U_NS,
+        "p": P_NS,
+        None: WS_NS,
+    }
+    root = etree.Element(f"{_WS}{tag_name}", nsmap=nsmap)
+    etree.SubElement(root, f"{_WS}regions")
+    return _xml_bytes(root)
+
+
+def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
+    """Export an OpenMath `Worksheet` into an XSD-valid PTC Mathcad Prime `.mcdx` archive."""
+    dst = pathlib.Path(out_path).resolve()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    ws_nsmap = {
+        "xsi": XSI_NS,
+        "ve": VE_NS,
+        "r": R_NS,
+        "ws": WS_NS,
+        "ml": ML_NS,
+        "u": U_NS,
+        "p": P_NS,
+        None: WS_NS,
+    }
+    ws_root = etree.Element(f"{_WS}worksheet", nsmap=ws_nsmap)
+    ws_root.set("msg-id", "NoMessage")
+    regions_el = etree.SubElement(ws_root, f"{_WS}regions")
+
+    res_root = etree.Element(f"{{{RES_NS}}}resultsList", nsmap={"ml": ML_NS, "u": U_NS, None: RES_NS})
+    int_root = etree.Element(f"{{{INT_NS}}}regions", nsmap={None: INT_NS})
+    ws_rels_root = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+
+    xaml_files: dict[str, bytes] = {}
+    defined_vars: set[str] = set()
+    math_res_counter = 0
+
+    for idx, region in enumerate(worksheet.sorted_regions()):
+        top_px = (region.page - 1) * A4_HEIGHT_PX + region.y * PX_PER_MM
+        left_px = region.x * PX_PER_MM
+        width_px = max(60.0, region.width * PX_PER_MM)
+
+        reg_el = etree.SubElement(regions_el, f"{_WS}region")
+        reg_el.set("region-id", str(idx))
+        reg_el.set("actualWidth", f"{width_px:.2f}")
+        reg_el.set("actualHeight", "26.0")
+        reg_el.set("top", f"{top_px:.2f}")
+        reg_el.set("left", f"{left_px:.2f}")
+
+        if region.kind == "math":
+            res_id = str(math_res_counter)
+            math_res_counter += 1
+            math_el = etree.SubElement(reg_el, f"{_WS}math")
+            math_el.set("resultRef", res_id)
+
+            raw = (region.expression or "").strip()
+            if ":=" in raw:
+                lhs, rhs = raw.split(":=", 1)
+                lhs = lhs.strip()
+                rhs = rhs.strip()
+                if rhs.endswith("=") and not rhs.endswith("=="):
+                    rhs = rhs[:-1].strip()
+                # Check function definition lhs
+                fn_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs)
+                def_el = etree.SubElement(math_el, f"{_ML}define")
+                if fn_m:
+                    fn_el = etree.SubElement(def_el, f"{_ML}function")
+                    fn_el.append(_ml_id(fn_m.group(1), label="FUNCTION"))
+                    bvars = etree.SubElement(fn_el, f"{_ML}boundVars")
+                    for arg in [a.strip() for a in fn_m.group(2).split(",") if a.strip()]:
+                        bvars.append(_ml_id(arg, label="VARIABLE"))
+                    defined_vars.add(fn_m.group(1))
+                else:
+                    def_el.append(_ml_id(lhs, label="VARIABLE"))
+                    defined_vars.add(lhs)
+
+                rhs_ml = _expr_to_ml(rhs, defined_vars)
+                if region.operator == "define_eval" or region.result_unit:
+                    ev_el = etree.SubElement(def_el, f"{_ML}eval")
+                    ev_el.append(rhs_ml)
+                    ev_el.append(_build_unit_override(region.result_unit))
+                else:
+                    def_el.append(rhs_ml)
+            elif region.operator == "symbolic" or "->" in raw:
+                lhs = raw.split("->", 1)[0].strip()
+                se = etree.SubElement(math_el, f"{_ML}symEval")
+                se.append(_expr_to_ml(lhs, defined_vars))
+            else:
+                eval_rhs = raw[:-1].strip() if raw.endswith("=") and not raw.endswith("==") else raw
+                ev_el = etree.SubElement(math_el, f"{_ML}eval")
+                ev_el.append(_expr_to_ml(eval_rhs, defined_vars))
+                ev_el.append(_build_unit_override(region.result_unit))
+
+            # Add cached result in result.xml
+            rd = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
+            rd.set("result-id", res_id)
+            rd.set("calculation-status", "Synchronized")
+            if region.result and region.result.ok and isinstance(region.result.value, (int, float)):
+                val = float(region.result.value)
+                if math.isfinite(val):
+                    ml_res = etree.SubElement(rd, f"{_ML}result")
+                    if region.result.unit and region.result.unit in _MC_UNIT_MAP:
+                        uv = etree.SubElement(ml_res, f"{_ML}unitedValue")
+                        etree.SubElement(uv, f"{_ML}real").text = repr(val)
+                        um = etree.SubElement(uv, f"{_U}unitMonomial")
+                        ur = etree.SubElement(um, f"{_U}unitReference")
+                        ur.set("unit", _MC_UNIT_MAP[region.result.unit])
+                        ur.set("power-numerator", "1")
+                        ur.set("power-denominator", "1")
+                    else:
+                        etree.SubElement(ml_res, f"{_ML}real").text = repr(val)
+
+            # Integration aliases (Input / Output for Mathcad Automation API)
+            if region.alias and region.alias_role in ("input", "output"):
+                ireg = etree.SubElement(int_root, f"{{{INT_NS}}}region")
+                ireg.set("region-id", str(idx))
+                if region.alias_role == "input":
+                    ireg.set("ioTagType", "Input")
+                    wrap = etree.SubElement(ireg, f"{{{INT_NS}}}inputAliases")
+                else:
+                    ireg.set("ioTagType", "Output")
+                    wrap = etree.SubElement(ireg, f"{{{INT_NS}}}outputAliases")
+                etree.SubElement(wrap, f"{{{INT_NS}}}alias").text = region.alias
+
+        else:
+            # Render text, table, solve, program, plot descriptions as valid FlowDocument text regions
+            text_body = _region_as_text(region)
+            rel_id = f"R{uuid.uuid4().hex[:16]}"
+            pkg_name = f"mathcad/xaml/FlowDocument{idx}.XamlPackage"
+            xaml_files[pkg_name] = _build_xaml_package(text_body)
+
+            rel_el = etree.SubElement(ws_rels_root, f"{{{REL_NS}}}Relationship")
+            rel_el.set("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/flowDocument")
+            rel_el.set("Target", f"/{pkg_name}")
+            rel_el.set("Id", rel_id)
+
+            reg_el.set("width", f"{width_px:.2f}")
+            t_el = etree.SubElement(reg_el, f"{_WS}text")
+            t_el.set("item-idref", rel_id)
+            fd = etree.SubElement(t_el, f"{{{XAML_NS}}}FlowDocument", nsmap={None: XAML_NS})
+            fd.set("FontFamily", "Tahoma")
+            fd.set("FontStyle", "Normal")
+            fd.set("FontWeight", "Normal")
+            fd.set("FontSize", "12")
+            fd.set("Foreground", "#FF000000")
+            fd.set("Background", "#00FFFFFF")
+            fd.set("TextAlignment", "Left")
+            fd.set(f"{{{XML_NS}}}lang", "en-us")
+
+    # Package-level [Content_Types].xml
+    ct_root = etree.Element(f"{{{CT_NS}}}Types", nsmap={None: CT_NS})
+    for ext, ctype in [
+        ("xml", "application/vnd.openxmlformats-officedocument.mathprocessingml.mathcad.main+xml"),
+        ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
+        ("XamlPackage", "application/zip"),
+    ]:
+        d = etree.SubElement(ct_root, f"{{{CT_NS}}}Default")
+        d.set("Extension", ext)
+        d.set("ContentType", ctype)
+    for part, ctype in [
+        ("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"),
+        ("/docProps/app.xml", "application/mathcad.extended-properties+xml"),
+        ("/mathcad/settings/presentation.xml", "application/vnd.openxmlformats-officedocument.mathprocessingml.mathcad.settings.presentation+xml"),
+        ("/mathcad/settings/calculation.xml", "application/vnd.openxmlformats-officedocument.mathprocessingml.mathcad.settings.calculation+xml"),
+        ("/mathcad/result.xml", "application/vnd.openxmlformats-officedocument.mathprocessingml.mathcad.result+xml"),
+        ("/mathcad/integration.xml", "application/vnd.openxmlformats-officedocument.mathprocessingml.mathcad.integration+xml"),
+    ]:
+        ov = etree.SubElement(ct_root, f"{{{CT_NS}}}Override")
+        ov.set("PartName", part)
+        ov.set("ContentType", ctype)
+
+    # Package-level _rels/.rels
+    pkg_rels = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+    for rtype, target, rid in [
+        ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument", "/mathcad/worksheet.xml", "Rworksheet"),
+        ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument", "/mathcad/header.xml", "Rheader"),
+        ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument", "/mathcad/footer.xml", "Rfooter"),
+        ("http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "/docProps/core.xml", "Rcore"),
+    ]:
+        rel = etree.SubElement(pkg_rels, f"{{{REL_NS}}}Relationship")
+        rel.set("Type", rtype)
+        rel.set("Target", target)
+        rel.set("Id", rid)
+
+    with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", _xml_bytes(ct_root))
+        zf.writestr("_rels/.rels", _xml_bytes(pkg_rels))
+        zf.writestr("docProps/core.xml", _build_core_xml(worksheet))
+        zf.writestr("docProps/app.xml", _build_app_xml())
+        zf.writestr("mathcad/worksheet.xml", _xml_bytes(ws_root))
+        if xaml_files:
+            zf.writestr("mathcad/_rels/worksheet.xml.rels", _xml_bytes(ws_rels_root))
+            for fname, data in xaml_files.items():
+                zf.writestr(fname, data)
+        zf.writestr("mathcad/result.xml", _xml_bytes(res_root))
+        zf.writestr("mathcad/integration.xml", _xml_bytes(int_root))
+        zf.writestr("mathcad/header.xml", _build_empty_header_footer("header"))
+        zf.writestr("mathcad/footer.xml", _build_empty_header_footer("footer"))
+        zf.writestr("mathcad/settings/presentation.xml", _build_presentation_xml(worksheet))
+        zf.writestr("mathcad/settings/calculation.xml", _build_calculation_xml())
+
+    return dst
+
+
+def _region_as_text(region: Region) -> str:
+    if region.kind == "text":
+        return region.text or ""
+    if region.kind == "table":
+        lines = [f"Table: {region.table_name}" if region.table_name else "Table"]
+        if region.headers:
+            lines.append(" | ".join(region.headers))
+        for row in region.rows:
+            lines.append(" | ".join(str(c) for c in row))
+        return "\n".join(lines)
+    if region.kind == "solve":
+        lines = [f"Solve Block ({region.solve_mode.upper()})"]
+        for k, v in region.guesses.items():
+            lines.append(f"Guess: {k} := {v}")
+        for c in region.constraints:
+            lines.append(f"Constraint: {c}")
+        if region.result and region.result.display_value:
+            lines.append(f"Solution: {region.result.display_value}")
+        return "\n".join(lines)
+    if region.kind == "program":
+        header = f"Program ({region.program_lang}): {region.program_target}" if region.program_target else f"Program ({region.program_lang})"
+        out = f"\nResult: {region.result.display_value} {region.result.unit}".strip() if region.result and region.result.ok else ""
+        return f"{header}\n{region.program_code}{out}"
+    if region.kind == "plot":
+        return f"2D Plot: {region.plot_title or ', '.join(region.plot_exprs)} ({region.plot_var} in [{region.x_min}, {region.x_max}])"
+    return ""
