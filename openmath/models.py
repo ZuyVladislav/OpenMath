@@ -1,0 +1,139 @@
+"""Pydantic models for the OpenMath worksheet format (.omath.json)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+
+class GostStamp(BaseModel):
+    """Optional GOST 2.104-2006 / SPDS title block metadata."""
+
+    document_code: str = ""
+    title: str = ""
+    organization: str = ""
+    author: str = ""
+    checker: str = ""
+    sheet_number: int = 1
+    sheets_total: int = 1
+
+
+class PageSettings(BaseModel):
+    """Page layout settings for A4 canvas and PDF/DOCX export."""
+
+    paper_size: Literal["A4", "Letter"] = "A4"
+    orientation: Literal["portrait", "landscape"] = "portrait"
+    width_mm: float = 210.0
+    height_mm: float = 297.0
+    margin_top_mm: float = 15.0
+    margin_bottom_mm: float = 15.0
+    margin_left_mm: float = 20.0
+    margin_right_mm: float = 10.0
+    show_grid: bool = True
+    grid_step_mm: float = 5.0
+    gost_frame: bool = False
+    gost_stamp: GostStamp = Field(default_factory=GostStamp)
+    precision: int = 4
+
+
+class EvalResult(BaseModel):
+    """Evaluation output attached to a region after reactive calculation."""
+
+    ok: bool = True
+    value: Any = None
+    display_value: str = ""
+    unit: str = ""
+    latex: str = ""
+    substitution_latex: str = ""
+    symbolic_latex: str = ""
+    error: str | None = None
+    plot_svg: str | None = None
+    plot_series: list[dict[str, Any]] | None = None
+    stdout: str | None = None
+    solved_variables: dict[str, dict[str, Any]] | None = None
+
+
+class Region(BaseModel):
+    """A single positioned 2D block on the worksheet canvas."""
+
+    id: str
+    kind: Literal["math", "text", "table", "plot", "solve", "program"] = "math"
+    page: int = 1
+    x: float = 25.0  # mm from left page edge
+    y: float = 20.0  # mm from top page edge
+    width: float = 165.0  # mm
+    height: float | None = None  # mm (optional auto height)
+
+    # Math region fields
+    expression: str = ""  # Canonical expression, e.g. "sigma := M / W" or "sigma ="
+    latex: str = ""  # Optional MathLive LaTeX representation
+    operator: Literal["define", "eval", "define_eval", "symbolic"] = "define"
+    result_unit: str = ""  # Target display unit (unitOverride in Mathcad)
+    alias: str | None = None  # Mathcad Input/Output automation alias
+    alias_role: Literal["input", "output"] | None = None
+    show_substitution: bool = True  # Handcalcs-style numeric substitution
+
+    # Text region fields
+    text: str = ""
+    text_style: Literal["title", "heading", "body", "note"] = "body"
+
+    # Table region fields
+    table_name: str = ""
+    headers: list[str] = Field(default_factory=list)
+    rows: list[list[Any]] = Field(default_factory=list)
+    column_units: list[str] = Field(default_factory=list)
+
+    # Plot region fields
+    plot_title: str = ""
+    plot_exprs: list[str] = Field(default_factory=list)
+    plot_var: str = "x"
+    x_min: str = "0"
+    x_max: str = "10"
+    x_unit: str = ""
+    y_unit: str = ""
+    x_label: str = "x"
+    y_label: str = "y"
+    samples: int = 120
+
+    # Solve block fields (Given / Constraints / Find / Minimize)
+    solve_mode: Literal["find", "minimize", "maximize"] = "find"
+    guesses: dict[str, str] = Field(default_factory=dict)
+    constraints: list[str] = Field(default_factory=list)
+    objective: str = ""
+    targets: list[str] = Field(default_factory=list)
+    target_units: dict[str, str] = Field(default_factory=dict)
+
+    # Program block fields
+    program_lang: Literal["mathcad", "python"] = "mathcad"
+    program_target: str = ""
+    program_code: str = ""
+    program_result_unit: str = ""
+
+    # Computed output (populated by evaluator)
+    result: EvalResult | None = None
+
+
+class Worksheet(BaseModel):
+    """Top-level OpenMath calculation sheet (.omath.json)."""
+
+    schema_version: str = "1.0"
+    title: str = "Untitled Engineering Calculation"
+    author: str = ""
+    description: str = ""
+    page_settings: PageSettings = Field(default_factory=PageSettings)
+    regions: list[Region] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    def sorted_regions(self) -> list[Region]:
+        """Sort regions in Mathcad evaluation order: page, top-to-bottom, left-to-right."""
+        return sorted(
+            self.regions,
+            key=lambda r: (r.page, round(r.y, 2), round(r.x, 2), r.id),
+        )
+
+    def to_json(self, indent: int = 2) -> str:
+        return self.model_dump_json(indent=indent)
+
+    @classmethod
+    def from_json(cls, data: str) -> "Worksheet":
+        return cls.model_validate_json(data)
