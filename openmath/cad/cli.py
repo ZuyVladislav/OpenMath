@@ -9,9 +9,14 @@ import sys
 
 from openmath.batch import load_template
 from openmath.cad.base import CadBridgeError
+from openmath.cad.commercial_tables import (
+    COMMERCIAL_TABLE_FORMATS,
+    export_commercial_cad_table,
+)
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
 from openmath.cad.dxf_profile import DXF_PROFILE_KINDS, export_gost_profile_dxf
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
+from openmath.cad.stl_export import STL_PART_KINDS, export_gost_part_stl
 from openmath.cad.sync import (
     detect_cad_bridge,
     export_worksheet_to_cad,
@@ -191,6 +196,41 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     )
     p_scad.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
 
+    # openmath cad stl
+    p_stl = cad_sub.add_parser(
+        "stl",
+        help="Export watertight 3D STL mesh (ASCII or Binary) for GOST parts (shaft, ibeam, flange, plate)",
+    )
+    p_stl.add_argument("kind", choices=STL_PART_KINDS, help="GOST 3D part kind")
+    p_stl.add_argument("--sheet", default=None, help="Optional .omath.json or .mcdx worksheet for dimensions")
+    p_stl.add_argument("--set", dest="params", default="", help="Comma-separated numeric dimension overrides in mm")
+    p_stl.add_argument("--binary", action="store_true", help="Write compact Binary STL instead of ASCII STL")
+    p_stl.add_argument("--segments", type=int, default=32, help="Radial tessellation segments (default: 32)")
+    p_stl.add_argument("-o", "--output", required=True, help="Output .stl file path")
+
+    # openmath cad table
+    p_tbl = cad_sub.add_parser(
+        "table",
+        help="Export parametric CAD tables for SolidWorks (.txt/.xlsx), Autodesk Inventor (.xml), or T-FLEX CAD (.txt)",
+    )
+    p_tbl.add_argument("sheet", help="Input .omath.json or .mcdx worksheet")
+    p_tbl.add_argument(
+        "--format",
+        dest="cad_format",
+        required=True,
+        choices=COMMERCIAL_TABLE_FORMATS,
+        help="Target commercial CAD format: solidworks, inventor, tflex",
+    )
+    p_tbl.add_argument("--vars", default="", help="Comma-separated variable names to export")
+    p_tbl.add_argument(
+        "--role",
+        default="all",
+        choices=("output", "input", "all"),
+        help="Alias role filter when --vars is omitted (default: all)",
+    )
+    p_tbl.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
+    p_tbl.add_argument("-o", "--output", required=True, help="Output table file path (.txt, .xlsx, or .xml)")
+
 
 def handle_cad_command(args: argparse.Namespace) -> int:
     """Execute `openmath cad ...` subcommand and print JSON summary."""
@@ -298,6 +338,34 @@ def handle_cad_command(args: argparse.Namespace) -> int:
             )
             summary = {k: v for k, v in info.items() if k != "scad_text"}
             print(json.dumps(summary, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "stl":
+            ws = load_template(args.sheet) if args.sheet else None
+            raw_params = _parse_kv_pairs(args.params)
+            parsed_params = {k: float(v) for k, v in raw_params.items()} if raw_params else None
+            info = export_gost_part_stl(
+                args.kind,
+                args.output,
+                worksheet=ws,
+                params=parsed_params,
+                binary=bool(args.binary),
+                segments=int(args.segments),
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "table":
+            ws = load_template(args.sheet)
+            _raw, info = export_commercial_cad_table(
+                ws,
+                cad_format=args.cad_format,
+                output_path=args.output,
+                names=_parse_csv(args.vars),
+                role=args.role,
+                unit_map=_parse_kv_pairs(args.unit) or None,
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
 
     except (CadBridgeError, ValueError) as exc:

@@ -13,9 +13,11 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from openmath.cad.base import CadBridgeError, CadUnavailableError
+from openmath.cad.commercial_tables import export_commercial_cad_table
 from openmath.cad.doctor import run_cad_doctor
 from openmath.cad.dxf_profile import build_gost_profile_dxf
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
+from openmath.cad.stl_export import build_gost_part_stl
 from openmath.cad.sync import (
     batch_cad_variants_zip_bytes,
     detect_cad_bridge,
@@ -94,6 +96,26 @@ class CadOpenScadRequest(BaseModel):
     role: Literal["output", "input", "all"] = "all"
     unit_map: dict[str, str] | None = None
     response_format: Literal["scad", "json"] = "scad"
+
+
+class CadStlRequest(BaseModel):
+    kind: Literal["shaft", "ibeam", "flange", "plate"]
+    worksheet: Worksheet | None = None
+    params: dict[str, float] | None = None
+    binary: bool = False
+    segments: int = 32
+    response_format: Literal["stl", "json"] = "stl"
+
+
+class CadTableRequest(BaseModel):
+    worksheet: Worksheet
+    format: Literal["solidworks", "inventor", "tflex"]
+    file_format: Literal["txt", "xlsx", "xml", "auto"] = "auto"
+    names: list[str] | None = None
+    role: Literal["output", "input", "all"] = "all"
+    unit_map: dict[str, str] | None = None
+    variants: list[dict[str, Any]] | None = None
+    response_format: Literal["file", "json"] = "file"
 
 
 def _raise_http_for_cad_error(exc: Exception) -> None:
@@ -390,6 +412,62 @@ def api_cad_openscad(req: CadOpenScadRequest) -> Any:
             content=info["scad_text"].encode("utf-8"),
             media_type="text/plain; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="OpenMath {req.template}.scad"'},
+        )
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.post("/stl")
+def api_cad_stl(req: CadStlRequest) -> Any:
+    """Export a watertight 3D STL mesh (ASCII or Binary) for a parametric GOST part."""
+    try:
+        stl_bytes, meta = build_gost_part_stl(
+            req.kind,
+            worksheet=req.worksheet,
+            params=req.params,
+            binary=req.binary,
+            segments=req.segments,
+        )
+        if req.response_format == "json":
+            return {
+                **meta,
+                "stl_base64": base64.b64encode(stl_bytes).decode("ascii"),
+            }
+        return Response(
+            content=stl_bytes,
+            media_type="model/stl" if req.binary else "text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="OpenMath {req.kind}.stl"'},
+        )
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.post("/table")
+def api_cad_table(req: CadTableRequest) -> Any:
+    """Export parametric CAD table for SolidWorks (.txt/.xlsx), Autodesk Inventor (.xml), or T-FLEX CAD (.txt)."""
+    try:
+        raw, meta = export_commercial_cad_table(
+            req.worksheet,
+            cad_format=req.format,
+            file_format=req.file_format,
+            names=req.names,
+            role=req.role,
+            unit_map=req.unit_map,
+            variants=req.variants,
+        )
+        if req.response_format == "json":
+            payload: dict[str, Any] = {
+                **meta,
+                "content_base64": base64.b64encode(raw).decode("ascii"),
+            }
+            if meta["file_format"] in ("txt", "xml"):
+                payload["content_text"] = raw.decode("utf-8")
+            return payload
+        ext = meta["file_format"]
+        return Response(
+            content=raw,
+            media_type=meta["media_type"],
+            headers={"Content-Disposition": f'attachment; filename="OpenMath {req.format}.{ext}"'},
         )
     except Exception as exc:
         _raise_http_for_cad_error(exc)

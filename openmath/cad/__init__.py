@@ -14,11 +14,28 @@ from openmath.cad.base import (
     is_length_unit,
     normalize_cad_parameters,
 )
+from openmath.cad.commercial_tables import (
+    COMMERCIAL_TABLE_FORMATS,
+    build_inventor_parameters_xml,
+    build_solidworks_design_table_txt,
+    build_solidworks_design_table_xlsx_bytes,
+    build_tflex_variables_txt,
+    export_commercial_cad_table,
+)
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
 from openmath.cad.dxf_profile import (
     DXF_PROFILE_KINDS,
     build_gost_profile_dxf,
     export_gost_profile_dxf,
+)
+from openmath.cad.stl_export import (
+    STL_PART_KINDS,
+    build_gost_part_stl,
+    export_gost_part_stl,
+    resolve_stl_dimensions,
+    serialize_stl_ascii,
+    serialize_stl_binary,
+    validate_stl_mesh,
 )
 from openmath.cad.freecad_bridge import (
     FREECAD_PARTDESIGN_PROPS,
@@ -59,11 +76,13 @@ from openmath.cad.templates import (
 
 __all__ = [
     "CAD_MANIFEST_SCHEMA",
+    "COMMERCIAL_TABLE_FORMATS",
     "DXF_PROFILE_KINDS",
     "FREECAD_PARTDESIGN_PROPS",
     "FREECAD_PROPERTY_UNITS",
     "FREECAD_SKETCH_CONSTRAINT_TYPES",
     "KOMPAS_API5_TOP_PART",
+    "STL_PART_KINDS",
     "TEMPLATE_CATALOG",
     "CadBridge",
     "CadBridgeError",
@@ -82,10 +101,17 @@ __all__ = [
     "Win32KompasAdapter",
     "batch_cad_variants",
     "batch_cad_variants_zip_bytes",
+    "build_gost_part_stl",
     "build_gost_profile_dxf",
+    "build_inventor_parameters_xml",
+    "build_solidworks_design_table_txt",
+    "build_solidworks_design_table_xlsx_bytes",
+    "build_tflex_variables_txt",
     "convert_parameter_for_cad",
     "create_fcstd_template",
     "detect_cad_bridge",
+    "export_commercial_cad_table",
+    "export_gost_part_stl",
     "export_gost_profile_dxf",
     "export_worksheet_to_cad",
     "extract_unit_from_comment",
@@ -101,5 +127,9 @@ __all__ = [
     "list_cad_templates",
     "normalize_cad_parameters",
     "render_openscad_source",
+    "resolve_stl_dimensions",
     "run_cad_doctor",
+    "serialize_stl_ascii",
+    "serialize_stl_binary",
+    "validate_stl_mesh",
 ]
