@@ -1104,7 +1104,15 @@ export const App: React.FC = () => {
                   <option value={1.3}>130%</option>
                 </select>
               </label>
-              <button type="button" className="om-tool" onClick={() => setMinPages((p) => p + 1)}>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() =>
+                  setMinPages((p) =>
+                    Math.max(p, Math.max(1, ...worksheet.regions.map((r) => r.page || 1))) + 1
+                  )
+                }
+              >
                 + Лист
               </button>
               {ps.gost_frame && (

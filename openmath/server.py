@@ -116,6 +116,8 @@ def create_app() -> FastAPI:
             tmp_path = pathlib.Path(tf.name)
         try:
             ws = read_mcdx(tmp_path)
+            if not ws.title or ws.title == tmp_path.stem:
+                ws.title = pathlib.Path(file.filename or "Sheet").stem
             return evaluate_worksheet(ws)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse .mcdx: {exc}") from exc
