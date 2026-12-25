@@ -17,6 +17,7 @@ import zipfile
 from typing import Any
 
 from openmath.engine.evaluator import evaluate_worksheet
+from openmath.excel_io import load_variants_file, write_summary_xlsx
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.mcdx.reader import read_mcdx
@@ -150,19 +151,27 @@ def load_template(template_path: str | pathlib.Path) -> Worksheet:
 
 def batch_variants(
     template: Worksheet | str | pathlib.Path,
-    variants: list[dict[str, Any]],
+    variants: list[dict[str, Any]] | str | pathlib.Path,
     out_dir: str | pathlib.Path,
     outputs: list[str] | None = None,
     formats: tuple[str, ...] = ("omath", "mcdx", "pdf", "docx"),
+    *,
+    write_xlsx_summary: bool = True,
+    variants_sheet: str | int = "",
 ) -> list[dict[str, Any]]:
-    """Run batch recalculation across N variants and write deliverables + summary.csv/json."""
+    """Run batch recalculation across N variants and write deliverables + summary.csv/json/xlsx."""
     ws_tpl = template if isinstance(template, Worksheet) else load_template(template)
+    variant_list = (
+        load_variants_file(variants, sheet=variants_sheet)
+        if isinstance(variants, (str, pathlib.Path))
+        else list(variants)
+    )
     out_root = pathlib.Path(out_dir).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     fmt_set = {f.lower().lstrip(".") for f in formats}
 
     summary: list[dict[str, Any]] = []
-    for idx, item in enumerate(variants, 1):
+    for idx, item in enumerate(variant_list, 1):
         label = str(item.get("name") or f"Вариант {idx}")
         inputs = dict(item.get("inputs") or {})
         ws_var = apply_inputs(ws_tpl, inputs)
@@ -230,6 +239,9 @@ def batch_variants(
                         flat[k] = info or ""
                         flat[f"{k} [unit]"] = ""
                 writer.writerow(flat)
+
+        if write_xlsx_summary:
+            write_summary_xlsx(out_root / "summary.xlsx", summary)
 
     return summary
 
