@@ -583,6 +583,8 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                         selected={isPrimarySelected}
                         autoFocus={autoFocusId === region.id}
                         sliderEnabled={Boolean(sliderRegionIds?.has(region.id))}
+                        numberFormat={ps.number_format || "general"}
+                        precision={ps.precision || 4}
                         onToggleSlider={onToggleSlider ? () => onToggleSlider(region.id) : undefined}
                         onChange={(u) => onUpdateRegion(u, true)}
                         onFocusMathField={onFocusMathField}

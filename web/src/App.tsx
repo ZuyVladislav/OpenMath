@@ -1118,6 +1118,27 @@ export const App: React.FC = () => {
   const hasSignoff = Boolean(worksheet.metadata && worksheet.metadata.signoff);
 
   const ps = worksheet.page_settings;
+  const groupedExamples = useMemo(() => {
+    const groups: Array<{ id: string; label: string; items: ExampleMeta[] }> = [
+      { id: "structural", label: t("exGroup.structural"), items: [] },
+      { id: "mechanical", label: t("exGroup.mechanical"), items: [] },
+      { id: "thermalFluid", label: t("exGroup.thermalFluid"), items: [] },
+      { id: "controlPlots", label: t("exGroup.controlPlots"), items: [] },
+    ];
+    for (const ex of examples) {
+      const key = `${ex.id} ${ex.title}`.toLowerCase();
+      if (/(beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм)/.test(key)) {
+        groups[0].items.push(ex);
+      } else if (/(shaft|gear|flange|bearing|вал|зубч|фланц|подшип)/.test(key)) {
+        groups[1].items.push(ex);
+      } else if (/(hydraul|thermal|water|air|гидрав|тепло)/.test(key)) {
+        groups[2].items.push(ex);
+      } else {
+        groups[3].items.push(ex);
+      }
+    }
+    return groups.filter((g) => g.items.length > 0);
+  }, [examples, t]);
   const totalVarsCount = useMemo(
     () => extractWorksheetVariables(worksheet.regions).length,
     [worksheet.regions]
@@ -1173,10 +1194,14 @@ export const App: React.FC = () => {
               <option value="" disabled>
                 {t("top.examplesPlaceholder")}
               </option>
-              {examples.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  {ex.title}
-                </option>
+              {groupedExamples.map((grp) => (
+                <optgroup key={grp.id} label={grp.label}>
+                  {grp.items.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.title}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
 
@@ -1806,8 +1831,33 @@ export const App: React.FC = () => {
                 </select>
               </label>
               <label className="om-inline-field">
+                {t("doc.numFormat")}
+                <select
+                  aria-label="Формат чисел"
+                  value={ps.number_format || "general"}
+                  onChange={(e) =>
+                    updatePageSettings({
+                      number_format: e.target.value as
+                        | "general"
+                        | "fixed"
+                        | "scientific"
+                        | "engineering",
+                    })
+                  }
+                >
+                  <option value="general">{t("doc.fmtGeneral")}</option>
+                  <option value="fixed">{t("doc.fmtFixed")}</option>
+                  <option value="scientific">{t("doc.fmtScientific")}</option>
+                  <option value="engineering">{t("doc.fmtEngineering")}</option>
+                </select>
+              </label>
+              <label className="om-inline-field">
                 {t("doc.zoom")}
-                <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+                <select
+                  aria-label="Масштаб листа"
+                  value={zoom}
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                >
                   {[0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].map((z) => (
                     <option key={z} value={z}>
                       {Math.round(z * 100)}%
@@ -2143,6 +2193,8 @@ export const App: React.FC = () => {
           <VariablesDrawer
             regions={worksheet.regions}
             selectedId={selectedId}
+            numberFormat={ps.number_format || "general"}
+            precision={ps.precision || 4}
             onSelectRegion={focusAndScrollToRegion}
             onClose={() => setShowVariables(false)}
           />
