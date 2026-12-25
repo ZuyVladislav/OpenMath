@@ -384,13 +384,18 @@ def evaluate_single_mcdx(
     p = pathlib.Path(path)
 
     try:
+        t_read0 = time.perf_counter()
         ws_raw = read_mcdx(p)
+        read_ms = round((time.perf_counter() - t_read0) * 1000, 1)
     except Exception as exc:
+        read_ms = round((time.perf_counter() - t0) * 1000, 1)
         return {
             "filename": p.name,
             "status": "read_error",
             "error": f"{type(exc).__name__}: {exc}",
-            "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "duration_ms": read_ms,
+            "read_ms": read_ms,
+            "eval_ms": 0.0,
             "total": 0,
             "matched": 0,
             "errored": 1,
@@ -436,14 +441,19 @@ def evaluate_single_mcdx(
     )
 
     try:
+        t_eval0 = time.perf_counter()
         ws_eval = evaluate_worksheet(ws_raw)
+        eval_ms = round((time.perf_counter() - t_eval0) * 1000, 1)
     except Exception as exc:
+        eval_ms = round((time.perf_counter() - t_eval0) * 1000, 1)
         n_total = max(1, len(cached_by_id))
         return {
             "filename": p.name,
             "status": "eval_crash",
             "error": f"{type(exc).__name__}: {exc}",
             "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "read_ms": read_ms,
+            "eval_ms": eval_ms,
             "total": len(cached_by_id),
             "matched": 0,
             "errored": n_total,
@@ -569,6 +579,8 @@ def evaluate_single_mcdx(
         "filename": p.name,
         "status": "ok",
         "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
+        "read_ms": read_ms,
+        "eval_ms": eval_ms,
         "total": total,
         "matched": matched,
         "errored": errored,
@@ -840,8 +852,27 @@ def evaluate_corpus_dir(
     sc_adj_total = max(0, sc_total_numeric - sc_prng_count)
     sc_adj_rate = round(100.0 * sc_matched / sc_adj_total, 2) if sc_adj_total > 0 else 0.0
 
+    # Timing breakdown (read_ms vs eval_ms) and slowest files profiling
+    total_read_ms = round(sum(float(f.get("read_ms", 0.0)) for f in per_file), 1)
+    total_eval_ms = round(sum(float(f.get("eval_ms", 0.0)) for f in per_file), 1)
+    durs = sorted(float(f.get("duration_ms", 0.0)) for f in per_file)
+    median_ms = round(durs[len(durs) // 2], 1) if durs else 0.0
+    p95_ms = round(durs[min(len(durs) - 1, int(0.95 * len(durs)))], 1) if durs else 0.0
+    slowest_files = [
+        {
+            "filename": f["filename"],
+            "status": f["status"],
+            "duration_ms": f.get("duration_ms", 0.0),
+            "read_ms": f.get("read_ms", 0.0),
+            "eval_ms": f.get("eval_ms", 0.0),
+            "matched": f.get("matched", 0),
+            "total": f.get("total", 0),
+        }
+        for f in sorted(per_file, key=lambda x: float(x.get("duration_ms", 0.0)), reverse=True)[:10]
+    ]
+
     return {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "corpus_name": cdir.name,
         "tolerances": {"rel_tol": rel_tol, "abs_tol": abs_tol},
         "elapsed_sec": round(time.perf_counter() - t_all, 2),
@@ -860,6 +891,13 @@ def evaluate_corpus_dir(
             "eval_only_match_rate_pct": eval_only_rate,
             "non_prng_adjusted_total": adj_total,
             "non_prng_adjusted_match_rate_pct": adj_rate,
+            "timing": {
+                "total_read_ms": total_read_ms,
+                "total_eval_ms": total_eval_ms,
+                "median_ms": median_ms,
+                "p95_ms": p95_ms,
+                "slowest_files": slowest_files,
+            },
             "self_contained": {
                 "total_files": sc_files,
                 "readable_files": sc_readable,

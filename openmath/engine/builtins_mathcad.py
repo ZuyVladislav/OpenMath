@@ -27,6 +27,7 @@ from openmath.engine.fem_frame_modal import make_fem_frame_modal_builtins
 from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
+from openmath.engine.optimization import make_optimization_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
 from openmath.engine.symbolic_advanced import make_symbolic_advanced_builtins
 from openmath.engine.thermo_fluids import make_thermo_fluids_builtins
@@ -777,7 +778,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, loc, sc: sp_stats.logistic.ppf(v, loc=loc, scale=sc), p, float(_strip_dimless(l)), float(_strip_dimless(s)))
 
     def rlogis_fn(m: Any, l: Any, s: Any) -> np.ndarray:
-        return sp_stats.logistic.rvs(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)), random_state=42)
+        return np.random.default_rng(42).logistic(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)))
 
     def dgeom_fn(k: Any, p: Any) -> Any:
         # Mathcad Prime geometric distribution is 0-based: P(X=k) = p*(1-p)^k, k=0,1,2,...
@@ -790,7 +791,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, pr: sp_stats.geom.ppf(v, pr, loc=-1), q, float(_strip_dimless(p)))
 
     def rgeom_fn(m: Any, p: Any) -> np.ndarray:
-        return sp_stats.geom.rvs(float(_strip_dimless(p)), loc=-1, size=int(_strip_dimless(m)), random_state=42).astype(float)
+        return (np.random.default_rng(42).geometric(float(_strip_dimless(p)), size=int(_strip_dimless(m))) - 1).astype(float)
 
     def dnbinom_fn(k: Any, size: Any, p: Any) -> Any:
         return _dist_eval(sp_stats.nbinom.pmf, k, float(_strip_dimless(size)), float(_strip_dimless(p)))
@@ -802,7 +803,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(sp_stats.nbinom.ppf, q, float(_strip_dimless(size)), float(_strip_dimless(p)))
 
     def rnbinom_fn(m: Any, size: Any, p: Any) -> np.ndarray:
-        return sp_stats.nbinom.rvs(float(_strip_dimless(size)), float(_strip_dimless(p)), size=int(_strip_dimless(m)), random_state=42).astype(float)
+        return np.random.default_rng(42).negative_binomial(float(_strip_dimless(size)), float(_strip_dimless(p)), size=int(_strip_dimless(m))).astype(float)
 
     def dhypergeom_fn(m_k: Any, a: Any, b: Any, n: Any) -> Any:
         aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
@@ -818,7 +819,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def rhypergeom_fn(m: Any, a: Any, b: Any, n: Any) -> np.ndarray:
         aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
-        return sp_stats.hypergeom.rvs(aa + bb, aa, nn, size=int(_strip_dimless(m)), random_state=42).astype(float)
+        return np.random.default_rng(42).hypergeometric(aa, bb, nn, size=int(_strip_dimless(m))).astype(float)
 
     def dcauchy_fn(x: Any, l: Any, s: Any) -> Any:
         return _dist_eval(lambda v, loc, sc: sp_stats.cauchy.pdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
@@ -1500,4 +1501,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_symbolic_advanced_builtins(),
         **make_fatigue_fracture_builtins(),
         **make_thermo_fluids_builtins(),
+        **make_optimization_builtins(),
     }
