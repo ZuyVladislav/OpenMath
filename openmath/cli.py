@@ -11,6 +11,7 @@ from openmath import __version__
 from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
+from openmath.checks import extract_design_checks, format_design_checks_text
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets, format_diff_text
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
@@ -104,6 +105,15 @@ def main(argv: list[str] | None = None) -> int:
     p_lint.add_argument("input", help="Path to .omath.json or .mcdx")
     p_lint.add_argument("--json", dest="as_json", action="store_true", help="Output report as JSON")
     p_lint.add_argument("--strict", action="store_true", help="Treat warnings as failures (non-zero exit code)")
+
+    # checks (normative design checks summary)
+    p_chk = sub.add_parser(
+        "checks",
+        help="Extract normative Design Checks summary table (inequalities, verdicts, utilization, safety factors)",
+    )
+    p_chk.add_argument("input", help="Path to .omath.json or .mcdx")
+    p_chk.add_argument("--strict", action="store_true", help="Return non-zero exit code if zero checks are found or any check fails")
+    p_chk.add_argument("--json", dest="as_json", action="store_true", help="Output Design Checks report as JSON")
 
     # diff
     p_diff = sub.add_parser("diff", help="Semantic engineering diff between two revisions (.omath.json / .mcdx)")
@@ -310,6 +320,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_lint_report_text(report))
         return 0 if report.ok else 1
+
+    if args.command == "checks":
+        rep = extract_design_checks(args.input, auto_evaluate=True)
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_design_checks_text(rep))
+        if args.strict and (not rep.ok or rep.total_checks == 0):
+            return 1
+        return 0 if rep.ok else 1
 
     if args.command == "diff":
         rep = diff_worksheets(

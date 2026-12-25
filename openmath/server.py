@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from openmath import __version__
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
+from openmath.checks import DesignChecksReport, extract_design_checks
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
@@ -31,6 +32,7 @@ from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
+from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaffold_templates
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import sign_worksheet, verify_worksheet
@@ -76,6 +78,13 @@ class ScaffoldCreateRequest(BaseModel):
     author: str | None = None
     organization: str | None = None
     document_code: str | None = None
+
+
+class PortfolioBundleRequest(BaseModel):
+    worksheets: list[Worksheet] = Field(default_factory=list)
+    include_pdf: bool = False
+    strict: bool = False
+    project_title: str = "Реестр инженерных расчетов OpenMath"
 
 
 def create_app() -> FastAPI:
@@ -126,6 +135,35 @@ def create_app() -> FastAPI:
     @app.post("/api/lint", response_model=LintReport)
     def api_lint(worksheet: Worksheet, strict: bool = False) -> LintReport:
         return lint_worksheet(worksheet, strict=strict)
+
+    @app.post("/api/checks", response_model=DesignChecksReport)
+    def api_checks(worksheet: Worksheet) -> DesignChecksReport:
+        return extract_design_checks(worksheet, auto_evaluate=True)
+
+    @app.post("/api/portfolio/bundle")
+    def api_portfolio_bundle(req: PortfolioBundleRequest) -> Response:
+        if not req.worksheets:
+            raise HTTPException(status_code=400, detail="worksheets list must not be empty")
+        with tempfile.TemporaryDirectory(prefix="openmath_portfolio_api_") as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            sheet_files: list[pathlib.Path] = []
+            for idx, ws in enumerate(req.worksheets, start=1):
+                fpath = tmp_dir / f"sheet_{idx:02d}.omath.json"
+                fpath.write_text(ws.to_json(indent=2), encoding="utf-8")
+                sheet_files.append(fpath)
+            zip_out = tmp_dir / "OpenMath Project Bundle.zip"
+            build_project_bundle(
+                sheet_files,
+                zip_out,
+                include_pdf=req.include_pdf,
+                strict=req.strict,
+                project_title=req.project_title,
+            )
+            return Response(
+                content=zip_out.read_bytes(),
+                media_type="application/zip",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath Project Bundle.zip"'},
+            )
 
     @app.post("/api/diff")
     def api_diff(req: DiffRequest) -> Any:
