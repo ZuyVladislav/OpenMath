@@ -12,6 +12,7 @@ import {
 import { BatchModal } from "./components/BatchModal";
 import { CadSyncModal } from "./components/CadSyncModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
+import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
@@ -208,6 +209,7 @@ export const App: React.FC = () => {
   const [status, setStatus] = useState<string>("Готов");
   const [showBatch, setShowBatch] = useState(false);
   const [showCad, setShowCad] = useState(false);
+  const [showHotkeys, setShowHotkeys] = useState(false);
   const [reportMode, setReportMode] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
   const [fileDragActive, setFileDragActive] = useState(false);
@@ -726,12 +728,22 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (e.key === "F1") {
+        e.preventDefault();
+        setShowHotkeys((v) => !v);
+        return;
+      }
+
       if (e.key === "F9") {
         e.preventDefault();
         triggerEvaluate(worksheet);
         return;
       }
       if (e.key === "Escape") {
+        if (showHotkeys) {
+          setShowHotkeys(false);
+          return;
+        }
         if (searchOpen) {
           setSearchOpen(false);
           setSearchQuery("");
@@ -823,6 +835,7 @@ export const App: React.FC = () => {
     cursor,
     searchOpen,
     showErrorsPanel,
+    showHotkeys,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -1044,6 +1057,15 @@ export const App: React.FC = () => {
               onClick={() => setShowBatch(true)}
             >
               Пакет вариантов
+            </button>
+            <button
+              type="button"
+              className="om-btn om-help-btn"
+              title="Шпаргалка горячих клавиш (F1)"
+              aria-label="Шпаргалка горячих клавиш"
+              onClick={() => setShowHotkeys(true)}
+            >
+              ?
             </button>
           </div>
         </div>
@@ -1829,6 +1851,7 @@ export const App: React.FC = () => {
           onClose={() => setShowCad(false)}
         />
       )}
+      {showHotkeys && <HotkeysModal onClose={() => setShowHotkeys(false)} />}
     </div>
   );
 };
