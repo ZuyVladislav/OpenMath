@@ -334,8 +334,24 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                   +
                 </div>
               )}
-              {ps.header_text && (
-                <div className="om-page-header">{ps.header_text}</div>
+              {(ps.header_text || ps.header_date || ps.gost_stamp.organization) && (
+                <div className={`om-page-header ${ps.gost_frame ? "om-page-header-gost" : ""}`}>
+                  <span>{ps.header_text || (!ps.gost_frame ? worksheet.title : "")}</span>
+                  <span>
+                    {[ps.gost_stamp.organization, ps.header_date].filter(Boolean).join(" · ")}
+                  </span>
+                </div>
+              )}
+
+              {!ps.gost_frame && (ps.show_page_numbers !== false || ps.footer_text) && (
+                <div className="om-page-footer">
+                  <span>{ps.footer_text || ps.gost_stamp.organization || worksheet.author || ""}</span>
+                  {ps.show_page_numbers !== false && (
+                    <span>
+                      Лист {pageNum} из {maxPage}
+                    </span>
+                  )}
+                </div>
               )}
 
               {ps.gost_frame && (
@@ -354,7 +370,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     <div className="om-gost-col om-gost-sheet">
                       <div>Лист</div>
                       <strong>
-                        {pageNum}/{maxPage}
+                        {pageNum} из {maxPage}
                       </strong>
                     </div>
                   </div>

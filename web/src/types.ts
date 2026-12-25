@@ -25,6 +25,8 @@ export interface PageSettings {
   origin?: number;
   header_text?: string;
   footer_text?: string;
+  header_date?: string;
+  show_page_numbers?: boolean;
 }
 
 export interface EvalResult {
@@ -39,15 +41,24 @@ export interface EvalResult {
   plot_svg?: string | null;
   plot_series?: Array<{ label: string; x: number[]; y: number[]; axis?: "y1" | "y2" }> | null;
   plot_grid?: {
-    type: "contour" | "surface3d";
+    type: "contour" | "surface3d" | "quiver";
     x: number[];
     y: number[];
-    z: Array<Array<number | null>>;
+    z?: Array<Array<number | null>>;
+    u?: Array<Array<number | null>>;
+    v?: Array<Array<number | null>>;
+    mag?: Array<Array<number | null>>;
     x_unit?: string;
     y_unit?: string;
     z_unit?: string;
+    v_unit?: string;
+    v_label?: string;
+    u_expr?: string;
+    v_expr?: string;
     z_min?: number;
     z_max?: number;
+    mag_min?: number;
+    mag_max?: number;
   } | null;
   stdout?: string | null;
   solved_variables?: Record<string, { value: number; display: string; unit: string }> | null;
@@ -80,7 +91,7 @@ export interface Region {
   rows: Array<Array<string | number>>;
   column_units: string[];
 
-  plot_type?: "xy" | "contour" | "surface3d";
+  plot_type?: "xy" | "contour" | "surface3d" | "quiver";
   plot_title: string;
   plot_exprs: string[];
   plot_secondary_exprs?: string[];

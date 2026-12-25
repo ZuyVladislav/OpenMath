@@ -283,9 +283,9 @@ body,
 
 .om-page-badge {
   position: absolute;
-  top: 4px;
+  top: 2px;
   right: 10px;
-  font-size: 10px;
+  font-size: 9px;
   color: #9ca3af;
   pointer-events: none;
 }
@@ -343,7 +343,7 @@ body,
 }
 
 .om-gost-sheet {
-  width: 56px;
+  width: 68px;
   text-align: center;
 }
 
@@ -404,10 +404,37 @@ body,
 
 .om-page-header {
   position: absolute;
-  top: 4px;
-  left: 20px;
+  top: 16px;
+  left: 75px;
+  right: 38px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid #d1d5db;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 10px;
-  color: #6b7280;
+  color: #4b5563;
+  pointer-events: none;
+}
+
+.om-page-header-gost {
+  top: 23px;
+  left: 84px;
+  right: 28px;
+}
+
+.om-page-footer {
+  position: absolute;
+  bottom: 14px;
+  left: 75px;
+  right: 38px;
+  padding-top: 3px;
+  border-top: 1px solid #d1d5db;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 10px;
+  color: #4b5563;
   pointer-events: none;
 }
 
