@@ -13,6 +13,9 @@ from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
 from openmath.exporters.docx_exporter import export_docx
+from openmath.exporters.html_exporter import export_html
+from openmath.exporters.latex_exporter import export_latex
+from openmath.exporters.markdown_exporter import export_markdown
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
@@ -43,17 +46,17 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--validate", action="store_true", help="Run XSD/OPC validation")
 
     # export
-    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.omath.json")
+    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.tex/.md/.html/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
-    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .json)")
+    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .tex, .md, .html, .json)")
 
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx or .omath.json into .omath.json, .mcdx, .pdf, .docx, or .scad (auto-detected by extension)",
+        help="Convert .mcdx or .omath.json into .omath.json, .mcdx, .pdf, .docx, .tex, .md, .html, or .scad",
     )
     p_conv.add_argument("input", help="Input .omath.json or .mcdx")
-    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .scad)")
+    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .tex, .md, .html, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
     p_conv.add_argument(
@@ -122,6 +125,12 @@ def main(argv: list[str] | None = None) -> int:
             export_pdf(ws, out)
         elif suf == ".docx":
             export_docx(ws, out)
+        elif suf == ".tex":
+            export_latex(ws, out)
+        elif suf == ".md":
+            export_markdown(ws, out)
+        elif suf in (".html", ".htm"):
+            export_html(ws, out)
         elif suf == ".json":
             out.write_text(ws.to_json(indent=2), encoding="utf-8")
         else:
@@ -147,12 +156,21 @@ def main(argv: list[str] | None = None) -> int:
             export_pdf(ws, out)
         elif suf == ".docx":
             export_docx(ws, out)
+        elif suf == ".tex":
+            export_latex(ws, out)
+        elif suf == ".md":
+            export_markdown(ws, out)
+        elif suf in (".html", ".htm"):
+            export_html(ws, out)
         elif suf == ".json":
             out.write_text(ws.to_json(indent=2), encoding="utf-8")
         elif suf == ".scad":
             generate_openscad_from_worksheet(ws, out, template=args.scad_template)
         else:
-            print(f"Unsupported output extension: {suf}. Expected .omath.json, .mcdx, .pdf, .docx, or .scad.", file=sys.stderr)
+            print(
+                f"Unsupported output extension: {suf}. Expected .omath.json, .mcdx, .pdf, .docx, .tex, .md, .html, or .scad.",
+                file=sys.stderr,
+            )
             return 2
         print(f"Converted: {out.resolve()}")
         return 0

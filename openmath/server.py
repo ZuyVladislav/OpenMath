@@ -20,6 +20,9 @@ from openmath.cad.api import router as cad_router
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.docx_exporter import export_docx
+from openmath.exporters.html_exporter import worksheet_to_html
+from openmath.exporters.latex_exporter import worksheet_to_latex
+from openmath.exporters.markdown_exporter import worksheet_to_markdown
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
@@ -195,6 +198,33 @@ def create_app() -> FastAPI:
             )
         finally:
             tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/export/latex")
+    def api_export_latex(worksheet: Worksheet) -> Response:
+        tex_src, _figs = worksheet_to_latex(worksheet, auto_evaluate=True)
+        return Response(
+            content=tex_src.encode("utf-8"),
+            media_type="application/x-tex; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Report.tex"'},
+        )
+
+    @app.post("/api/export/markdown")
+    def api_export_markdown(worksheet: Worksheet) -> Response:
+        md_src, _figs = worksheet_to_markdown(worksheet, embed_svg_mode="data_uri", auto_evaluate=True)
+        return Response(
+            content=md_src.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Report.md"'},
+        )
+
+    @app.post("/api/export/html")
+    def api_export_html(worksheet: Worksheet) -> Response:
+        html_src = worksheet_to_html(worksheet, auto_evaluate=True)
+        return Response(
+            content=html_src.encode("utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Report.html"'},
+        )
 
     @app.post("/api/batch/zip")
     def api_batch_zip(req: BatchRequest) -> Response:
