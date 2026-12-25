@@ -43,9 +43,30 @@ export const TextRegionCard: React.FC<CardProps> = ({ region, selected, onChange
 export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [importErr, setImportErr] = useState<string | null>(null);
+  const [importNote, setImportNote] = useState<string | null>(null);
+  const [autoFitCols, setAutoFitCols] = useState<boolean>(true);
+  const [dragOver, setDragOver] = useState<boolean>(false);
 
   const colCount = Math.max(region.headers.length, region.rows[0]?.length || 2);
   const units = Array.from({ length: colCount }, (_, i) => region.column_units?.[i] || "");
+
+  const colWidthsPct = React.useMemo(() => {
+    if (!autoFitCols || colCount <= 1) {
+      return Array.from({ length: colCount }, () => `${(100 / Math.max(colCount, 1)).toFixed(2)}%`);
+    }
+    const weights = Array.from({ length: colCount }, (_, ci) => {
+      let maxLen = 5;
+      const h = region.headers[ci] || "";
+      const u = units[ci] || "";
+      maxLen = Math.max(maxLen, h.length * 1.15, u.length + 2);
+      for (const row of region.rows.slice(0, 120)) {
+        maxLen = Math.max(maxLen, String(row[ci] ?? "").length);
+      }
+      return Math.min(36, Math.max(5, maxLen));
+    });
+    const sum = weights.reduce((a, b) => a + b, 0) || colCount;
+    return weights.map((w) => `${Math.max(10, (w / sum) * 100).toFixed(2)}%`);
+  }, [autoFitCols, colCount, region.headers, region.rows, units]);
 
   const updateCell = (rIdx: number, cIdx: number, val: string) => {
     const nextRows = region.rows.map((row, ri) =>
@@ -68,12 +89,27 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
     onChange({ ...region, rows: [...region.rows, Array(colCount).fill("")] });
   };
 
+  const removeLastRow = () => {
+    if (region.rows.length <= 1) return;
+    onChange({ ...region, rows: region.rows.slice(0, -1) });
+  };
+
   const addCol = () => {
     onChange({
       ...region,
       headers: [...region.headers, `Col_${colCount + 1}`],
       column_units: [...units, ""],
       rows: region.rows.map((r) => [...r, ""]),
+    });
+  };
+
+  const removeLastCol = () => {
+    if (colCount <= 1) return;
+    onChange({
+      ...region,
+      headers: region.headers.slice(0, -1),
+      column_units: units.slice(0, -1),
+      rows: region.rows.map((r) => r.slice(0, -1)),
     });
   };
 
@@ -104,10 +140,9 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
     onChange({ ...region, headers: nextHeaders, column_units: nextUnits, rows: nextRows });
   };
 
-  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const runTableImport = async (file: File) => {
     setImportErr(null);
+    setImportNote(null);
     try {
       const parsed = await importTableFile(file);
       onChange({
@@ -117,10 +152,25 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
         rows: parsed.rows,
         column_units: parsed.column_units,
       });
+      setImportNote(`Загружено: ${parsed.rows.length}×${parsed.headers.length} (${file.name})`);
     } catch (err) {
       setImportErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      e.target.value = "";
+    }
+  };
+
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await runTableImport(file);
+    e.target.value = "";
+  };
+
+  const handleDropFile = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && /\.(xlsx|csv|tsv)$/i.test(file.name)) {
+      await runTableImport(file);
     }
   };
 
@@ -140,7 +190,15 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
   };
 
   return (
-    <div className="om-table-card">
+    <div
+      className={`om-table-card ${dragOver ? "om-table-drop-active" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDropFile}
+    >
       <div className="om-table-header-row">
         <input
           type="text"
@@ -149,31 +207,72 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           placeholder="Имя таблицы / матрицы (для формул)"
           onChange={(e) => onChange({ ...region, table_name: e.target.value })}
         />
-        {selected && (
-          <div className="om-table-actions" onMouseDown={(e) => e.stopPropagation()}>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".xlsx,.csv,.tsv"
-              style={{ display: "none" }}
-              onChange={handleImportExcel}
-            />
-            <button type="button" className="om-mini-btn" onClick={() => fileRef.current?.click()}>
-              Excel / CSV
-            </button>
-            <button type="button" className="om-mini-btn" onClick={handleExportCsv}>
-              Скачать CSV
-            </button>
-            <button type="button" className="om-mini-btn" onClick={addRow}>
-              + Строка
-            </button>
-            <button type="button" className="om-mini-btn" onClick={addCol}>
-              + Столбец
-            </button>
-          </div>
-        )}
+        <div className="om-table-actions" onMouseDown={(e) => e.stopPropagation()}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".xlsx,.csv,.tsv"
+            style={{ display: "none" }}
+            onChange={handleImportExcel}
+          />
+          <button
+            type="button"
+            className="om-mini-btn"
+            title="Импорт таблицы из Excel (.xlsx) или CSV/TSV"
+            onClick={() => fileRef.current?.click()}
+          >
+            Импорт CSV/XLSX
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            title="Экспортировать таблицу в CSV (UTF-8)"
+            onClick={handleExportCsv}
+          >
+            Экспорт CSV
+          </button>
+          <button
+            type="button"
+            className={`om-mini-btn ${autoFitCols ? "om-mini-btn-active" : ""}`}
+            title="Автоподбор ширины столбцов по содержимому"
+            onClick={() => setAutoFitCols((v) => !v)}
+          >
+            Автоширина
+          </button>
+          {selected && (
+            <>
+              <button type="button" className="om-mini-btn" onClick={addRow}>
+                + Стр
+              </button>
+              <button
+                type="button"
+                className="om-mini-btn"
+                disabled={region.rows.length <= 1}
+                onClick={removeLastRow}
+              >
+                − Стр
+              </button>
+              <button type="button" className="om-mini-btn" onClick={addCol}>
+                + Стлб
+              </button>
+              <button
+                type="button"
+                className="om-mini-btn"
+                disabled={colCount <= 1}
+                onClick={removeLastCol}
+              >
+                − Стлб
+              </button>
+            </>
+          )}
+        </div>
       </div>
       <table className="om-eng-table">
+        <colgroup>
+          {colWidthsPct.map((wPct, ci) => (
+            <col key={ci} style={{ width: wPct }} />
+          ))}
+        </colgroup>
         {region.headers.length > 0 && (
           <thead>
             <tr>
@@ -218,6 +317,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           ))}
         </tbody>
       </table>
+      {importNote && <div className="om-table-note">{importNote}</div>}
       {importErr && <div className="om-error-banner">{importErr}</div>}
     </div>
   );

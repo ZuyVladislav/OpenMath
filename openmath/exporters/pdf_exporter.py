@@ -780,19 +780,75 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
 
 def _wrap_text(c: canvas.Canvas, text: str, font_name: str, font_size: float, max_w: float) -> list[str]:
     lines: list[str] = []
+    safe_w = max(12.0, max_w)
     for para in text.splitlines() or [""]:
         words = para.split(" ")
         cur = ""
         for word in words:
+            if c.stringWidth(word, font_name, font_size) > safe_w:
+                if cur:
+                    lines.append(cur)
+                    cur = ""
+                chunk = ""
+                for ch in word:
+                    if c.stringWidth(chunk + ch, font_name, font_size) <= safe_w or not chunk:
+                        chunk += ch
+                    else:
+                        lines.append(chunk)
+                        chunk = ch
+                cur = chunk
+                continue
             trial = f"{cur} {word}".strip()
-            if c.stringWidth(trial, font_name, font_size) <= max_w or not cur:
+            if c.stringWidth(trial, font_name, font_size) <= safe_w or not cur:
                 cur = trial
             else:
                 lines.append(cur)
                 cur = word
         if cur:
             lines.append(cur)
-    return lines
+    return lines or [""]
+
+
+def _compute_pdf_table_col_widths(
+    c: canvas.Canvas,
+    hdr_cells: list[str] | None,
+    rows: list[list[Any]],
+    ncols: int,
+    usable_w: float,
+    font_size: float = 8.8,
+) -> list[float]:
+    """Auto-fit PDF table column widths from header and cell text measurements."""
+    if ncols <= 1:
+        return [usable_w]
+    raw_widths: list[float] = []
+    pad = 4.2 * mm
+    for ci in range(ncols):
+        max_w = 12.0 * mm
+        if hdr_cells and ci < len(hdr_cells):
+            hw = c.stringWidth(str(hdr_cells[ci]), _FONT_BOLD, font_size) + pad
+            max_w = max(max_w, hw)
+        for row in rows[:200]:
+            if ci < len(row):
+                txt = str(row[ci])
+                # Measure longest line in cell
+                for ln in txt.splitlines() or [""]:
+                    rw = c.stringWidth(ln[:64], _FONT_REGULAR, font_size) + pad
+                    max_w = max(max_w, rw)
+        raw_widths.append(min(max_w, usable_w * 0.55))
+
+    min_col = min(14.0 * mm, usable_w / (ncols * 1.6))
+    clamped = [max(min_col, w) for w in raw_widths]
+    total = sum(clamped)
+    if total <= 0:
+        return [usable_w / ncols] * ncols
+    scaled = [w * (usable_w / total) for w in clamped]
+    # Re-enforce minimum width if scaling compressed a narrow column too much
+    if any(w < min_col * 0.85 for w in scaled):
+        floor_w = min_col * 0.85
+        scaled = [max(floor_w, w) for w in scaled]
+        s_tot = sum(scaled)
+        scaled = [w * (usable_w / s_tot) for w in scaled]
+    return scaled
 
 
 def _build_math_latex(region: Region) -> str:
@@ -940,6 +996,7 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
         return False
 
     visible_regions = [r for r in ordered_regions if not _hidden_in_area(r)]
+    tbl_counter = 0
 
     for r_idx, region in enumerate(visible_regions):
         next_region = visible_regions[r_idx + 1] if (r_idx + 1) < len(visible_regions) else None
@@ -1010,45 +1067,80 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
                 y -= 4.5 * mm
 
         elif region.kind == "table":
+            tbl_counter += 1
             ncols = max(len(region.headers), max((len(r) for r in region.rows), default=1))
-            row_h = 6.5 * mm
-            col_w = usable_w / max(ncols, 1)
+            tbl_font_sz = 8.8
+            line_h = 3.9 * mm
             hdr_cells: list[str] | None = None
             if region.headers:
                 hdr_cells = [
                     f"{h}, {region.column_units[i]}" if (i < len(region.column_units) and region.column_units[i]) else h
                     for i, h in enumerate(region.headers)
                 ]
+            col_widths = _compute_pdf_table_col_widths(c, hdr_cells, region.rows, ncols, usable_w, tbl_font_sz)
 
-            def _draw_tbl_row(cells: list[Any], is_hdr: bool) -> None:
+            def _measure_tbl_row(cells: list[Any], is_hdr: bool) -> tuple[float, list[list[str]]]:
+                fname = _FONT_BOLD if is_hdr else _FONT_REGULAR
+                wrapped_cols: list[list[str]] = []
+                max_lines = 1
+                for ci in range(ncols):
+                    txt = str(cells[ci]) if ci < len(cells) else ""
+                    wlines = _wrap_text(c, txt, fname, tbl_font_sz, col_widths[ci] - 3.2 * mm)
+                    wrapped_cols.append(wlines)
+                    if len(wlines) > max_lines:
+                        max_lines = len(wlines)
+                rh = max(6.4 * mm, max_lines * line_h + 2.4 * mm)
+                return rh, wrapped_cols
+
+            def _draw_tbl_row(cells: list[Any], is_hdr: bool, precomputed: tuple[float, list[list[str]]] | None = None) -> None:
                 nonlocal y
+                rh, wrapped_cols = precomputed if precomputed is not None else _measure_tbl_row(cells, is_hdr)
+                fname = _FONT_BOLD if is_hdr else _FONT_REGULAR
                 c.setStrokeColor(colors.black)
                 c.setLineWidth(0.5)
                 c.setFillColor(colors.black)
-                c.setFont(_FONT_BOLD if is_hdr else _FONT_REGULAR, 9)
+                c.setFont(fname, tbl_font_sz)
+                cx = left_margin
                 for ci in range(ncols):
-                    cx = left_margin + ci * col_w
-                    c.rect(cx, y - row_h, col_w, row_h, stroke=1, fill=0)
-                    txt = str(cells[ci]) if ci < len(cells) else ""
-                    c.drawString(cx + 1.8 * mm, y - row_h + 2.0 * mm, txt[:32])
-                y -= row_h
+                    cw = col_widths[ci]
+                    c.rect(cx, y - rh, cw, rh, stroke=1, fill=0)
+                    wlines = wrapped_cols[ci]
+                    total_text_h = len(wlines) * line_h
+                    top_pad = max(1.2 * mm, (rh - total_text_h) / 2.0)
+                    ty = y - top_pad - 2.9 * mm
+                    for ln in wlines:
+                        if is_hdr:
+                            c.drawCentredString(cx + cw / 2.0, ty, ln)
+                        else:
+                            c.drawString(cx + 1.6 * mm, ty, ln)
+                        ty -= line_h
+                    cx += cw
+                y -= rh
 
-            # Keep title + header + at least 2 body rows together on start page
-            min_start_h = (5 * mm if region.table_name else 0) + (row_h if hdr_cells else 0) + min(2, len(region.rows)) * row_h + 4 * mm
+            hdr_measured = _measure_tbl_row(hdr_cells, True) if hdr_cells is not None else None
+            first_rows_h = sum(_measure_tbl_row(r, False)[0] for r in region.rows[:2])
+            min_start_h = (5.5 * mm) + (hdr_measured[0] if hdr_measured else 0.0) + first_rows_h + 4.0 * mm
             _ensure_space(min_start_h)
-            if region.table_name:
-                c.setFont(_FONT_BOLD, 10)
-                c.setFillColor(colors.black)
-                c.drawString(left_margin, y, region.table_name)
-                y -= 5 * mm
+
+            c.setFont(_FONT_BOLD, 9.8)
+            c.setFillColor(colors.black)
+            tbl_title = f"Таблица {tbl_counter} — {region.table_name}" if region.table_name else f"Таблица {tbl_counter}"
+            c.drawString(left_margin, y, _truncate_pdf_text(c, tbl_title, _FONT_BOLD, 9.8, usable_w))
+            y -= 5.2 * mm
             if hdr_cells is not None:
-                _draw_tbl_row(hdr_cells, is_hdr=True)
+                _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
             for r in region.rows:
-                if y - row_h < bottom_limit:
+                row_m = _measure_tbl_row(r, is_hdr=False)
+                if y - row_m[0] < bottom_limit:
                     _new_page()
+                    # GOST 2.105 continuation caption + repeated header row
+                    c.setFont(_FONT_ITALIC, 9.2)
+                    c.setFillColor(colors.black)
+                    c.drawString(left_margin, y, f"Продолжение таблицы {tbl_counter}")
+                    y -= 4.8 * mm
                     if hdr_cells is not None:
-                        _draw_tbl_row(hdr_cells, is_hdr=True)
-                _draw_tbl_row(r, is_hdr=False)
+                        _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
+                _draw_tbl_row(r, is_hdr=False, precomputed=row_m)
             y -= 5 * mm
 
         elif region.kind == "solve":
