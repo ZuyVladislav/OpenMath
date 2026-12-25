@@ -282,12 +282,114 @@ def _token_to_latex(tok: str) -> str:
     return tok
 
 
+def _ast_expr_to_latex(expr: str) -> str | None:
+    """Convert an algebraic expression to publication-grade 2D LaTeX (\\frac, \\sqrt, powers, units) via Python AST."""
+    import ast
+    from openmath.units import KNOWN_UNIT_SYMBOLS, UNIT_ALIASES
+
+    s = expr.strip()
+    if not s:
+        return ""
+    # Lightweight normalization for AST parsing (preserving unit tokens)
+    s_norm = s.replace("·", "*").replace("⋅", "*").replace("×", "*").replace("−", "-").replace("^", "**")
+    s_norm = re.sub(r"об\s*/\s*мин", "rpm", s_norm)
+    s_norm = re.sub(
+        r"(\d+(?:\.\d+)?)(\s+)([A-Za-zА-Яа-яЁёΑ-Ωα-ω°][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_°]*)",
+        r"\1*\3",
+        s_norm,
+    )
+    try:
+        tree = ast.parse(s_norm, mode="eval")
+    except Exception:
+        return None
+
+    def _prec(node: ast.AST) -> int:
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                return 1
+            if isinstance(node.op, (ast.Mult, ast.Div)):
+                return 2
+            if isinstance(node.op, ast.Pow):
+                return 3
+        return 4
+
+    def _emit(node: ast.AST) -> str:
+        if isinstance(node, ast.Expression):
+            return _emit(node.body)
+        if isinstance(node, ast.Constant):
+            return str(node.value)
+        if isinstance(node, ast.Name):
+            if node.id in KNOWN_UNIT_SYMBOLS or node.id in UNIT_ALIASES:
+                return rf"\mathrm{{{node.id}}}"
+            return identifier_to_latex(node.id)
+        if isinstance(node, ast.UnaryOp):
+            inner = _emit(node.operand)
+            if isinstance(node.op, ast.USub):
+                return f"-{inner}"
+            return inner
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Div):
+                return rf"\frac{{{_emit(node.left)}}}{{{_emit(node.right)}}}"
+            if isinstance(node.op, ast.Pow):
+                # Detect fractional root x**(1/n)
+                if (
+                    isinstance(node.right, ast.BinOp)
+                    and isinstance(node.right.op, ast.Div)
+                    and isinstance(node.right.left, ast.Constant)
+                    and node.right.left.value == 1
+                ):
+                    deg = _emit(node.right.right)
+                    if deg == "2":
+                        return rf"\sqrt{{{_emit(node.left)}}}"
+                    return rf"\sqrt[{deg}]{{{_emit(node.left)}}}"
+                base = _emit(node.left)
+                if isinstance(node.left, ast.BinOp):
+                    base = rf"\left({base}\right)"
+                return rf"{base}^{{{_emit(node.right)}}}"
+            if isinstance(node.op, ast.Mult):
+                l_s = _emit(node.left)
+                r_s = _emit(node.right)
+                if _prec(node.left) < 2:
+                    l_s = rf"\left({l_s}\right)"
+                if _prec(node.right) < 2:
+                    r_s = rf"\left({r_s}\right)"
+                # Omit \cdot between number and unit for cleaner engineering typography
+                if isinstance(node.left, ast.Constant) and isinstance(node.right, ast.Name) and (
+                    node.right.id in KNOWN_UNIT_SYMBOLS or node.right.id in UNIT_ALIASES
+                ):
+                    return rf"{l_s}\,{r_s}"
+                return rf"{l_s} \cdot {r_s}"
+            if isinstance(node.op, ast.Add):
+                return f"{_emit(node.left)} + {_emit(node.right)}"
+            if isinstance(node.op, ast.Sub):
+                r_s = _emit(node.right)
+                if isinstance(node.right, ast.BinOp) and isinstance(node.right.op, (ast.Add, ast.Sub)):
+                    r_s = rf"\left({r_s}\right)"
+                return f"{_emit(node.left)} - {r_s}"
+        if isinstance(node, ast.Call):
+            fn = ast.unparse(node.func)
+            args = [_emit(a) for a in node.args]
+            if fn == "sqrt" and len(args) == 1:
+                return rf"\sqrt{{{args[0]}}}"
+            if fn == "abs" and len(args) == 1:
+                return rf"\left|{args[0]}\right|"
+            if fn == "matrix" and len(node.args) == 1 and isinstance(node.args[0], ast.List):
+                if node.args[0].elts and isinstance(node.args[0].elts[0], ast.List):
+                    rows = [" & ".join(_emit(c) for c in r.elts) for r in node.args[0].elts if isinstance(r, ast.List)]
+                    return r"\begin{bmatrix} " + r" \\ ".join(rows) + r" \end{bmatrix}"
+            return rf"\mathrm{{{fn}}}\left({', '.join(args)}\right)"
+        if isinstance(node, ast.Subscript):
+            return rf"{_emit(node.value)}_{{{_emit(node.slice)}}}"
+        return ast.unparse(node)
+
+    return _emit(tree)
+
+
 def expr_to_latex(expr: str) -> str:
-    """Lightweight fallback formatter turning a canonical OpenMath expression into clean LaTeX."""
+    """Turn a canonical OpenMath expression into publication-grade 2D LaTeX (with \\frac, \\sqrt, subscripts)."""
     if not expr:
         return ""
     s = expr.strip()
-    op_tex = ""
     if ":=" in s:
         lhs, rhs = s.split(":=", 1)
         return f"{expr_to_latex(lhs)} := {expr_to_latex(rhs)}"
@@ -300,19 +402,16 @@ def expr_to_latex(expr: str) -> str:
             return f"{expr_to_latex(lhs)} ="
         return f"{expr_to_latex(lhs)} = {expr_to_latex(rhs)}"
 
-    # Replace sqrt(...)
+    ast_tex = _ast_expr_to_latex(s)
+    if ast_tex is not None:
+        return ast_tex
+
+    # Fallback regex formatter
     s = re.sub(r"\bsqrt\(([^()]+)\)", r"\\sqrt{\1}", s)
-    # Powers
     s = re.sub(r"\*\*([0-9]+)", r"^{\1}", s)
     s = re.sub(r"\*\*\(([^()]+)\)", r"^{\1}", s)
-    # Replace * with \cdot
     s = s.replace("*", r" \cdot ")
-    # Replace Greek Unicode characters
     for ch, cmd in GREEK_TO_LATEX.items():
         s = s.replace(ch, cmd + " ")
-    # Replace subscripts like sigma_max
-    def _sub_rep(m: re.Match[str]) -> str:
-        return identifier_to_latex(m.group(0))
-
-    s = re.sub(r"\b[A-Za-zΑ-Ωα-ω]+_[A-Za-zА-Яа-яЁё0-9_]+\b", _sub_rep, s)
-    return s.strip() + op_tex
+    s = re.sub(r"\b[A-Za-zΑ-Ωα-ω]+_[A-Za-zА-Яа-яЁё0-9_]+\b", lambda m: identifier_to_latex(m.group(0)), s)
+    return s.strip()

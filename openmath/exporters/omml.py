@@ -50,30 +50,30 @@ def _make_m_run(text: str, italic: bool = True, bold: bool = False) -> etree._El
     return r
 
 
-def _convert_mml_children(nodes: list[etree._Element], parent: etree._Element) -> None:
+def _convert_mml_children(nodes: list[etree._Element], parent: etree._Element, force_normal: bool = False) -> None:
     for node in nodes:
-        for omml_el in _convert_mml_node(node):
+        for omml_el in _convert_mml_node(node, force_normal=force_normal):
             parent.append(omml_el)
 
 
-def _convert_mml_node(node: etree._Element) -> list[etree._Element]:
+def _convert_mml_node(node: etree._Element, force_normal: bool = False) -> list[etree._Element]:
     """Recursively translate a Presentation MathML node to a list of OMML elements."""
     tag = _lname(node.tag)
+    node_normal = force_normal or (node.get("mathvariant", "") == "normal")
 
     if tag in ("math", "mrow", "mstyle", "mpadded", "semantics"):
         out: list[etree._Element] = []
         for ch in node:
             if _lname(ch.tag) == "annotation":
                 continue
-            out.extend(_convert_mml_node(ch))
+            out.extend(_convert_mml_node(ch, force_normal=node_normal))
         return out
 
     if tag == "mi":
         txt = (node.text or "").strip()
         if not txt:
             return []
-        variant = node.get("mathvariant", "")
-        is_normal = variant == "normal" or len(txt) > 1
+        is_normal = node_normal or len(txt) > 1
         return [_make_m_run(txt, italic=not is_normal)]
 
     if tag == "mn":
@@ -84,6 +84,8 @@ def _convert_mml_node(node: etree._Element) -> list[etree._Element]:
         txt = (node.text or "").strip()
         if not txt:
             return []
+        if txt == "≔":
+            txt = ":="
         # Add thin spacing around binary operators
         if txt in ("=", "+", "-", "−", "·", "×", "→", ":=", "≤", "≥", "≠", "<", ">"):
             return [_make_m_run(f" {txt} ", italic=False)]
