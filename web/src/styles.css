@@ -688,6 +688,14 @@ body,
   white-space: nowrap;
 }
 
+.om-marquee-rect {
+  position: absolute;
+  border: 1.5px dashed #1d4ed8;
+  background: rgba(29, 78, 216, 0.08);
+  pointer-events: none;
+  z-index: 25;
+}
+
 .om-mini-btn {
   font-size: 11px;
   padding: 2px 6px;

@@ -97,6 +97,21 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     // Verify 3D surface (<polygon>) and contour plot SVGs rendered on page 2
     await expect(page.locator(".om-plot-svg svg polygon").first()).toBeVisible();
 
+    // 8. Test Milestone 3 UX: Mathcad hotkeys (Ctrl+Shift+T), multi-select copy/paste (Ctrl+C/V), Auto-Paginate A4
+    const beforeHotkeyCount = await page.locator(".om-region").count();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Shift+T");
+    await expect(page.locator(".om-region")).toHaveCount(beforeHotkeyCount + 1);
+    // Copy & paste the selected block via its handle (not inside textarea)
+    await page.locator(".om-region").last().locator(".om-region-handle").click();
+    await page.keyboard.press("Control+c");
+    await page.keyboard.press("Control+v");
+    await expect(page.locator(".om-region")).toHaveCount(beforeHotkeyCount + 2);
+    // Test Auto-Paginate A4 button on Document & GOST tab
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await page.getByRole("button", { name: "Авторазбивка A4" }).click();
+    await expect(page.locator(".om-status")).toContainText("авторазбивка");
+
     expect(consoleErrors).toEqual([]);
   });
 });

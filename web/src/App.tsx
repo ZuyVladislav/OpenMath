@@ -50,6 +50,40 @@ function reflowNoOverlap(regions: Region[], anchorId: string, gridStep: number):
   return regions.map((r) => shifted.get(r.id) ?? r);
 }
 
+function paginateRegions(regions: Region[], ps: Worksheet["page_settings"]): Region[] {
+  const pageH = ps.orientation === "landscape" ? 210 : 297;
+  const topStart = Math.max(15, ps.margin_top_mm || 15);
+  const bottomLimit = pageH - (ps.gost_frame ? 28 : Math.max(15, ps.margin_bottom_mm || 15));
+  const step = ps.grid_step_mm || 5;
+
+  const sorted = [...regions].sort((a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x);
+  const placed: Region[] = [];
+  let curPage = 1;
+  let pageOverflowShift = 0;
+  let lastOrigPage = 1;
+
+  for (const r of sorted) {
+    const origP = r.page || 1;
+    if (origP > lastOrigPage) {
+      curPage = Math.max(curPage + 1, origP);
+      pageOverflowShift = 0;
+      lastOrigPage = origP;
+    }
+    const h = estimateRegionHeightMm(r);
+    let targetY = r.y - pageOverflowShift;
+    if (targetY < topStart) targetY = topStart;
+    // Never slice a plot, table, or solve block across page boundary
+    if (targetY + h > bottomLimit && targetY > topStart + 2) {
+      curPage += 1;
+      pageOverflowShift = r.y - topStart;
+      targetY = topStart;
+    }
+    targetY = Math.round(targetY / step) * step;
+    placed.push({ ...r, page: curPage, y: targetY });
+  }
+  return placed;
+}
+
 function makeBlankRegion(kind: RegionKind, y: number, page: number, presetExpr?: string): Region {
   const id = `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const base: Region = {
@@ -156,7 +190,8 @@ export const App: React.FC = () => {
   const [past, setPast] = useState<Worksheet[]>([]);
   const [future, setFuture] = useState<Worksheet[]>([]);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<CanvasCursor | null>(null);
   const [activeTab, setActiveTab] = useState<RibbonTab>("math");
@@ -169,21 +204,29 @@ export const App: React.FC = () => {
   const activeMathFieldRef = useRef<MathfieldElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const evalTimerRef = useRef<number | null>(null);
+  const evalAbortRef = useRef<AbortController | null>(null);
 
   const triggerEvaluate = useCallback((ws: Worksheet) => {
     if (evalTimerRef.current) {
       window.clearTimeout(evalTimerRef.current);
     }
+    if (evalAbortRef.current) {
+      evalAbortRef.current.abort();
+    }
     setStatus("Пересчёт...");
+    const delayMs = ws.regions.length > 80 ? 450 : 220;
     evalTimerRef.current = window.setTimeout(async () => {
+      const ctrl = new AbortController();
+      evalAbortRef.current = ctrl;
       try {
-        const evaluated = await evaluateWorksheet(ws);
+        const evaluated = await evaluateWorksheet(ws, ctrl.signal);
         setWorksheet(evaluated);
         setStatus("Пересчитано");
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setStatus(`Ошибка API: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, 220);
+    }, delayMs);
   }, []);
 
   const commitWorksheet = useCallback(
@@ -257,16 +300,145 @@ export const App: React.FC = () => {
     [autoReflow, commitWorksheet]
   );
 
+  const handleSelect = useCallback((id: string | null, additive = false) => {
+    if (!id) {
+      setSelectedIds([]);
+      return;
+    }
+    setCursor(null);
+    if (additive) {
+      setSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      );
+    } else {
+      setSelectedIds([id]);
+    }
+  }, []);
+
+  const handleMoveRegions = useCallback(
+    (updates: Array<{ id: string; x: number; y: number }>, pushHistory = true) => {
+      const map = new Map(updates.map((u) => [u.id, u]));
+      commitWorksheet(
+        (prev) => ({
+          ...prev,
+          regions: prev.regions.map((r) => {
+            const u = map.get(r.id);
+            return u ? { ...r, x: u.x, y: u.y } : r;
+          }),
+        }),
+        pushHistory
+      );
+    },
+    [commitWorksheet]
+  );
+
   const handleDeleteRegion = useCallback(
     (id: string) => {
       commitWorksheet((prev) => ({
         ...prev,
         regions: prev.regions.filter((r) => r.id !== id),
       }));
-      setSelectedId((cur) => (cur === id ? null : cur));
+      setSelectedIds((cur) => cur.filter((x) => x !== id));
     },
     [commitWorksheet]
   );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const delSet = new Set(selectedIds);
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: prev.regions.filter((r) => !delSet.has(r.id)),
+    }));
+    setSelectedIds([]);
+  }, [selectedIds, commitWorksheet]);
+
+  const handleCopySelected = useCallback(
+    (cut = false) => {
+      if (selectedIds.length === 0) return;
+      const selSet = new Set(selectedIds);
+      const picked = worksheet.regions.filter((r) => selSet.has(r.id));
+      if (picked.length === 0) return;
+      try {
+        window.localStorage.setItem("openmath_clipboard_v1", JSON.stringify(picked));
+      } catch {
+        // ignore storage quota errors
+      }
+      setStatus(`${cut ? "Вырезано" : "Скопировано"} блоков: ${picked.length}`);
+      if (cut) {
+        commitWorksheet((prev) => ({
+          ...prev,
+          regions: prev.regions.filter((r) => !selSet.has(r.id)),
+        }));
+        setSelectedIds([]);
+      }
+    },
+    [selectedIds, worksheet.regions, commitWorksheet]
+  );
+
+  const handlePasteBlocks = useCallback(() => {
+    let raw = "";
+    try {
+      raw = window.localStorage.getItem("openmath_clipboard_v1") || "";
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    try {
+      const items = JSON.parse(raw) as Region[];
+      if (!Array.isArray(items) || items.length === 0) return;
+      const minX = Math.min(...items.map((r) => r.x));
+      const minY = Math.min(...items.map((r) => r.y));
+      const basePage = cursor?.page ?? items[0].page ?? 1;
+      const dx = cursor ? cursor.x - minX : 10;
+      const dy = cursor ? cursor.y - minY : 15;
+      const clones = items.map((r, idx) => ({
+        ...r,
+        id: `r_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        page: basePage,
+        x: Math.max(10, Math.min(175, Math.round(r.x + dx))),
+        y: Math.max(10, Math.min(260, Math.round(r.y + dy))),
+        alias: null,
+      }));
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: [...prev.regions, ...clones],
+      }));
+      setSelectedIds(clones.map((c) => c.id));
+      setCursor(null);
+      setStatus(`Вставлено блоков: ${clones.length}`);
+    } catch {
+      // ignore invalid clipboard JSON
+    }
+  }, [cursor, commitWorksheet]);
+
+  const handleAlignSelected = useCallback(
+    (axis: "left" | "top") => {
+      if (selectedIds.length < 2) return;
+      const selSet = new Set(selectedIds);
+      const picked = worksheet.regions.filter((r) => selSet.has(r.id));
+      if (picked.length < 2) return;
+      const targetVal =
+        axis === "left"
+          ? Math.min(...picked.map((r) => r.x))
+          : Math.min(...picked.map((r) => r.y));
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: prev.regions.map((r) =>
+          selSet.has(r.id) ? (axis === "left" ? { ...r, x: targetVal } : { ...r, y: targetVal }) : r
+        ),
+      }));
+    },
+    [selectedIds, worksheet.regions, commitWorksheet]
+  );
+
+  const handleAutoPaginate = useCallback(() => {
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: paginateRegions(prev.regions, prev.page_settings),
+    }));
+    setStatus("Выполнена авторазбивка по страницам A4");
+  }, [commitWorksheet]);
 
   const handleDuplicateRegion = useCallback(
     (id: string) => {
@@ -283,7 +455,7 @@ export const App: React.FC = () => {
         if (autoReflow) {
           nextRegions = reflowNoOverlap(nextRegions, copy.id, prev.page_settings.grid_step_mm || 5);
         }
-        setSelectedId(copy.id);
+        setSelectedIds([copy.id]);
         return { ...prev, regions: nextRegions };
       });
     },
@@ -301,14 +473,30 @@ export const App: React.FC = () => {
         reg.text = initialExpr;
       }
       commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-      setSelectedId(reg.id);
+      setSelectedIds([reg.id]);
       setAutoFocusId(reg.id);
       setCursor(null);
     },
     [commitWorksheet]
   );
 
-  // Keyboard shortcuts: Ctrl+Z, Ctrl+Y, Ctrl+D + Mathcad click-and-type anywhere on sheet
+  const addRegion = useCallback(
+    (kind: RegionKind, presetExpr?: string) => {
+      const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
+      const onLast = worksheet.regions.filter((r) => (r.page || 1) === maxPage);
+      const maxY = onLast.reduce((acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)), 15);
+      const targetPage = cursor?.page ?? (maxY > 245 ? maxPage + 1 : maxPage);
+      const nextY = cursor?.y ?? (maxY > 245 ? 20 : Math.min(250, Math.ceil(maxY / 5) * 5 + 5));
+      const reg = makeBlankRegion(kind, nextY, targetPage, presetExpr);
+      if (cursor) reg.x = cursor.x;
+      commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+      setSelectedIds([reg.id]);
+      setCursor(null);
+    },
+    [minPages, worksheet.regions, cursor, commitWorksheet]
+  );
+
+  // Mathcad Prime 1-to-1 keyboard shortcuts + multi-select clipboard + click-and-type
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -317,40 +505,96 @@ export const App: React.FC = () => {
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "MATH-FIELD");
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !inEditable) {
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (e.key === "F9") {
         e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !inEditable) {
+        triggerEvaluate(worksheet);
+        return;
+      }
+      if (e.key === "Escape") {
+        setSelectedIds([]);
+        setCursor(null);
+        return;
+      }
+      if (ctrl && e.shiftKey && key === "t") {
         e.preventDefault();
-        handleRedo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selectedId && !inEditable) {
+        addRegion("text");
+        return;
+      }
+      if (ctrl && e.shiftKey && key === "m") {
         e.preventDefault();
-        handleDuplicateRegion(selectedId);
-      } else if (!inEditable && !e.ctrlKey && !e.metaKey && !e.altKey && cursor) {
-        if (e.key === '"') {
+        addRegion("math", "M := matrix([[1, 0], [0, 1]])");
+        return;
+      }
+      if (ctrl && e.shiftKey && key === "p") {
+        e.preventDefault();
+        addRegion("program");
+        return;
+      }
+      if (ctrl && e.shiftKey && key === "a") {
+        e.preventDefault();
+        addRegion("area");
+        return;
+      }
+      if (ctrl && !e.shiftKey && key === "2" && !inEditable) {
+        e.preventDefault();
+        addRegion("plot");
+        return;
+      }
+
+      if (!inEditable) {
+        if (ctrl && key === "z") {
           e.preventDefault();
-          handleCreateAt(cursor.page, cursor.x, cursor.y, "text", "");
-        } else if (e.key.length === 1 && /[A-Za-zА-Яа-яЁё0-9_(]/.test(e.key)) {
+          if (e.shiftKey) handleRedo();
+          else handleUndo();
+        } else if (ctrl && key === "y") {
           e.preventDefault();
-          handleCreateAt(cursor.page, cursor.x, cursor.y, "math", e.key);
+          handleRedo();
+        } else if (ctrl && key === "c" && selectedIds.length > 0) {
+          e.preventDefault();
+          handleCopySelected(false);
+        } else if (ctrl && key === "x" && selectedIds.length > 0) {
+          e.preventDefault();
+          handleCopySelected(true);
+        } else if (ctrl && key === "v") {
+          e.preventDefault();
+          handlePasteBlocks();
+        } else if (ctrl && key === "d" && selectedId) {
+          e.preventDefault();
+          handleDuplicateRegion(selectedId);
+        } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
+          e.preventDefault();
+          handleDeleteSelected();
+        } else if (!ctrl && !e.altKey && cursor) {
+          if (e.key === '"') {
+            e.preventDefault();
+            handleCreateAt(cursor.page, cursor.x, cursor.y, "text", "");
+          } else if (e.key.length === 1 && /[A-Za-zА-Яа-яЁё0-9_(]/.test(e.key)) {
+            e.preventDefault();
+            handleCreateAt(cursor.page, cursor.x, cursor.y, "math", e.key);
+          }
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, handleDuplicateRegion, handleCreateAt, selectedId, cursor]);
-
-  const addRegion = (kind: RegionKind, presetExpr?: string) => {
-    const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
-    const onLast = worksheet.regions.filter((r) => (r.page || 1) === maxPage);
-    const maxY = onLast.reduce((acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)), 15);
-    const targetPage = maxY > 245 ? maxPage + 1 : maxPage;
-    const nextY = maxY > 245 ? 20 : Math.min(250, Math.ceil(maxY / 5) * 5 + 5);
-    const reg = makeBlankRegion(kind, nextY, targetPage, presetExpr);
-    commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-    setSelectedId(reg.id);
-  };
+  }, [
+    handleUndo,
+    handleRedo,
+    handleDuplicateRegion,
+    handleCopySelected,
+    handlePasteBlocks,
+    handleDeleteSelected,
+    handleCreateAt,
+    addRegion,
+    triggerEvaluate,
+    worksheet,
+    selectedId,
+    selectedIds,
+    cursor,
+  ]);
 
   const handleInsertLatex = (snippet: string) => {
     const mf = activeMathFieldRef.current;
@@ -454,7 +698,7 @@ export const App: React.FC = () => {
                 const ws = await loadExample(e.target.value);
                 setPast((h) => [...h.slice(-49), worksheet]);
                 setWorksheet(ws);
-                setSelectedId(null);
+                setSelectedIds([]);
                 setStatus("Готов");
               }}
             >
@@ -664,7 +908,7 @@ export const App: React.FC = () => {
                     samples: 22,
                   };
                   commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedId(reg.id);
+                  setSelectedIds([reg.id]);
                 }}
               >
                 + Контур (Contour)
@@ -692,7 +936,7 @@ export const App: React.FC = () => {
                     elevation: 28,
                   };
                   commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedId(reg.id);
+                  setSelectedIds([reg.id]);
                 }}
               >
                 + 3D Поверхность
@@ -723,6 +967,32 @@ export const App: React.FC = () => {
               >
                 Авто-сдвиг
               </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Перенести выходящие за границы A4 блоки и графики целиком на следующую страницу"
+                onClick={handleAutoPaginate}
+              >
+                Авторазбивка A4
+              </button>
+              {selectedIds.length >= 2 && (
+                <>
+                  <button
+                    type="button"
+                    className="om-tool"
+                    onClick={() => handleAlignSelected("left")}
+                  >
+                    ⇤ Выровнять слева ({selectedIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="om-tool"
+                    onClick={() => handleAlignSelected("top")}
+                  >
+                    ⇡ Выровнять сверху
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={`om-tool ${ps.gost_frame ? "om-tool-active" : ""}`}
@@ -797,18 +1067,20 @@ export const App: React.FC = () => {
         <UnitsPalette onInsertLatex={handleInsertLatex} />
         <MathCanvas
           worksheet={worksheet}
-          selectedId={selectedId}
+          selectedIds={selectedIds}
           autoFocusId={autoFocusId}
           cursor={cursor}
           zoom={zoom}
           minPages={minPages}
-          onSelect={(id) => {
-            setSelectedId(id);
-            if (id) setCursor(null);
+          onSelect={handleSelect}
+          onSelectMany={(ids) => {
+            setSelectedIds(ids);
+            if (ids.length > 0) setCursor(null);
           }}
           onSetCursor={setCursor}
           onCreateAt={handleCreateAt}
           onUpdateRegion={handleUpdateRegion}
+          onMoveRegions={handleMoveRegions}
           onDuplicateRegion={handleDuplicateRegion}
           onDeleteRegion={handleDeleteRegion}
           onFocusMathField={(mf) => {
