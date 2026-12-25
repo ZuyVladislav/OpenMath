@@ -461,8 +461,50 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     window.addEventListener("mouseup", onUp);
   };
 
+  const handleExportSvg = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const svg = region.result?.plot_svg;
+    if (!svg) return;
+    const base = (region.plot_title || "OpenMath Plot")
+      .replace(/[\\/:*?"<>|_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 28);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${base || "Plot"}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="om-plot-card">
+      {region.result?.plot_svg && (
+        <div className="om-plot-toolbar" onMouseDown={(e) => e.stopPropagation()}>
+          <span className="om-plot-type-tag">
+            {ptype === "quiver"
+              ? "Quiver 2D"
+              : ptype === "contour"
+                ? "Contour"
+                : ptype === "surface3d"
+                  ? "3D Surface"
+                  : region.log_x || region.log_y
+                    ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
+                    : "2D XY"}
+          </span>
+          <button
+            type="button"
+            className="om-mini-btn"
+            aria-label="Экспорт графика в SVG"
+            title="Скачать чистый векторный график (.svg)"
+            onClick={handleExportSvg}
+          >
+            ↓ SVG
+          </button>
+        </div>
+      )}
       {region.result?.plot_svg ? (
         <div
           className={`om-plot-interactive ${ptype === "surface3d" ? "om-plot-3d-drag" : ""}`}
@@ -907,7 +949,63 @@ export const SolveRegionCard: React.FC<CardProps> = ({ region, selected, onChang
   );
 };
 
+const MATHCAD_PROG_SNIPPETS: Array<{ label: string; snippet: string; title: string }> = [
+  { label: "← присвоить", snippet: "x ← 0", title: "Локальное присваивание (←)" },
+  {
+    label: "if / else",
+    snippet: "if x > 0\n    y ← x\nelse\n    y ← 0",
+    title: "Условный оператор if / else",
+  },
+  {
+    label: "for",
+    snippet: "for i ∈ 0..10\n    s ← s + i",
+    title: "Цикл for по диапазону",
+  },
+  {
+    label: "while",
+    snippet: "while x < 10\n    x ← x + 1",
+    title: "Цикл while с условием",
+  },
+  {
+    label: "try / on error",
+    snippet: "try\n    y ← 1 / x\non error\n    y ← 0",
+    title: "Обработка исключения try / on error",
+  },
+  { label: "return", snippet: "return y", title: "Возврат результата из программы" },
+  { label: "break", snippet: "break", title: "Досрочный выход из цикла" },
+];
+
 export const ProgramRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
+  const textRef = useRef<HTMLTextAreaElement | null>(null);
+  const codeText = region.program_code || "";
+  const linesCount = Math.max(4, codeText.split("\n").length);
+
+  const insertConstruct = (snippet: string) => {
+    const el = textRef.current;
+    const cur = region.program_code || "";
+    if (!el) {
+      const next = cur ? `${cur}\n${snippet}` : snippet;
+      onChange({ ...region, program_code: next });
+      return;
+    }
+    const start = el.selectionStart ?? cur.length;
+    const end = el.selectionEnd ?? cur.length;
+    const before = cur.slice(0, start);
+    const after = cur.slice(end);
+    const needsLeadNl = before.length > 0 && !before.endsWith("\n");
+    const needsTrailNl = after.length > 0 && !after.startsWith("\n");
+    const inserted = `${needsLeadNl ? "\n" : ""}${snippet}${needsTrailNl ? "\n" : ""}`;
+    const nextCode = before + inserted + after;
+    onChange({ ...region, program_code: nextCode });
+    window.requestAnimationFrame(() => {
+      if (textRef.current) {
+        const pos = start + inserted.length;
+        textRef.current.focus();
+        textRef.current.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
   return (
     <div className="om-program-card">
       <div className="om-program-header">
@@ -922,14 +1020,42 @@ export const ProgramRegionCard: React.FC<CardProps> = ({ region, selected, onCha
         />
         <span className="om-prog-assign">:=</span>
       </div>
+      {region.program_lang === "mathcad" && (
+        <div
+          className="om-prog-snippets"
+          role="toolbar"
+          aria-label="Конструкции программы Mathcad"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {MATHCAD_PROG_SNIPPETS.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className="om-mini-btn"
+              title={item.title}
+              onClick={() => insertConstruct(item.snippet)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="om-program-body">
         <div className="om-program-bar" />
-        <textarea
-          className="om-code-area"
-          rows={Math.max(4, (region.program_code || "").split("\n").length + 2)}
-          value={region.program_code}
-          onChange={(e) => onChange({ ...region, program_code: e.target.value })}
-        />
+        <div className="om-code-editor-wrap">
+          <div className="om-code-gutter" aria-hidden="true">
+            {Array.from({ length: linesCount }, (_, i) => (
+              <span key={i}>{i + 1}</span>
+            ))}
+          </div>
+          <textarea
+            ref={textRef}
+            className="om-code-area om-code-with-gutter"
+            rows={linesCount}
+            value={codeText}
+            onChange={(e) => onChange({ ...region, program_code: e.target.value })}
+          />
+        </div>
       </div>
       {region.result?.ok && region.result.display_value && (
         <div className="om-solve-result">

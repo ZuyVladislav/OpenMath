@@ -1229,3 +1229,109 @@ body,
   font-size: 12px;
   color: var(--text-muted);
 }
+
+/* Plot vector SVG toolbar */
+.om-plot-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 4px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #ffffff;
+}
+
+.om-plot-type-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Mathcad Program Editor snippets & line numbers */
+.om-prog-snippets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+
+.om-code-editor-wrap {
+  display: flex;
+  flex: 1;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+}
+
+.om-code-gutter {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px;
+  min-width: 26px;
+  text-align: right;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #6b7280;
+  border-right: 1px solid #e5e7eb;
+  user-select: none;
+}
+
+.om-code-with-gutter {
+  border: none;
+  flex: 1;
+  outline: none;
+  white-space: pre;
+}
+
+/* CAD 3D Sync Modal */
+.om-cad-modal {
+  width: min(880px, 95vw);
+}
+
+.om-cad-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed #6b7280;
+  background: #ffffff;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.om-cad-file-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.om-cad-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.om-cad-options {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.om-cad-status {
+  padding: 5px 8px;
+  border: 1px solid #1e6b3a;
+  color: #1e6b3a;
+  background: #ffffff;
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.om-cad-skipped {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}

@@ -1,4 +1,12 @@
-import type { BatchSummaryRow, BatchVariantItem, ExampleMeta, Worksheet } from "./types";
+import type {
+  BatchSummaryRow,
+  BatchVariantItem,
+  CadExportResponse,
+  CadImportResponse,
+  CadInspectResponse,
+  ExampleMeta,
+  Worksheet,
+} from "./types";
 
 function resolveApiBase(): string {
   const envBase = import.meta.env.VITE_API_BASE as string | undefined;
@@ -134,4 +142,45 @@ export async function downloadBatchZip(
   a.download = "OpenMath Batch.zip";
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export async function inspectCadFile(file: File): Promise<CadInspectResponse> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/cad/inspect`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<CadInspectResponse>(res);
+}
+
+export async function exportWorksheetToCad(payload: {
+  worksheet: Worksheet;
+  fcstd_base64?: string | null;
+  filename?: string;
+  role?: "output" | "input" | "all";
+  emit_macro?: boolean;
+}): Promise<CadExportResponse> {
+  const res = await fetch(`${API_BASE}/api/cad/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<CadExportResponse>(res);
+}
+
+export async function importCadToWorksheet(payload: {
+  worksheet: Worksheet;
+  fcstd_base64?: string | null;
+  manifest?: Record<string, unknown> | null;
+  filename?: string;
+  only_inputs?: boolean;
+  recalculate?: boolean;
+}): Promise<CadImportResponse> {
+  const res = await fetch(`${API_BASE}/api/cad/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<CadImportResponse>(res);
 }

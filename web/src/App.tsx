@@ -9,6 +9,7 @@ import {
   loadExample,
 } from "./api";
 import { BatchModal } from "./components/BatchModal";
+import { CadSyncModal } from "./components/CadSyncModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
@@ -204,6 +205,7 @@ export const App: React.FC = () => {
   const [minPages, setMinPages] = useState<number>(1);
   const [status, setStatus] = useState<string>("Готов");
   const [showBatch, setShowBatch] = useState(false);
+  const [showCad, setShowCad] = useState(false);
   const [showErrorsPanel, setShowErrorsPanel] = useState(false);
   const [activeErrorIdx, setActiveErrorIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -933,6 +935,9 @@ export const App: React.FC = () => {
             <button type="button" className="om-btn" onClick={() => handleExportFormat("docx")}>
               DOCX (OMML)
             </button>
+            <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
+              CAD 3D
+            </button>
             <button
               type="button"
               className="om-btn om-btn-primary"
@@ -1587,6 +1592,18 @@ export const App: React.FC = () => {
 
       {showBatch && (
         <BatchModal worksheet={worksheet} onClose={() => setShowBatch(false)} />
+      )}
+      {showCad && (
+        <CadSyncModal
+          worksheet={worksheet}
+          onApplyWorksheet={(updated, summary) => {
+            setPast((h) => [...h.slice(-49), worksheet]);
+            setFuture([]);
+            setWorksheet(updated);
+            setStatus(summary);
+          }}
+          onClose={() => setShowCad(false)}
+        />
       )}
     </div>
   );
