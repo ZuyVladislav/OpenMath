@@ -26,6 +26,7 @@ from openmath.engine.fatigue_fracture import make_fatigue_fracture_builtins
 from openmath.engine.fem_frame_modal import make_fem_frame_modal_builtins
 from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
+from openmath.engine.linalg_advanced import make_linalg_advanced_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
 from openmath.engine.symbolic_advanced import make_symbolic_advanced_builtins
@@ -1500,4 +1501,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_symbolic_advanced_builtins(),
         **make_fatigue_fracture_builtins(),
         **make_thermo_fluids_builtins(),
+        **make_linalg_advanced_builtins(),
     }
