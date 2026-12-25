@@ -25,6 +25,7 @@ from typing import Any
 
 from openmath import __version__
 from openmath.batch import load_template
+from openmath.checks import extract_design_checks
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import write_summary_xlsx
 from openmath.exporters.pdf_exporter import export_pdf
@@ -81,6 +82,13 @@ def _render_portfolio_html(manifest: dict[str, Any]) -> str:
         lint_info = f"{item.get('lint_errors', 0)}E / {item.get('lint_warnings', 0)}W"
         sig_status = str(item.get("signoff_status") or "unsigned")
         sha_short = str(item.get("sha256") or "")[:12]
+        dc = item.get("design_checks") or {}
+        if dc.get("total_checks", 0) > 0:
+            dc_cell = f"{dc.get('passed', 0)}/{dc.get('total_checks', 0)} ({'PASS' if dc.get('ok') else 'FAIL'})"
+            if dc.get("max_utilization_pct") is not None:
+                dc_cell += f"<br><small>max {dc['max_utilization_pct']:.1f}%</small>"
+        else:
+            dc_cell = "—"
 
         outs = item.get("outputs") or {}
         out_parts = []
@@ -101,6 +109,7 @@ def _render_portfolio_html(manifest: dict[str, Any]) -> str:
             f"<td>{name_cell}</td>"
             f"<td><strong>{status}</strong></td>"
             f"<td>{html.escape(lint_info)}</td>"
+            f"<td>{dc_cell}</td>"
             f"<td>{html.escape(sig_status)}</td>"
             f"<td><code>{html.escape(sha_short)}</code></td>"
             f"<td>{outs_cell}</td>"
@@ -134,7 +143,7 @@ def _render_portfolio_html(manifest: dict[str, Any]) -> str:
         f"Листов: <strong>{len(sheets)}</strong> (OK: {passed}, FAIL: {failed})</div>\n"
         "  <table>\n"
         "    <thead><tr>"
-        "<th>№</th><th>Расчетный лист</th><th>Статус</th><th>Линт</th><th>Подпись SHA-256</th><th>SHA-256</th><th>Ключевые результаты (OUT)</th>"
+        "<th>№</th><th>Расчетный лист</th><th>Статус</th><th>Линт</th><th>Проверки</th><th>Подпись SHA-256</th><th>SHA-256</th><th>Ключевые результаты (OUT)</th>"
         "</tr></thead>\n"
         "    <tbody>\n      " + "\n      ".join(rows_html) + "\n    </tbody>\n"
         "  </table>\n"
@@ -178,6 +187,7 @@ def _build_into_directory(
         ws_raw = load_template(sp)
         ws_eval = evaluate_worksheet(ws_raw)
         lint_rep = lint_worksheet(ws_eval, source=str(sp), strict=strict)
+        checks_rep = extract_design_checks(ws_eval, auto_evaluate=False)
         sig_status = _check_sheet_signoff(sp, ws_raw)
 
         eval_errors = [r.id for r in ws_eval.regions if r.result and not r.result.ok]
@@ -197,7 +207,7 @@ def _build_into_directory(
             export_pdf(ws_eval, pdf_file)
             pdf_rel = f"pdfs/{pdf_file.name}"
 
-        sheet_ok = (len(eval_errors) == 0) and lint_rep.ok and (sig_status != "tampered")
+        sheet_ok = (len(eval_errors) == 0) and lint_rep.ok and checks_rep.ok and (sig_status != "tampered")
         entry: dict[str, Any] = {
             "filename": sp.name,
             "title": ws_eval.title or sp.stem,
@@ -206,6 +216,13 @@ def _build_into_directory(
             "eval_errors": len(eval_errors),
             "lint_errors": lint_rep.error_count,
             "lint_warnings": lint_rep.warning_count,
+            "design_checks": {
+                "total_checks": checks_rep.total_checks,
+                "passed": checks_rep.passed,
+                "failed": checks_rep.failed,
+                "ok": checks_rep.ok,
+                "max_utilization_pct": checks_rep.max_utilization_pct,
+            },
             "signoff_status": sig_status,
             "region_count": len(ws_eval.regions),
             "outputs": outputs,

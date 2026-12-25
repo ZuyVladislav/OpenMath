@@ -34,6 +34,14 @@ from openmath.standards.machine_elements import (
     gost_thread,
 )
 from openmath.standards.materials import material_prop
+from openmath.standards.piping_hvac import (
+    pipe_heat_loss_per_m,
+    pipe_insulation_surface_temp,
+    pipe_thermal_expansion,
+    pipe_wall_thickness,
+    pump_npsh_available,
+    pump_shaft_power,
+)
 from openmath.standards.pressure_vessels import (
     vessel_head_thickness,
     vessel_mawp,
@@ -155,6 +163,19 @@ def make_standards_builtins() -> dict[str, Any]:
         "пружина_напряжение": spring_shear_stress,
         "spring_natural_freq": spring_natural_freq,
         "пружина_частота": spring_natural_freq,
+        # Piping (GOST 32388 / ASME B31.3), thermal insulation, and pumps
+        "pipe_wall_thickness": pipe_wall_thickness,
+        "труба_толщина": pipe_wall_thickness,
+        "pipe_thermal_expansion": pipe_thermal_expansion,
+        "труба_удлинение": pipe_thermal_expansion,
+        "pipe_heat_loss_per_m": pipe_heat_loss_per_m,
+        "теплопотери_трубы": pipe_heat_loss_per_m,
+        "pipe_insulation_surface_temp": pipe_insulation_surface_temp,
+        "темп_изоляции": pipe_insulation_surface_temp,
+        "pump_npsh_available": pump_npsh_available,
+        "насос_npsh": pump_npsh_available,
+        "pump_shaft_power": pump_shaft_power,
+        "насос_мощность": pump_shaft_power,
     }
 
 
@@ -178,6 +199,12 @@ __all__ = [
     "gost_thread",
     "make_standards_builtins",
     "material_prop",
+    "pipe_heat_loss_per_m",
+    "pipe_insulation_surface_temp",
+    "pipe_thermal_expansion",
+    "pipe_wall_thickness",
+    "pump_npsh_available",
+    "pump_shaft_power",
     "rankine_ka",
     "rankine_kp",
     "rlc_impedance",
