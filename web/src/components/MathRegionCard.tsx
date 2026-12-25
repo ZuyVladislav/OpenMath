@@ -1,0 +1,175 @@
+import React, { useEffect, useRef, useState } from "react";
+import katex from "katex";
+import "mathlive";
+import type { MathfieldElement } from "mathlive";
+import type { Region } from "../types";
+
+interface MathRegionCardProps {
+  region: Region;
+  selected: boolean;
+  onChange: (updated: Region) => void;
+  onFocusMathField: (mf: MathfieldElement | null) => void;
+}
+
+function renderKatexHtml(tex: string): string {
+  if (!tex) return "";
+  try {
+    return katex.renderToString(tex, { throwOnError: false, displayMode: false });
+  } catch {
+    return tex;
+  }
+}
+
+export const MathRegionCard: React.FC<MathRegionCardProps> = ({
+  region,
+  selected,
+  onChange,
+  onFocusMathField,
+}) => {
+  const mfRef = useRef<MathfieldElement | null>(null);
+  const [rawMode, setRawMode] = useState(false);
+
+  // Keep MathLive element synced when switching examples or importing .mcdx
+  useEffect(() => {
+    const mf = mfRef.current;
+    if (!mf) return;
+    const targetVal = region.latex || region.expression;
+    if (mf.value !== targetVal && document.activeElement !== mf) {
+      mf.value = targetVal;
+    }
+  }, [region.id, region.latex, region.expression]);
+
+  const handleMathInput = (e: React.FormEvent<MathfieldElement>) => {
+    const val = (e.target as MathfieldElement).value;
+    onChange({
+      ...region,
+      latex: val,
+      expression: "",
+    });
+  };
+
+  const res = region.result;
+  const showResult =
+    res &&
+    res.ok &&
+    ((region.operator === "symbolic" && res.symbolic_latex) ||
+      (region.operator !== "define" && (res.latex || res.display_value)));
+
+  return (
+    <div className="om-math-card">
+      <div className="om-math-row">
+        {!rawMode ? (
+          <math-field
+            ref={mfRef}
+            className="om-mathfield"
+            math-virtual-keyboard-policy="manual"
+            onFocus={() => onFocusMathField(mfRef.current)}
+            onInput={handleMathInput}
+          >
+            {region.latex || region.expression}
+          </math-field>
+        ) : (
+          <input
+            type="text"
+            className="om-raw-input"
+            value={region.expression}
+            placeholder="e.g. sigma := M_max / W_x"
+            onChange={(e) => onChange({ ...region, expression: e.target.value, latex: "" })}
+          />
+        )}
+
+        {showResult && res && (
+          <div className="om-math-result">
+            {region.show_substitution && res.substitution_latex && region.operator !== "symbolic" && (
+              <span
+                className="om-sub-tex"
+                dangerouslySetInnerHTML={{ __html: renderKatexHtml(`= ${res.substitution_latex}`) }}
+              />
+            )}
+            <span
+              className="om-res-tex"
+              dangerouslySetInnerHTML={{
+                __html: renderKatexHtml(
+                  region.operator === "symbolic"
+                    ? `\\rightarrow ${res.symbolic_latex}`
+                    : `= ${res.latex || res.display_value}`
+                ),
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {res && !res.ok && res.error && (
+        <div className="om-error-banner">{res.error}</div>
+      )}
+
+      {selected && (
+        <div className="om-region-inspector" onMouseDown={(e) => e.stopPropagation()}>
+          <label>
+            Режим:
+            <select
+              value={region.operator}
+              onChange={(e) =>
+                onChange({ ...region, operator: e.target.value as Region["operator"] })
+              }
+            >
+              <option value="define">:= определение</option>
+              <option value="define_eval">:= ... = расчёт</option>
+              <option value="eval">= вывод</option>
+              <option value="symbolic">→ символьно</option>
+            </select>
+          </label>
+          <label>
+            Ед. вывода:
+            <input
+              type="text"
+              className="om-mini-input"
+              placeholder="MPa, mm, kN*m"
+              value={region.result_unit}
+              onChange={(e) => onChange({ ...region, result_unit: e.target.value })}
+            />
+          </label>
+          <label>
+            Алиас (.mcdx/Batch):
+            <input
+              type="text"
+              className="om-mini-input"
+              placeholder="q, sigma"
+              value={region.alias || ""}
+              onChange={(e) => onChange({ ...region, alias: e.target.value || null })}
+            />
+          </label>
+          <select
+            value={region.alias_role || ""}
+            onChange={(e) =>
+              onChange({
+                ...region,
+                alias_role: (e.target.value || null) as Region["alias_role"],
+              })
+            }
+          >
+            <option value="">Без роли</option>
+            <option value="input">Input</option>
+            <option value="output">Output</option>
+          </select>
+          <label className="om-check-label">
+            <input
+              type="checkbox"
+              checked={region.show_substitution}
+              onChange={(e) => onChange({ ...region, show_substitution: e.target.checked })}
+            />
+            Подстановка
+          </label>
+          <button
+            type="button"
+            className="om-mini-btn"
+            onClick={() => setRawMode((v) => !v)}
+          >
+            {rawMode ? "2D WYSIWYG" : "Код"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

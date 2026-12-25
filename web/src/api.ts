@@ -1,0 +1,99 @@
+import type { BatchSummaryRow, BatchVariantItem, ExampleMeta, Worksheet } from "./types";
+
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+
+async function handleJson<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+export async function evaluateWorksheet(ws: Worksheet): Promise<Worksheet> {
+  const res = await fetch(`${API_BASE}/api/evaluate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function listExamples(): Promise<ExampleMeta[]> {
+  const res = await fetch(`${API_BASE}/api/examples`);
+  return handleJson<ExampleMeta[]>(res);
+}
+
+export async function loadExample(id: string): Promise<Worksheet> {
+  const res = await fetch(`${API_BASE}/api/examples/${encodeURIComponent(id)}`);
+  return handleJson<Worksheet>(res);
+}
+
+export async function importMcdxFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/mcdx`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function downloadExport(ws: Worksheet, format: "mcdx" | "pdf" | "docx"): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/${format}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (ws.title || "OpenMath Sheet")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 28);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"}.${format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function previewBatch(
+  worksheet: Worksheet,
+  variants: BatchVariantItem[],
+  outputs?: string[]
+): Promise<BatchSummaryRow[]> {
+  const res = await fetch(`${API_BASE}/api/batch/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worksheet, variants, outputs: outputs?.length ? outputs : null, formats: [] }),
+  });
+  return handleJson<BatchSummaryRow[]>(res);
+}
+
+export async function downloadBatchZip(
+  worksheet: Worksheet,
+  variants: BatchVariantItem[],
+  formats: string[],
+  outputs?: string[]
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/batch/zip`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worksheet, variants, outputs: outputs?.length ? outputs : null, formats }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "OpenMath Batch.zip";
+  a.click();
+  URL.revokeObjectURL(url);
+}
