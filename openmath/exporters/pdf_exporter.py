@@ -1,0 +1,368 @@
+"""Crisp vector PDF exporter (ReportLab) supporting A4 pages, Cyrillic TTF fonts,
+optional GOST 2.104-2006 frame & title block, vector 2D plots, and clean monochrome tables.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import pathlib
+from typing import Any
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, LETTER, landscape
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
+
+from openmath.models import GostStamp, PageSettings, Region, Worksheet
+
+_FONTS_REGISTERED = False
+_FONT_REGULAR = "Helvetica"
+_FONT_BOLD = "Helvetica-Bold"
+_FONT_MONO = "Courier"
+
+
+def _register_unicode_fonts() -> None:
+    """Discover and register Cyrillic+Greek capable TrueType fonts across Windows & Linux."""
+    global _FONTS_REGISTERED, _FONT_REGULAR, _FONT_BOLD, _FONT_MONO
+    if _FONTS_REGISTERED:
+        return
+
+    candidates = [
+        # Linux DejaVu
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+        # Windows Arial / Consolas
+        (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\consola.ttf"),
+        # Linux Liberation
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"),
+    ]
+
+    for reg_p, bold_p, mono_p in candidates:
+        if os.path.exists(reg_p):
+            try:
+                pdfmetrics.registerFont(TTFont("OpenMathSans", reg_p))
+                _FONT_REGULAR = "OpenMathSans"
+                if os.path.exists(bold_p):
+                    pdfmetrics.registerFont(TTFont("OpenMathSans-Bold", bold_p))
+                    _FONT_BOLD = "OpenMathSans-Bold"
+                else:
+                    _FONT_BOLD = _FONT_REGULAR
+                if os.path.exists(mono_p):
+                    pdfmetrics.registerFont(TTFont("OpenMathMono", mono_p))
+                    _FONT_MONO = "OpenMathMono"
+                else:
+                    _FONT_MONO = _FONT_REGULAR
+                break
+            except Exception:
+                continue
+
+    _FONTS_REGISTERED = True
+
+
+def _draw_gost_frame(c: canvas.Canvas, page_w: float, page_h: float, stamp: GostStamp, page_num: int, total_pages: int) -> None:
+    """Draw GOST 2.104-2006 / SPDS drawing border and title block (Form 2a on sheets >= 1)."""
+    c.saveState()
+    c.setStrokeColor(colors.black)
+    c.setLineWidth(0.7 * mm)
+    left, right, top, bottom = 20 * mm, 5 * mm, 5 * mm, 5 * mm
+    c.rect(left, bottom, page_w - left - right, page_h - top - bottom)
+
+    # Compact GOST title block at bottom (height 15mm on all pages)
+    tb_h = 15 * mm
+    tb_w = page_w - left - right
+    c.setLineWidth(0.5 * mm)
+    c.rect(left, bottom, tb_w, tb_h)
+
+    # Vertical divisions
+    x_author = left + 55 * mm
+    x_code = page_w - right - 55 * mm
+    x_sheet = page_w - right - 15 * mm
+
+    c.line(x_author, bottom, x_author, bottom + tb_h)
+    c.line(x_code, bottom, x_code, bottom + tb_h)
+    c.line(x_sheet, bottom, x_sheet, bottom + tb_h)
+    c.line(left, bottom + tb_h / 2, x_author, bottom + tb_h / 2)
+    c.line(x_sheet, bottom + tb_h / 2, page_w - right, bottom + tb_h / 2)
+
+    c.setFillColor(colors.black)
+    c.setFont(_FONT_REGULAR, 8)
+    c.drawString(left + 2 * mm, bottom + tb_h - 5.5 * mm, f"Разраб.: {stamp.author or '—'}")
+    c.drawString(left + 2 * mm, bottom + 2.5 * mm, f"Пров.: {stamp.checker or '—'}")
+
+    c.setFont(_FONT_BOLD, 9.5)
+    c.drawCentredString((x_author + x_code) / 2, bottom + 5.5 * mm, (stamp.title or "Инженерный расчет")[:42])
+    c.setFont(_FONT_REGULAR, 8.5)
+    c.drawCentredString((x_code + x_sheet) / 2, bottom + 5.5 * mm, stamp.document_code or "ОМ-001")
+
+    c.setFont(_FONT_REGULAR, 7.5)
+    c.drawCentredString(x_sheet + 7.5 * mm, bottom + tb_h - 5.0 * mm, "Лист")
+    c.setFont(_FONT_BOLD, 9)
+    c.drawCentredString(x_sheet + 7.5 * mm, bottom + 2.2 * mm, f"{page_num}/{total_pages}")
+    c.restoreState()
+
+
+def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, w: float, h: float) -> None:
+    """Draw a vector 2D chart directly onto the ReportLab PDF canvas."""
+    series = region.result.plot_series if (region.result and region.result.plot_series) else []
+    all_x = [v for s in series for v in s.get("x", []) if math.isfinite(v)]
+    all_y = [v for s in series for v in s.get("y", []) if math.isfinite(v)]
+    if not all_x or not all_y:
+        return
+
+    c.saveState()
+    y_bot = y_top - h
+    pad_l, pad_r, pad_t, pad_b = 14 * mm, 5 * mm, 8 * mm, 11 * mm
+    px0, py0 = x + pad_l, y_bot + pad_b
+    pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+
+    xmin, xmax = min(all_x), max(all_x)
+    ymin, ymax = min(all_y), max(all_y)
+    if abs(xmax - xmin) < 1e-12:
+        xmin -= 1
+        xmax += 1
+    if abs(ymax - ymin) < 1e-12:
+        ymin -= 1
+        ymax += 1
+    else:
+        yp = (ymax - ymin) * 0.06
+        ymin -= yp
+        ymax += yp
+
+    def sx(xv: float) -> float:
+        return px0 + (xv - xmin) / (xmax - xmin) * pw
+
+    def sy(yv: float) -> float:
+        return py0 + (yv - ymin) / (ymax - ymin) * ph
+
+    # Grid & ticks
+    c.setFont(_FONT_REGULAR, 7.5)
+    for i in range(6):
+        fx = xmin + (xmax - xmin) * i / 5
+        xp = sx(fx)
+        c.setStrokeColor(colors.HexColor("#DCDCDC"))
+        c.setLineWidth(0.4)
+        c.line(xp, py0, xp, py0 + ph)
+        c.setFillColor(colors.black)
+        c.drawCentredString(xp, py0 - 3.8 * mm, f"{fx:.3g}")
+    for i in range(5):
+        fy = ymin + (ymax - ymin) * i / 4
+        yp = sy(fy)
+        c.setStrokeColor(colors.HexColor("#DCDCDC"))
+        c.setLineWidth(0.4)
+        c.line(px0, yp, px0 + pw, yp)
+        c.setFillColor(colors.black)
+        c.drawRightString(px0 - 2 * mm, yp - 1 * mm, f"{fy:.3g}")
+
+    # Plot frame
+    c.setStrokeColor(colors.black)
+    c.setLineWidth(0.8)
+    c.rect(px0, py0, pw, ph)
+
+    # Vector curves
+    palette = [colors.black, colors.HexColor("#1B4F72"), colors.HexColor("#8E1B1B"), colors.HexColor("#1E6B3A")]
+    for idx, s in enumerate(series):
+        pts = [(sx(xv), sy(yv)) for xv, yv in zip(s.get("x", []), s.get("y", [])) if math.isfinite(xv) and math.isfinite(yv)]
+        if len(pts) >= 2:
+            c.setStrokeColor(palette[idx % len(palette)])
+            c.setLineWidth(1.3)
+            path = c.beginPath()
+            path.moveTo(pts[0][0], pts[0][1])
+            for pt in pts[1:]:
+                path.lineTo(pt[0], pt[1])
+            c.drawPath(path, stroke=1, fill=0)
+
+    c.setFillColor(colors.black)
+    if region.plot_title:
+        c.setFont(_FONT_BOLD, 9)
+        c.drawCentredString(px0 + pw / 2, y_top - 4.5 * mm, region.plot_title)
+    c.setFont(_FONT_REGULAR, 8)
+    c.drawCentredString(px0 + pw / 2, y_bot + 1.5 * mm, region.x_label or "x")
+    c.restoreState()
+
+
+def _wrap_text(c: canvas.Canvas, text: str, font_name: str, font_size: float, max_w: float) -> list[str]:
+    lines: list[str] = []
+    for para in text.splitlines() or [""]:
+        words = para.split(" ")
+        cur = ""
+        for word in words:
+            trial = f"{cur} {word}".strip()
+            if c.stringWidth(trial, font_name, font_size) <= max_w or not cur:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = word
+        if cur:
+            lines.append(cur)
+    return lines
+
+
+def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
+    """Export an evaluated OpenMath `Worksheet` into a vector PDF (A4/Letter, optional GOST frame)."""
+    _register_unicode_fonts()
+    dst = pathlib.Path(out_path).resolve()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    ps: PageSettings = worksheet.page_settings
+    base_size = LETTER if ps.paper_size == "Letter" else A4
+    page_w, page_h = landscape(base_size) if ps.orientation == "landscape" else base_size
+
+    c = canvas.Canvas(str(dst), pagesize=(page_w, page_h))
+    c.setTitle(worksheet.title or "OpenMath Calculation")
+    c.setAuthor(worksheet.author or "")
+
+    left_margin = (25 if ps.gost_frame else ps.margin_left_mm) * mm
+    right_margin = (10 if ps.gost_frame else ps.margin_right_mm) * mm
+    top_margin = (12 if ps.gost_frame else ps.margin_top_mm) * mm
+    bottom_limit = (25 if ps.gost_frame else ps.margin_bottom_mm) * mm
+    usable_w = page_w - left_margin - right_margin
+
+    # Two-pass pagination is lightweight; track pages via simple sequential flow
+    pages_drawn = 1
+    y = page_h - top_margin
+
+    def _start_page(page_no: int) -> float:
+        if ps.gost_frame:
+            stamp = ps.gost_stamp.model_copy()
+            if not stamp.title:
+                stamp.title = worksheet.title
+            if not stamp.author:
+                stamp.author = worksheet.author
+            _draw_gost_frame(c, page_w, page_h, stamp, page_no, max(page_no, stamp.sheets_total))
+        return page_h - top_margin
+
+    def _ensure_space(needed: float) -> None:
+        nonlocal y, pages_drawn
+        if y - needed < bottom_limit:
+            c.showPage()
+            pages_drawn += 1
+            y = _start_page(pages_drawn)
+
+    y = _start_page(1)
+
+    # Document header
+    if worksheet.title:
+        c.setFont(_FONT_BOLD, 14)
+        c.setFillColor(colors.black)
+        c.drawCentredString(left_margin + usable_w / 2, y - 5 * mm, worksheet.title)
+        y -= 11 * mm
+    if worksheet.description:
+        c.setFont(_FONT_REGULAR, 10)
+        for line in _wrap_text(c, worksheet.description, _FONT_REGULAR, 10, usable_w):
+            _ensure_space(5 * mm)
+            c.drawString(left_margin, y, line)
+            y -= 4.8 * mm
+        y -= 3 * mm
+
+    for region in worksheet.sorted_regions():
+        if region.kind == "text":
+            is_hdr = region.text_style in ("title", "heading")
+            fname = _FONT_BOLD if is_hdr else _FONT_REGULAR
+            fsize = 12 if region.text_style == "title" else (11 if region.text_style == "heading" else 10)
+            lines = _wrap_text(c, region.text or "", fname, fsize, usable_w)
+            _ensure_space(len(lines) * 5.2 * mm + 3 * mm)
+            c.setFont(fname, fsize)
+            c.setFillColor(colors.black)
+            for line in lines:
+                c.drawString(left_margin, y, line)
+                y -= 5.0 * mm
+            y -= 2.5 * mm
+
+        elif region.kind == "math":
+            _ensure_space(10 * mm)
+            c.setFillColor(colors.black)
+            c.setFont(_FONT_REGULAR, 10.5)
+            expr_clean = (region.expression or "").strip()
+            res_str = ""
+            if region.result and region.result.ok:
+                if region.operator == "symbolic" and region.result.value:
+                    res_str = f" → {region.result.value}"
+                elif region.result.display_value:
+                    u = f" {region.result.unit}" if region.result.unit else ""
+                    if ":=" in expr_clean and region.operator == "define":
+                        res_str = ""
+                    else:
+                        eq = "" if expr_clean.endswith("=") else " = "
+                        res_str = f"{eq}{region.result.display_value}{u}"
+            elif region.result and not region.result.ok:
+                res_str = f"  [Error: {region.result.error}]"
+
+            full_line = f"{expr_clean}{res_str}"
+            c.drawString(left_margin + 4 * mm, y, full_line)
+            y -= 6.5 * mm
+
+        elif region.kind == "table":
+            ncols = max(len(region.headers), max((len(r) for r in region.rows), default=1))
+            nrows = len(region.rows) + (1 if region.headers else 0)
+            row_h = 6.5 * mm
+            needed = nrows * row_h + 10 * mm
+            _ensure_space(needed)
+            if region.table_name:
+                c.setFont(_FONT_BOLD, 10)
+                c.drawString(left_margin, y, region.table_name)
+                y -= 5 * mm
+            col_w = usable_w / max(ncols, 1)
+            all_rows: list[tuple[list[Any], bool]] = []
+            if region.headers:
+                all_rows.append((region.headers, True))
+            for r in region.rows:
+                all_rows.append((r, False))
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.5)
+            for row_cells, is_hdr in all_rows:
+                c.setFont(_FONT_BOLD if is_hdr else _FONT_REGULAR, 9)
+                for ci in range(ncols):
+                    cx = left_margin + ci * col_w
+                    c.rect(cx, y - row_h, col_w, row_h, stroke=1, fill=0)
+                    txt = str(row_cells[ci]) if ci < len(row_cells) else ""
+                    c.drawString(cx + 1.8 * mm, y - row_h + 2.0 * mm, txt[:28])
+                y -= row_h
+            y -= 5 * mm
+
+        elif region.kind == "solve":
+            lines = [f"Solve Block ({region.solve_mode.upper()})"]
+            for k, v in region.guesses.items():
+                lines.append(f"  Guess: {k} := {v}")
+            for constr in region.constraints:
+                lines.append(f"  Constraint: {constr}")
+            if region.result and region.result.display_value:
+                lines.append(f"  Result: {region.result.display_value}")
+            _ensure_space(len(lines) * 5 * mm + 5 * mm)
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.6)
+            box_h = len(lines) * 4.8 * mm + 3 * mm
+            c.rect(left_margin, y - box_h + 3 * mm, usable_w, box_h, stroke=1, fill=0)
+            for i_l, ln in enumerate(lines):
+                c.setFont(_FONT_BOLD if i_l == 0 else _FONT_REGULAR, 9.5)
+                c.drawString(left_margin + 3 * mm, y - i_l * 4.8 * mm, ln)
+            y -= box_h + 3 * mm
+
+        elif region.kind == "program":
+            code_lines = (region.program_code or "").splitlines()
+            hdr = f"Program ({region.program_lang}): {region.program_target}" if region.program_target else f"Program ({region.program_lang})"
+            total_h = (len(code_lines) + 2) * 4.5 * mm + 4 * mm
+            _ensure_space(total_h)
+            c.setFont(_FONT_BOLD, 9.5)
+            c.drawString(left_margin, y, hdr)
+            y -= 4.8 * mm
+            c.setFont(_FONT_MONO, 8.5)
+            for cl in code_lines:
+                c.drawString(left_margin + 4 * mm, y, cl[:95])
+                y -= 4.2 * mm
+            if region.result and region.result.ok and region.result.display_value:
+                c.setFont(_FONT_BOLD, 9.5)
+                u = f" {region.result.unit}" if region.result.unit else ""
+                c.drawString(left_margin + 4 * mm, y, f"=> {region.result.display_value}{u}")
+                y -= 5 * mm
+            y -= 3 * mm
+
+        elif region.kind == "plot":
+            plot_h = 68 * mm
+            _ensure_space(plot_h + 6 * mm)
+            _draw_vector_plot(c, region, left_margin, y, usable_w, plot_h)
+            y -= plot_h + 6 * mm
+
+    c.save()
+    return dst
