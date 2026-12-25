@@ -52,6 +52,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "plot.addXy": { ru: "+ 2D График XY", en: "+ 2D XY Plot" },
   "plot.addPolar": { ru: "+ Полярный график", en: "+ Polar Plot" },
   "plot.addHistogram": { ru: "+ Гистограмма", en: "+ Histogram" },
+  "plot.addTruss2d": { ru: "+ МКЭ Ферма", en: "+ FEM Truss 2D" },
+  "plot.addTornado": { ru: "+ Торнадо", en: "+ Tornado" },
   "plot.addQuiver": { ru: "+ Векторное поле (Quiver)", en: "+ Vector Field (Quiver)" },
   "plot.addContour": { ru: "+ Контур (Contour)", en: "+ Contour Plot" },
   "plot.addSurface": { ru: "+ 3D Поверхность", en: "+ 3D Surface" },
@@ -186,6 +188,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "fn.catEurocode": { ru: "Eurocode 3 / СП", en: "Eurocode 3 / SP" },
   "fn.catMaterials": { ru: "Материалы и теплофизика", en: "Materials & Thermophysics" },
   "fn.catControl": { ru: "ТАУ и ЦОС", en: "Control & DSP" },
+  "fn.catFem": { ru: "МКЭ и сечения", en: "FEM & Sections" },
+  "fn.catUncertainty": { ru: "Монте-Карло и риски", en: "Monte Carlo & Risk" },
   "fn.catSolvers": { ru: "ОДУ / УРЧП / Решатели", en: "ODE / PDE / Solvers" },
   "fn.catData": { ru: "Аппроксимация / Excel", en: "Fitting / Excel" },
 

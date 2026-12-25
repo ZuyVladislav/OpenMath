@@ -1241,6 +1241,7 @@ export const App: React.FC = () => {
               <option value="" disabled>
                 {t("top.exportPub")}
               </option>
+              <option value="xlsx">Excel (.xlsx)</option>
               <option value="latex">LaTeX (.tex)</option>
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (ГОСТ A4)</option>
@@ -1587,6 +1588,52 @@ export const App: React.FC = () => {
                 }}
               >
                 {t("plot.addHistogram")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
+                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "truss2d",
+                    plot_title: "2D МКЭ-ферма (деформации и осевые усилия)",
+                    plot_exprs: [],
+                    x_label: "x [m]",
+                    y_label: "y [m]",
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedIds([reg.id]);
+                }}
+              >
+                {t("plot.addTruss2d")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
+                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "tornado",
+                    plot_title: "Торнадо-диаграмма чувствительности",
+                    plot_exprs: [],
+                    x_label: "Отклик σ",
+                    x_unit: "MPa",
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedIds([reg.id]);
+                }}
+              >
+                {t("plot.addTornado")}
               </button>
               <button
                 type="button"

@@ -541,19 +541,23 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       {region.result?.plot_svg && (
         <div className="om-plot-toolbar" onMouseDown={(e) => e.stopPropagation()}>
           <span className="om-plot-type-tag">
-            {ptype === "polar"
-              ? "Polar r(θ)"
-              : ptype === "histogram"
-                ? "Histogram"
-                : ptype === "quiver"
-                  ? "Quiver 2D"
-                  : ptype === "contour"
-                    ? "Contour"
-                    : ptype === "surface3d"
-                      ? "3D Surface"
-                      : region.log_x || region.log_y
-                        ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
-                        : "2D XY"}
+            {ptype === "truss2d"
+              ? "FEM Truss 2D"
+              : ptype === "tornado"
+                ? "Tornado"
+                : ptype === "polar"
+                  ? "Polar r(θ)"
+                  : ptype === "histogram"
+                    ? "Histogram"
+                    : ptype === "quiver"
+                      ? "Quiver 2D"
+                      : ptype === "contour"
+                        ? "Contour"
+                        : ptype === "surface3d"
+                          ? "3D Surface"
+                          : region.log_x || region.log_y
+                            ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
+                            : "2D XY"}
           </span>
           <button
             type="button"
@@ -608,11 +612,19 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   | "xy"
                   | "polar"
                   | "histogram"
+                  | "truss2d"
+                  | "tornado"
                   | "contour"
                   | "surface3d"
                   | "quiver";
                 const updates: Partial<Region> = { plot_type: nextType };
-                if (nextType === "polar") {
+                if (nextType === "truss2d") {
+                  updates.plot_exprs = [];
+                  updates.plot_title = region.plot_title || "2D МКЭ-ферма";
+                } else if (nextType === "tornado") {
+                  updates.plot_exprs = [];
+                  updates.plot_title = region.plot_title || "Торнадо-диаграмма чувствительности";
+                } else if (nextType === "polar") {
                   updates.plot_exprs = ["1 + 0.5 * cos(3 * theta)"];
                   updates.plot_var = "theta";
                   updates.x_min = "0";
@@ -650,6 +662,8 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               <option value="xy">2D XY</option>
               <option value="polar">Полярный r(θ)</option>
               <option value="histogram">Гистограмма</option>
+              <option value="truss2d">МКЭ Ферма 2D</option>
+              <option value="tornado">Торнадо чувствительности</option>
               <option value="quiver">Векторное поле (Quiver)</option>
               <option value="contour">Контур (Contour)</option>
               <option value="surface3d">3D Поверхность</option>
@@ -724,7 +738,11 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   ? "r(θ) (;):"
                   : ptype === "histogram"
                     ? "Данные / f(x):"
-                    : "z(x, y):"}
+                    : ptype === "truss2d"
+                      ? "МКЭ (res; nodes; elements):"
+                      : ptype === "tornado"
+                        ? "Матрица sensitivity_tornado:"
+                        : "z(x, y):"}
               <input
                 className="om-mini-input om-w-140"
                 value={region.plot_exprs.join("; ")}
@@ -812,7 +830,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               onChange={(e) => onChange({ ...region, x_max: e.target.value })}
             />
           </label>
-          {ptype !== "xy" && ptype !== "polar" && ptype !== "histogram" && (
+          {ptype !== "xy" && ptype !== "polar" && ptype !== "histogram" && ptype !== "truss2d" && ptype !== "tornado" && (
             <>
               <label>
                 Y от:

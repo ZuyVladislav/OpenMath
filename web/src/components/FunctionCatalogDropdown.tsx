@@ -5,6 +5,8 @@ export type FunctionCategoryId =
   | "gost"
   | "eurocode"
   | "materials"
+  | "fem"
+  | "uncertainty"
   | "control"
   | "solvers"
   | "data";
@@ -23,6 +25,8 @@ const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
   gost: "fn.catGost",
   eurocode: "fn.catEurocode",
   materials: "fn.catMaterials",
+  fem: "fn.catFem",
+  uncertainty: "fn.catUncertainty",
   control: "fn.catControl",
   solvers: "fn.catSolvers",
   data: "fn.catData",
@@ -203,6 +207,98 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionEn: "Dry air thermophysical properties −40..400 °C (rho, mu, nu, cp, k, Pr)",
   },
 
+  // МКЭ и сечения
+  {
+    name: "fem_truss_2d",
+    category: "fem",
+    signature: "fem_truss_2d(nodes, elements, supports, loads)",
+    snippet: "res_tr := fem_truss_2d(nodes, elements, supports, loads, 206 GPa, 12 cm^2)",
+    descriptionRu: "2D МКЭ-решатель плоской фермы (перемещения, усилия, напряжения, реакции)",
+    descriptionEn: "2D pin-jointed truss FEM solver (displacements, axial forces, stresses, reactions)",
+  },
+  {
+    name: "fem_truss_forces",
+    category: "fem",
+    signature: "fem_truss_forces(res)",
+    snippet: "N_bars := fem_truss_forces(res_tr)",
+    descriptionRu: "Осевые усилия в стержнях 2D фермы (>0 растяжение, <0 сжатие)",
+    descriptionEn: "Axial member forces of 2D truss (>0 tension, <0 compression)",
+  },
+  {
+    name: "fem_truss_max_disp",
+    category: "fem",
+    signature: "fem_truss_max_disp(res)",
+    snippet: "u_max := fem_truss_max_disp(res_tr)",
+    descriptionRu: "Максимальное результирующее перемещение узлов фермы (м/мм)",
+    descriptionEn: "Maximum resultant nodal displacement of 2D truss",
+  },
+  {
+    name: "fem_beam_1d",
+    category: "fem",
+    signature: "fem_beam_1d(L, E, I, supports, loads, n_elems)",
+    snippet: "B_fem := fem_beam_1d(6 m, 206 GPa, 2550 cm^4, supports, loads, 20)",
+    descriptionRu: "1D балка Эйлера–Бернулли МКЭ: таблица [x, w, theta, M, Q]",
+    descriptionEn: "1D Euler-Bernoulli beam FEM solver: [x, w, theta, M, Q]",
+  },
+  {
+    name: "section_rect",
+    category: "fem",
+    signature: 'section_rect(b, h, "Wx")',
+    snippet: 'W_rect := section_rect(100 mm, 200 mm, "Wx")',
+    descriptionRu: "Геометрические характеристики прямоугольного сечения (A, Ix, Iy, Wx, Wy)",
+    descriptionEn: "Rectangular cross-section properties (A, Ix, Iy, Wx, Wy)",
+  },
+  {
+    name: "section_tbeam",
+    category: "fem",
+    signature: 'section_tbeam(bf, tf, hw, tw, "Ix")',
+    snippet: 'I_t := section_tbeam(180 mm, 14 mm, 240 mm, 10 mm, "Ix")',
+    descriptionRu: "Характеристики таврового сечения (A, Ix, Wx, y_c)",
+    descriptionEn: "T-beam cross-section properties (A, Ix, Wx, y_c)",
+  },
+  {
+    name: "section_circle",
+    category: "fem",
+    signature: 'section_circle(d, "Wp")',
+    snippet: 'W_p := section_circle(50 mm, "Wp")',
+    descriptionRu: "Характеристики круглого сечения (A, Ix, Wx, Ip, Wp)",
+    descriptionEn: "Circular cross-section properties (A, Ix, Wx, Ip, Wp)",
+  },
+  {
+    name: "section_box",
+    category: "fem",
+    signature: 'section_box(B, H, t, "Wx")',
+    snippet: 'W_box := section_box(120 mm, 120 mm, 6 mm, "Wx")',
+    descriptionRu: "Характеристики замкнутого коробчатого сечения (A, Ix, Wx, ix)",
+    descriptionEn: "Hollow rectangular box section properties (A, Ix, Wx, ix)",
+  },
+
+  // Монте-Карло и анализ чувствительности
+  {
+    name: "monte_carlo",
+    category: "uncertainty",
+    signature: "monte_carlo(fn, means, stds, n, seed)",
+    snippet: "S_mc := monte_carlo(f_lim, vector(14, 4.5), vector(1.4, 0.05), 2000, 42)",
+    descriptionRu: "Стохастическое моделирование допусков методом Монте-Карло",
+    descriptionEn: "Monte Carlo tolerance & uncertainty simulation (Pint-aware)",
+  },
+  {
+    name: "mc_stats",
+    category: "uncertainty",
+    signature: "mc_stats(samples)",
+    snippet: "st := mc_stats(S_mc)",
+    descriptionRu: "Сводная статистика выборки [mean, std, p05, p50, p95, min, max]",
+    descriptionEn: "Sample summary statistics [mean, std, p05, p50, p95, min, max]",
+  },
+  {
+    name: "sensitivity_tornado",
+    category: "uncertainty",
+    signature: "sensitivity_tornado(fn, names, nominal, delta_pct)",
+    snippet: "T_sens := sensitivity_tornado(f_lim, names, nominal, 10)",
+    descriptionRu: "Матрица чувствительности параметров для торнадо-диаграммы",
+    descriptionEn: "Parameter sensitivity matrix for two-sided Tornado chart",
+  },
+
   // ТАУ и ЦОС
   {
     name: "tf_bode",
@@ -375,6 +471,8 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
     "gost",
     "eurocode",
     "materials",
+    "fem",
+    "uncertainty",
     "control",
     "solvers",
     "data",

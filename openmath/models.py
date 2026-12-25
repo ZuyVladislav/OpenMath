@@ -92,7 +92,9 @@ class Region(BaseModel):
     column_units: list[str] = Field(default_factory=list)
 
     # Plot region fields
-    plot_type: Literal["xy", "contour", "surface3d", "quiver", "polar", "histogram"] = "xy"
+    plot_type: Literal[
+        "xy", "contour", "surface3d", "quiver", "polar", "histogram", "truss2d", "tornado"
+    ] = "xy"
     plot_title: str = ""
     plot_exprs: list[str] = Field(default_factory=list)
     plot_secondary_exprs: list[str] = Field(default_factory=list)
