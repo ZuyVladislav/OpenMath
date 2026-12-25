@@ -2,8 +2,10 @@
 
 Supports:
 - Mathcad program syntax: `←` / `:=`, `if / else if / else`, `for`, `while`,
-  `break`, `continue`, `try` / `on error`, `return`, and recursive user program
-  functions (`program_target = "fact(n)"`).
+  `break`, `continue`, `try` / `on error`, `return`, implicit last-expression
+  return, dynamic ORIGIN-aware 1D/2D array growth on indexed assignments
+  (`X[i] ← v`, `M[i, j] ← v`), destructuring targets (`matrix([[a], [b]])`),
+  and recursive user program functions (`program_target = "fact(n)"`).
 - Full Pint physical units (`mm`, `m`, `MPa`, `kN`, `Q(...)`, `ureg`) inside both
   Mathcad and Python program blocks.
 """
@@ -79,9 +81,13 @@ _SAFE_BUILTINS = {
     "ValueError": ValueError,
     "ZeroDivisionError": ZeroDivisionError,
     "TypeError": TypeError,
+    "isinstance": isinstance,
+    "KeyError": KeyError,
+    "IndexError": IndexError,
 }
 
 _FUNC_TARGET_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]*)\)$")
+_MAX_LOOP_STEPS = 80_000
 
 
 class SecurityError(RuntimeError):
@@ -99,6 +105,243 @@ def _validate_python_ast(code: str) -> ast.Module:
         if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
             raise SecurityError(f"Disallowed dunder attribute access: {node.attr}")
     return tree
+
+
+def _strip_dimless_int(val: Any) -> int:
+    if isinstance(val, pint.Quantity):
+        val = val.to(get_ureg().dimensionless).magnitude if val.dimensionless else val.magnitude
+    return int(round(float(val)))
+
+
+def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
+    """Mathcad-compatible auto-growing 1D/2D array assignment preserving Pint units."""
+    ureg = get_ureg()
+    if isinstance(idx, tuple) and len(idx) == 2:
+        r = _strip_dimless_int(idx[0]) - origin
+        c = _strip_dimless_int(idx[1]) - origin
+        if r < 0 or c < 0:
+            raise IndexError(f"Negative index after ORIGIN={origin}: ({r}, {c})")
+        arr_u = arr.units if isinstance(arr, pint.Quantity) else None
+        raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
+        val_u = val.units if isinstance(val, pint.Quantity) else None
+        if raw_arr is None:
+            mat = np.zeros((r + 1, c + 1), dtype=object if isinstance(val, (str, np.ndarray, list)) else float)
+            u_out = val_u
+        else:
+            mat = np.asarray(raw_arr)
+            if mat.ndim == 1:
+                mat = mat.reshape(-1, 1)
+            u_out = arr_u
+            if mat.shape[0] <= r or mat.shape[1] <= c:
+                nr = max(mat.shape[0], r + 1)
+                nc = max(mat.shape[1], c + 1)
+                new_mat = np.zeros((nr, nc), dtype=mat.dtype)
+                new_mat[: mat.shape[0], : mat.shape[1]] = mat
+                mat = new_mat
+            else:
+                mat = mat.copy()
+        if u_out is not None and val_u is not None:
+            v_num = float(val.to(u_out).magnitude)
+            mat[r, c] = v_num
+            return ureg.Quantity(mat, u_out)
+        if u_out is None and val_u is not None and raw_arr is None:
+            mat[r, c] = float(val.magnitude)
+            return ureg.Quantity(mat, val_u)
+        v_store = float(val.magnitude) if isinstance(val, pint.Quantity) else val
+        if isinstance(v_store, (str, np.ndarray, list)) and mat.dtype != object:
+            mat = mat.astype(object)
+        mat[r, c] = v_store
+        return ureg.Quantity(mat, u_out) if u_out is not None else mat
+
+    # 1D vector assignment
+    i = _strip_dimless_int(idx) - origin
+    if i < 0:
+        raise IndexError(f"Negative index after ORIGIN={origin}: {i}")
+    arr_u = arr.units if isinstance(arr, pint.Quantity) else None
+    raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
+    val_u = val.units if isinstance(val, pint.Quantity) else None
+
+    if raw_arr is None:
+        is_obj = isinstance(val, (str, np.ndarray, list, dict))
+        vec = np.zeros(i + 1, dtype=object if is_obj else float)
+        if val_u is not None and not is_obj:
+            vec[i] = float(val.magnitude)
+            return ureg.Quantity(vec, val_u)
+        vec[i] = val
+        return vec
+
+    vec = raw_arr if (isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1) else np.asarray(raw_arr).ravel().copy()
+    if len(vec) <= i:
+        new_vec = np.zeros(i + 1, dtype=vec.dtype)
+        new_vec[: len(vec)] = vec
+        vec = new_vec
+    if arr_u is not None and val_u is not None:
+        vec[i] = float(val.to(arr_u).magnitude)
+        return ureg.Quantity(vec, arr_u)
+    if arr_u is None and val_u is not None and np.all(vec == 0):
+        vec[i] = float(val.magnitude)
+        return ureg.Quantity(vec, val_u)
+    v_store = float(val.magnitude) if isinstance(val, pint.Quantity) else val
+    if isinstance(v_store, (str, np.ndarray, list, dict)) and vec.dtype != object:
+        vec = vec.astype(object)
+    vec[i] = v_store
+    return ureg.Quantity(vec, arr_u) if arr_u is not None else vec
+
+
+def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
+    """Mathcad ORIGIN-aware 1D/2D indexing inside program blocks."""
+    ureg = get_ureg()
+    if isinstance(idx, tuple):
+        norm_idx = tuple(_strip_dimless_int(k) - origin for k in idx)
+        if isinstance(arr, pint.Quantity):
+            el = arr.magnitude[norm_idx]
+            return ureg.Quantity(el.item() if isinstance(el, np.generic) else el, arr.units)
+        el = arr[norm_idx]
+        return el.item() if isinstance(el, np.generic) else el
+    i0 = _strip_dimless_int(idx) - origin
+    if isinstance(arr, pint.Quantity) and isinstance(arr.magnitude, np.ndarray):
+        a = arr.magnitude
+        el = a.ravel()[i0] if (a.ndim == 2 and (a.shape[1] == 1 or a.shape[0] == 1)) else a[i0]
+        return ureg.Quantity(el.item() if isinstance(el, np.generic) else el, arr.units)
+    if isinstance(arr, np.ndarray) and arr.ndim == 2 and (arr.shape[1] == 1 or arr.shape[0] == 1):
+        el = arr.ravel()[i0]
+        return el.item() if isinstance(el, np.generic) else el
+    el = arr[i0]
+    return el.item() if isinstance(el, np.generic) else el
+
+
+def _om_iter_range(seq: Any) -> Any:
+    """Iterate cleanly over Mathcad mrange/Quantity/ndarray/list in `for` loops."""
+    if isinstance(seq, pint.Quantity):
+        arr = np.asarray(seq.magnitude).ravel()
+        u = seq.units
+        return [get_ureg().Quantity(float(v), u) for v in arr]
+    if isinstance(seq, np.ndarray):
+        out = []
+        for v in seq.ravel():
+            if isinstance(v, (int, np.integer)):
+                out.append(int(v))
+            elif isinstance(v, (float, np.floating)) and float(v).is_integer():
+                out.append(int(round(float(v))))
+            else:
+                out.append(v.item() if isinstance(v, np.generic) else v)
+        return out
+    return seq
+
+
+class _MathcadProgramRewriter(ast.NodeTransformer):
+    """Rewrite Mathcad program AST for auto-growing array assignment, ORIGIN indexing, and implicit returns."""
+
+    def __init__(self, origin: int) -> None:
+        self.origin = origin
+        self.assigned_arrays: set[str] = set()
+
+    def _rewrite_body_return(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
+        if not stmts:
+            return stmts
+        last = stmts[-1]
+        if isinstance(last, ast.Expr):
+            stmts[-1] = ast.Return(value=last.value)
+        elif isinstance(last, ast.Assign) and len(last.targets) == 1 and isinstance(last.targets[0], ast.Name):
+            stmts.append(ast.Return(value=ast.Name(id=last.targets[0].id, ctx=ast.Load())))
+        elif isinstance(last, ast.If):
+            last.body = self._rewrite_body_return(last.body)
+            if last.orelse:
+                last.orelse = self._rewrite_body_return(last.orelse)
+        return stmts
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        # First scan all subscripted targets so we pre-initialize undefined local arrays to None
+        local_arrs: set[str] = set()
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Assign):
+                for tgt in sub.targets:
+                    if isinstance(tgt, ast.Subscript) and isinstance(tgt.value, ast.Name):
+                        local_arrs.add(tgt.value.id)
+        self.assigned_arrays = local_arrs
+
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.FunctionDef)
+        node.body = self._rewrite_body_return(node.body)
+
+        # Pre-initialize any local arrays that might not exist in enclosing scope
+        arg_names = {a.arg for a in node.args.args}
+        init_stmts: list[ast.stmt] = [
+            ast.Assign(
+                targets=[ast.Name(id="__om_steps__", ctx=ast.Store())],
+                value=ast.Constant(value=0),
+            )
+        ]
+        for aname in sorted(local_arrs - arg_names):
+            # If array is not already passed/defined in globals, initialize to None
+            init_stmts.append(
+                ast.Assign(
+                    targets=[ast.Name(id=aname, ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id="__om_init_arr__", ctx=ast.Load()),
+                        args=[ast.Constant(value=aname)],
+                        keywords=[],
+                    ),
+                )
+            )
+        node.body = init_stmts + node.body
+        return node
+
+    def visit_Assign(self, node: ast.Assign) -> ast.AST:
+        node.value = self.visit(node.value)
+        if len(node.targets) == 1 and isinstance(node.targets[0], ast.Subscript):
+            sub = node.targets[0]
+            if isinstance(sub.value, ast.Name):
+                arr_name = sub.value.id
+                idx_node = self.visit(sub.slice)
+                return ast.Assign(
+                    targets=[ast.Name(id=arr_name, ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id="__om_setitem__", ctx=ast.Load()),
+                        args=[
+                            ast.Name(id=arr_name, ctx=ast.Load()),
+                            idx_node,
+                            node.value,
+                            ast.Constant(value=self.origin),
+                        ],
+                        keywords=[],
+                    ),
+                )
+        return node
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+        if isinstance(node.ctx, ast.Load):
+            val_node = self.visit(node.value)
+            idx_node = self.visit(node.slice)
+            return ast.Call(
+                func=ast.Name(id="__om_getitem__", ctx=ast.Load()),
+                args=[val_node, idx_node, ast.Constant(value=self.origin)],
+                keywords=[],
+            )
+        return self.generic_visit(node)
+
+    def visit_For(self, node: ast.For) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.For)
+        node.iter = ast.Call(
+            func=ast.Name(id="__om_iter__", ctx=ast.Load()),
+            args=[node.iter],
+            keywords=[],
+        )
+        guard = ast.parse(
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')"
+        ).body
+        node.body = guard + node.body
+        return node
+
+    def visit_While(self, node: ast.While) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.While)
+        guard = ast.parse(
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')"
+        ).body
+        node.body = guard + node.body
+        return node
 
 
 def _transpile_mathcad_program(
@@ -126,6 +369,8 @@ def _transpile_mathcad_program(
         line = stripped.replace("←", "=").replace(":=", "=")
         line = re.sub(r"^else\s+if\b", "elif", line)
         line = re.sub(r"\belseif\b", "elif", line)
+        line = re.sub(r"^also\s+if\b", "if", line)
+        line = re.sub(r"^otherwise\b", "else", line)
         line = re.sub(r"^on\s+error\b", "except Exception", line)
         line = re.sub(r"^on_error\b", "except Exception", line)
 
@@ -153,7 +398,8 @@ def execute_program_block(
         return None, ""
 
     target = (region.program_target or "").strip()
-    fn_match = _FUNC_TARGET_RE.match(target)
+    # Destructuring targets like `matrix([[Xs], [Ys], [n]])` are NOT function definitions
+    fn_match = None if target.startswith("matrix(") else _FUNC_TARGET_RE.match(target)
     is_func_def = bool(fn_match)
     fn_name = fn_match.group(1) if fn_match else "__openmath_prog__"
     fn_params = (
@@ -161,6 +407,7 @@ def execute_program_block(
         if fn_match
         else []
     )
+    origin = int(env.get("ORIGIN", 0))
 
     if region.program_lang == "mathcad":
         py_code = _transpile_mathcad_program(
@@ -173,6 +420,9 @@ def execute_program_block(
         py_code = code
 
     tree = _validate_python_ast(py_code)
+    if region.program_lang == "mathcad":
+        tree = _MathcadProgramRewriter(origin=origin).visit(tree)
+        ast.fix_missing_locations(tree)
 
     # Prepare execution namespace with worksheet variables, math/numpy and unit helpers
     ns: dict[str, Any] = {
@@ -191,22 +441,30 @@ def execute_program_block(
         "Q": make_quantity,
         "U": parse_unit,
         "ureg": ureg,
+        "__om_setitem__": _om_prog_setitem,
+        "__om_getitem__": _om_prog_getitem,
+        "__om_iter__": _om_iter_range,
+        "__om_unit__": lambda u_str: ureg.Quantity(1.0, parse_unit(u_str)),
     }
     # Inject unit constants commonly used in engineering calculations
     for u_sym in (
         "mm", "cm", "m", "km", "kg", "g", "s", "ms", "min", "hour",
         "N", "kN", "MN", "Pa", "kPa", "MPa", "GPa",
         "W", "kW", "MW", "J", "kJ", "deg", "rad", "rpm", "Hz", "V", "A", "ohm",
+        "inch", "ft", "psi", "ksi", "kip", "lbf", "lb", "tf",
     ):
         try:
-            ns[u_sym] = ureg.Unit(u_sym)
+            ns[u_sym] = ureg.Quantity(1.0, parse_unit(u_sym))
         except Exception:
             pass
 
-    # Inject worksheet variables (quantities, numbers, functions, arrays)
+    # Inject worksheet variables (quantities, numbers, functions, arrays) — overrides bare units!
     for k, v in env.items():
-        if not k.startswith("_"):
+        if not k.startswith("_") or k == "__om_unit__":
             ns[k] = v
+
+    # Helper to preserve outer variable if array exists in outer env, else None
+    ns["__om_init_arr__"] = lambda name: ns.get(name, None) if name in env else None
 
     stdout_buf = io.StringIO()
     compiled = compile(tree, filename=f"<program:{region.id}>", mode="exec")

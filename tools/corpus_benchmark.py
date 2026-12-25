@@ -556,10 +556,10 @@ class _PersistentEvalWorker:
         )
         self._proc.start()
         try:
-            self._out_q.get(timeout=30.0)
+            self._out_q.get(timeout=90.0)
         except Exception:
             self._kill()
-            raise RuntimeError("Benchmark worker failed to initialize within 30s")
+            raise RuntimeError("Benchmark worker failed to initialize within 90s")
 
     def _kill(self) -> None:
         if self._proc is not None:

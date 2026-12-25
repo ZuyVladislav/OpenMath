@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import base64
 import io
+import json
+import keyword
 import pathlib
+import re
 import zipfile
 from typing import Any
 
@@ -40,12 +43,63 @@ _CONSTANT_LABEL_MAP = {
     "γ": "euler_gamma",
     "R∞": "R_inf",
     "mu": "m_u",
+    "α": "alpha_fs",
     "∞": "inf",
 }
 
 
+_UNIT_LABEL_NORMALIZE = {
+    "in": "inch",
+    "°C": "degC",
+    "°F": "degF",
+    "°": "deg",
+    "/°F": "1/delta_degF",
+    "/°C": "1/delta_degC",
+    "Δ°C": "delta_degC",
+    "Δ°F": "delta_degF",
+    "R": "degR",
+    "tonnef": "tf",
+    "gm": "g",
+    "BTU": "Btu",
+}
+
+_UNIT_WRAP_EXPLICIT = {
+    "in", "inch", "degC", "degF", "deg", "degR", "delta_degC", "delta_degF",
+    "1/delta_degF", "1/delta_degC", "tf", "g", "Btu", "pcf", "psf", "ksf",
+    "plf", "klf", "kip", "ksi", "C", "A", "H", "T", "F", "S", "W", "J", "K",
+    "L", "N", "V", "s", "m", "t", "R", "U", "b", "a", "λ",
+}
+
+
+def _sanitize_var_name(name: str) -> str:
+    """Translate Mathcad identifier punctuation (., ', ;, ,) into valid Python identifier tokens."""
+    if not name or name in ("%", "∞"):
+        return name
+    out = name
+    out = out.replace("″", "_pp").replace("′", "_p").replace("'", "_p")
+    out = out.replace(".", "_dot_")
+    out = out.replace(";", "_sc_").replace(",", "_cm_")
+    out = out.replace("°", "_deg_").replace("?", "_q_")
+    out = out.replace("·", "_").replace("⋅", "_")
+    out = re.sub(r"\s+", "_", out)
+    if out == "if":
+        return "if_cond"
+    if keyword.iskeyword(out) and out not in ("True", "False"):
+        out = f"{out}_v"
+    return out
+
+
+def _normalize_unit_label(raw: str) -> str:
+    s = _UNIT_LABEL_NORMALIZE.get(raw, raw)
+    s = s.replace("µ", "u").replace("μ", "u").replace("Ω", "ohm")
+    s = s.replace("³", "**3").replace("²", "**2").replace("⁴", "**4")
+    s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
+    s = s.replace("°F", "degF").replace("°C", "degC").replace("°", "deg")
+    return s
+
+
 def _extract_id_text(el: etree._Element) -> str:
-    """Extract identifier name from <ml:id>, preserving Mathcad subscript and CONSTANT label semantics."""
+    """Extract identifier name from <ml:id>, preserving Mathcad subscript, UNIT, and CONSTANT label semantics."""
     parts: list[str] = []
     if el.text:
         parts.append(el.text)
@@ -60,11 +114,23 @@ def _extract_id_text(el: etree._Element) -> str:
         if child.tail:
             parts.append(child.tail)
     name = "".join(parts).strip()
-    if (el.get("labels") or "").upper() == "CONSTANT" and name in _CONSTANT_LABEL_MAP:
+    lbl = (el.get("labels") or "").upper()
+    if lbl == "UNIT" and name:
+        u_norm = _normalize_unit_label(name)
+        if (
+            u_norm in _UNIT_WRAP_EXPLICIT
+            or any(ch in u_norm for ch in ("/", "*", " ", "°", "-", "+"))
+            or keyword.iskeyword(u_norm)
+        ):
+            return f'__om_unit__("{u_norm}")'
+        return u_norm
+    if lbl == "CONSTANT" and name in _CONSTANT_LABEL_MAP:
         return _CONSTANT_LABEL_MAP[name]
     if name == "∞":
         return "inf"
-    return name
+    if name == "%":
+        return "%"
+    return _sanitize_var_name(name)
 
 
 def _parse_ml_node(el: etree._Element | None) -> str:
@@ -122,6 +188,10 @@ def _parse_ml_node(el: etree._Element | None) -> str:
     if tag == "continue":
         return "continue"
 
+    if tag == "if":
+        # Inline Mathcad <ml:if> outside a <ml:program> block -> Python ternary expression
+        return _parse_inline_if(el)
+
     if tag == "define" or tag == "globalDefine":
         children = list(el)
         if len(children) >= 2:
@@ -131,9 +201,10 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             if (
                 localname(rhs_el.tag) == "id"
                 and "UNIT" in (rhs_el.get("labels") or "").upper()
-                and _extract_id_text(rhs_el) == lhs.strip()
             ):
-                return f'{lhs} := __om_unit__("{lhs.strip()}")'
+                raw_u = _normalize_unit_label("".join(rhs_el.itertext()).strip())
+                if raw_u == lhs.strip():
+                    return f'{lhs} := __om_unit__("{raw_u}")'
             if localname(rhs_el.tag) == "eval":
                 rhs_children = list(rhs_el)
                 rhs_expr = _parse_ml_node(rhs_children[0]) if rhs_children else ""
@@ -196,9 +267,15 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         args = children[1:]
 
         if op_tag == "scale" and len(args) == 2:
-            val_s = _parse_ml_node(args[0])
-            unit_s = _parse_ml_node(args[1])
+            val_s = _parse_ml_node(args[0]).strip()
+            unit_s = _parse_ml_node(args[1]).strip()
+            if not unit_s:
+                return val_s
             return f"{val_s} * {unit_s}"
+        if op_tag == "percent" and len(args) >= 1:
+            return f"(({_parse_ml_node(args[0])}) * 0.01)"
+        if op_tag == "polar" and len(args) == 2:
+            return f"polar({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
         if op_tag == "plus" and len(args) >= 2:
             return " + ".join(_parse_ml_node(a) for a in args)
         if op_tag == "minus" and len(args) == 2:
@@ -242,8 +319,8 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             return "(" + py_op.join(_parse_ml_node(a) for a in args) + ")"
         if op_tag == "not" and len(args) == 1:
             return f"(not ({_parse_ml_node(args[0])}))"
-        if op_tag == "summation" and len(args) >= 1:
-            # Mathcad <ml:apply><ml:summation/><ml:lambda><ml:boundVars>v</ml:boundVars><body/></ml:lambda>[<upperBound>][<lowerBound>]</ml:apply>
+        if op_tag in ("summation", "product") and len(args) >= 1:
+            # Mathcad <ml:apply><ml:summation|product/><ml:lambda><ml:boundVars>v</ml:boundVars><body/></ml:lambda>[<upperBound>][<lowerBound>]</ml:apply>
             lam = args[0]
             var_s = ""
             body_s = ""
@@ -261,11 +338,12 @@ def _parse_ml_node(el: etree._Element | None) -> str:
                     lo_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
                 elif et == "upperBound":
                     hi_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+            fn_kw = "summation" if op_tag == "summation" else "mproduct"
             if not var_s:
-                return f"sum_vec({body_s})"
+                return f"sum_vec({body_s})" if op_tag == "summation" else f"prod_vec({body_s})"
             if lo_s and hi_s:
-                return f"summation({body_s}, {var_s}, {lo_s}, {hi_s})"
-            return f"summation({body_s}, {var_s})"
+                return f"{fn_kw}({body_s}, {var_s}, {lo_s}, {hi_s})"
+            return f"{fn_kw}({body_s}, {var_s})"
         if op_tag == "indexer" and len(args) >= 2:
             arr_s = _parse_ml_node(args[0])
             idx_s = ", ".join(_parse_ml_node(a) for a in args[1:])
@@ -289,6 +367,21 @@ def _parse_ml_node(el: etree._Element | None) -> str:
                 else:
                     arg_list.append(_parse_ml_node(a))
             return f"{fn_name}({', '.join(arg_list)})"
+        if op_tag == "apply":
+            fn_expr = _parse_ml_node(op_el)
+            arg_list = []
+            for a in args:
+                if localname(a.tag) == "sequence":
+                    arg_list.extend(_parse_ml_node(sub) for sub in a)
+                else:
+                    arg_list.append(_parse_ml_node(a))
+            return f"({fn_expr})({', '.join(arg_list)})"
+        if op_tag == "functionDerivative" and len(args) >= 1:
+            fn_s = _parse_ml_node(args[0]).strip()
+            order_s = _parse_ml_node(args[1]).strip() if len(args) >= 2 else "1"
+            if not order_s:
+                order_s = "1"
+            return f"fderiv({fn_s}, {order_s})"
         if op_tag == "derivative" and len(args) >= 1:
             lam = args[0]
             var_s = "x"
@@ -304,10 +397,32 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             if not order_s:
                 order_s = "1"
             return f"diff({body_s}, {var_s}, {var_s}, {order_s})"
-        if op_tag == "integral":
-            # Definite integral
-            if len(args) >= 3:
-                return f"integrate({_parse_ml_node(args[0])}, x, {_parse_ml_node(args[1])}, {_parse_ml_node(args[2])})"
+        if op_tag == "integral" and len(args) >= 1:
+            lam = args[0]
+            var_s = "x"
+            body_s = ""
+            if localname(lam.tag) == "lambda":
+                lch = list(lam)
+                if len(lch) >= 2:
+                    var_s = _parse_ml_node(lch[0]).strip() or "x"
+                    body_s = _parse_ml_node(lch[1]).strip()
+            else:
+                body_s = _parse_ml_node(lam).strip()
+            lo_s, hi_s = "", ""
+            pos_bounds: list[str] = []
+            for extra in args[1:]:
+                et = localname(extra.tag)
+                if et == "lowerBound":
+                    lo_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+                elif et == "upperBound":
+                    hi_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+                else:
+                    pos_bounds.append(_parse_ml_node(extra).strip())
+            if not lo_s and not hi_s and len(pos_bounds) >= 2:
+                lo_s, hi_s = pos_bounds[0], pos_bounds[1]
+            if lo_s and hi_s:
+                return f"integrate({body_s}, {var_s}, {lo_s}, {hi_s})"
+            return f"integrate({body_s}, {var_s})"
         # Generic fallback
         rendered = ", ".join(_parse_ml_node(a) for a in args)
         return f"{op_tag}({rendered})"
@@ -326,11 +441,71 @@ def _parse_ml_node(el: etree._Element | None) -> str:
     return " ".join(p for p in parts if p)
 
 
+def _extract_inline_branch_expr(node: etree._Element) -> str:
+    """Extract the value expression from a <then>/<else>/<otherwise> branch for ternary translation."""
+    tag = localname(node.tag)
+    if tag in ("then", "else", "otherwise", "program"):
+        ch = list(node)
+        if not ch:
+            return "0"
+        return _extract_inline_branch_expr(ch[-1])
+    if tag == "localDefine" and len(node) >= 2:
+        return _parse_ml_node(node[1]).strip() or "0"
+    if tag == "return" and len(node) >= 1:
+        return _parse_ml_node(node[0]).strip() or "0"
+    return _parse_ml_node(node).strip() or "0"
+
+
+def _parse_inline_if(if_el: etree._Element) -> str:
+    """Translate an inline Mathcad <ml:if> into a Python ternary expression."""
+    ch = list(if_el)
+    if not ch:
+        return "0"
+    tags = [localname(c.tag) for c in ch]
+    if "test" in tags or "then" in tags:
+        cond = ""
+        then_expr = "0"
+        else_expr = "0"
+        elifs: list[tuple[str, str]] = []
+        for c in ch:
+            ct = localname(c.tag)
+            if ct == "test":
+                cond = _parse_ml_node(c[0]).strip() if len(c) else _parse_ml_node(c).strip()
+            elif ct == "then":
+                then_expr = _extract_inline_branch_expr(c)
+            elif ct in ("elseIf", "alsoIf"):
+                ec, et = "", "0"
+                for sub in c:
+                    st = localname(sub.tag)
+                    if st == "test":
+                        ec = _parse_ml_node(sub[0]).strip() if len(sub) else _parse_ml_node(sub).strip()
+                    elif st == "then":
+                        et = _extract_inline_branch_expr(sub)
+                if not ec and len(c) >= 2:
+                    ec = _parse_ml_node(c[0]).strip()
+                    et = _extract_inline_branch_expr(c[1])
+                if ec:
+                    elifs.append((ec, et))
+            elif ct in ("else", "otherwise"):
+                else_expr = _extract_inline_branch_expr(c)
+        res = else_expr
+        for ec, et in reversed(elifs):
+            res = f"if_cond({ec}, {et}, {res})"
+        return f"if_cond({cond or 'False'}, {then_expr}, {res})"
+    if len(ch) >= 2:
+        cond = _parse_ml_node(ch[0]).strip()
+        then_expr = _extract_inline_branch_expr(ch[1])
+        else_expr = _extract_inline_branch_expr(ch[2]) if len(ch) >= 3 else "0"
+        return f"if_cond({cond}, {then_expr}, {else_expr})"
+    return _parse_ml_node(ch[0]).strip()
+
+
 def _extract_unit_override(math_el: etree._Element) -> str:
     """Extract display unit from <ml:unitOverride> inside a <math> region."""
     for uo in math_el.xpath(".//*[local-name()='unitOverride']"):
         u = _parse_ml_node(uo).strip()
         if u:
+            u = re.sub(r'__om_unit__\("([^"]+)"\)', r"\1", u)
             return u
     return ""
 
@@ -435,47 +610,125 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
     """Translate a Mathcad Prime <ml:program> element into OpenMath Mathcad program lines."""
     lines: list[str] = []
     pad = " " * indent
-    for stmt in prog_el:
+
+    def _emit_body(body_el: etree._Element, body_indent: int) -> None:
+        btag = localname(body_el.tag)
+        if btag == "program":
+            lines.extend(_parse_program_node(body_el, body_indent))
+        elif btag in ("then", "else", "otherwise", "body"):
+            for sub in body_el:
+                _emit_body(sub, body_indent)
+        elif btag in ("if", "for", "while", "localDefine", "return", "tryCatch", "tryOnError", "onError", "try"):
+            lines.extend(_parse_program_node_stmt(body_el, body_indent))
+        else:
+            s = _parse_ml_node(body_el).strip()
+            if s:
+                lines.append(f"{' ' * body_indent}{s}")
+
+    def _parse_program_node_stmt(stmt: etree._Element, cur_indent: int) -> list[str]:
+        sub_lines: list[str] = []
+        spad = " " * cur_indent
         tag = localname(stmt.tag)
         ch = list(stmt)
+        if tag == "program":
+            return _parse_program_node(stmt, cur_indent)
         if tag == "localDefine" and len(ch) >= 2:
-            lines.append(f"{pad}{_parse_ml_node(ch[0])} ← {_parse_ml_node(ch[1])}")
+            sub_lines.append(f"{spad}{_parse_ml_node(ch[0])} ← {_parse_ml_node(ch[1])}")
         elif tag == "return" and ch:
-            lines.append(f"{pad}return {_parse_ml_node(ch[0])}")
+            sub_lines.append(f"{spad}return {_parse_ml_node(ch[0])}")
         elif tag == "if" and len(ch) >= 2:
-            cond = _parse_ml_node(ch[0])
-            lines.append(f"{pad}if {cond}")
-            if localname(ch[1].tag) == "program":
-                lines.extend(_parse_program_node(ch[1], indent + 4))
+            tags_in = [localname(c.tag) for c in ch]
+            if "test" in tags_in or "then" in tags_in:
+                for c in ch:
+                    ct = localname(c.tag)
+                    if ct == "test":
+                        cond = _parse_ml_node(c[0]).strip() if len(c) else _parse_ml_node(c).strip()
+                        sub_lines.append(f"{spad}if {cond}")
+                    elif ct == "then":
+                        before = len(lines)
+                        _emit_body(c, cur_indent + 4)
+                        sub_lines.extend(lines[before:])
+                        del lines[before:]
+                    elif ct in ("elseIf", "alsoIf"):
+                        kw = "elif" if ct == "elseIf" else "if"
+                        ec_s = ""
+                        then_els = []
+                        for sc in c:
+                            sct = localname(sc.tag)
+                            if sct == "test":
+                                ec_s = _parse_ml_node(sc[0]).strip() if len(sc) else _parse_ml_node(sc).strip()
+                            elif sct == "then":
+                                then_els.append(sc)
+                        if not ec_s and len(c) >= 2:
+                            ec_s = _parse_ml_node(c[0]).strip()
+                            then_els = [c[1]]
+                        sub_lines.append(f"{spad}{kw} {ec_s}")
+                        for te in then_els:
+                            before = len(lines)
+                            _emit_body(te, cur_indent + 4)
+                            sub_lines.extend(lines[before:])
+                            del lines[before:]
+                    elif ct in ("else", "otherwise"):
+                        sub_lines.append(f"{spad}else")
+                        before = len(lines)
+                        _emit_body(c, cur_indent + 4)
+                        sub_lines.extend(lines[before:])
+                        del lines[before:]
             else:
-                lines.append(f"{pad}    {_parse_ml_node(ch[1])}")
-            for extra in ch[2:]:
-                etag = localname(extra.tag)
-                if etag == "else":
-                    lines.append(f"{pad}else")
-                    ech = list(extra)
-                    if ech and localname(ech[0].tag) == "program":
-                        lines.extend(_parse_program_node(ech[0], indent + 4))
-                    elif ech:
-                        lines.append(f"{pad}    {_parse_ml_node(ech[0])}")
+                cond = _parse_ml_node(ch[0])
+                sub_lines.append(f"{spad}if {cond}")
+                before = len(lines)
+                _emit_body(ch[1], cur_indent + 4)
+                sub_lines.extend(lines[before:])
+                del lines[before:]
+                for extra in ch[2:]:
+                    etag = localname(extra.tag)
+                    if etag in ("else", "otherwise"):
+                        sub_lines.append(f"{spad}else")
+                        before = len(lines)
+                        _emit_body(extra, cur_indent + 4)
+                        sub_lines.extend(lines[before:])
+                        del lines[before:]
+                    elif etag in ("elseIf", "alsoIf") and len(extra) >= 2:
+                        kw = "elif" if etag == "elseIf" else "if"
+                        sub_lines.append(f"{spad}{kw} {_parse_ml_node(extra[0])}")
+                        before = len(lines)
+                        _emit_body(extra[1], cur_indent + 4)
+                        sub_lines.extend(lines[before:])
+                        del lines[before:]
         elif tag == "for" and len(ch) >= 3:
             var_s = _parse_ml_node(ch[0])
             iter_s = _parse_ml_node(ch[1])
-            lines.append(f"{pad}for {var_s} in {iter_s}")
-            if localname(ch[2].tag) == "program":
-                lines.extend(_parse_program_node(ch[2], indent + 4))
-            else:
-                lines.append(f"{pad}    {_parse_ml_node(ch[2])}")
+            sub_lines.append(f"{spad}for {var_s} in {iter_s}")
+            before = len(lines)
+            _emit_body(ch[2], cur_indent + 4)
+            sub_lines.extend(lines[before:])
+            del lines[before:]
         elif tag == "while" and len(ch) >= 2:
-            lines.append(f"{pad}while {_parse_ml_node(ch[0])}")
-            if localname(ch[1].tag) == "program":
-                lines.extend(_parse_program_node(ch[1], indent + 4))
-            else:
-                lines.append(f"{pad}    {_parse_ml_node(ch[1])}")
+            sub_lines.append(f"{spad}while {_parse_ml_node(ch[0])}")
+            before = len(lines)
+            _emit_body(ch[1], cur_indent + 4)
+            sub_lines.extend(lines[before:])
+            del lines[before:]
+        elif tag in ("tryCatch", "tryOnError", "onError", "try") and len(ch) >= 2:
+            sub_lines.append(f"{spad}try")
+            before = len(lines)
+            _emit_body(ch[0], cur_indent + 4)
+            sub_lines.extend(lines[before:])
+            del lines[before:]
+            sub_lines.append(f"{spad}on error")
+            before = len(lines)
+            _emit_body(ch[1], cur_indent + 4)
+            sub_lines.extend(lines[before:])
+            del lines[before:]
         else:
             s = _parse_ml_node(stmt).strip()
             if s:
-                lines.append(f"{pad}{s}")
+                sub_lines.append(f"{spad}{s}")
+        return sub_lines
+
+    for stmt in prog_el:
+        lines.extend(_parse_program_node_stmt(stmt, indent))
     return lines
 
 
@@ -687,31 +940,150 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
             if excel_els:
                 ex_el = excel_els[0]
                 ref = ex_el.get("item-idref")
+                if not ref:
+                    et_refs = ex_el.xpath(".//*[local-name()='excelTable']/@item-idref")
+                    ref = et_refs[0] if et_refs else None
+                xlsx_bytes: bytes | None = None
                 rows_xl: list[list[Any]] = []
                 if ref and ref in rels:
                     tgt = rels[ref].lstrip("/")
                     if tgt not in zf.namelist() and f"mathcad/{tgt}" in zf.namelist():
                         tgt = f"mathcad/{tgt}"
                     if tgt in zf.namelist():
+                        xlsx_bytes = zf.read(tgt)
                         try:
-                            rows_xl = read_xlsx_rows(zf.read(tgt))
+                            rows_xl = read_xlsx_rows(xlsx_bytes)
                         except Exception:
                             rows_xl = []
-                hdrs = [str(c) for c in rows_xl[0]] if rows_xl else ["Col1"]
-                body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
-                regions.append(
-                    Region(
-                        id=f"r{rid_attr}",
-                        kind="table",
-                        page=page_num,
-                        x=x_mm,
-                        y=y_mm,
-                        width=max(w_mm, 120.0),
-                        table_name=ex_el.get("name") or f"Excel_{rid_attr}",
-                        headers=hdrs,
-                        rows=body_rows,
+
+                # Extract cached ExcelComponent output assignments (e.g. `σc := excel["A1:A10"]`)
+                emitted_outputs = 0
+                if xlsx_bytes is not None:
+                    for sub_i, m_sub in enumerate(ex_el.xpath(".//*[local-name()='math']")):
+                        m_ch = list(m_sub)
+                        if not m_ch or localname(m_ch[0].tag) not in ("define", "globalDefine"):
+                            continue
+                        expr_sub = _parse_ml_node(m_ch[0]).strip()
+                        if ":=" not in expr_sub:
+                            continue
+                        lhs_sub, rhs_sub = [p.strip() for p in expr_sub.split(":=", 1)]
+                        # Skip input assignments into excel["..."]
+                        if lhs_sub.lower().startswith("excel["):
+                            continue
+                        if "excel[" not in rhs_sub.lower():
+                            continue
+
+                        def _sub_excel_ref(match: re.Match[str]) -> str:
+                            raw_spec = match.group(1).strip()
+                            sh_name: str = ""
+                            c_rng = raw_spec
+                            if "!" in raw_spec:
+                                sh_name, c_rng = raw_spec.split("!", 1)
+                                sh_name = sh_name.strip().strip("'\"")
+                            try:
+                                cell_rows = read_xlsx_rows(xlsx_bytes, sheet=sh_name, cell_range=c_rng)
+                            except Exception:
+                                return "0"
+                            if not cell_rows:
+                                return "0"
+                            # Single cell -> scalar literal
+                            if len(cell_rows) == 1 and len(cell_rows[0]) == 1:
+                                v = cell_rows[0][0]
+                                if isinstance(v, (int, float)):
+                                    return repr(float(v))
+                                if v == "":
+                                    return "0"
+                                return json.dumps(str(v))
+                            row_lits = []
+                            for r_vals in cell_rows:
+                                row_lits.append(
+                                    "["
+                                    + ", ".join(
+                                        repr(float(v)) if isinstance(v, (int, float)) else ("0" if v == "" else json.dumps(str(v)))
+                                        for v in r_vals
+                                    )
+                                    + "]"
+                                )
+                            return "matrix([" + ", ".join(row_lits) + "])"
+
+                        resolved_rhs = re.sub(
+                            r'excel\["([^"]+)"\]',
+                            _sub_excel_ref,
+                            rhs_sub,
+                            flags=re.IGNORECASE,
+                        )
+                        if resolved_rhs != rhs_sub:
+                            full_expr = f"{lhs_sub} := {resolved_rhs}"
+                            res_ref_sub = m_sub.get("resultRef")
+                            cached_sub = None
+                            if res_ref_sub and res_ref_sub in cached_results:
+                                vs, us = cached_results[res_ref_sub]
+                                cached_sub = EvalResult(ok=True, display_value=vs, unit=us)
+                            regions.append(
+                                Region(
+                                    id=f"r{rid_attr}_ex{sub_i}",
+                                    kind="math",
+                                    page=page_num,
+                                    x=x_mm,
+                                    y=round(y_mm + 0.01 * sub_i, 3),
+                                    width=w_mm,
+                                    expression=full_expr,
+                                    latex=expr_to_latex(full_expr),
+                                    operator="define",
+                                    result_unit=_extract_unit_override(m_sub),
+                                    result=cached_sub,
+                                )
+                            )
+                            emitted_outputs += 1
+
+                if emitted_outputs == 0:
+                    hdrs = [str(c) for c in rows_xl[0]] if rows_xl else ["Col1"]
+                    body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
+                    regions.append(
+                        Region(
+                            id=f"r{rid_attr}",
+                            kind="table",
+                            page=page_num,
+                            x=x_mm,
+                            y=y_mm,
+                            width=max(w_mm, 120.0),
+                            table_name=ex_el.get("name") or f"Excel_{rid_attr}",
+                            headers=hdrs,
+                            rows=body_rows,
+                        )
                     )
-                )
+                continue
+
+            # Native Mathcad Prime Table (<ws:spec-table>) -> column <math><ml:define> definitions
+            spec_tbl_els = reg_el.xpath("./*[local-name()='spec-table']")
+            if spec_tbl_els:
+                for col_i, m_col in enumerate(spec_tbl_els[0].xpath("./*[local-name()='math']")):
+                    mc = list(m_col)
+                    if not mc:
+                        continue
+                    expr_col = _parse_ml_node(mc[0]).strip()
+                    if not expr_col:
+                        continue
+                    res_ref_c = m_col.get("resultRef")
+                    cached_c = None
+                    if res_ref_c and res_ref_c in cached_results:
+                        vs, us = cached_results[res_ref_c]
+                        cached_c = EvalResult(ok=True, display_value=vs, unit=us)
+                    regions.append(
+                        Region(
+                            id=f"r{rid_attr}_st{col_i}",
+                            kind="math",
+                            page=page_num,
+                            x=round(x_mm + 0.01 * col_i, 3),
+                            y=y_mm,
+                            width=w_mm,
+                            expression=expr_col,
+                            latex=expr_to_latex(expr_col),
+                            operator="define",
+                            result_unit=_extract_unit_override(m_col),
+                            result=cached_c,
+                        )
+                    )
                 continue
 
             # Native Table region (<ws:table>)
