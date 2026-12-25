@@ -468,4 +468,99 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test("W10: Hotkeys cheatsheet (F1 / ?) and full audit of all shipped official examples", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Hotkeys modal via '?' button and F1 shortcut
+    await page.getByRole("button", { name: "Шпаргалка горячих клавиш" }).click();
+    const hkDialog = page.getByRole("dialog", { name: "Шпаргалка горячих клавиш" });
+    await expect(hkDialog).toBeVisible();
+    await expect(hkDialog).toContainText("Ctrl + Shift + T");
+    await expect(hkDialog).toContainText("Ctrl + F");
+    await expect(hkDialog).toContainText("F9");
+    await expect(hkDialog).toContainText("Space");
+    await page.keyboard.press("Escape");
+    await expect(hkDialog).toHaveCount(0);
+
+    await page.keyboard.press("F1");
+    await expect(hkDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(hkDialog).toHaveCount(0);
+
+    // 2. Iterate through EVERY official example in the dropdown and audit layout + zero errors
+    const exampleIds = await page
+      .locator('select[aria-label="Инженерные примеры"] option')
+      .evaluateAll((opts) =>
+        opts
+          .map((o) => (o as HTMLOptionElement).value)
+          .filter((v) => v && v.trim().length > 0)
+      );
+    expect(exampleIds.length).toBeGreaterThanOrEqual(10);
+
+    const overlapFindings: string[] = [];
+    for (const exId of exampleIds) {
+      await page.getByLabel("Инженерные примеры").selectOption(exId);
+      await expect(page.locator(".om-status")).toContainText(/Готов|Пересчитано/, {
+        timeout: 10_000,
+      });
+      await page.waitForTimeout(250);
+
+      // Zero evaluation errors on any shipped example
+      const errCount = await page.locator(".om-error-banner").count();
+      expect(errCount, `Example '${exId}' rendered evaluation errors`).toBe(0);
+      await expect(page.locator(".om-error-pill-ok")).toContainText("Ошибок: 0");
+
+      // Check zero significant bounding-box overlaps between non-area cards on each A4 page
+      const pageOverlaps = await page.evaluate(() => {
+        const issues: string[] = [];
+        const pages = Array.from(document.querySelectorAll(".om-page"));
+        pages.forEach((pg, pIdx) => {
+          const cards = Array.from(pg.querySelectorAll(".om-region:not(.om-region-area)")).map(
+            (el) => ({
+              id: el.getAttribute("data-region-id") || "?",
+              rect: el.getBoundingClientRect(),
+            })
+          );
+          for (let i = 0; i < cards.length; i++) {
+            for (let j = i + 1; j < cards.length; j++) {
+              const a = cards[i].rect;
+              const b = cards[j].rect;
+              const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              // Ignore tiny border contact (<= 6px); flag real content overlaps
+              if (ox > 8 && oy > 8) {
+                issues.push(
+                  `p${pIdx + 1}: ${cards[i].id} overlaps ${cards[j].id} by ${Math.round(ox)}x${Math.round(oy)}px`
+                );
+              }
+            }
+          }
+        });
+        return issues;
+      });
+      for (const item of pageOverlaps) {
+        overlapFindings.push(`${exId}: ${item}`);
+      }
+    }
+
+    expect(overlapFindings, `Detected layout overlaps:\n${overlapFindings.join("\n")}`).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
