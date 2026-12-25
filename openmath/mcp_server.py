@@ -137,7 +137,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "math_export",
         "description": (
             "Export a calculation sheet to PTC Mathcad Prime (.mcdx), vector A4/GOST PDF (.pdf), "
-            "Word DOCX (.docx) with native OMML (<m:oMath>) equations, LaTeX (.tex), "
+            "Word DOCX (.docx) with native OMML (<m:oMath>) equations, Excel (.xlsx), LaTeX (.tex), "
             "Markdown (.md), or standalone offline HTML (.html)."
         ),
         "inputSchema": {
@@ -145,7 +145,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "path": {"type": "string", "description": "Input path (.mcdx or .omath.json)."},
                 "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
-                "format": {"type": "string", "enum": ["mcdx", "pdf", "docx", "latex", "markdown", "html", "omath"]},
+                "format": {"type": "string", "enum": ["mcdx", "pdf", "docx", "xlsx", "latex", "markdown", "html", "omath"]},
                 "out_path": {"type": "string", "description": "Destination file path."},
                 "gost_frame": {"type": "boolean", "description": "Override GOST 2.104 frame setting."},
             },

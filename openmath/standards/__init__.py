@@ -18,6 +18,13 @@ from openmath.standards.machine_elements import (
     gost_thread,
 )
 from openmath.standards.materials import material_prop
+from openmath.standards.sections import (
+    section_annulus,
+    section_box,
+    section_circle,
+    section_rect,
+    section_tbeam,
+)
 from openmath.standards.thermophysics import air_prop, water_prop
 
 
@@ -49,6 +56,17 @@ def make_standards_builtins() -> dict[str, Any]:
         "вода": water_prop,
         "air_prop": air_prop,
         "воздух": air_prop,
+        # Cross-section geometric properties
+        "section_rect": section_rect,
+        "сечение_прямоуг": section_rect,
+        "section_circle": section_circle,
+        "сечение_круг": section_circle,
+        "section_annulus": section_annulus,
+        "сечение_кольцо": section_annulus,
+        "section_tbeam": section_tbeam,
+        "сечение_тавр": section_tbeam,
+        "section_box": section_box,
+        "сечение_короб": section_box,
     }
 
 
@@ -65,5 +83,10 @@ __all__ = [
     "gost_thread",
     "make_standards_builtins",
     "material_prop",
+    "section_annulus",
+    "section_box",
+    "section_circle",
+    "section_rect",
+    "section_tbeam",
     "water_prop",
 ]

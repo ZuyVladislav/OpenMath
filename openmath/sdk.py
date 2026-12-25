@@ -29,6 +29,7 @@ from openmath.exporters.html_exporter import export_html, worksheet_to_html
 from openmath.exporters.latex_exporter import export_latex, worksheet_to_latex
 from openmath.exporters.markdown_exporter import export_markdown, worksheet_to_markdown
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.exporters.xlsx_exporter import export_xlsx
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import read_mcdx
 from openmath.mcdx.writer import write_mcdx
@@ -491,6 +492,11 @@ class Sheet:
         """Export evaluated worksheet to Word `.docx` with native OMML formulas."""
         self._ensure_evaluated()
         return export_docx(self._ws, path)
+
+    def to_xlsx(self, path: str | pathlib.Path) -> pathlib.Path:
+        """Export evaluated worksheet to 3-sheet business Excel `.xlsx` workbook."""
+        self._ensure_evaluated()
+        return export_xlsx(self._ws, path, auto_evaluate=False)
 
     def to_mcdx(self, path: str | pathlib.Path) -> pathlib.Path:
         """Export worksheet to Mathcad Prime `.mcdx` archive."""
