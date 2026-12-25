@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import functools
 import math
 import re
 import time
@@ -100,6 +101,7 @@ class _OffsetUnitToken:
         self.unit_name = unit_name
 
 
+@functools.lru_cache(maxsize=512)
 def _make_unit_token(u_str: str) -> Any:
     norm = u_str.strip()
     if norm in ("degC", "°C"):
@@ -107,6 +109,12 @@ def _make_unit_token(u_str: str) -> Any:
     if norm in ("degF", "°F"):
         return _OffsetUnitToken("degF")
     return make_quantity(1.0, norm)
+
+
+@functools.lru_cache(maxsize=4096)
+def _parse_ast_cached(expr: str) -> ast.Expression:
+    """Parse a preprocessed expression string to an AST with LRU caching."""
+    return ast.parse(expr, mode="eval")
 
 
 def _abs_fn(x, vectorize_mode: bool = False):
@@ -735,12 +743,21 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     return s
 
 
-def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str]) -> Any:
+_CALCULUS_CALL_NAMES = frozenset(("integrate", "diff", "summation", "mproduct"))
+
+
+def _eval_calculus_calls(
+    expr: str,
+    env: dict[str, Any],
+    defined_vars: set[str],
+    tree: ast.Expression | None = None,
+) -> Any:
     """Handle special calculus primitives: integrate(expr, var, a, b), diff(expr, var, at), summation(expr, var, a, b)."""
     ureg = get_ureg()
 
-    # Check top-level integrate(...)
-    tree = ast.parse(expr, mode="eval")
+    # Check top-level integrate(...) / diff(...) / summation(...) / mproduct(...)
+    if tree is None:
+        tree = _parse_ast_cached(expr)
     if isinstance(tree.body, ast.Call) and isinstance(tree.body.func, ast.Name):
         fname = tree.body.func.id
         if fname == "integrate" and len(tree.body.args) == 4:
@@ -867,10 +884,15 @@ def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str])
 
 def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> Any:
     """Safely evaluate a preprocessed OpenMath expression with Pint unit resolution."""
-    calc_res = _eval_calculus_calls(expr, env, defined_vars)
-    if calc_res is not None:
-        return calc_res
-    tree = ast.parse(expr, mode="eval")
+    tree = _parse_ast_cached(expr)
+    if (
+        isinstance(tree.body, ast.Call)
+        and isinstance(tree.body.func, ast.Name)
+        and tree.body.func.id in _CALCULUS_CALL_NAMES
+    ):
+        calc_res = _eval_calculus_calls(expr, env, defined_vars, tree=tree)
+        if calc_res is not None:
+            return calc_res
     return _eval_parsed_ast(tree, env, defined_vars)
 
 
@@ -1594,9 +1616,20 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     defined_vars: set[str] = set()
     range_vars: set[str] = set()
 
+    _helper_pre_cache: dict[tuple[str, int, tuple[str, ...]], tuple[str, set[str]]] = {}
+
     def _eval_helper(raw_expr: str, custom_env: dict[str, Any]) -> Any:
-        pre = preprocess_expression(raw_expr, defined_vars | set(custom_env.keys()))
-        return _eval_ast_expr(pre, custom_env, defined_vars | set(custom_env.keys()))
+        ckey = (raw_expr, len(defined_vars), tuple(custom_env.keys()))
+        cached = _helper_pre_cache.get(ckey)
+        if cached is not None:
+            pre, vars_union = cached
+        else:
+            vars_union = defined_vars | set(custom_env.keys())
+            pre = preprocess_expression(raw_expr, vars_union)
+            if len(_helper_pre_cache) > 512:
+                _helper_pre_cache.clear()
+            _helper_pre_cache[ckey] = (pre, vars_union)
+        return _eval_ast_expr(pre, custom_env, vars_union)
 
     # Evaluate in spatial order while keeping original region list reference
     ordered = sorted(
@@ -2016,14 +2049,27 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                         closure_vars = set(defined_vars)
 
                         def _make_fn(body_str: str, pnames: list[str], base_env: dict[str, Any], base_vars: set[str]):
+                            local_v = set(base_vars) | set(pnames)
+                            pre_b = preprocess_expression(body_str, local_v)
+                            try:
+                                compiled_tree = _parse_ast_cached(pre_b)
+                                is_calc = (
+                                    isinstance(compiled_tree.body, ast.Call)
+                                    and isinstance(compiled_tree.body.func, ast.Name)
+                                    and compiled_tree.body.func.id in _CALCULUS_CALL_NAMES
+                                )
+                            except SyntaxError:
+                                compiled_tree = None
+                                is_calc = False
+
                             def _user_fn(*call_args):
                                 if len(call_args) != len(pnames):
                                     raise TypeError(f"{fn_name}() expects {len(pnames)} arguments, got {len(call_args)}")
                                 local_e = dict(base_env)
-                                local_v = set(base_vars) | set(pnames)
                                 for pname, aval in zip(pnames, call_args):
                                     local_e[pname] = aval
-                                pre_b = preprocess_expression(body_str, local_v)
+                                if compiled_tree is not None and not is_calc:
+                                    return _eval_parsed_ast(compiled_tree, local_e, local_v)
                                 return _eval_ast_expr(pre_b, local_e, local_v)
                             return _user_fn
 
@@ -2130,9 +2176,18 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                             for pn, av in zip(p_names, call_args):
                                 loc_e[pn] = av
                             loc_vars = set(loc_e.keys())
+                            loc_pre_cache: dict[tuple[str, tuple[str, ...]], tuple[str, set[str]]] = {}
 
                             def _loc_eval(expr_s: str, e_in: dict[str, Any]) -> Any:
-                                return _eval_ast_expr(preprocess_expression(expr_s, set(e_in.keys()) | loc_vars), e_in, set(e_in.keys()) | loc_vars)
+                                ckey = (expr_s, tuple(e_in.keys()))
+                                cached = loc_pre_cache.get(ckey)
+                                if cached is not None:
+                                    pre_s, v_u = cached
+                                else:
+                                    v_u = set(e_in.keys()) | loc_vars
+                                    pre_s = preprocess_expression(expr_s, v_u)
+                                    loc_pre_cache[ckey] = (pre_s, v_u)
+                                return _eval_ast_expr(pre_s, e_in, v_u)
 
                             s_env, _sum = execute_solve_block(reg_obj, _loc_eval, loc_e, precision=precision)
                             vals = [s_env[t] for t in (reg_obj.targets or list(s_env.keys())) if t in s_env]

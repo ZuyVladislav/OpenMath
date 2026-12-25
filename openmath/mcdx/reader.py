@@ -641,15 +641,18 @@ def _parse_cached_results(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
         return {}
     root = etree.fromstring(zf.read("mathcad/result.xml"))
     out: dict[str, tuple[str, str]] = {}
-    for rd in root.xpath(".//*[local-name()='resultData']"):
+    for rd in root.iter("{*}resultData"):
         rid = rd.get("result-id")
         if rid is None:
             continue
-        reals = rd.xpath(".//*[local-name()='real']")
-        units = rd.xpath(".//*[local-name()='unitReference']")
-        val_s = reals[0].text.strip() if reals and reals[0].text else ""
+        # Only the first <real> value is needed; iterating avoids materializing
+        # hundreds of thousands of matrix elements in large cached result.xml files.
+        first_real = next(rd.iter("{*}real"), None)
+        val_s = first_real.text.strip() if first_real is not None and first_real.text else ""
+        if not val_s:
+            continue
         unit_parts = []
-        for u in units:
+        for u in rd.iter("{*}unitReference"):
             uname = u.get("unit") or ""
             pnum = u.get("power-numerator") or "1"
             pden = u.get("power-denominator") or "1"
@@ -660,8 +663,7 @@ def _parse_cached_results(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
                     unit_parts.append(f"{uname}^{pnum}")
                 else:
                     unit_parts.append(f"{uname}^({pnum}/{pden})")
-        if val_s:
-            out[rid] = (val_s, "*".join(unit_parts))
+        out[rid] = (val_s, "*".join(unit_parts))
     return out
 
 

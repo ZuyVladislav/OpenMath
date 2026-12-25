@@ -110,6 +110,8 @@ def test_evaluate_single_mcdx_and_corrupt_archive(tmp_path: pathlib.Path):
     assert ok_res["total"] > 0
     assert ok_res["matched"] == ok_res["total"]
     assert ok_res["match_rate_pct"] == 100.0
+    assert ok_res["read_ms"] >= 0.0
+    assert ok_res["eval_ms"] >= 0.0
 
     bad = tmp_path / "broken.mcdx"
     bad.write_bytes(b"not-a-zip")
@@ -158,6 +160,9 @@ def test_evaluate_corpus_dir_and_cli_json_output(tmp_path: pathlib.Path):
 
     report = json.loads(out_json.read_text(encoding="utf-8"))
     assert report["summary"]["total_files"] == 1
+    assert "timing" in report["summary"]
+    assert report["summary"]["timing"]["total_read_ms"] >= 0.0
+    assert report["summary"]["timing"]["total_eval_ms"] >= 0.0
     assert report["summary"]["matched"] == 1
     assert report["summary"]["total_numeric_cached"] == 2
     assert report["summary"]["errored"] == 1
