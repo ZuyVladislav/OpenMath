@@ -21,6 +21,7 @@ from scipy import optimize as sp_opt
 from scipy import stats as sp_stats
 
 from openmath.engine.control_dsp import make_control_dsp_builtins
+from openmath.engine.engineering_econ import make_engineering_econ_builtins
 from openmath.engine.excel_io import make_excel_builtins
 from openmath.engine.fatigue_fracture import make_fatigue_fracture_builtins
 from openmath.engine.fem_frame_modal import make_fem_frame_modal_builtins
@@ -1500,4 +1501,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_symbolic_advanced_builtins(),
         **make_fatigue_fracture_builtins(),
         **make_thermo_fluids_builtins(),
+        **make_engineering_econ_builtins(),
     }
