@@ -391,7 +391,9 @@ def make_gost_builtins() -> dict[str, Any]:
             return list(_REBAR_SP63.keys())
         raise ValueError(f"Unknown GOST catalog '{kind}'.")
 
-    return {
+    from openmath.standards import make_standards_builtins
+
+    builtins_map = {
         "gost_ibeam": gost_ibeam,
         "gost_pick_ibeam": gost_pick_ibeam,
         "gost_channel": gost_channel,
@@ -424,3 +426,5 @@ def make_gost_builtins() -> dict[str, Any]:
         "бетон": sp_concrete,
         "арматура": sp_rebar,
     }
+    builtins_map.update(make_standards_builtins())
+    return builtins_map
