@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import sys
 import tempfile
 from typing import Any
 
@@ -22,7 +23,11 @@ from openmath.mcdx.writer import write_mcdx
 from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
 
-ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
+ROOT_DIR = (
+    pathlib.Path(getattr(sys, "_MEIPASS"))
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
+    else pathlib.Path(__file__).resolve().parent.parent
+)
 EXAMPLES_DIR = ROOT_DIR / "examples"
 WEB_DIST_DIR = ROOT_DIR / "web" / "dist"
 

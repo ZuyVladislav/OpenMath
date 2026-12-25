@@ -14,12 +14,12 @@ Write live 2D mathematical formulas on A4 calculation sheets with automatic phys
 
 | Capability | OpenMath Implementation |
 | --- | --- |
-| **2D WYSIWYG Math Canvas** | React + TypeScript + **MathLive** (`<math-field>`) + **KaTeX** on A4/Letter sheets with snap-to-grid, drag & drop positioning, optional **GOST 2.104-2006** title block frame, and debounced reactive top-to-bottom / left-to-right recalculation. |
+| **2D WYSIWYG Math Canvas** | React + TypeScript + **MathLive** (`<math-field>`) + **KaTeX** on A4/Letter sheets with Mathcad-style **click-to-type red crosshair (`+`)**, inline output unit selector right next to `=`, ribbon tabs (Math / Matrices / Plots / Document), 50-step Undo/Redo, auto-shift layout, interactive 2D plots (crosshair tooltip + `Log X` / `Log Y`), optional **GOST 2.104-2006** title block frame, and debounced reactive top-to-bottom / left-to-right recalculation. |
 | **Physical Units & Dimensions** | Powered by **Pint** with full SI and engineering/GOST aliases (`mm`, `m`, `MPa`, `GPa`, `kN`, `kN·m`, `rpm`, `kW`, `rad/s`, `man_hour`, `machine_hour`, `RUB`, Cyrillic units `мм`, `МПа`, `кН`, `кВт`, `об/мин`), automatic conversion (`result_unit`), and strict dimensionality mismatch detection. |
 | **Symbolic & Numerical Engine** | **SymPy + NumPy + SciPy**: `:=` definitions, `=` evaluations, `->` symbolic transforms (`simplify`, `expand`, `factor`, `solve`, `diff`, `integrate`, `series`), matrices (`det`, `inv`, `transpose`, `cross`), numerical integration (`quad` with units), interpolation (`linterp`, `cspline`), and step-by-step numeric substitution in LaTeX. |
 | **Solve Blocks & Programs** | Mathcad-style `Given / Constraints / Find / Minimize / Maximize` blocks preserving physical units, plus sandboxed **Mathcad** (`←`, `if/else if/else`, `for`, `while`) and **Python** script blocks. |
-| **1-to-1 `.mcdx` Compatibility** | Native clean-room OPC/XML reader & writer (`worksheet50`, `math50`, `units10`, `result10`, `integration10`, `presentation10`, nested `FlowDocument*.XamlPackage` text regions, column-major matrices, Input/Output automation aliases) validated against Mathcad Prime XSD schemas. |
-| **Engineering Report Export** | Vector **PDF** (ReportLab, A4/Letter, Cyrillic TTF fonts, vector 2D plots, optional GOST 2.104 frame) and clean **Word DOCX** built on `lxml` with **native OMML (`<m:oMath>`) equations**, Word 365 compatibility, and crisp monochrome black-border tables (zero decorative shading fills). |
+| **1-to-1 `.mcdx` Compatibility** | Native clean-room OPC/XML reader & writer (`worksheet50`, `math50`, `units10`, `result10`, `integration10`, `presentation10`, nested `FlowDocument*.XamlPackage` text regions, native `<ws:solveblock>`, `<ml:program>`, `<ml:range>`, column-major matrices, Input/Output aliases), XSD-validated and numerically regression-tested against **15 real PTC Mathcad Prime `.mcdx` files** (`mathcad/result.xml`). |
+| **Engineering Report Export** | Vector **2D-math PDF** (ReportLab 2D recursive formula layout with stacked fractions, radicals, scripts, matrices, Cyrillic TTF fonts, vector 2D plots, optional GOST 2.104 frame) and clean **Word DOCX** built on `lxml` with **native OMML (`<m:oMath>`) equations**, Word 365 compatibility, and crisp monochrome black-border tables (zero decorative shading fills). |
 | **Batch Variant Generator** | `batch_variants` (CLI, Python API, REST API, Web modal, MCP): feed an `.omath.json` or `.mcdx` template + JSON with N variants (e.g., 25 variants) -> recalculate and export `.omath.json`, `.mcdx`, `.pdf`, `.docx`, `summary.csv`, and `summary.json` in seconds. |
 | **Built-in MCP Server** | Standard **Model Context Protocol** (`openmath-mcp`, protocol `2025-03-26`) over `stdio` and `Streamable HTTP` (`POST /mcp`) exposing 6 stable tools over the unified Service API. |
 
@@ -188,22 +188,38 @@ Endpoint: `POST http://127.0.0.1:8766/mcp` (standard JSON-RPC 2.0 MCP Streamable
 
 ---
 
-## Desktop Packaging (Tauri v2)
+## Desktop Packaging (Tauri v2 + Standalone Sidecar)
 
-The `desktop/` directory provides a lightweight Tauri v2 shell configured to host the built `web/dist` frontend and communicate with the local OpenMath FastAPI engine (`127.0.0.1:8000`):
+The `desktop/` directory provides a native Tauri v2 desktop shell that automatically launches a bundled standalone `openmath-backend` sidecar (`PyInstaller`, **zero Python installation required** on end-user machines) or falls back to a local `.venv` in development mode.
 
-```bash
+Build locally (Windows):
+
+```powershell
+# 1. Standalone Python sidecar
+pyinstaller --noconfirm --onedir --name openmath-backend --paths . --collect-submodules openmath `
+  --add-data "examples;examples" --add-data "openmath/mcdx/xsd;openmath/mcdx/xsd" `
+  --collect-all pint --collect-all latex2mathml desktop/backend_entry.py
+
+# 2. Web bundle + Tauri v2 release binary
 cd web && npm run build
 cd ../desktop/src-tauri && cargo build --release
 ```
 
+A ready-to-run portable Windows build workflow (`OpenMath-Windows-x64.zip`) is configured in [`.github/workflows/release-desktop.yml`](.github/workflows/release-desktop.yml).
+
 ---
 
-## Testing
+## Testing (Unit, `.mcdx` Parity & Playwright E2E)
 
 ```bash
+# Python engine, units, .mcdx round-trip, result.xml numerical parity, PDF/DOCX, MCP
 pytest -v
+
+# Frontend production build
 cd web && npm run build
+
+# End-to-end browser verification in real Chromium (click-to-type, inline units, plots, batch)
+npx playwright test
 ```
 
 ---
