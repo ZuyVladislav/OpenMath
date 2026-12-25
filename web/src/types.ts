@@ -22,6 +22,7 @@ export interface PageSettings {
   gost_frame: boolean;
   gost_stamp: GostStamp;
   precision: number;
+  number_format?: "general" | "fixed" | "scientific" | "engineering";
   origin?: number;
   header_text?: string;
   footer_text?: string;

@@ -1,189 +1,341 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 
+export type FunctionCategoryId =
+  | "gost"
+  | "eurocode"
+  | "materials"
+  | "control"
+  | "solvers"
+  | "data";
+
 export interface FunctionEntry {
   name: string;
-  category: "ГОСТ / Сортамент" | "Нормы СП" | "ОДУ и решатели" | "Аппроксимация и ЦОС" | "Excel / CSV";
+  category: FunctionCategoryId;
   signature: string;
   snippet: string;
-  description: string;
+  descriptionRu: string;
+  descriptionEn: string;
   regionKind?: "math" | "solve";
 }
 
+const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
+  gost: "fn.catGost",
+  eurocode: "fn.catEurocode",
+  materials: "fn.catMaterials",
+  control: "fn.catControl",
+  solvers: "fn.catSolvers",
+  data: "fn.catData",
+};
+
 const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
-  // ГОСТ / Сортамент
+  // ГОСТ / Детали машин
   {
     name: "gost_ibeam",
-    category: "ГОСТ / Сортамент",
+    category: "gost",
     signature: 'gost_ibeam("20", "Wx")',
     snippet: 'W_b := gost_ibeam("20", "Wx")',
-    description: "Двутавр по ГОСТ 8239-89 (Wx, Ix, A, h, m)",
+    descriptionRu: "Двутавр по ГОСТ 8239-89 (Wx, Ix, A, h, m)",
+    descriptionEn: "GOST 8239 I-beam section properties (Wx, Ix, A, h, m)",
   },
   {
     name: "gost_pick_ibeam",
-    category: "ГОСТ / Сортамент",
+    category: "gost",
     signature: "gost_pick_ibeam(W_req)",
     snippet: "N_prof := gost_pick_ibeam(210 cm^3)",
-    description: "Автоподбор номера двутавра по требуемому Wx",
+    descriptionRu: "Автоподбор номера двутавра ГОСТ 8239 по требуемому Wx",
+    descriptionEn: "Auto-select GOST 8239 I-beam profile by required Wx",
   },
   {
     name: "gost_channel",
-    category: "ГОСТ / Сортамент",
+    category: "gost",
     signature: 'gost_channel("16", "Wx")',
     snippet: 'W_ch := gost_channel("16", "Wx")',
-    description: "Швеллер по ГОСТ 8240-97 (Wx, Ix, A, m)",
-  },
-  {
-    name: "gost_angle",
-    category: "ГОСТ / Сортамент",
-    signature: 'gost_angle("63x5", "A")',
-    snippet: 'A_ang := gost_angle("63x5", "A")',
-    description: "Равнополочный уголок по ГОСТ 8509-93",
-  },
-  {
-    name: "gost_pipe",
-    category: "ГОСТ / Сортамент",
-    signature: 'gost_pipe("159x5", "Wx")',
-    snippet: 'W_pipe := gost_pipe("159x5", "Wx")',
-    description: "Труба стальная электросварная (Wx, Ix, A)",
-  },
-  {
-    name: "gost_box",
-    category: "ГОСТ / Сортамент",
-    signature: 'gost_box("100x5", "Wx")',
-    snippet: 'W_box := gost_box("100x5", "Wx")',
-    description: "Профильная квадратная труба ГОСТ 30245",
+    descriptionRu: "Швеллер по ГОСТ 8240-97 (Wx, Ix, A, m)",
+    descriptionEn: "GOST 8240 steel channel properties (Wx, Ix, A, m)",
   },
   {
     name: "gost_steel",
-    category: "ГОСТ / Сортамент",
+    category: "gost",
     signature: 'gost_steel("С245", "Ry")',
     snippet: 'R_y := gost_steel("С245", "Ry")',
-    description: "Сталь строительная ГОСТ 27772 (Ry, Ru, E)",
+    descriptionRu: "Сталь строительная ГОСТ 27772 (Ry, Ru, E)",
+    descriptionEn: "GOST 27772 structural steel strength (Ry, Ru, E)",
+  },
+  {
+    name: "gost_bearing",
+    category: "gost",
+    signature: 'gost_bearing("208", "C")',
+    snippet: 'C_brg := gost_bearing("208", "C")',
+    descriptionRu: "Подшипники качения ГОСТ 8338 / ISO 62xx–63xx (d, D, B, C, C0)",
+    descriptionEn: "Ball bearings GOST 8338 / ISO 62xx–63xx (d, D, B, C, C0)",
+  },
+  {
+    name: "bearing_life_l10h",
+    category: "gost",
+    signature: "bearing_life_l10h(C, P, rpm, p)",
+    snippet: "L_10h := bearing_life_l10h(32.5 kN, 4.2 kN, 1500 rpm, 3)",
+    descriptionRu: "Долговечность подшипника L10h по ISO 281 в часах",
+    descriptionEn: "Bearing rating life L10h per ISO 281 in hours",
+  },
+  {
+    name: "gost_thread",
+    category: "gost",
+    signature: 'gost_thread("M12", "As")',
+    snippet: 'A_s := gost_thread("M12", "As")',
+    descriptionRu: "Метрическая резьба ГОСТ 24705 (d, P, d2, d3, As)",
+    descriptionEn: "Metric thread GOST 24705 (d, P, d2, d3, As)",
+  },
+  {
+    name: "gost_key",
+    category: "gost",
+    signature: 'gost_key(40 mm, "b")',
+    snippet: 'b_key := gost_key(40 mm, "b")',
+    descriptionRu: "Призматическая шпонка ГОСТ 23360 по диаметру вала (b, h, t1, t2)",
+    descriptionEn: "Parallel key GOST 23360 by shaft diameter (b, h, t1, t2)",
   },
   {
     name: "gost_bolt",
-    category: "ГОСТ / Сортамент",
+    category: "gost",
     signature: 'gost_bolt("M20", "Abn")',
     snippet: 'A_bn := gost_bolt("M20", "Abn")',
-    description: "Площадь сечения болта нетто/брутто",
+    descriptionRu: "Площадь сечения болта нетто/брутто",
+    descriptionEn: "Bolt net/gross cross-section area",
+  },
+
+  // Eurocode 3 / СП
+  {
+    name: "eurocode_ipe",
+    category: "eurocode",
+    signature: 'eurocode_ipe("220", "Wply")',
+    snippet: 'W_pl := eurocode_ipe("220", "Wply")',
+    descriptionRu: "Двутавр IPE по EN 10365 / Eurocode 3 (h, b, A, Iy, Wely, Wply, m)",
+    descriptionEn: "EN 10365 / Eurocode 3 IPE beam properties",
   },
   {
-    name: "gost_bolt_class",
-    category: "ГОСТ / Сортамент",
-    signature: 'gost_bolt_class("8.8", "Rbt")',
-    snippet: 'R_bt := gost_bolt_class("8.8", "Rbt")',
-    description: "Расчетные сопротивления болтов по классу прочности",
+    name: "eurocode_hea",
+    category: "eurocode",
+    signature: 'eurocode_hea("200", "Iy")',
+    snippet: 'I_hea := eurocode_hea("200", "Iy")',
+    descriptionRu: "Широкополочный двутавр HEA по EN 10365 / Eurocode 3",
+    descriptionEn: "EN 10365 / Eurocode 3 HEA wide-flange beam properties",
   },
-  // Нормы СП
+  {
+    name: "eurocode_heb",
+    category: "eurocode",
+    signature: 'eurocode_heb("200", "Wely")',
+    snippet: 'W_heb := eurocode_heb("200", "Wely")',
+    descriptionRu: "Усиленный двутавр HEB по EN 10365 / Eurocode 3",
+    descriptionEn: "EN 10365 / Eurocode 3 HEB heavy beam properties",
+  },
+  {
+    name: "eurocode_pick_ipe",
+    category: "eurocode",
+    signature: "eurocode_pick_ipe(W_req)",
+    snippet: "N_ipe := eurocode_pick_ipe(250 cm^3)",
+    descriptionRu: "Автоподбор минимального IPE по требуемому Wply (EN 1993-1-1)",
+    descriptionEn: "Auto-pick minimum IPE section by required Wply (EN 1993-1-1)",
+  },
+  {
+    name: "eurocode_steel",
+    category: "eurocode",
+    signature: 'eurocode_steel("S355", "fy")',
+    snippet: 'f_y := eurocode_steel("S355", "fy")',
+    descriptionRu: "Сталь EN 1993-1-1: S235, S275, S355, S460 (fy, fu, E, G)",
+    descriptionEn: "EN 1993-1-1 structural steel grades S235–S460 (fy, fu, E, G)",
+  },
   {
     name: "sp_concrete",
-    category: "Нормы СП",
+    category: "eurocode",
     signature: 'sp_concrete("B25", "Rb")',
     snippet: 'R_b := sp_concrete("B25", "Rb")',
-    description: "Бетон по СП 63.13330 (Rb, Rbt, Eb)",
+    descriptionRu: "Бетон по СП 63.13330 (Rb, Rbt, Eb)",
+    descriptionEn: "Concrete properties per SP 63.13330 (Rb, Rbt, Eb)",
   },
   {
     name: "sp_rebar",
-    category: "Нормы СП",
+    category: "eurocode",
     signature: 'sp_rebar("A500", "Rs")',
     snippet: 'R_s := sp_rebar("A500", "Rs")',
-    description: "Арматура по СП 63.13330 (Rs, Rsc, Es)",
+    descriptionRu: "Арматура по СП 63.13330 (Rs, Rsc, Es)",
+    descriptionEn: "Rebar properties per SP 63.13330 (Rs, Rsc, Es)",
   },
   {
     name: "sp_snow",
-    category: "Нормы СП",
+    category: "eurocode",
     signature: 'sp_snow("III")',
     snippet: 'S_g := sp_snow("III")',
-    description: "Снеговая нагрузка по СП 20.13330 (районы I–VIII)",
-  },
-  {
-    name: "sp_wind",
-    category: "Нормы СП",
-    signature: 'sp_wind("II")',
-    snippet: 'w_0 := sp_wind("II")',
-    description: "Нормативное ветровое давление по СП 20.13330",
+    descriptionRu: "Снеговая нагрузка по СП 20.13330 (районы I–VIII)",
+    descriptionEn: "Snow load per SP 20.13330 (zones I–VIII)",
   },
   {
     name: "sp_phi",
-    category: "Нормы СП",
+    category: "eurocode",
     signature: 'sp_phi(2.5, "b")',
     snippet: 'phi_b := sp_phi(2.5, "b")',
-    description: "Коэффициент устойчивости сжатых стержней СП 16.13330",
+    descriptionRu: "Коэффициент устойчивости сжатых стержней СП 16.13330",
+    descriptionEn: "Buckling reduction factor per SP 16.13330",
   },
-  // ОДУ и решатели
+
+  // Материалы и теплофизика
+  {
+    name: "material_prop",
+    category: "materials",
+    signature: 'material_prop("ВТ6", "E")',
+    snippet: 'E_ti := material_prop("ВТ6", "E")',
+    descriptionRu: "Справочник 18 конструкционных материалов (стали, АМг6, Д16Т, ВТ6, PA6, PTFE)",
+    descriptionEn: "18 engineering materials (steels, 6061-T6, Ti-6Al-4V, copper, PTFE, PEEK)",
+  },
+  {
+    name: "water_prop",
+    category: "materials",
+    signature: 'water_prop(60, "rho")',
+    snippet: 'rho_w := water_prop(60, "rho")',
+    descriptionRu: "Теплофизика воды 0..100 °C (rho, mu, nu, cp, k, Pr)",
+    descriptionEn: "Liquid water thermophysical properties 0..100 °C (rho, mu, nu, cp, k, Pr)",
+  },
+  {
+    name: "air_prop",
+    category: "materials",
+    signature: 'air_prop(20, "nu")',
+    snippet: 'nu_air := air_prop(20, "nu")',
+    descriptionRu: "Теплофизика сухого воздуха −40..400 °C (rho, mu, nu, cp, k, Pr)",
+    descriptionEn: "Dry air thermophysical properties −40..400 °C (rho, mu, nu, cp, k, Pr)",
+  },
+
+  // ТАУ и ЦОС
+  {
+    name: "tf_bode",
+    category: "control",
+    signature: "tf_bode(num, den, w_min, w_max, n)",
+    snippet: "B := tf_bode(vector(10), vector(1, 2, 10), 0.1, 100, 120)",
+    descriptionRu: "ЛАЧХ и ЛФЧХ передаточной функции [w, mag_dB, phase_deg]",
+    descriptionEn: "Bode frequency response matrix [w, mag_dB, phase_deg]",
+  },
+  {
+    name: "tf_margins",
+    category: "control",
+    signature: "tf_margins(num, den)",
+    snippet: "M_stab := tf_margins(vector(10), vector(1, 3, 2, 0))",
+    descriptionRu: "Запасы устойчивости по амплитуде и фазе [GM_dB, PM_deg, w_cg, w_cp]",
+    descriptionEn: "Gain and phase stability margins [GM_dB, PM_deg, w_cg, w_cp]",
+  },
+  {
+    name: "tf_step",
+    category: "control",
+    signature: "tf_step(num, den, t_end, n)",
+    snippet: "S_resp := tf_step(vector(10), vector(1, 2, 10), 5, 100)",
+    descriptionRu: "Переходная характеристика САУ [t, y(t)]",
+    descriptionEn: "LTI system step response [t, y(t)]",
+  },
+  {
+    name: "tf_step_info",
+    category: "control",
+    signature: "tf_step_info(num, den)",
+    snippet: "info := tf_step_info(vector(10), vector(1, 2, 10))",
+    descriptionRu: "Показатели качества переходного процесса [y_ss, tr, tp, overshoot%, ts]",
+    descriptionEn: "Step response metrics [y_ss, rise, peak, overshoot%, settling]",
+  },
+  {
+    name: "butter_lowpass",
+    category: "control",
+    signature: "butter_lowpass(sig, fc, fs, order)",
+    snippet: "y_filt := butter_lowpass(sig, 50 Hz, 1000 Hz, 4)",
+    descriptionRu: "Нуль-фазовый ФНЧ Баттерворта (filtfilt) с поддержкой Pint Hz/kHz",
+    descriptionEn: "Zero-phase Butterworth low-pass filter (filtfilt) with Pint Hz/kHz",
+  },
+  {
+    name: "psd_welch",
+    category: "control",
+    signature: "psd_welch(sig, fs)",
+    snippet: "P_xx := psd_welch(sig, 1000 Hz)",
+    descriptionRu: "Спектральная плотность мощности методом Уэлча [f, PSD]",
+    descriptionEn: "Power spectral density estimate via Welch method [f, PSD]",
+  },
+
+  // ОДУ / УРЧП / Решатели
+  {
+    name: "Pdesolve",
+    category: "solvers",
+    signature: "Pdesolve(pde, x_end, t_end, ...)",
+    snippet: "U_pde := Pdesolve(0.01, 1, 10, 20)",
+    descriptionRu: "1D УРЧП (теплопроводность / волновое уравнение, метод прямых MOL)",
+    descriptionEn: "1D PDE solver (parabolic/hyperbolic Method of Lines + Pint)",
+  },
+  {
+    name: "rkfixed",
+    category: "solvers",
+    signature: "rkfixed(y0, t0, t1, n, rhs)",
+    snippet: "Y_rk := rkfixed(vector(1, 0), 0, 10, 100, ode_rhs)",
+    descriptionRu: "Метод Рунге–Кутты 4-го порядка с фиксированным шагом (Mathcad)",
+    descriptionEn: "Fixed-step 4th-order Runge-Kutta ODE solver (Mathcad parity)",
+  },
   {
     name: "Odesolve",
-    category: "ОДУ и решатели",
+    category: "solvers",
     signature: "Odesolve(ode_rhs, t_end, y0)",
     snippet: "y_ode := Odesolve(t, 5, 1)",
-    description: "Численное решение ОДУ (RK45 / BDF)",
-  },
-  {
-    name: "Find",
-    category: "ОДУ и решатели",
-    signature: "Solve Block (Given / Find)",
-    snippet: "",
-    description: "Вставить блок решения системы уравнений Find",
-    regionKind: "solve",
+    descriptionRu: "Численное решение ОДУ (RK45 / BDF)",
+    descriptionEn: "Adaptive numerical ODE solver (RK45 / BDF)",
   },
   {
     name: "root",
-    category: "ОДУ и решатели",
+    category: "solvers",
     signature: "root(f(x), x, a, b)",
     snippet: "x_r := root(x^3 - 2*x - 5, x, 1, 3)",
-    description: "Поиск корня нелинейного уравнения",
+    descriptionRu: "Поиск корня нелинейного уравнения на интервале",
+    descriptionEn: "Find scalar root of a nonlinear equation on [a, b]",
   },
   {
     name: "lsolve",
-    category: "ОДУ и решатели",
-    signature: "lsolve(M, b)",
-    snippet: "x_sol := lsolve(matrix([[2, 1], [1, 3]]), vector(5, 10))",
-    description: "Решение СЛАУ M·x = b",
+    category: "solvers",
+    signature: "lsolve(A, b)",
+    snippet: "x_sol := lsolve(M, vector(5, 10))",
+    descriptionRu: "Решение СЛАУ A·x = b (поддержка Pint-матриц)",
+    descriptionEn: "Linear system solver A·x = b (with heterogeneous Pint units)",
   },
-  // Аппроксимация и ЦОС
+  {
+    name: "Solve Block",
+    category: "solvers",
+    signature: "Given / Find / Minimize",
+    snippet: "",
+    descriptionRu: "Вставить блок нелинейных уравнений / оптимизации",
+    descriptionEn: "Insert nonlinear system / optimization Solve Block",
+    regionKind: "solve",
+  },
+
+  // Аппроксимация / Excel
   {
     name: "linfit",
-    category: "Аппроксимация и ЦОС",
-    signature: "linfit(vx, vy, F)",
-    snippet: "c_lin := linfit(vector(0, 1, 2, 3), vector(1, 2.9, 5.1, 7.0))",
-    description: "Линейная МНК-регрессия по базисным функциям",
+    category: "data",
+    signature: "linfit(vx, vy, deg)",
+    snippet: "c_fit := linfit(vx, vy, 2)",
+    descriptionRu: "Полиномиальная аппроксимация МНК",
+    descriptionEn: "Least-squares polynomial regression",
   },
   {
-    name: "polyfit",
-    category: "Аппроксимация и ЦОС",
-    signature: "polyfit(vx, vy, deg)",
-    snippet: "c_poly := polyfit(vector(0, 1, 2, 3), vector(1, 2, 5, 10), 2)",
-    description: "Полиномиальная аппроксимация степени deg",
+    name: "linterp",
+    category: "data",
+    signature: "linterp(vx, vy, x0)",
+    snippet: "y_i := linterp(vx, vy, 2.5)",
+    descriptionRu: "Кусочно-линейная интерполяция табличных данных",
+    descriptionEn: "Piecewise-linear table interpolation",
   },
   {
     name: "fft",
-    category: "Аппроксимация и ЦОС",
+    category: "data",
     signature: "fft(v)",
-    snippet: "S_f := fft(vector(0, 1, 0, -1, 0, 1, 0, -1))",
-    description: "Быстрое преобразование Фурье (БПФ / FFT)",
+    snippet: "S_f := fft(v)",
+    descriptionRu: "Быстрое преобразование Фурье (БПФ)",
+    descriptionEn: "Fast Fourier Transform (FFT)",
   },
-  {
-    name: "ifft",
-    category: "Аппроксимация и ЦОС",
-    signature: "ifft(V)",
-    snippet: "s_t := ifft(S_f)",
-    description: "Обратное быстрое преобразование Фурье",
-  },
-  // Excel / CSV
   {
     name: "READEXCEL",
-    category: "Excel / CSV",
-    signature: 'READEXCEL("data.xlsx", "Sheet1", "A1:C5")',
-    snippet: 'D_xl := READEXCEL("data.xlsx", "Sheet1", "A1:C5")',
-    description: "Чтение диапазона из файла Excel (.xlsx)",
-  },
-  {
-    name: "READCSV",
-    category: "Excel / CSV",
-    signature: 'READCSV("data.csv")',
-    snippet: 'D_csv := READCSV("data.csv")',
-    description: "Чтение числовой матрицы из CSV-файла",
+    category: "data",
+    signature: 'READEXCEL("file.xlsx", "Sheet1", "A1:C5")',
+    snippet: 'D := READEXCEL("data.xlsx", "Sheet1", "A1:C5")',
+    descriptionRu: "Чтение диапазона таблицы из файла Excel (.xlsx)",
+    descriptionEn: "Read worksheet range from an Excel (.xlsx) workbook",
   },
 ];
 
@@ -192,46 +344,60 @@ interface FunctionCatalogDropdownProps {
 }
 
 export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = ({ onPick }) => {
+  const { lang, t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [activeCat, setActiveCat] = useState<string>("Все");
+  const [activeCat, setActiveCat] = useState<"all" | FunctionCategoryId>("all");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    window.setTimeout(() => inputRef.current?.focus(), 20);
     const onDocDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    window.addEventListener("mousedown", onDocDown);
-    return () => window.removeEventListener("mousedown", onDocDown);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
-  useEffect(() => {
-    if (open) {
-      window.setTimeout(() => inputRef.current?.focus(), 30);
-    }
-  }, [open]);
+  const categories: Array<"all" | FunctionCategoryId> = [
+    "all",
+    "gost",
+    "eurocode",
+    "materials",
+    "control",
+    "solvers",
+    "data",
+  ];
 
-  const categories = ["Все", "ГОСТ / Сортамент", "Нормы СП", "ОДУ и решатели", "Аппроксимация и ЦОС", "Excel / CSV"];
+  const catLabel = (cat: "all" | FunctionCategoryId) =>
+    cat === "all" ? t("fn.catAll") : t(CATEGORY_KEYS[cat]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ENGINEERING_FUNCTIONS.filter((fn) => {
-      if (activeCat !== "Все" && fn.category !== activeCat) return false;
+      if (activeCat !== "all" && fn.category !== activeCat) return false;
       if (!q) return true;
       return (
         fn.name.toLowerCase().includes(q) ||
         fn.signature.toLowerCase().includes(q) ||
-        fn.description.toLowerCase().includes(q) ||
-        fn.category.toLowerCase().includes(q)
+        fn.descriptionRu.toLowerCase().includes(q) ||
+        fn.descriptionEn.toLowerCase().includes(q) ||
+        t(CATEGORY_KEYS[fn.category]).toLowerCase().includes(q)
       );
     });
-  }, [query, activeCat]);
+  }, [query, activeCat, t]);
 
-  const { t } = useI18n();
   return (
     <div className="om-fn-dropdown" ref={rootRef}>
       <button
@@ -250,7 +416,7 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
               ref={inputRef}
               type="text"
               className="om-fn-search-input"
-              placeholder="Фильтр: gost_, sp_, Odesolve, linfit, fft..."
+              placeholder={t("fn.searchPlaceholder")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -263,13 +429,13 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
                 className={`om-fn-cat-btn ${activeCat === cat ? "om-fn-cat-active" : ""}`}
                 onClick={() => setActiveCat(cat)}
               >
-                {cat}
+                {catLabel(cat)}
               </button>
             ))}
           </div>
           <div className="om-fn-list">
             {filtered.length === 0 ? (
-              <div className="om-fn-empty">Функции не найдены</div>
+              <div className="om-fn-empty">{t("fn.empty")}</div>
             ) : (
               filtered.map((fn) => (
                 <button
@@ -283,9 +449,11 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
                 >
                   <div className="om-fn-item-top">
                     <code className="om-fn-sig">{fn.signature}</code>
-                    <span className="om-fn-badge">{fn.category}</span>
+                    <span className="om-fn-badge">{catLabel(fn.category)}</span>
                   </div>
-                  <div className="om-fn-desc">{fn.description}</div>
+                  <div className="om-fn-desc">
+                    {lang === "en" ? fn.descriptionEn : fn.descriptionRu}
+                  </div>
                 </button>
               ))
             )}

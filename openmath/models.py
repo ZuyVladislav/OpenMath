@@ -34,6 +34,7 @@ class PageSettings(BaseModel):
     gost_frame: bool = False
     gost_stamp: GostStamp = Field(default_factory=GostStamp)
     precision: int = 4
+    number_format: Literal["general", "fixed", "scientific", "engineering"] = "general"
     origin: int = 0  # Mathcad ORIGIN (0 or 1)
     header_text: str = ""
     footer_text: str = ""

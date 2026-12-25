@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import { MathfieldElement } from "mathlive";
 import { useI18n } from "../i18n";
+import { formatDisplayNumber, type NumberFormatMode } from "../numberFormat";
 import type { Region } from "../types";
 
 // Prevent MathLive from requesting missing sound assets (/assets/sounds/plonk.wav -> 404)
@@ -62,6 +63,8 @@ interface MathRegionCardProps {
   selected: boolean;
   autoFocus?: boolean;
   sliderEnabled?: boolean;
+  numberFormat?: NumberFormatMode;
+  precision?: number;
   onToggleSlider?: () => void;
   onChange: (updated: Region) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
@@ -81,6 +84,8 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   selected,
   autoFocus,
   sliderEnabled = false,
+  numberFormat = "general",
+  precision = 4,
   onToggleSlider,
   onChange,
   onFocusMathField,
@@ -224,7 +229,7 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
                 __html: renderKatexHtml(
                   region.operator === "symbolic"
                     ? `\\rightarrow ${res.symbolic_latex}`
-                    : `= ${res.display_value}`
+                    : `= ${formatDisplayNumber(res.display_value, numberFormat, precision, res.value).latex}`
                 ),
               }}
             />
@@ -390,5 +395,7 @@ export const MathRegionCard = React.memo(
     prev.region === next.region &&
     prev.selected === next.selected &&
     prev.autoFocus === next.autoFocus &&
-    prev.sliderEnabled === next.sliderEnabled
+    prev.sliderEnabled === next.sliderEnabled &&
+    prev.numberFormat === next.numberFormat &&
+    prev.precision === next.precision
 );
