@@ -25,6 +25,7 @@ from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
+from openmath.engine.symbolic_advanced import make_symbolic_advanced_builtins
 from openmath.units import get_ureg
 
 
@@ -1483,4 +1484,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_interp_builtins(),
         **make_fem_builtins(origin=origin),
         **make_control_dsp_builtins(),
+        **make_symbolic_advanced_builtins(),
     }
