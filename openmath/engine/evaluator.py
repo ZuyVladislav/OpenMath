@@ -322,6 +322,14 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     s = re.sub(r"тыс\.\s*руб\.?", "kRUB", s)
     s = re.sub(r"\bруб\.?", "RUB", s)
 
+    # Complex polar syntax: "220 V ∠ 30 deg" or "10∠45°" -> "polar(220 V, 30 deg)"
+    if "∠" in s:
+        s = re.sub(
+            r"([^,+\-=()]+?)\s*∠\s*([^,+\-=()]+)",
+            lambda m: f"polar({m.group(1).strip()}, {m.group(2).strip()})",
+            s,
+        )
+
     # Insert explicit '*' between numeric literal and unit/variable identifier:
     # e.g. '15 kN' -> '15*kN', '250mm' -> '250*mm', '2.5 MPa' -> '2.5*MPa', '100 мм' -> '100*мм'
     # Avoid breaking scientific notation like 1.5e-6 or 2E+3
@@ -666,6 +674,13 @@ def _format_value(val: Any, target_unit: str, precision: int, env: dict[str, Any
             m_tex = _matrix_to_latex(arr_list, precision)
             full_tex = f"{m_tex}\\,{u_tex}" if u_tex else m_tex
             return arr_list, disp, u_short, full_tex
+        if isinstance(mag, complex):
+            re_s = _format_scalar(mag.real, precision)
+            im_s = _format_scalar(abs(mag.imag), precision)
+            sign = "+" if mag.imag >= 0 else "-"
+            disp = f"{re_s} {sign} {im_s}i"
+            full_tex = f"({disp})\\,{u_tex}" if u_tex else disp
+            return {"real": mag.real, "imag": mag.imag}, disp, u_short, full_tex
         fmag = float(mag)
         disp = _format_scalar(fmag, precision)
         val_tex = _scalar_to_latex(fmag, precision)
@@ -1088,9 +1103,18 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 val, stdout_txt = execute_program_block(region, env)
                 target = (region.program_target or "").strip()
                 if target:
-                    env[target] = val
-                    defined_vars.add(target)
-                jval, disp, u_short, res_tex = _format_value(val, region.program_result_unit, precision)
+                    fn_m = re.match(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(", target)
+                    key_name = fn_m.group(1) if fn_m else target
+                    env[key_name] = val
+                    defined_vars.add(key_name)
+                if callable(val):
+                    region.result = EvalResult(
+                        ok=True,
+                        display_value=f"{target} defined",
+                        stdout=stdout_txt or None,
+                    )
+                    continue
+                jval, disp, u_short, res_tex = _format_value(val, region.program_result_unit, precision, env)
                 region.result = EvalResult(
                     ok=True,
                     value=jval,

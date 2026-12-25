@@ -82,6 +82,22 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return ureg.Quantity(np.conj(z.magnitude), z.units)
         return np.conj(z)
 
+    def polar_fn(r: Any, theta: Any) -> Any:
+        """Polar complex form r ∠ theta (preserving Pint physical units on r, deg/rad on theta)."""
+        ang = _trig_rad(theta)
+        c_unit = complex(math.cos(ang), math.sin(ang))
+        if isinstance(r, pint.Quantity):
+            return ureg.Quantity(complex(r.magnitude) * c_unit, r.units)
+        return complex(float(r)) * c_unit
+
+    def mag_fn(z: Any) -> Any:
+        if isinstance(z, pint.Quantity):
+            return ureg.Quantity(float(abs(complex(z.magnitude))), z.units)
+        return float(abs(complex(z)))
+
+    def phase_deg_fn(z: Any) -> pint.Quantity:
+        return ureg.Quantity(math.degrees(cmath.phase(complex(_mag(z)))), "deg")
+
     # --- Algebra, roots & linear systems ---
     def polyroots(coeffs: Any) -> np.ndarray:
         """Mathcad polyroots(v): v[0] + v[1]*x + ... + v[n]*x^n = 0 (ascending order)."""
@@ -148,6 +164,159 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         if not sol.success:
             raise RuntimeError(f"rkadapt failed: {sol.message}")
         return np.column_stack([sol.t, sol.y.T])
+
+    def _solve_ivp_table(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[float, Any], Any], method: str) -> np.ndarray:
+        t_u = _unit_of(t0) or _unit_of(t1)
+        y_u = _unit_of(y0)
+        t_start = float(t0.to(t_u).magnitude) if (t_u and isinstance(t0, pint.Quantity)) else float(t0)
+        t_end = float(t1.to(t_u).magnitude) if (t_u and isinstance(t1, pint.Quantity)) else float(t1)
+        n = max(2, int(round(float(_strip_dimless(n_points)))))
+        y_init = np.atleast_1d(np.asarray(_mag(y0), dtype=float)).ravel()
+        t_eval = np.linspace(t_start, t_end, n + 1)
+        rate_u = (y_u / t_u) if (y_u is not None and t_u is not None) else (y_u if y_u is not None else (t_u ** (-1) if t_u is not None else None))
+
+        def _rhs(t: float, y: np.ndarray) -> np.ndarray:
+            t_arg = ureg.Quantity(t, t_u) if t_u is not None else t
+            y_raw = y if len(y) > 1 else float(y[0])
+            y_arg = ureg.Quantity(y_raw, y_u) if y_u is not None else y_raw
+            out = deriv_fn(t_arg, y_arg)
+            if isinstance(out, pint.Quantity) and rate_u is not None:
+                out = out.to(rate_u).magnitude
+            elif isinstance(out, pint.Quantity):
+                out = out.magnitude
+            return np.atleast_1d(np.asarray(out, dtype=float)).ravel()
+
+        sol = sp_integrate.solve_ivp(_rhs, (t_start, t_end), y_init, t_eval=t_eval, method=method, rtol=1e-8, atol=1e-10)
+        if not sol.success:
+            raise RuntimeError(f"{method} ODE solver failed: {sol.message}")
+        return np.column_stack([sol.t, sol.y.T])
+
+    def radau_fn(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[float, Any], Any]) -> np.ndarray:
+        """Stiff ODE solver (implicit Runge-Kutta Radau IIA) with Pint unit support."""
+        return _solve_ivp_table(y0, t0, t1, n_points, deriv_fn, method="Radau")
+
+    def bdf_fn(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[float, Any], Any]) -> np.ndarray:
+        """Stiff ODE solver (Backward Differentiation Formula BDF) with Pint unit support."""
+        return _solve_ivp_table(y0, t0, t1, n_points, deriv_fn, method="BDF")
+
+    def odesolve_fn(
+        deriv_fn: Callable[[Any, Any], Any],
+        y0: Any,
+        t0: Any,
+        t1: Any,
+        method: str = "RK45",
+    ) -> Callable[[Any], Any]:
+        """Mathcad-style Odesolve returning an interpolating callable y(t) preserving Pint units."""
+        t_u = _unit_of(t0) or _unit_of(t1)
+        y_u = _unit_of(y0)
+        t_start = float(t0.to(t_u).magnitude) if (t_u and isinstance(t0, pint.Quantity)) else float(t0)
+        t_end = float(t1.to(t_u).magnitude) if (t_u and isinstance(t1, pint.Quantity)) else float(t1)
+        y_init = np.atleast_1d(np.asarray(_mag(y0), dtype=float)).ravel()
+        is_scalar = np.ndim(_mag(y0)) == 0 or len(y_init) == 1
+        rate_u = (y_u / t_u) if (y_u is not None and t_u is not None) else (y_u if y_u is not None else (t_u ** (-1) if t_u is not None else None))
+
+        def _rhs(t: float, y: np.ndarray) -> np.ndarray:
+            t_arg = ureg.Quantity(t, t_u) if t_u is not None else t
+            y_raw = float(y[0]) if is_scalar else y
+            y_arg = ureg.Quantity(y_raw, y_u) if y_u is not None else y_raw
+            out = deriv_fn(t_arg, y_arg)
+            if isinstance(out, pint.Quantity) and rate_u is not None:
+                out = out.to(rate_u).magnitude
+            elif isinstance(out, pint.Quantity):
+                out = out.magnitude
+            return np.atleast_1d(np.asarray(out, dtype=float)).ravel()
+
+        sol = sp_integrate.solve_ivp(
+            _rhs,
+            (t_start, t_end),
+            y_init,
+            method=str(method),
+            dense_output=True,
+            rtol=1e-8,
+            atol=1e-10,
+        )
+        if not sol.success or sol.sol is None:
+            raise RuntimeError(f"Odesolve ({method}) failed: {sol.message}")
+
+        def _solution_callable(tq: Any) -> Any:
+            if t_u is not None and isinstance(tq, pint.Quantity):
+                tv = float(tq.to(t_u).magnitude)
+            else:
+                tv = float(_mag(tq))
+            yv = sol.sol(tv)
+            val = float(yv[0]) if is_scalar else np.asarray(yv, dtype=float)
+            return ureg.Quantity(val, y_u) if y_u is not None else val
+
+        return _solution_callable
+
+    # --- Regression & Approximation: linfit, genfit, loess, expfit, logfit, pwrfit ---
+    def linfit_fn(vx: Any, vy: Any, F: Any) -> np.ndarray:
+        """Mathcad linfit(vx, vy, F): linear least-squares fit to basis functions F(x)."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        if callable(F):
+            rows = [np.atleast_1d(np.asarray(_mag(F(float(x))), dtype=float)).ravel() for x in xs]
+            A = np.vstack(rows)
+        elif isinstance(F, (list, tuple)):
+            cols = [np.array([float(_mag(fn(float(x)))) for x in xs], dtype=float) for fn in F]
+            A = np.column_stack(cols)
+        else:
+            raise TypeError("linfit: F must be a function returning a basis vector or list of functions")
+        coeffs, *_ = np.linalg.lstsq(A, ys, rcond=None)
+        return np.asarray(coeffs, dtype=float)
+
+    def genfit_fn(vx: Any, vy: Any, vg: Any, F: Callable[..., Any]) -> np.ndarray:
+        """Mathcad genfit(vx, vy, vg, F): nonlinear Levenberg-Marquardt regression."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        p0 = np.asarray(_mag(vg), dtype=float).ravel()
+
+        def _residuals(params: np.ndarray) -> np.ndarray:
+            preds = []
+            for x in xs:
+                # Support both F(x, p0, p1, ...) and F(x, params_vec)
+                try:
+                    val = F(float(x), *params.tolist())
+                except TypeError:
+                    val = F(float(x), params)
+                preds.append(float(_mag(val)))
+            return np.array(preds, dtype=float) - ys
+
+        res = sp_opt.least_squares(_residuals, p0, method="lm" if len(xs) >= len(p0) else "trf")
+        if not res.success:
+            raise RuntimeError(f"genfit failed to converge: {res.message}")
+        return np.asarray(res.x, dtype=float)
+
+    def loess_fn(vx: Any, vy: Any, span: Any = 0.75) -> dict[str, Any]:
+        """Mathcad loess(vx, vy, span): locally weighted quadratic regression model for interp()."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        sp_val = max(0.15, min(1.0, float(_strip_dimless(span))))
+        return {"kind": "loess", "x": xs, "y": ys, "span": sp_val}
+
+    def expfit_fn(vx: Any, vy: Any) -> np.ndarray:
+        """Fit y = a * exp(b * x) + c -> returns [a, b, c]."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        y_shift = min(0.0, float(np.min(ys)) - 1.0)
+        b_init = float(np.polyfit(xs, np.log(np.maximum(ys - y_shift, 1e-9)), 1)[0])
+        p0 = np.array([float(ys[0] - y_shift), b_init, y_shift], dtype=float)
+        res = sp_opt.least_squares(lambda p: p[0] * np.exp(p[1] * xs) + p[2] - ys, p0)
+        return np.asarray(res.x, dtype=float)
+
+    def logfit_fn(vx: Any, vy: Any) -> np.ndarray:
+        """Fit y = a * ln(x) + b -> returns [a, b]."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        a, b = np.polyfit(np.log(xs), ys, 1)
+        return np.array([float(a), float(b)], dtype=float)
+
+    def pwrfit_fn(vx: Any, vy: Any) -> np.ndarray:
+        """Fit y = a * x^b -> returns [a, b]."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        b, ln_a = np.polyfit(np.log(xs), np.log(ys), 1)
+        return np.array([float(math.exp(ln_a)), float(b)], dtype=float)
 
     # --- Matrix, Vector & Lookup (ORIGIN-aware) ---
     def submatrix(M: Any, r1: Any, r2: Any, c1: Any, c2: Any) -> Any:
@@ -266,6 +435,23 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _spline_coeffs(xs, ys, "clamped")
 
     def interp(vs: Any, vx: Any, vy: Any, xq: Any) -> Any:
+        if isinstance(vs, dict) and vs.get("kind") == "loess":
+            xs = vs["x"]
+            ys = vs["y"]
+            span = vs["span"]
+            xv = float(_mag(xq))
+            k = max(3, int(math.ceil(span * len(xs))))
+            dists = np.abs(xs - xv)
+            order = np.argsort(dists)[:k]
+            xk, yk, dk = xs[order], ys[order], dists[order]
+            dmax = max(float(dk[-1]), 1e-12)
+            u = np.clip(dk / dmax, 0.0, 1.0)
+            w = (1.0 - u ** 3) ** 3
+            deg = 2 if len(xk) >= 3 else 1
+            X = np.vstack([xk ** p for p in range(deg + 1)]).T
+            W = w[:, None]
+            beta, *_ = np.linalg.lstsq(X * np.sqrt(W), yk * np.sqrt(w), rcond=None)
+            return float(sum(beta[p] * (xv ** p) for p in range(deg + 1)))
         if isinstance(vs, dict) and "spline" in vs:
             cs = vs["spline"]
             xu, yu = vs["x_unit"], vs["y_unit"]
@@ -612,10 +798,24 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "Im": Im,
         "arg": arg,
         "conj": conj,
+        "polar": polar_fn,
+        "mag": mag_fn,
+        "phase_deg": phase_deg_fn,
         "polyroots": polyroots,
         "root": root,
         "lsolve": lsolve,
         "rkadapt": rkadapt,
+        "radau": radau_fn,
+        "Radau": radau_fn,
+        "bdf": bdf_fn,
+        "odesolve": odesolve_fn,
+        "Odesolve": odesolve_fn,
+        "linfit": linfit_fn,
+        "genfit": genfit_fn,
+        "loess": loess_fn,
+        "expfit": expfit_fn,
+        "logfit": logfit_fn,
+        "pwrfit": pwrfit_fn,
         "submatrix": submatrix,
         "identity": identity,
         "eigenvals": eigenvals,

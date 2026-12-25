@@ -1,4 +1,12 @@
-"""Safe execution engine for Mathcad-style program blocks and embedded Python scripts."""
+"""Safe execution engine for Mathcad-style program blocks and embedded Python scripts.
+
+Supports:
+- Mathcad program syntax: `←` / `:=`, `if / else if / else`, `for`, `while`,
+  `break`, `continue`, `try` / `on error`, `return`, and recursive user program
+  functions (`program_target = "fact(n)"`).
+- Full Pint physical units (`mm`, `m`, `MPa`, `kN`, `Q(...)`, `ureg`) inside both
+  Mathcad and Python program blocks.
+"""
 
 from __future__ import annotations
 
@@ -67,7 +75,17 @@ _SAFE_BUILTINS = {
     "any": any,
     "all": all,
     "print": print,
+    "Exception": Exception,
+    "ValueError": ValueError,
+    "ZeroDivisionError": ZeroDivisionError,
+    "TypeError": TypeError,
 }
+
+_FUNC_TARGET_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]*)\)$")
+
+
+class SecurityError(RuntimeError):
+    """Raised when a program block attempts an unsafe operation."""
 
 
 def _validate_python_ast(code: str) -> ast.Module:
@@ -83,16 +101,21 @@ def _validate_python_ast(code: str) -> ast.Module:
     return tree
 
 
-class SecurityError(RuntimeError):
-    """Raised when a program block attempts an unsafe operation."""
-
-
-def _transpile_mathcad_program(code: str) -> str:
-    """Convert Mathcad-style program pseudocode (←, :=, if/else if/else, for/while, return) to Python."""
-    out_lines: list[str] = ["def __openmath_prog__():"]
+def _transpile_mathcad_program(
+    code: str,
+    func_name: str = "__openmath_prog__",
+    func_params: list[str] | None = None,
+    invoke: bool = True,
+) -> str:
+    """Convert Mathcad program pseudocode (←, if/else if/else, for/while, break/continue, try/on error, return) to Python."""
+    params_str = ", ".join(func_params or [])
+    out_lines: list[str] = [f"def {func_name}({params_str}):"]
     raw_lines = code.splitlines()
     if not raw_lines:
-        return "def __openmath_prog__():\n    return None\n"
+        out_lines.append("    return None")
+        if invoke:
+            out_lines.append(f"__result__ = {func_name}()")
+        return "\n".join(out_lines) + "\n"
 
     for raw in raw_lines:
         stripped = raw.strip()
@@ -103,17 +126,20 @@ def _transpile_mathcad_program(code: str) -> str:
         line = stripped.replace("←", "=").replace(":=", "=")
         line = re.sub(r"^else\s+if\b", "elif", line)
         line = re.sub(r"\belseif\b", "elif", line)
+        line = re.sub(r"^on\s+error\b", "except Exception", line)
+        line = re.sub(r"^on_error\b", "except Exception", line)
 
         # Ensure colon on control-flow headers
-        if re.match(r"^(if|elif|else|for|while)\b", line) and not line.endswith(":"):
+        if re.match(r"^(if|elif|else|for|while|try|except|finally)\b", line) and not line.endswith(":"):
             line = line + ":"
 
-        # Auto-support bare final expression as return if it's the last line without return
         out_lines.append(f"{py_indent}{line}")
 
     if len(out_lines) == 1:
         out_lines.append("    return None")
-    return "\n".join(out_lines) + "\n__result__ = __openmath_prog__()\n"
+    if invoke:
+        out_lines.append(f"__result__ = {func_name}()")
+    return "\n".join(out_lines) + "\n"
 
 
 def execute_program_block(
@@ -126,8 +152,23 @@ def execute_program_block(
     if not code:
         return None, ""
 
+    target = (region.program_target or "").strip()
+    fn_match = _FUNC_TARGET_RE.match(target)
+    is_func_def = bool(fn_match)
+    fn_name = fn_match.group(1) if fn_match else "__openmath_prog__"
+    fn_params = (
+        [p.strip() for p in fn_match.group(2).split(",") if p.strip()]
+        if fn_match
+        else []
+    )
+
     if region.program_lang == "mathcad":
-        py_code = _transpile_mathcad_program(code)
+        py_code = _transpile_mathcad_program(
+            code,
+            func_name=fn_name,
+            func_params=fn_params,
+            invoke=not is_func_def,
+        )
     else:
         py_code = code
 
@@ -151,8 +192,12 @@ def execute_program_block(
         "U": parse_unit,
         "ureg": ureg,
     }
-    # Inject unit constants commonly used in calculations
-    for u_sym in ("mm", "cm", "m", "km", "kg", "g", "s", "min", "hour", "N", "kN", "MN", "Pa", "kPa", "MPa", "GPa", "W", "kW", "MW", "J", "kJ", "deg", "rad", "rpm"):
+    # Inject unit constants commonly used in engineering calculations
+    for u_sym in (
+        "mm", "cm", "m", "km", "kg", "g", "s", "ms", "min", "hour",
+        "N", "kN", "MN", "Pa", "kPa", "MPa", "GPa",
+        "W", "kW", "MW", "J", "kJ", "deg", "rad", "rpm", "Hz", "V", "A", "ohm",
+    ):
         try:
             ns[u_sym] = ureg.Unit(u_sym)
         except Exception:
@@ -168,7 +213,18 @@ def execute_program_block(
     with redirect_stdout(stdout_buf):
         exec(compiled, ns, ns)
 
-    target = (region.program_target or "").strip()
+    if is_func_def and fn_name in ns and callable(ns[fn_name]):
+        raw_fn = ns[fn_name]
+        res_unit = region.program_result_unit
+
+        def _wrapped_prog_fn(*args):
+            out = raw_fn(*args)
+            if isinstance(out, pint.Quantity) and res_unit:
+                return simplify_quantity(out, res_unit)
+            return out
+
+        return _wrapped_prog_fn, stdout_buf.getvalue().strip()
+
     if region.program_lang == "mathcad":
         result = ns.get("__result__")
     elif target and target in ns:

@@ -24,7 +24,7 @@ def _eval_constraint_residual(
     eval_expr: Callable[[str, dict[str, Any]], Any],
     env: dict[str, Any],
 ) -> tuple[str, float]:
-    """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', or 'lhs >= rhs' returning (kind, residual)."""
+    """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', or 'lhs >= rhs' returning (kind, normalized residual)."""
     s = constraint.strip()
     for op in ("<=", ">=", "=="):
         if op in s:
@@ -32,10 +32,8 @@ def _eval_constraint_residual(
             lhs_v = eval_expr(lhs_s.strip(), env)
             rhs_v = eval_expr(rhs_s.strip(), env)
             diff = lhs_v - rhs_v
-            if isinstance(diff, pint.Quantity):
-                val = float(diff.to_base_units().magnitude)
-            else:
-                val = float(diff)
+            scale = max(1.0, abs(_strip_quantity(rhs_v)), abs(_strip_quantity(lhs_v)) * 0.0)
+            val = (_strip_quantity(diff)) / scale
             if op == "<=":
                 return ("ineq", -val)  # scipy SLSQP expects >= 0
             if op == ">=":
@@ -47,9 +45,8 @@ def _eval_constraint_residual(
         lhs_v = eval_expr(lhs_s.strip(), env)
         rhs_v = eval_expr(rhs_s.strip(), env)
         diff = lhs_v - rhs_v
-        if isinstance(diff, pint.Quantity):
-            return ("eq", float(diff.to_base_units().magnitude))
-        return ("eq", float(diff))
+        scale = max(1.0, abs(_strip_quantity(rhs_v)))
+        return ("eq", _strip_quantity(diff) / scale)
 
     v = eval_expr(s, env)
     return ("eq", _strip_quantity(v))
