@@ -356,8 +356,9 @@ def simplify_quantity(
     target_unit: str = "",
     *,
     si_base_default: bool = False,
+    unit_system: str = "si",
 ) -> pint.Quantity:
-    """Convert a quantity to target_unit or auto-simplify compound SI units."""
+    """Convert a quantity to target_unit or auto-simplify compound SI/USCS units."""
     ureg = get_ureg()
     if target_unit and target_unit.strip():
         try:
@@ -389,8 +390,11 @@ def simplify_quantity(
         return q_red.to(ureg.dimensionless)
 
     if si_base_default:
+        usys = (unit_system or "si").lower()
+        if usys in ("us", "uscs"):
+            # Preserve reduced USCS units (ft, in, lbf, kip, psi, plf) instead of forcing meters/Newtons
+            return q_red
         # Mathcad Prime without an explicit unitOverride outputs coherent SI base units
-        # (m, kg, s, A, K, mol, N, Pa, J, W, V, ohm, etc. all have base-SI factor 1.0).
         try:
             return q_red.to_base_units()
         except Exception:

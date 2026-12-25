@@ -141,12 +141,29 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
             else:
                 mat = mat.copy()
         if u_out is not None and val_u is not None:
-            v_num = float(val.to(u_out).magnitude)
-            mat[r, c] = v_num
-            return ureg.Quantity(mat, u_out)
+            try:
+                v_num = float(val.to(u_out).magnitude)
+                mat[r, c] = v_num
+                return ureg.Quantity(mat, u_out)
+            except pint.DimensionalityError:
+                # Heterogeneous unit matrix (e.g. structural stiffness matrix mixing N/m, N, N*m)
+                obj_mat = np.empty(mat.shape, dtype=object)
+                for rr in range(mat.shape[0]):
+                    for cc in range(mat.shape[1]):
+                        obj_mat[rr, cc] = ureg.Quantity(float(mat[rr, cc]), u_out) if mat[rr, cc] != 0 else 0.0
+                obj_mat[r, c] = val
+                return obj_mat
         if u_out is None and val_u is not None and raw_arr is None:
             mat[r, c] = float(val.magnitude)
             return ureg.Quantity(mat, val_u)
+        if u_out is None and val_u is not None:
+            if mat.dtype != object:
+                if np.all(mat == 0):
+                    mat[r, c] = float(val.magnitude)
+                    return ureg.Quantity(mat, val_u)
+                mat = mat.astype(object)
+            mat[r, c] = val
+            return mat
         v_store = float(val.magnitude) if isinstance(val, pint.Quantity) else val
         if isinstance(v_store, (str, np.ndarray, list)) and mat.dtype != object:
             mat = mat.astype(object)
@@ -210,12 +227,111 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
     return el.item() if isinstance(el, np.generic) else el
 
 
+def _om_prog_mul(left: Any, right: Any) -> Any:
+    """Mathcad-compatible `*` inside program blocks: matrix multiply for 2D arrays, dot for column vectors, elementwise for scalars."""
+    l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+    r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+    if l_is_arr and r_is_arr:
+        lu = left.units if isinstance(left, pint.Quantity) else None
+        ru = right.units if isinstance(right, pint.Quantity) else None
+        la = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
+        ra = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+        if (
+            (la.ndim == 2 and ra.ndim == 2 and la.shape[1] == ra.shape[0])
+            or (la.ndim == 2 and ra.ndim == 1 and la.shape[1] == ra.shape[0])
+            or (la.ndim == 1 and ra.ndim == 2 and la.shape[0] == ra.shape[0])
+        ):
+            if la.dtype == object or ra.dtype == object:
+                la2 = la.reshape(-1, 1) if la.ndim == 1 else la
+                ra2 = ra.reshape(-1, 1) if ra.ndim == 1 else ra
+                m, k = la2.shape
+                p = ra2.shape[1]
+                ureg = get_ureg()
+                out = np.empty((m, p), dtype=object)
+                for i in range(m):
+                    for j in range(p):
+                        acc = None
+                        for t in range(k):
+                            a_el = ureg.Quantity(la2[i, t], lu) if lu is not None else la2[i, t]
+                            b_el = ureg.Quantity(ra2[t, j], ru) if ru is not None else ra2[t, j]
+                            a_mag = a_el.magnitude if isinstance(a_el, pint.Quantity) else a_el
+                            b_mag = b_el.magnitude if isinstance(b_el, pint.Quantity) else b_el
+                            if (isinstance(a_mag, (int, float, np.number)) and float(a_mag) == 0.0) or (
+                                isinstance(b_mag, (int, float, np.number)) and float(b_mag) == 0.0
+                            ):
+                                continue
+                            term = a_el * b_el
+                            if isinstance(term, pint.Quantity):
+                                term = term.to_base_units()
+                            if acc is None:
+                                acc = term
+                            else:
+                                acc = acc + term
+                        out[i, j] = acc if acc is not None else 0.0
+                return out.ravel() if (p == 1 and ra.ndim == 1) else out
+            res = la @ ra
+            if lu is not None and ru is not None:
+                return get_ureg().Quantity(res, lu * ru)
+            if lu is not None:
+                return get_ureg().Quantity(res, lu)
+            if ru is not None:
+                return get_ureg().Quantity(res, ru)
+            return res
+    if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
+        out = np.empty(left.shape, dtype=object)
+        for idx in np.ndindex(left.shape):
+            out[idx] = left[idx] * right
+        return out
+    if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
+        out = np.empty(right.shape, dtype=object)
+        for idx in np.ndindex(right.shape):
+            out[idx] = left * right[idx]
+        return out
+    return left * right
+
+
+def _om_prog_add(left: Any, right: Any) -> Any:
+    """Mathcad-compatible `+` inside program blocks supporting zero-initialized arrays + Quantity matrices."""
+    if isinstance(left, (int, float, np.number)) and float(left) == 0.0:
+        return right
+    if isinstance(right, (int, float, np.number)) and float(right) == 0.0:
+        return left
+    la = left.magnitude if isinstance(left, pint.Quantity) else left
+    ra = right.magnitude if isinstance(right, pint.Quantity) else right
+    if isinstance(la, np.ndarray) and isinstance(ra, np.ndarray) and la.shape == ra.shape:
+        if la.dtype == object or ra.dtype == object:
+            lu = left.units if isinstance(left, pint.Quantity) else None
+            ru = right.units if isinstance(right, pint.Quantity) else None
+            ureg = get_ureg()
+            out = np.empty(la.shape, dtype=object)
+            for idx in np.ndindex(la.shape):
+                a_el = ureg.Quantity(la[idx], lu) if lu is not None else la[idx]
+                b_el = ureg.Quantity(ra[idx], ru) if ru is not None else ra[idx]
+                if isinstance(a_el, (int, float, np.number)) and float(a_el) == 0.0:
+                    out[idx] = b_el
+                elif isinstance(b_el, (int, float, np.number)) and float(b_el) == 0.0:
+                    out[idx] = a_el
+                else:
+                    out[idx] = a_el + b_el
+            return out
+        if not isinstance(left, pint.Quantity) and isinstance(right, pint.Quantity) and np.all(la == 0):
+            return right
+        if isinstance(left, pint.Quantity) and not isinstance(right, pint.Quantity) and np.all(ra == 0):
+            return left
+    return left + right
+
+
 def _om_iter_range(seq: Any) -> Any:
-    """Iterate cleanly over Mathcad mrange/Quantity/ndarray/list in `for` loops."""
+    """Iterate cleanly over Mathcad mrange/Quantity/ndarray/list/scalar in `for` loops."""
     if isinstance(seq, pint.Quantity):
-        arr = np.asarray(seq.magnitude).ravel()
+        mag = seq.magnitude
+        if not isinstance(mag, np.ndarray):
+            return [seq]
+        arr = np.asarray(mag).ravel()
         u = seq.units
         return [get_ureg().Quantity(float(v), u) for v in arr]
+    if isinstance(seq, (int, float, np.number, bool)):
+        return [int(seq) if isinstance(seq, (int, np.integer)) else seq]
     if isinstance(seq, np.ndarray):
         out = []
         for v in seq.ravel():
@@ -307,6 +423,23 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                         keywords=[],
                     ),
                 )
+        return node
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.BinOp)
+        if isinstance(node.op, ast.Mult):
+            return ast.Call(
+                func=ast.Name(id="__om_mul__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
+        if isinstance(node.op, ast.Add):
+            return ast.Call(
+                func=ast.Name(id="__om_add__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
         return node
 
     def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
@@ -441,9 +574,14 @@ def execute_program_block(
         "Q": make_quantity,
         "U": parse_unit,
         "ureg": ureg,
+        "vectorize": lambda x: x,
+        "NaN": float("nan"),
+        "nan": float("nan"),
         "__om_setitem__": _om_prog_setitem,
         "__om_getitem__": _om_prog_getitem,
         "__om_iter__": _om_iter_range,
+        "__om_mul__": _om_prog_mul,
+        "__om_add__": _om_prog_add,
         "__om_unit__": lambda u_str: ureg.Quantity(1.0, parse_unit(u_str)),
     }
     # Inject unit constants commonly used in engineering calculations

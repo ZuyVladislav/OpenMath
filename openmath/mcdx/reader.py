@@ -91,6 +91,7 @@ def _sanitize_var_name(name: str) -> str:
 
 def _normalize_unit_label(raw: str) -> str:
     s = _UNIT_LABEL_NORMALIZE.get(raw, raw)
+    s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("µ", "u").replace("μ", "u").replace("Ω", "ohm")
     s = s.replace("³", "**3").replace("²", "**2").replace("⁴", "**4")
     s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
@@ -837,6 +838,7 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
                 except ValueError:
                     pass
 
+        unit_system = "si"
         if "mathcad/settings/calculation.xml" in zf.namelist():
             calc = etree.fromstring(zf.read("mathcad/settings/calculation.xml"))
             biv = calc.xpath(".//*[local-name()='builtInVariables']")
@@ -845,6 +847,9 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
                     page_settings.origin = int(biv[0].get("array-origin", "0"))
                 except ValueError:
                     pass
+            cus = calc.xpath(".//*[local-name()='currentUnitSystem']")
+            if cus and cus[0].get("name"):
+                unit_system = cus[0].get("name", "si").strip().lower()
 
         page_settings.header_text = _read_header_footer_text(zf, "mathcad/header.xml", "mathcad/_rels/header.xml.rels")
         page_settings.footer_text = _read_header_footer_text(zf, "mathcad/footer.xml", "mathcad/_rels/footer.xml.rels")
@@ -1225,7 +1230,7 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
         author=author,
         page_settings=page_settings,
         regions=regions,
-        metadata={"source_format": "mcdx", "source_file": p.name},
+        metadata={"source_format": "mcdx", "source_file": p.name, "unit_system": unit_system},
     )
 
 
