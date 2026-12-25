@@ -1,0 +1,722 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmath.dev/schemas/omath.schema.json",
+  "$defs": {
+    "EvalResult": {
+      "description": "Evaluation output attached to a region after reactive calculation.",
+      "properties": {
+        "ok": {
+          "default": true,
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "value": {
+          "default": null,
+          "title": "Value"
+        },
+        "display_value": {
+          "default": "",
+          "title": "Display Value",
+          "type": "string"
+        },
+        "unit": {
+          "default": "",
+          "title": "Unit",
+          "type": "string"
+        },
+        "latex": {
+          "default": "",
+          "title": "Latex",
+          "type": "string"
+        },
+        "substitution_latex": {
+          "default": "",
+          "title": "Substitution Latex",
+          "type": "string"
+        },
+        "symbolic_latex": {
+          "default": "",
+          "title": "Symbolic Latex",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "plot_svg": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plot Svg"
+        },
+        "plot_series": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plot Series"
+        },
+        "plot_grid": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plot Grid"
+        },
+        "stdout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stdout"
+        },
+        "solved_variables": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Solved Variables"
+        }
+      },
+      "title": "EvalResult",
+      "type": "object"
+    },
+    "GostStamp": {
+      "description": "Optional GOST 2.104-2006 / SPDS title block metadata.",
+      "properties": {
+        "document_code": {
+          "default": "",
+          "title": "Document Code",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "organization": {
+          "default": "",
+          "title": "Organization",
+          "type": "string"
+        },
+        "author": {
+          "default": "",
+          "title": "Author",
+          "type": "string"
+        },
+        "checker": {
+          "default": "",
+          "title": "Checker",
+          "type": "string"
+        },
+        "sheet_number": {
+          "default": 1,
+          "title": "Sheet Number",
+          "type": "integer"
+        },
+        "sheets_total": {
+          "default": 1,
+          "title": "Sheets Total",
+          "type": "integer"
+        }
+      },
+      "title": "GostStamp",
+      "type": "object"
+    },
+    "PageSettings": {
+      "description": "Page layout settings for A4 canvas and PDF/DOCX export.",
+      "properties": {
+        "paper_size": {
+          "default": "A4",
+          "enum": [
+            "A4",
+            "Letter"
+          ],
+          "title": "Paper Size",
+          "type": "string"
+        },
+        "orientation": {
+          "default": "portrait",
+          "enum": [
+            "portrait",
+            "landscape"
+          ],
+          "title": "Orientation",
+          "type": "string"
+        },
+        "width_mm": {
+          "default": 210.0,
+          "title": "Width Mm",
+          "type": "number"
+        },
+        "height_mm": {
+          "default": 297.0,
+          "title": "Height Mm",
+          "type": "number"
+        },
+        "margin_top_mm": {
+          "default": 15.0,
+          "title": "Margin Top Mm",
+          "type": "number"
+        },
+        "margin_bottom_mm": {
+          "default": 15.0,
+          "title": "Margin Bottom Mm",
+          "type": "number"
+        },
+        "margin_left_mm": {
+          "default": 20.0,
+          "title": "Margin Left Mm",
+          "type": "number"
+        },
+        "margin_right_mm": {
+          "default": 10.0,
+          "title": "Margin Right Mm",
+          "type": "number"
+        },
+        "show_grid": {
+          "default": true,
+          "title": "Show Grid",
+          "type": "boolean"
+        },
+        "grid_step_mm": {
+          "default": 5.0,
+          "title": "Grid Step Mm",
+          "type": "number"
+        },
+        "gost_frame": {
+          "default": false,
+          "title": "Gost Frame",
+          "type": "boolean"
+        },
+        "gost_stamp": {
+          "$ref": "#/$defs/GostStamp"
+        },
+        "precision": {
+          "default": 4,
+          "title": "Precision",
+          "type": "integer"
+        },
+        "origin": {
+          "default": 0,
+          "title": "Origin",
+          "type": "integer"
+        },
+        "header_text": {
+          "default": "",
+          "title": "Header Text",
+          "type": "string"
+        },
+        "footer_text": {
+          "default": "",
+          "title": "Footer Text",
+          "type": "string"
+        },
+        "header_date": {
+          "default": "",
+          "title": "Header Date",
+          "type": "string"
+        },
+        "show_page_numbers": {
+          "default": true,
+          "title": "Show Page Numbers",
+          "type": "boolean"
+        }
+      },
+      "title": "PageSettings",
+      "type": "object"
+    },
+    "Region": {
+      "description": "A single positioned 2D block on the worksheet canvas.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "default": "math",
+          "enum": [
+            "math",
+            "text",
+            "table",
+            "plot",
+            "solve",
+            "program",
+            "area"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "x": {
+          "default": 25.0,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 20.0,
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "default": 165.0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "expression": {
+          "default": "",
+          "title": "Expression",
+          "type": "string"
+        },
+        "latex": {
+          "default": "",
+          "title": "Latex",
+          "type": "string"
+        },
+        "operator": {
+          "default": "define",
+          "enum": [
+            "define",
+            "eval",
+            "define_eval",
+            "symbolic"
+          ],
+          "title": "Operator",
+          "type": "string"
+        },
+        "result_unit": {
+          "default": "",
+          "title": "Result Unit",
+          "type": "string"
+        },
+        "alias": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alias"
+        },
+        "alias_role": {
+          "anyOf": [
+            {
+              "enum": [
+                "input",
+                "output"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alias Role"
+        },
+        "show_substitution": {
+          "default": true,
+          "title": "Show Substitution",
+          "type": "boolean"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "text_style": {
+          "default": "body",
+          "enum": [
+            "title",
+            "heading",
+            "body",
+            "note"
+          ],
+          "title": "Text Style",
+          "type": "string"
+        },
+        "table_name": {
+          "default": "",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "headers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "items": {},
+            "type": "array"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "column_units": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Column Units",
+          "type": "array"
+        },
+        "plot_type": {
+          "default": "xy",
+          "enum": [
+            "xy",
+            "contour",
+            "surface3d",
+            "quiver"
+          ],
+          "title": "Plot Type",
+          "type": "string"
+        },
+        "plot_title": {
+          "default": "",
+          "title": "Plot Title",
+          "type": "string"
+        },
+        "plot_exprs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Plot Exprs",
+          "type": "array"
+        },
+        "plot_secondary_exprs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Plot Secondary Exprs",
+          "type": "array"
+        },
+        "plot_markers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Plot Markers",
+          "type": "array"
+        },
+        "plot_var": {
+          "default": "x",
+          "title": "Plot Var",
+          "type": "string"
+        },
+        "plot_var_y": {
+          "default": "y",
+          "title": "Plot Var Y",
+          "type": "string"
+        },
+        "x_min": {
+          "default": "0",
+          "title": "X Min",
+          "type": "string"
+        },
+        "x_max": {
+          "default": "10",
+          "title": "X Max",
+          "type": "string"
+        },
+        "y_min": {
+          "default": "-3",
+          "title": "Y Min",
+          "type": "string"
+        },
+        "y_max": {
+          "default": "3",
+          "title": "Y Max",
+          "type": "string"
+        },
+        "x_unit": {
+          "default": "",
+          "title": "X Unit",
+          "type": "string"
+        },
+        "y_unit": {
+          "default": "",
+          "title": "Y Unit",
+          "type": "string"
+        },
+        "y2_unit": {
+          "default": "",
+          "title": "Y2 Unit",
+          "type": "string"
+        },
+        "z_unit": {
+          "default": "",
+          "title": "Z Unit",
+          "type": "string"
+        },
+        "x_label": {
+          "default": "x",
+          "title": "X Label",
+          "type": "string"
+        },
+        "y_label": {
+          "default": "y",
+          "title": "Y Label",
+          "type": "string"
+        },
+        "y2_label": {
+          "default": "",
+          "title": "Y2 Label",
+          "type": "string"
+        },
+        "z_label": {
+          "default": "z",
+          "title": "Z Label",
+          "type": "string"
+        },
+        "samples": {
+          "default": 120,
+          "title": "Samples",
+          "type": "integer"
+        },
+        "log_x": {
+          "default": false,
+          "title": "Log X",
+          "type": "boolean"
+        },
+        "log_y": {
+          "default": false,
+          "title": "Log Y",
+          "type": "boolean"
+        },
+        "azimuth": {
+          "default": 40.0,
+          "title": "Azimuth",
+          "type": "number"
+        },
+        "elevation": {
+          "default": 28.0,
+          "title": "Elevation",
+          "type": "number"
+        },
+        "area_title": {
+          "default": "Сворачиваемая область",
+          "title": "Area Title",
+          "type": "string"
+        },
+        "area_collapsed": {
+          "default": false,
+          "title": "Area Collapsed",
+          "type": "boolean"
+        },
+        "area_height_mm": {
+          "default": 70.0,
+          "title": "Area Height Mm",
+          "type": "number"
+        },
+        "solve_mode": {
+          "default": "find",
+          "enum": [
+            "find",
+            "minimize",
+            "maximize"
+          ],
+          "title": "Solve Mode",
+          "type": "string"
+        },
+        "solve_func_name": {
+          "default": "",
+          "title": "Solve Func Name",
+          "type": "string"
+        },
+        "solve_func_params": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Solve Func Params",
+          "type": "array"
+        },
+        "guesses": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Guesses",
+          "type": "object"
+        },
+        "constraints": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Constraints",
+          "type": "array"
+        },
+        "objective": {
+          "default": "",
+          "title": "Objective",
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Targets",
+          "type": "array"
+        },
+        "target_units": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Target Units",
+          "type": "object"
+        },
+        "image_data_uri": {
+          "default": "",
+          "title": "Image Data Uri",
+          "type": "string"
+        },
+        "image_caption": {
+          "default": "",
+          "title": "Image Caption",
+          "type": "string"
+        },
+        "program_lang": {
+          "default": "mathcad",
+          "enum": [
+            "mathcad",
+            "python"
+          ],
+          "title": "Program Lang",
+          "type": "string"
+        },
+        "program_target": {
+          "default": "",
+          "title": "Program Target",
+          "type": "string"
+        },
+        "program_code": {
+          "default": "",
+          "title": "Program Code",
+          "type": "string"
+        },
+        "program_result_unit": {
+          "default": "",
+          "title": "Program Result Unit",
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Region",
+      "type": "object"
+    }
+  },
+  "description": "Top-level OpenMath calculation sheet (.omath.json).",
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "title": {
+      "default": "Untitled Engineering Calculation",
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "default": "",
+      "title": "Author",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "page_settings": {
+      "$ref": "#/$defs/PageSettings"
+    },
+    "regions": {
+      "items": {
+        "$ref": "#/$defs/Region"
+      },
+      "title": "Regions",
+      "type": "array"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "title": "Worksheet",
+  "type": "object"
+}

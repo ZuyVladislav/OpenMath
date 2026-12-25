@@ -97,12 +97,20 @@ def _ml_id(name: str, label: str = "VARIABLE", contextual: bool = False) -> etre
     return el
 
 
+def _wrap_parens(el: etree._Element) -> etree._Element:
+    par = etree.Element(f"{_ML}parens")
+    par.append(el)
+    return par
+
+
 def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
     """Convert a Python AST expression into PTC Mathcad Prime <ml:*> XML."""
     if isinstance(node, ast.Expression):
         return _ast_to_ml(node.body, defined_vars)
 
     if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool):
+            return _ml_id("true" if node.value else "false", label="VARIABLE")
         if isinstance(node.value, (int, float)):
             el = etree.Element(f"{_ML}real")
             val = node.value
@@ -119,13 +127,67 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         is_unit = (node.id in KNOWN_UNIT_SYMBOLS) and (node.id not in defined_vars)
         return _ml_id(node.id, label="UNIT" if is_unit else "VARIABLE", contextual=True)
 
+    # Translate Pint `.to('mm').magnitude` into native Mathcad unit division `expr / mm`
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr == "magnitude"
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "to"
+        and len(node.value.args) == 1
+        and isinstance(node.value.args[0], ast.Constant)
+        and isinstance(node.value.args[0].value, str)
+    ):
+        unit_str = node.value.args[0].value.strip()
+        app = etree.Element(f"{_ML}apply")
+        etree.SubElement(app, f"{_ML}div")
+        app.append(_ast_to_ml(node.value.func.value, defined_vars))
+        app.append(_expr_to_ml(unit_str, set()))
+        return app
+
     if isinstance(node, ast.UnaryOp):
         if isinstance(node.op, ast.USub):
             app = etree.Element(f"{_ML}apply")
             etree.SubElement(app, f"{_ML}neg")
+            op_el = _ast_to_ml(node.operand, defined_vars)
+            if isinstance(node.operand, ast.BinOp) and isinstance(node.operand.op, (ast.Add, ast.Sub)):
+                op_el = _wrap_parens(op_el)
+            app.append(op_el)
+            return app
+        if isinstance(node.op, ast.Not):
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}not")
             app.append(_ast_to_ml(node.operand, defined_vars))
             return app
         return _ast_to_ml(node.operand, defined_vars)
+
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
+        cmp_map = {
+            ast.Eq: "equal",
+            ast.NotEq: "notEqual",
+            ast.Lt: "lessThan",
+            ast.LtE: "lessOrEqual",
+            ast.Gt: "greaterThan",
+            ast.GtE: "greaterOrEqual",
+        }
+        ml_cmp = cmp_map.get(type(node.ops[0]))
+        if ml_cmp:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}{ml_cmp}")
+            app.append(_ast_to_ml(node.left, defined_vars))
+            app.append(_ast_to_ml(node.comparators[0], defined_vars))
+            return app
+
+    if isinstance(node, ast.BoolOp) and len(node.values) >= 2:
+        ml_bop = "and" if isinstance(node.op, ast.And) else "or"
+        cur = _ast_to_ml(node.values[0], defined_vars)
+        for nxt in node.values[1:]:
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}{ml_bop}")
+            app.append(cur)
+            app.append(_ast_to_ml(nxt, defined_vars))
+            cur = app
+        return cur
 
     if isinstance(node, ast.BinOp):
         op = node.op
@@ -136,9 +198,7 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
                 etree.SubElement(app, f"{_ML}scale")
                 lhs_el = _ast_to_ml(node.left, defined_vars)
                 if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub, ast.Mult)):
-                    par = etree.Element(f"{_ML}parens")
-                    par.append(lhs_el)
-                    lhs_el = par
+                    lhs_el = _wrap_parens(lhs_el)
                 app.append(lhs_el)
                 app.append(_ml_id(node.right.id, label="UNIT", contextual=True))
                 return app
@@ -154,8 +214,24 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         ml_op = tag_map.get(type(op), "mult")
         app = etree.Element(f"{_ML}apply")
         etree.SubElement(app, f"{_ML}{ml_op}")
-        app.append(_ast_to_ml(node.left, defined_vars))
-        app.append(_ast_to_ml(node.right, defined_vars))
+        lhs_el = _ast_to_ml(node.left, defined_vars)
+        rhs_el = _ast_to_ml(node.right, defined_vars)
+
+        # Preserve operator precedence explicitly with <ml:parens> for 1-to-1 Mathcad round-trip
+        if isinstance(op, (ast.Mult, ast.MatMult)):
+            if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub)):
+                lhs_el = _wrap_parens(lhs_el)
+            if isinstance(node.right, ast.BinOp) and isinstance(node.right.op, (ast.Add, ast.Sub)):
+                rhs_el = _wrap_parens(rhs_el)
+        elif isinstance(op, ast.Sub):
+            if isinstance(node.right, ast.BinOp) and isinstance(node.right.op, (ast.Add, ast.Sub)):
+                rhs_el = _wrap_parens(rhs_el)
+        elif isinstance(op, ast.Pow):
+            if isinstance(node.left, (ast.BinOp, ast.UnaryOp)):
+                lhs_el = _wrap_parens(lhs_el)
+
+        app.append(lhs_el)
+        app.append(rhs_el)
         return app
 
     if isinstance(node, ast.Call):
@@ -422,11 +498,14 @@ def _build_calculation_xml(origin: int = 0) -> bytes:
 def _build_core_xml(ws: Worksheet) -> bytes:
     root = etree.Element(f"{{{CP_NS}}}coreProperties", nsmap={"cp": CP_NS, "dc": DC_NS})
     creator = etree.SubElement(root, f"{{{DC_NS}}}creator")
-    creator.text = ws.author or "OpenMath User"
+    creator.text = ws.author or ws.page_settings.gost_stamp.author or "OpenMath User"
     title = etree.SubElement(root, f"{{{DC_NS}}}title")
-    title.text = ws.title or "Worksheet"
+    title.text = ws.title or ws.page_settings.gost_stamp.title or "Worksheet"
+    if ws.description:
+        desc = etree.SubElement(root, f"{{{DC_NS}}}description")
+        desc.text = ws.description
     lmb = etree.SubElement(root, f"{{{CP_NS}}}lastModifiedBy")
-    lmb.text = ws.author or "OpenMath User"
+    lmb.text = ws.author or ws.page_settings.gost_stamp.author or "OpenMath User"
     rev = etree.SubElement(root, f"{{{CP_NS}}}revision")
     rev.text = "1"
     return _xml_bytes(root)
@@ -461,7 +540,11 @@ def _build_app_xml() -> bytes:
     return _xml_bytes(root)
 
 
-def _build_empty_header_footer(tag_name: str) -> bytes:
+def _build_header_footer_parts(
+    tag_name: str,
+    text: str,
+) -> tuple[bytes, bytes | None, tuple[str, bytes] | None]:
+    """Build mathcad/header.xml or footer.xml plus optional rels + XamlPackage when text is non-empty."""
     nsmap = {
         "xsi": XSI_NS,
         "ve": VE_NS,
@@ -473,12 +556,35 @@ def _build_empty_header_footer(tag_name: str) -> bytes:
         None: WS_NS,
     }
     root = etree.Element(f"{_WS}{tag_name}", nsmap=nsmap)
-    etree.SubElement(root, f"{_WS}regions")
-    return _xml_bytes(root)
+    regs = etree.SubElement(root, f"{_WS}regions")
+
+    clean = (text or "").strip()
+    if not clean:
+        return _xml_bytes(root), None, None
+
+    rel_id = f"R{tag_name}1"
+    pkg_path = f"mathcad/xaml/{tag_name.capitalize()}FlowDocument.XamlPackage"
+    pkg_bytes = _build_xaml_package(clean)
+
+    reg_el = etree.SubElement(regs, f"{_WS}region")
+    reg_el.set("region-id", f"{tag_name}_0")
+    reg_el.set("top", "8.00")
+    reg_el.set("left", "20.00")
+    reg_el.set("width", "640.00")
+    t_el = etree.SubElement(reg_el, f"{_WS}text")
+    t_el.set("item-idref", rel_id)
+
+    rels_root = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+    rel = etree.SubElement(rels_root, f"{{{REL_NS}}}Relationship")
+    rel.set("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/flowDocument")
+    rel.set("Target", f"/{pkg_path}")
+    rel.set("Id", rel_id)
+
+    return _xml_bytes(root), _xml_bytes(rels_root), (pkg_path, pkg_bytes)
 
 
 def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
-    """Emit a native Mathcad Prime <ml:program> tree from Mathcad program lines."""
+    """Emit an XSD-valid Mathcad Prime <ml:program> tree from Mathcad program lines."""
     prog = etree.Element(f"{_ML}program")
     local_vars = set(defined_vars)
     raw_lines = [ln for ln in (code or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
@@ -495,16 +601,37 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
             if s.startswith("if "):
                 cond_s = s[3:].rstrip(":").strip()
                 if_el = etree.SubElement(container, f"{_ML}if")
-                if_el.append(_expr_to_ml(cond_s, local_vars))
-                then_prog = etree.SubElement(if_el, f"{_ML}program")
+                test_el = etree.SubElement(if_el, f"{_ML}test")
+                test_el.append(_expr_to_ml(cond_s, local_vars))
+                then_el = etree.SubElement(if_el, f"{_ML}then")
+                then_prog = etree.SubElement(then_el, f"{_ML}program")
                 idx = _emit_block(idx + 1, ind + 1, then_prog)
-                if idx < len(raw_lines):
+                cur_if = if_el
+                while idx < len(raw_lines):
                     nxt = raw_lines[idx]
                     n_ind = len(nxt) - len(nxt.lstrip(" \t"))
-                    if n_ind == ind and nxt.strip().startswith("else") and not nxt.strip().startswith("else if"):
-                        else_el = etree.SubElement(if_el, f"{_ML}else")
+                    ns = nxt.strip()
+                    if n_ind != ind:
+                        break
+                    if ns.startswith("elif ") or ns.startswith("else if "):
+                        # Emit XSD-valid nested <ml:else><ml:program><ml:if> for 1-to-1 reader/XSD parity
+                        ec = ns[5:] if ns.startswith("elif ") else ns[8:]
+                        else_el = etree.SubElement(cur_if, f"{_ML}else")
+                        else_prog = etree.SubElement(else_el, f"{_ML}program")
+                        nested_if = etree.SubElement(else_prog, f"{_ML}if")
+                        et = etree.SubElement(nested_if, f"{_ML}test")
+                        et.append(_expr_to_ml(ec.rstrip(":").strip(), local_vars))
+                        ethen = etree.SubElement(nested_if, f"{_ML}then")
+                        eprog = etree.SubElement(ethen, f"{_ML}program")
+                        idx = _emit_block(idx + 1, ind + 1, eprog)
+                        cur_if = nested_if
+                        continue
+                    if ns.startswith("else") and not ns.startswith("else if"):
+                        else_el = etree.SubElement(cur_if, f"{_ML}else")
                         else_prog = etree.SubElement(else_el, f"{_ML}program")
                         idx = _emit_block(idx + 1, ind + 1, else_prog)
+                        break
+                    break
                 continue
             if s.startswith("for ") and " in " in s:
                 head = s[4:].rstrip(":").strip()
@@ -754,8 +881,34 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             rd.set("result-id", res_id)
             rd.set("calculation-status", "Synchronized")
 
+        elif region.kind == "area":
+            area_el = etree.SubElement(reg_el, f"{_WS}Area")
+            area_el.set("name", region.area_title or "Area")
+            area_el.set("is-collapsed", "true" if region.area_collapsed else "false")
+            area_el.set("height", f"{float(region.area_height_mm or 70.0) * PX_PER_MM:.2f}")
+            etree.SubElement(area_el, f"{_WS}regions")
+
+        elif region.kind == "plot":
+            plot_el = etree.SubElement(reg_el, f"{_WS}plot")
+            plot_el.set("plot-type", region.plot_type or "xy")
+            plot_el.set("plot-var", region.plot_var or "x")
+            if region.x_min:
+                plot_el.set("x-min", str(region.x_min))
+            if region.x_max:
+                plot_el.set("x-max", str(region.x_max))
+            if region.log_x:
+                plot_el.set("log-x", "true")
+            if region.log_y:
+                plot_el.set("log-y", "true")
+            pt = etree.SubElement(plot_el, f"{_WS}plotTitle")
+            pt.text = region.plot_title or "Plot"
+            for p_expr in region.plot_exprs:
+                if p_expr and p_expr.strip():
+                    pe = etree.SubElement(plot_el, f"{_WS}plotEquation")
+                    pe.append(_expr_to_ml(p_expr.strip(), defined_vars | {region.plot_var or "x", region.plot_var_y or "y"}))
+
         else:
-            # Render text, table, python script, plot descriptions as valid FlowDocument text regions
+            # Render text, table, python script descriptions as valid FlowDocument text regions
             text_body = _region_as_text(region)
             rel_id = f"R{uuid.uuid4().hex[:16]}"
             pkg_name = f"mathcad/xaml/FlowDocument{idx}.XamlPackage"
@@ -814,6 +967,16 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         rel.set("Target", target)
         rel.set("Id", rid)
 
+    hdr_text = worksheet.page_settings.header_text or ""
+    if not hdr_text and worksheet.page_settings.gost_frame:
+        stamp = worksheet.page_settings.gost_stamp
+        hdr_parts = [p for p in (stamp.organization, stamp.document_code, stamp.title) if p]
+        hdr_text = " | ".join(hdr_parts)
+    ftr_text = worksheet.page_settings.footer_text or ""
+
+    header_xml, header_rels, header_xaml = _build_header_footer_parts("header", hdr_text)
+    footer_xml, footer_rels, footer_xaml = _build_header_footer_parts("footer", ftr_text)
+
     with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", _xml_bytes(ct_root))
         zf.writestr("_rels/.rels", _xml_bytes(pkg_rels))
@@ -826,8 +989,14 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 zf.writestr(fname, data)
         zf.writestr("mathcad/result.xml", _xml_bytes(res_root))
         zf.writestr("mathcad/integration.xml", _xml_bytes(int_root))
-        zf.writestr("mathcad/header.xml", _build_empty_header_footer("header"))
-        zf.writestr("mathcad/footer.xml", _build_empty_header_footer("footer"))
+        zf.writestr("mathcad/header.xml", header_xml)
+        if header_rels and header_xaml:
+            zf.writestr("mathcad/_rels/header.xml.rels", header_rels)
+            zf.writestr(header_xaml[0], header_xaml[1])
+        zf.writestr("mathcad/footer.xml", footer_xml)
+        if footer_rels and footer_xaml:
+            zf.writestr("mathcad/_rels/footer.xml.rels", footer_rels)
+            zf.writestr(footer_xaml[0], footer_xaml[1])
         zf.writestr("mathcad/settings/presentation.xml", _build_presentation_xml(worksheet))
         zf.writestr("mathcad/settings/calculation.xml", _build_calculation_xml(worksheet.page_settings.origin))
 

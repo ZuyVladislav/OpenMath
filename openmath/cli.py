@@ -9,6 +9,7 @@ import sys
 
 from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
+from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
 from openmath.exporters.docx_exporter import export_docx
@@ -45,6 +46,22 @@ def main(argv: list[str] | None = None) -> int:
     p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
     p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .json)")
+
+    # convert
+    p_conv = sub.add_parser(
+        "convert",
+        help="Convert .mcdx or .omath.json into .omath.json, .mcdx, .pdf, .docx, or .scad (auto-detected by extension)",
+    )
+    p_conv.add_argument("input", help="Input .omath.json or .mcdx")
+    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .scad)")
+    p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
+    p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
+    p_conv.add_argument(
+        "--scad-template",
+        default="generic",
+        choices=("generic", "shaft", "flange", "ibeam", "plate"),
+        help="OpenSCAD geometry template when converting to .scad (default: generic)",
+    )
 
     # batch
     p_batch = sub.add_parser(
@@ -111,6 +128,33 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Unsupported output extension: {suf}", file=sys.stderr)
             return 2
         print(f"Exported: {out.resolve()}")
+        return 0
+
+    if args.command == "convert":
+        ws_raw = load_template(args.input)
+        if args.lint:
+            report = lint_worksheet(ws_raw, source=str(args.input), strict=bool(args.strict))
+            print(format_lint_report_text(report))
+            if not report.ok:
+                return 1
+        ws = evaluate_worksheet(ws_raw)
+        out = pathlib.Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        suf = out.suffix.lower()
+        if suf == ".mcdx":
+            write_mcdx(ws, out)
+        elif suf == ".pdf":
+            export_pdf(ws, out)
+        elif suf == ".docx":
+            export_docx(ws, out)
+        elif suf == ".json":
+            out.write_text(ws.to_json(indent=2), encoding="utf-8")
+        elif suf == ".scad":
+            generate_openscad_from_worksheet(ws, out, template=args.scad_template)
+        else:
+            print(f"Unsupported output extension: {suf}. Expected .omath.json, .mcdx, .pdf, .docx, or .scad.", file=sys.stderr)
+            return 2
+        print(f"Converted: {out.resolve()}")
         return 0
 
     if args.command == "batch":
