@@ -14,6 +14,7 @@ import { CadSyncModal } from "./components/CadSyncModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { UnitsPalette } from "./components/UnitsPalette";
+import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
 import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
 
 type RibbonTab = "math" | "matrices" | "plots" | "document";
@@ -207,6 +208,10 @@ export const App: React.FC = () => {
   const [status, setStatus] = useState<string>("Готов");
   const [showBatch, setShowBatch] = useState(false);
   const [showCad, setShowCad] = useState(false);
+  const [reportMode, setReportMode] = useState(false);
+  const [showVariables, setShowVariables] = useState(false);
+  const [fileDragActive, setFileDragActive] = useState(false);
+  const dragDepthRef = useRef<number>(0);
   const [showErrorsPanel, setShowErrorsPanel] = useState(false);
   const [activeErrorIdx, setActiveErrorIdx] = useState(0);
   const [lintReport, setLintReport] = useState<LintReport | null>(null);
@@ -828,28 +833,70 @@ export const App: React.FC = () => {
     }
   };
 
+  const openWorksheetFile = useCallback(
+    async (file: File) => {
+      setStatus(`Импорт ${file.name}...`);
+      try {
+        if (file.name.toLowerCase().endsWith(".mcdx")) {
+          const ws = await importMcdxFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован ${file.name} (${ws.regions.length} блоков)`);
+        } else {
+          const txt = await file.text();
+          const parsed = JSON.parse(txt) as Worksheet;
+          const evaluated = await evaluateWorksheet(parsed);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(evaluated);
+          setSelectedIds([]);
+          setStatus(`Открыт ${file.name} (${evaluated.regions.length} блоков)`);
+        }
+      } catch (err) {
+        setStatus(`Ошибка импорта: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [worksheet]
+  );
+
   const handleFileOpen = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setStatus(`Импорт ${file.name}...`);
-    try {
-      if (file.name.toLowerCase().endsWith(".mcdx")) {
-        const ws = await importMcdxFile(file);
-        setPast((h) => [...h.slice(-49), worksheet]);
-        setWorksheet(ws);
-        setStatus(`Импортирован ${file.name} (${ws.regions.length} блоков)`);
-      } else {
-        const txt = await file.text();
-        const parsed = JSON.parse(txt) as Worksheet;
-        const evaluated = await evaluateWorksheet(parsed);
-        setPast((h) => [...h.slice(-49), worksheet]);
-        setWorksheet(evaluated);
-        setStatus(`Открыт ${file.name}`);
-      }
-    } catch (err) {
-      setStatus(`Ошибка импорта: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      e.target.value = "";
+    await openWorksheetFile(file);
+    e.target.value = "";
+  };
+
+  const handleAppDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types || []).includes("Files")) return;
+    dragDepthRef.current += 1;
+    setFileDragActive(true);
+  };
+
+  const handleAppDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types || []).includes("Files")) return;
+    e.preventDefault();
+  };
+
+  const handleAppDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types || []).includes("Files")) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setFileDragActive(false);
+    }
+  };
+
+  const handleAppDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    dragDepthRef.current = 0;
+    setFileDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    // Only intercept worksheet files (.mcdx / .omath.json / .json); leave .xlsx/.csv/.fcstd to cards/modals
+    if (lower.endsWith(".mcdx") || lower.endsWith(".omath.json") || lower.endsWith(".json")) {
+      e.preventDefault();
+      await openWorksheetFile(file);
     }
   };
 
@@ -907,9 +954,27 @@ export const App: React.FC = () => {
   };
 
   const ps = worksheet.page_settings;
+  const totalVarsCount = useMemo(
+    () => extractWorksheetVariables(worksheet.regions).length,
+    [worksheet.regions]
+  );
 
   return (
-    <div className="om-app">
+    <div
+      className={`om-app ${reportMode ? "om-report-mode" : ""}`}
+      onDragEnter={handleAppDragEnter}
+      onDragOver={handleAppDragOver}
+      onDragLeave={handleAppDragLeave}
+      onDrop={handleAppDrop}
+    >
+      {fileDragActive && (
+        <div className="om-drop-overlay" aria-label="Зона перетаскивания расчётного файла">
+          <div className="om-drop-overlay-box">
+            <strong>Отпустите файл .mcdx или .omath.json</strong>
+            <span>Лист откроется и пересчитается автоматически</span>
+          </div>
+        </div>
+      )}
       <header className="om-ribbon">
         <div className="om-ribbon-top">
           <div className="om-brand">
@@ -1002,6 +1067,37 @@ export const App: React.FC = () => {
             </button>
           ))}
           <div className="om-tabs-right">
+            <button
+              type="button"
+              className={`om-tool ${reportMode ? "om-tool-active" : ""}`}
+              aria-pressed={reportMode}
+              title="Режим чистого отчёта / печати A4 (скрывает сетку, ручки и панели редактирования)"
+              onClick={() => {
+                setReportMode((v) => !v);
+                setSelectedIds([]);
+                setCursor(null);
+              }}
+            >
+              Вид отчёта
+            </button>
+            {reportMode && (
+              <button
+                type="button"
+                className="om-tool om-btn-primary"
+                title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
+                onClick={() => window.print()}
+              >
+                Печать (Ctrl+P)
+              </button>
+            )}
+            <button
+              type="button"
+              className={`om-tool ${showVariables ? "om-tool-active" : ""}`}
+              title="Сводная таблица всех переменных листа с быстрым переходом"
+              onClick={() => setShowVariables((v) => !v)}
+            >
+              Переменные ({totalVarsCount})
+            </button>
             <button
               type="button"
               className={`om-tool ${showLintPanel ? "om-tool-active" : ""}`}
@@ -1686,13 +1782,13 @@ export const App: React.FC = () => {
       )}
 
       <div className="om-workspace">
-        <UnitsPalette onInsertLatex={handleInsertLatex} />
+        {!reportMode && <UnitsPalette onInsertLatex={handleInsertLatex} />}
         <MathCanvas
           worksheet={worksheet}
-          selectedIds={selectedIds}
-          searchMatchIds={searchMatchIds}
-          autoFocusId={autoFocusId}
-          cursor={cursor}
+          selectedIds={reportMode ? [] : selectedIds}
+          searchMatchIds={reportMode ? [] : searchMatchIds}
+          autoFocusId={reportMode ? null : autoFocusId}
+          cursor={reportMode ? null : cursor}
           zoom={zoom}
           minPages={minPages}
           onSelect={handleSelect}
@@ -1708,6 +1804,14 @@ export const App: React.FC = () => {
           onDeleteRegion={handleDeleteRegion}
           onFocusMathField={handleFocusMathField}
         />
+        {showVariables && !reportMode && (
+          <VariablesDrawer
+            regions={worksheet.regions}
+            selectedId={selectedId}
+            onSelectRegion={focusAndScrollToRegion}
+            onClose={() => setShowVariables(false)}
+          />
+        )}
       </div>
 
       {showBatch && (

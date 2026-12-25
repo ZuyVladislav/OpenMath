@@ -1,0 +1,200 @@
+import React, { useMemo, useState } from "react";
+import type { Region } from "../types";
+
+export interface VariableRow {
+  region: Region;
+  name: string;
+  role: "IN" | "OUT" | "VAR" | "TBL" | "PRG" | "SLV";
+  displayValue: string;
+  unit: string;
+  page: number;
+  hasError: boolean;
+}
+
+interface VariablesDrawerProps {
+  regions: Region[];
+  selectedId: string | null;
+  onSelectRegion: (region: Region) => void;
+  onClose: () => void;
+}
+
+export function extractWorksheetVariables(regions: Region[]): VariableRow[] {
+  const sorted = [...regions].sort(
+    (a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x
+  );
+  const rows: VariableRow[] = [];
+  for (const r of sorted) {
+    if (r.kind === "math") {
+      const expr = (r.expression || "").trim();
+      const assignIdx = expr.indexOf(":=");
+      const lhs =
+        r.alias ||
+        (assignIdx > 0 ? expr.slice(0, assignIdx).trim() : expr.replace(/=\s*$/, "").trim());
+      if (!lhs) continue;
+      const role: VariableRow["role"] =
+        r.alias_role === "input" ? "IN" : r.alias_role === "output" ? "OUT" : "VAR";
+      rows.push({
+        region: r,
+        name: lhs,
+        role,
+        displayValue: r.result?.ok
+          ? r.result.display_value || "—"
+          : r.result?.error || "Ошибка",
+        unit: r.result?.ok ? r.result.unit || r.result_unit || "" : "",
+        page: r.page || 1,
+        hasError: Boolean(r.result && !r.result.ok),
+      });
+    } else if (r.kind === "program" && r.program_target) {
+      rows.push({
+        region: r,
+        name: r.program_target,
+        role: "PRG",
+        displayValue: r.result?.ok ? r.result.display_value || "—" : r.result?.error || "Ошибка",
+        unit: r.result?.ok ? r.result.unit || r.program_result_unit || "" : "",
+        page: r.page || 1,
+        hasError: Boolean(r.result && !r.result.ok),
+      });
+    } else if (r.kind === "table" && r.table_name) {
+      rows.push({
+        region: r,
+        name: r.table_name,
+        role: "TBL",
+        displayValue: `${r.rows.length}×${Math.max(r.headers.length, r.rows[0]?.length || 0)}`,
+        unit: "",
+        page: r.page || 1,
+        hasError: false,
+      });
+    } else if (r.kind === "solve" && r.targets.length > 0) {
+      rows.push({
+        region: r,
+        name: r.targets.join(", "),
+        role: "SLV",
+        displayValue: r.result?.ok ? r.result.display_value || "—" : r.result?.error || "Ошибка",
+        unit: "",
+        page: r.page || 1,
+        hasError: Boolean(r.result && !r.result.ok),
+      });
+    }
+  }
+  return rows;
+}
+
+export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
+  regions,
+  selectedId,
+  onSelectRegion,
+  onClose,
+}) => {
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"all" | "IN" | "OUT" | "err">("all");
+
+  const allVars = useMemo(() => extractWorksheetVariables(regions), [regions]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allVars.filter((row) => {
+      if (roleFilter === "IN" && row.role !== "IN") return false;
+      if (roleFilter === "OUT" && row.role !== "OUT") return false;
+      if (roleFilter === "err" && !row.hasError) return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.displayValue.toLowerCase().includes(q) ||
+        row.unit.toLowerCase().includes(q)
+      );
+    });
+  }, [allVars, query, roleFilter]);
+
+  const inCount = allVars.filter((v) => v.role === "IN").length;
+  const outCount = allVars.filter((v) => v.role === "OUT").length;
+
+  return (
+    <aside className="om-vars-drawer" aria-label="Переменные листа">
+      <div className="om-vars-head">
+        <strong>Переменные листа ({allVars.length})</strong>
+        <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
+          ✕
+        </button>
+      </div>
+      <div className="om-vars-controls">
+        <input
+          type="text"
+          className="om-fn-search-input"
+          placeholder="Фильтр по имени, значению, ед..."
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="om-fn-cats">
+          <button
+            type="button"
+            className={`om-fn-cat-btn ${roleFilter === "all" ? "om-fn-cat-active" : ""}`}
+            onClick={() => setRoleFilter("all")}
+          >
+            Все ({allVars.length})
+          </button>
+          <button
+            type="button"
+            className={`om-fn-cat-btn ${roleFilter === "IN" ? "om-fn-cat-active" : ""}`}
+            onClick={() => setRoleFilter("IN")}
+          >
+            IN ({inCount})
+          </button>
+          <button
+            type="button"
+            className={`om-fn-cat-btn ${roleFilter === "OUT" ? "om-fn-cat-active" : ""}`}
+            onClick={() => setRoleFilter("OUT")}
+          >
+            OUT ({outCount})
+          </button>
+          <button
+            type="button"
+            className={`om-fn-cat-btn ${roleFilter === "err" ? "om-fn-cat-active" : ""}`}
+            onClick={() => setRoleFilter("err")}
+          >
+            Ошибки
+          </button>
+        </div>
+      </div>
+
+      <div className="om-vars-table-wrap">
+        {filtered.length === 0 ? (
+          <div className="om-fn-empty">Переменные не найдены</div>
+        ) : (
+          <table className="om-vars-table">
+            <thead>
+              <tr>
+                <th>Имя</th>
+                <th>Роль</th>
+                <th>Значение</th>
+                <th>Стр.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((v) => (
+                <tr
+                  key={`${v.region.id}_${v.name}`}
+                  className={`${selectedId === v.region.id ? "om-vars-row-selected" : ""} ${
+                    v.hasError ? "om-vars-row-err" : ""
+                  }`}
+                  onClick={() => onSelectRegion(v.region)}
+                >
+                  <td className="om-vars-name">
+                    <code>{v.name}</code>
+                  </td>
+                  <td>
+                    <span className={`om-vars-role om-role-${v.role.toLowerCase()}`}>{v.role}</span>
+                  </td>
+                  <td className="om-vars-val" title={`${v.displayValue} ${v.unit}`.trim()}>
+                    {v.displayValue}
+                    {v.unit ? <span className="om-vars-unit"> {v.unit}</span> : null}
+                  </td>
+                  <td className="om-vars-page">{v.page}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </aside>
+  );
+};
