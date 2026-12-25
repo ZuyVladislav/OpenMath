@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 
 from openmath.cad.base import CadBridgeError, CadUnavailableError
 from openmath.cad.doctor import run_cad_doctor
+from openmath.cad.dxf_profile import build_gost_profile_dxf
+from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.cad.sync import (
     batch_cad_variants_zip_bytes,
     detect_cad_bridge,
@@ -74,6 +76,24 @@ class CadTemplateRequest(BaseModel):
     overrides: dict[str, Any] | None = None
     emit_macro: bool = False
     response_format: Literal["fcstd", "json"] = "fcstd"
+
+
+class CadDxfRequest(BaseModel):
+    kind: Literal["ibeam", "channel", "angle", "flange", "pipe", "box"]
+    profile: str | int | float | None = None
+    params: dict[str, float] | None = None
+    include_axes: bool = True
+    include_label: bool = True
+    response_format: Literal["dxf", "json"] = "dxf"
+
+
+class CadOpenScadRequest(BaseModel):
+    worksheet: Worksheet
+    template: Literal["generic", "shaft", "flange", "ibeam", "plate"] = "generic"
+    names: list[str] | None = None
+    role: Literal["output", "input", "all"] = "all"
+    unit_map: dict[str, str] | None = None
+    response_format: Literal["scad", "json"] = "scad"
 
 
 def _raise_http_for_cad_error(exc: Exception) -> None:
@@ -326,5 +346,50 @@ def api_cad_generate_template(
             )
     except HTTPException:
         raise
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.post("/dxf")
+def api_cad_dxf(req: CadDxfRequest) -> Any:
+    """Export a 2D DXF R12 (AC1009) cross-section for a GOST structural/mechanical profile."""
+    try:
+        dxf_text, meta = build_gost_profile_dxf(
+            req.kind,
+            profile=req.profile,
+            params=req.params,
+            include_axes=req.include_axes,
+            include_label=req.include_label,
+        )
+        if req.response_format == "json":
+            return {**meta, "dxf_text": dxf_text}
+        return Response(
+            content=dxf_text.encode("utf-8"),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="OpenMath {req.kind}.dxf"'},
+        )
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.post("/openscad")
+def api_cad_openscad(req: CadOpenScadRequest) -> Any:
+    """Generate a parametric OpenSCAD (.scad) 3D script from an OpenMath worksheet."""
+    try:
+        info = generate_openscad_from_worksheet(
+            req.worksheet,
+            output_path=None,
+            template=req.template,
+            names=req.names,
+            role=req.role,
+            unit_map=req.unit_map,
+        )
+        if req.response_format == "json":
+            return info
+        return Response(
+            content=info["scad_text"].encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="OpenMath {req.template}.scad"'},
+        )
     except Exception as exc:
         _raise_http_for_cad_error(exc)
