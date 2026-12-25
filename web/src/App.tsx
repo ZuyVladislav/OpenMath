@@ -181,6 +181,8 @@ const FALLBACK_WORKSHEET: Worksheet = {
     origin: 0,
     header_text: "",
     footer_text: "",
+    header_date: "",
+    show_page_numbers: true,
   },
   regions: [makeBlankRegion("math", 25, 1)],
   metadata: {},
@@ -978,6 +980,35 @@ export const App: React.FC = () => {
                   const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
                   const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
                   const nextY = samePage.length
+                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
+                    : 25;
+                  const reg: Region = {
+                    ...makeBlankRegion("plot", nextY, p),
+                    plot_type: "quiver",
+                    plot_title: "Векторное поле V(x, y)",
+                    plot_exprs: ["-y / (x^2 + y^2 + 0.6)", "x / (x^2 + y^2 + 0.6)"],
+                    x_min: "-3",
+                    x_max: "3",
+                    y_min: "-3",
+                    y_max: "3",
+                    x_label: "x",
+                    y_label: "y",
+                    z_label: "|V|",
+                    samples: 13,
+                  };
+                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                  setSelectedIds([reg.id]);
+                }}
+              >
+                + Векторное поле (Quiver)
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                onClick={() => {
+                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+                  const nextY = samePage.length
                     ? Math.min(200, Math.max(...samePage.map((r) => r.y)) + 20)
                     : 25;
                   const reg: Region = {
@@ -1025,6 +1056,66 @@ export const App: React.FC = () => {
               >
                 + 3D Поверхность
               </button>
+              {(() => {
+                const selectedPlot = worksheet.regions.find(
+                  (r) => r.id === selectedId && r.kind === "plot" && (r.plot_type || "xy") === "xy"
+                );
+                const fallbackPlot =
+                  selectedPlot ??
+                  [...worksheet.regions]
+                    .reverse()
+                    .find((r) => r.kind === "plot" && (r.plot_type || "xy") === "xy");
+                const toggleLogAxis = (axis: "log_x" | "log_y") => {
+                  if (fallbackPlot) {
+                    handleUpdateRegion({
+                      ...fallbackPlot,
+                      [axis]: !fallbackPlot[axis],
+                      x_min:
+                        axis === "log_x" && !fallbackPlot.log_x && Number(fallbackPlot.x_min) <= 0
+                          ? "0.1"
+                          : fallbackPlot.x_min,
+                    });
+                    setSelectedIds([fallbackPlot.id]);
+                  } else {
+                    const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+                    const reg: Region = {
+                      ...makeBlankRegion("plot", 25, p),
+                      plot_type: "xy",
+                      plot_title: "Логарифмическая АЧХ (график Боде)",
+                      plot_exprs: ["1 / sqrt(1 + (x / 1000)^2)"],
+                      x_min: "10",
+                      x_max: "100000",
+                      x_label: "f [Гц]",
+                      y_label: "|H(f)|",
+                      log_x: axis === "log_x",
+                      log_y: axis === "log_y",
+                      samples: 140,
+                    };
+                    commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+                    setSelectedIds([reg.id]);
+                  }
+                };
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className={`om-tool ${fallbackPlot?.log_x ? "om-tool-active" : ""}`}
+                      title="Переключить логарифмическую шкалу оси X (декадная сетка 10^k)"
+                      onClick={() => toggleLogAxis("log_x")}
+                    >
+                      Log X
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-tool ${fallbackPlot?.log_y ? "om-tool-active" : ""}`}
+                      title="Переключить логарифмическую шкалу оси Y (декадная сетка 10^k)"
+                      onClick={() => toggleLogAxis("log_y")}
+                    >
+                      Log Y
+                    </button>
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 className="om-tool"
@@ -1128,6 +1219,40 @@ export const App: React.FC = () => {
               >
                 + Лист
               </button>
+              <button
+                type="button"
+                className={`om-tool ${ps.show_page_numbers !== false ? "om-tool-active" : ""}`}
+                title="Отображать «Лист X из Y» в колонтитуле"
+                onClick={() =>
+                  updatePageSettings({ show_page_numbers: ps.show_page_numbers === false })
+                }
+              >
+                Лист X из Y
+              </button>
+              <input
+                className="om-mini-input om-w-100"
+                placeholder="Верх. колонтитул"
+                value={ps.header_text || ""}
+                onChange={(e) => updatePageSettings({ header_text: e.target.value })}
+              />
+              <input
+                className="om-mini-input om-w-100"
+                placeholder="Нижн. колонтитул"
+                value={ps.footer_text || ""}
+                onChange={(e) => updatePageSettings({ footer_text: e.target.value })}
+              />
+              <input
+                className="om-mini-input om-w-100"
+                placeholder="Организация"
+                value={ps.gost_stamp.organization || ""}
+                onChange={(e) => updateGostStamp({ organization: e.target.value })}
+              />
+              <input
+                className="om-mini-input om-w-65"
+                placeholder="Дата"
+                value={ps.header_date || ""}
+                onChange={(e) => updatePageSettings({ header_date: e.target.value })}
+              />
               {ps.gost_frame && (
                 <>
                   <input

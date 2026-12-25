@@ -21,6 +21,7 @@ from lxml import etree
 from PIL import Image, ImageDraw, ImageFont
 
 from openmath.engine.latex_parser import expr_to_latex
+from openmath.engine.plotting import _fmt_decade_unicode, _fmt_tick, _log_ticks, _nice_ticks
 from openmath.exporters.omml import M_NS, W_NS, latex_to_omml_para
 from openmath.models import Region, Worksheet
 
@@ -208,15 +209,125 @@ def _colormap_rgb(t: float) -> tuple[int, int, int]:
 
 
 def _render_plot_png(region: Region) -> bytes | None:
-    """Render a high-resolution crisp PNG chart (2D XY, Contour, or 3D Surface) via Pillow."""
+    """Render a high-resolution crisp PNG chart (2D XY linear/log10/dual-Y/markers, Quiver, Contour, 3D Surface) via Pillow."""
     if not region.result:
         return None
 
-    # Contour / 3D Surface rendering from plot_grid
+    try:
+        font = ImageFont.truetype("arial.ttf", 21)
+        font_sm = ImageFont.truetype("arial.ttf", 16)
+        font_xs = ImageFont.truetype("arial.ttf", 13)
+    except Exception:
+        font = ImageFont.load_default()
+        font_sm = font
+        font_xs = font
+
+    # Quiver / Contour / 3D Surface rendering from plot_grid
     if region.result.plot_grid:
         g = region.result.plot_grid
+        gtype = g.get("type")
         xs = g.get("x") or []
         ys = g.get("y") or []
+
+        if gtype == "quiver":
+            u_mat = g.get("u") or []
+            v_mat = g.get("v") or []
+            mag_mat = g.get("mag") or []
+            finite_m = [m for row in mag_mat for m in row if isinstance(m, (int, float)) and math.isfinite(m)]
+            if not xs or not ys or not finite_m:
+                return None
+            w, h = 1120, 680
+            img = Image.new("RGB", (w, h), "white")
+            draw = ImageDraw.Draw(img)
+            pad_l, pad_r, pad_t, pad_b = 115, 170, 62, 84
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            xmin, xmax = min(xs), max(xs)
+            ymin, ymax = min(ys), max(ys)
+            xspan = max(xmax - xmin, 1e-12)
+            yspan = max(ymax - ymin, 1e-12)
+            dx_c = xspan / max(len(xs) - 1, 1)
+            dy_c = yspan / max(len(ys) - 1, 1)
+            xmin_d, xmax_d = xmin - 0.45 * dx_c, xmax + 0.45 * dx_c
+            ymin_d, ymax_d = ymin - 0.45 * dy_c, ymax + 0.45 * dy_c
+            mag_min, mag_max = min(finite_m), max(finite_m)
+            mag_span = max(mag_max - mag_min, 1e-12)
+
+            def qsx(xv: float) -> float:
+                return pad_l + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
+
+            def qsy(yv: float) -> float:
+                return pad_t + ph - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
+
+            for xt in _nice_ticks(xmin, xmax, 5):
+                xp = qsx(xt)
+                if pad_l <= xp <= pad_l + pw:
+                    draw.line([(xp, pad_t), (xp, pad_t + ph)], fill=(230, 230, 230), width=1)
+                    draw.text((xp - 16, pad_t + ph + 10), _fmt_tick(xt), fill=(0, 0, 0), font=font_sm)
+            for yt in _nice_ticks(ymin, ymax, 5):
+                yp = qsy(yt)
+                if pad_t <= yp <= pad_t + ph:
+                    draw.line([(pad_l, yp), (pad_l + pw, yp)], fill=(230, 230, 230), width=1)
+                    draw.text((16, yp - 9), _fmt_tick(yt), fill=(0, 0, 0), font=font_sm)
+
+            max_arrow = 0.85 * min(pw / max(len(xs), 1), ph / max(len(ys), 1))
+            for j, yv in enumerate(ys):
+                py = qsy(yv)
+                for i, xv in enumerate(xs):
+                    uv, vv, mv = u_mat[j][i], v_mat[j][i], mag_mat[j][i]
+                    if uv is None or vv is None or mv is None:
+                        continue
+                    if not (math.isfinite(uv) and math.isfinite(vv) and math.isfinite(mv)):
+                        continue
+                    px = qsx(xv)
+                    if mag_max <= 1e-15 or mv <= 1e-15:
+                        draw.ellipse([px - 2, py - 2, px + 2, py + 2], fill=(100, 100, 100))
+                        continue
+                    dx_s = (uv / xspan) * pw
+                    dy_s = -(vv / yspan) * ph
+                    n_s = math.hypot(dx_s, dy_s)
+                    if n_s <= 1e-15:
+                        continue
+                    ux, uy = dx_s / n_s, dy_s / n_s
+                    alen = max(9.0, max_arrow * (0.28 + 0.72 * (mv / mag_max)))
+                    col = _colormap_rgb((mv - mag_min) / mag_span if mag_max > mag_min else 0.5)
+                    x1, y1 = px - 0.38 * alen * ux, py - 0.38 * alen * uy
+                    tx, ty = px + 0.62 * alen * ux, py + 0.62 * alen * uy
+                    hlen = max(7.0, min(15.0, alen * 0.34))
+                    hw = hlen * 0.48
+                    bx, by = tx - hlen * ux, ty - hlen * uy
+                    perpx, perpy = -uy, ux
+                    draw.line([(x1, y1), (bx, by)], fill=col, width=3)
+                    draw.polygon(
+                        [(tx, ty), (bx + hw * perpx, by + hw * perpy), (bx - hw * perpx, by - hw * perpy)],
+                        fill=col,
+                    )
+
+            draw.rectangle([pad_l, pad_t, pad_l + pw, pad_t + ph], outline=(0, 0, 0), width=2)
+
+            # Colorbar
+            cb_x = pad_l + pw + 28
+            cb_w = 24
+            steps = 32
+            for si in range(steps):
+                t = si / (steps - 1)
+                cy_top = pad_t + ph - (si + 1) * (ph / steps)
+                cy_bot = pad_t + ph - si * (ph / steps)
+                draw.rectangle([cb_x, cy_top, cb_x + cb_w, cy_bot], fill=_colormap_rgb(t))
+            draw.rectangle([cb_x, pad_t, cb_x + cb_w, pad_t + ph], outline=(0, 0, 0), width=2)
+            for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+                zv = mag_min + frac * (mag_max - mag_min)
+                zy = pad_t + ph - frac * ph
+                draw.text((cb_x + cb_w + 10, zy - 9), _fmt_tick(zv), fill=(0, 0, 0), font=font_sm)
+            v_lbl = str(g.get("v_label") or region.z_label or "|V|")
+            draw.text((cb_x - 4, pad_t - 26), v_lbl[:16], fill=(0, 0, 0), font=font_sm)
+
+            if region.plot_title:
+                draw.text((max(20, w // 2 - len(region.plot_title) * 5), 16), region.plot_title[:75], fill=(0, 0, 0), font=font)
+            draw.text((pad_l + pw // 2 - 20, h - 38), region.x_label or "x", fill=(0, 0, 0), font=font_sm)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+
         z_mat = g.get("z") or []
         finite_z = [z for row in z_mat for z in row if isinstance(z, (int, float)) and math.isfinite(z)]
         if not xs or not ys or not finite_z:
@@ -224,19 +335,13 @@ def _render_plot_png(region: Region) -> bytes | None:
         w, h = 1120, 640
         img = Image.new("RGB", (w, h), "white")
         draw = ImageDraw.Draw(img)
-        try:
-            font = ImageFont.truetype("arial.ttf", 20)
-            font_sm = ImageFont.truetype("arial.ttf", 16)
-        except Exception:
-            font = ImageFont.load_default()
-            font_sm = font
 
         zmin, zmax = min(finite_z), max(finite_z)
         zspan = max(zmax - zmin, 1e-12)
         if region.plot_title:
-            draw.text((w // 2 - len(region.plot_title) * 5, 14), region.plot_title, fill=(0, 0, 0), font=font)
+            draw.text((max(20, w // 2 - len(region.plot_title) * 5), 14), region.plot_title[:75], fill=(0, 0, 0), font=font)
 
-        if g.get("type") == "surface3d":
+        if gtype == "surface3d":
             xmin, xmax = min(xs), max(xs)
             ymin, ymax = min(ys), max(ys)
             xspan, yspan = max(xmax - xmin, 1e-12), max(ymax - ymin, 1e-12)
@@ -295,67 +400,174 @@ def _render_plot_png(region: Region) -> bytes | None:
 
     if not region.result.plot_series:
         return None
-    series = region.result.plot_series
-    all_x = [v for s in series for v in s.get("x", []) if math.isfinite(v)]
-    all_y = [v for s in series for v in s.get("y", []) if math.isfinite(v)]
+    all_series = region.result.plot_series
+    prim_series = [s for s in all_series if s.get("axis", "y1") != "y2"]
+    sec_series = [s for s in all_series if s.get("axis") == "y2" and s.get("x") and s.get("y")]
+    has_y2 = len(sec_series) > 0
+    markers = (all_series[0].get("markers") or []) if all_series else []
+
+    log_x = bool(region.log_x)
+    log_y = bool(region.log_y)
+
+    def _tx(v: float) -> float:
+        return math.log10(v) if log_x else v
+
+    def _ty(v: float) -> float:
+        return math.log10(v) if log_y else v
+
+    all_x = [v for s in all_series for v in s.get("x", []) if math.isfinite(v) and (not log_x or v > 0)]
+    all_y = [v for s in prim_series for v in s.get("y", []) if math.isfinite(v) and (not log_y or v > 0)]
+    for mk in markers:
+        mv = mk.get("value")
+        if isinstance(mv, (int, float)) and math.isfinite(mv) and (not log_y or mv > 0):
+            all_y.append(float(mv))
     if not all_x or not all_y:
         return None
 
-    w, h = 1120, 600
+    w, h = 1120, 640
     img = Image.new("RGB", (w, h), "white")
     draw = ImageDraw.Draw(img)
-    pad_l, pad_r, pad_t, pad_b = 115, 40, 60, 85
+    has_legend = len(all_series) > 1
+    pad_l = 128
+    pad_r = 120 if has_y2 else 45
+    pad_t = 96 if has_legend else 62
+    pad_b = 88
     pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
 
-    xmin, xmax = min(all_x), max(all_x)
-    ymin, ymax = min(all_y), max(all_y)
-    if abs(xmax - xmin) < 1e-12:
-        xmin -= 1
-        xmax += 1
-    if abs(ymax - ymin) < 1e-12:
-        ymin -= 1
-        ymax += 1
+    xmin, xmax = min(_tx(v) for v in all_x), max(_tx(v) for v in all_x)
+    ymin, ymax = min(_ty(v) for v in all_y), max(_ty(v) for v in all_y)
+
+    x_minor: list[float] = []
+    if log_x:
+        xticks, x_minor, xmin_d, xmax_d = _log_ticks(xmin, xmax)
     else:
-        ypad = (ymax - ymin) * 0.06
-        ymin = max(0.0, ymin - ypad) if ymin >= 0 else (ymin - ypad)
-        ymax += ypad
+        if abs(xmax - xmin) < 1e-12:
+            xmin -= 1
+            xmax += 1
+        xticks = _nice_ticks(xmin, xmax, 6)
+        xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
+
+    y_minor: list[float] = []
+    if log_y:
+        yticks, y_minor, ymin_d, ymax_d = _log_ticks(ymin, ymax)
+    else:
+        if abs(ymax - ymin) < 1e-12:
+            ymin -= 1
+            ymax += 1
+        else:
+            ypad = (ymax - ymin) * 0.06
+            ymin = max(0.0, ymin - ypad) if ymin >= 0 else (ymin - ypad)
+            ymax += ypad
+        yticks = _nice_ticks(ymin, ymax, 5)
+        ymin_d, ymax_d = min(ymin, yticks[0]), max(ymax, yticks[-1])
 
     def sx(xv: float) -> float:
-        return pad_l + (xv - xmin) / (xmax - xmin) * pw
+        return pad_l + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
 
     def sy(yv: float) -> float:
-        return pad_t + ph - (yv - ymin) / (ymax - ymin) * ph
+        return pad_t + ph - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
 
-    try:
-        font = ImageFont.truetype("arial.ttf", 20)
-        font_sm = ImageFont.truetype("arial.ttf", 17)
-    except Exception:
-        font = ImageFont.load_default()
-        font_sm = font
+    y2_ticks: list[float] = []
+    y2_min_d, y2_max_d = 0.0, 1.0
+    if has_y2:
+        all_y2 = [v for s in sec_series for v in s.get("y", []) if math.isfinite(v)]
+        y2min, y2max = min(all_y2), max(all_y2)
+        if abs(y2max - y2min) < 1e-12:
+            y2min -= 1
+            y2max += 1
+        else:
+            p2 = (y2max - y2min) * 0.06
+            y2min = max(0.0, y2min - p2) if y2min >= 0 else (y2min - p2)
+            y2max += p2
+        y2_ticks = _nice_ticks(y2min, y2max, 5)
+        y2_min_d, y2_max_d = min(y2min, y2_ticks[0]), max(y2max, y2_ticks[-1])
 
-    # Grid
-    for i in range(6):
-        fx = xmin + (xmax - xmin) * i / 5
-        xp = sx(fx)
-        draw.line([(xp, pad_t), (xp, pad_t + ph)], fill=(220, 220, 220), width=1)
-        draw.text((xp - 18, pad_t + ph + 10), f"{fx:.3g}", fill=(0, 0, 0), font=font_sm)
-    for i in range(5):
-        fy = ymin + (ymax - ymin) * i / 4
-        yp = sy(fy)
-        draw.line([(pad_l, yp), (pad_l + pw, yp)], fill=(220, 220, 220), width=1)
-        draw.text((14, yp - 10), f"{fy:.3g}", fill=(0, 0, 0), font=font_sm)
+    def sy2(yv: float) -> float:
+        return pad_t + ph - (yv - y2_min_d) / max(y2_max_d - y2_min_d, 1e-12) * ph
+
+    # Minor log gridlines
+    for xm in x_minor:
+        xp = sx(xm)
+        if pad_l < xp < pad_l + pw:
+            draw.line([(xp, pad_t), (xp, pad_t + ph)], fill=(238, 238, 238), width=1)
+    for ym in y_minor:
+        yp = sy(ym)
+        if pad_t < yp < pad_t + ph:
+            draw.line([(pad_l, yp), (pad_l + pw, yp)], fill=(238, 238, 238), width=1)
+
+    # Major grid & ticks
+    for xt in xticks:
+        xp = sx(xt)
+        if pad_l - 1 <= xp <= pad_l + pw + 1:
+            draw.line([(xp, pad_t), (xp, pad_t + ph)], fill=(214, 214, 214), width=1)
+            lbl = _fmt_decade_unicode(int(round(xt))) if log_x else _fmt_tick(xt)
+            draw.text((xp - len(lbl) * 4, pad_t + ph + 10), lbl, fill=(0, 0, 0), font=font_sm)
+    for yt in yticks:
+        yp = sy(yt)
+        if pad_t - 1 <= yp <= pad_t + ph + 1:
+            draw.line([(pad_l, yp), (pad_l + pw, yp)], fill=(214, 214, 214), width=1)
+            lbl = _fmt_decade_unicode(int(round(yt))) if log_y else _fmt_tick(yt)
+            draw.text((16, yp - 9), lbl, fill=(0, 0, 0), font=font_sm)
+    if has_y2:
+        for y2t in y2_ticks:
+            yp = sy2(y2t)
+            if pad_t - 1 <= yp <= pad_t + ph + 1:
+                draw.text((pad_l + pw + 10, yp - 9), _fmt_tick(y2t), fill=(176, 42, 55), font=font_sm)
 
     # Frame
     draw.rectangle([pad_l, pad_t, pad_l + pw, pad_t + ph], outline=(0, 0, 0), width=2)
 
-    palette = [(17, 17, 17), (27, 79, 114), (142, 27, 27), (30, 107, 58)]
-    for idx, s in enumerate(series):
-        pts = [(sx(xv), sy(yv)) for xv, yv in zip(s.get("x", []), s.get("y", [])) if math.isfinite(xv) and math.isfinite(yv)]
+    palette = [(17, 17, 17), (27, 79, 114), (30, 107, 58), (108, 52, 131)]
+    sec_palette = [(176, 42, 55), (13, 110, 253)]
+    for idx, s in enumerate(prim_series):
+        pts = [
+            (sx(_tx(xv)), sy(_ty(yv)))
+            for xv, yv in zip(s.get("x", []), s.get("y", []))
+            if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0) and (not log_y or yv > 0)
+        ]
         if len(pts) >= 2:
             draw.line(pts, fill=palette[idx % len(palette)], width=3)
+    for idx, s in enumerate(sec_series):
+        pts = [
+            (sx(_tx(xv)), sy2(yv))
+            for xv, yv in zip(s.get("x", []), s.get("y", []))
+            if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0)
+        ]
+        if len(pts) >= 2:
+            draw.line(pts, fill=sec_palette[idx % len(sec_palette)], width=3)
+
+    # Tolerance markers
+    for mk in markers:
+        mv = mk.get("value")
+        if not isinstance(mv, (int, float)) or not math.isfinite(mv) or (log_y and mv <= 0):
+            continue
+        yp = sy(_ty(float(mv)))
+        if pad_t <= yp <= pad_t + ph:
+            for seg_x in range(pad_l, pad_l + pw, 18):
+                draw.line([(seg_x, yp), (min(pad_l + pw, seg_x + 10), yp)], fill=(198, 40, 40), width=2)
+            mk_lbl = str(mk.get("label", _fmt_tick(float(mv))))
+            ly = (yp + 6) if (yp - 24 < pad_t) else (yp - 22)
+            draw.text((pad_l + pw - min(pw - 20, len(mk_lbl) * 9 + 12), ly), mk_lbl, fill=(198, 40, 40), font=font_xs)
+
+    # Top legend strip
+    if has_legend:
+        lx = pad_l
+        ly = pad_t - 30
+        for idx, s in enumerate(prim_series):
+            lbl = str(s.get("label", f"y{idx+1}"))[:24]
+            col = palette[idx % len(palette)]
+            draw.line([(lx, ly + 8), (lx + 28, ly + 8)], fill=col, width=3)
+            draw.text((lx + 34, ly), lbl, fill=(0, 0, 0), font=font_xs)
+            lx += 48 + len(lbl) * 8
+        for idx, s in enumerate(sec_series):
+            lbl = f"{str(s.get('label', f'y2_{idx+1}'))[:20]} [Y2]"
+            col = sec_palette[idx % len(sec_palette)]
+            draw.line([(lx, ly + 8), (lx + 28, ly + 8)], fill=col, width=3)
+            draw.text((lx + 34, ly), lbl, fill=(176, 42, 55), font=font_xs)
+            lx += 48 + len(lbl) * 8
 
     if region.plot_title:
-        draw.text((pad_l + pw // 2 - len(region.plot_title) * 5, 16), region.plot_title, fill=(0, 0, 0), font=font)
+        draw.text((max(20, pad_l + pw // 2 - len(region.plot_title) * 5), 16), region.plot_title[:75], fill=(0, 0, 0), font=font)
     draw.text((pad_l + pw // 2 - 20, h - 38), region.x_label or "x", fill=(0, 0, 0), font=font_sm)
 
     buf = io.BytesIO()

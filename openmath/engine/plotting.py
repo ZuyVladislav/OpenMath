@@ -1,4 +1,6 @@
-"""2D (multi-curve, dual-Y, markers, log), Contour, and 3D Surface vector SVG plots."""
+"""2D (multi-curve, dual-Y, markers, log10 decade grid), Quiver (2D vector field),
+Contour, and 3D Surface vector SVG plots.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +13,77 @@ import pint
 
 from openmath.models import Region
 from openmath.units import format_unit_short, get_ureg, parse_unit
+
+
+_SUPERSCRIPT_MAP = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+
+
+def _fmt_decade_unicode(exp: int) -> str:
+    return f"10{str(int(exp)).translate(_SUPERSCRIPT_MAP)}"
+
+
+def _fmt_decade_svg(exp: int) -> str:
+    return f'10<tspan dy="-3.5" font-size="7.5">{int(exp)}</tspan>'
+
+
+def _log_ticks(log_min: float, log_max: float) -> tuple[list[float], list[float], float, float]:
+    """Generate engineering decade major ticks (10^k) and intermediate minor ticks (2..9) in log10 space."""
+    if not math.isfinite(log_min) or not math.isfinite(log_max):
+        return [0.0, 1.0], [], 0.0, 1.0
+    if log_max < log_min:
+        log_min, log_max = log_max, log_min
+    e_min = math.floor(log_min + 1e-9)
+    e_max = math.ceil(log_max - 1e-9)
+    if e_max <= e_min:
+        e_max = e_min + 1
+    decades = e_max - e_min
+    step = 1 if decades <= 8 else max(1, math.ceil(decades / 8))
+    major = [float(e) for e in range(e_min, e_max + 1, step)]
+    if float(e_max) not in major:
+        major.append(float(e_max))
+
+    minor_mults = (2, 3, 4, 5, 6, 7, 8, 9) if decades <= 7 else (2, 5)
+    minor: list[float] = []
+    for e in range(e_min, e_max):
+        for m in minor_mults:
+            val = e + math.log10(m)
+            if e_min - 1e-9 <= val <= e_max + 1e-9:
+                minor.append(val)
+    return major, minor, float(e_min), float(e_max)
+
+
+def _wrap_svg_title(title: str, max_px: float) -> tuple[list[str], float]:
+    """Wrap or shrink plot title so it never overflows the SVG width."""
+    clean = " ".join((title or "").split())
+    if not clean:
+        return [], 13.0
+    if len(clean) * 7.2 <= max_px:
+        return [clean], 13.0
+    if len(clean) * 6.1 <= max_px:
+        return [clean], 11.5
+    # Wrap into up to 2 balanced lines
+    font_size = 10.8
+    max_chars = max(24, int(max_px / 5.7))
+    words = clean.split(" ")
+    line1: list[str] = []
+    line2: list[str] = []
+    cur_len = 0
+    for w in words:
+        add_len = len(w) + (1 if line1 else 0)
+        if not line2 and cur_len + add_len <= max_chars:
+            line1.append(w)
+            cur_len += add_len
+        else:
+            line2.append(w)
+    if not line1:
+        return [clean[:max_chars]], font_size
+    out = [" ".join(line1)]
+    if line2:
+        l2 = " ".join(line2)
+        if len(l2) > max_chars + 3:
+            l2 = l2[:max_chars] + "…"
+        out.append(l2)
+    return out, font_size
 
 
 def _nice_ticks(vmin: float, vmax: float, count: int = 6) -> list[float]:
@@ -85,22 +158,16 @@ def build_plot_svg(
     x_label: str = "x",
     y_label: str = "y",
     width: int = 560,
-    height: int = 300,
+    height: int = 310,
     log_x: bool = False,
     log_y: bool = False,
     secondary_series: list[dict[str, Any]] | None = None,
     y2_label: str = "",
     markers: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Render a crisp 2D vector SVG plot (multi-curve, dual-Y axis, markers, log10)."""
+    """Render a crisp 2D vector SVG plot (multi-curve, dual-Y axis, markers, log10 decade grid)."""
     sec = [s for s in (secondary_series or []) if s.get("x") and s.get("y")]
     has_y2 = len(sec) > 0
-    pad_l = 64
-    pad_r = 66 if has_y2 else 24
-    pad_t = 34 if title else 18
-    pad_b = 46
-    plot_w = width - pad_l - pad_r
-    plot_h = height - pad_t - pad_b
 
     def _tx(v: float) -> float:
         return math.log10(v) if log_x else v
@@ -130,28 +197,33 @@ def build_plot_svg(
 
     xmin, xmax = min(_tx(v) for v in all_x), max(_tx(v) for v in all_x)
     ymin, ymax = min(_ty(v) for v in all_y), max(_ty(v) for v in all_y)
-    if abs(xmax - xmin) < 1e-12:
-        xmin -= 1.0
-        xmax += 1.0
-    if abs(ymax - ymin) < 1e-12:
-        pad = abs(ymin) * 0.1 if ymin != 0 else 1.0
-        ymin -= pad
-        ymax += pad
+
+    # X axis ticks (decade grid for log_x, nice ticks for linear)
+    x_minor: list[float] = []
+    if log_x:
+        xticks, x_minor, xmin_d, xmax_d = _log_ticks(xmin, xmax)
     else:
-        ypad = (ymax - ymin) * 0.06
-        ymin = max(0.0, ymin - ypad) if (not log_y and ymin >= 0) else (ymin - ypad)
-        ymax += ypad
+        if abs(xmax - xmin) < 1e-12:
+            xmin -= 1.0
+            xmax += 1.0
+        xticks = _nice_ticks(xmin, xmax, 6)
+        xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
 
-    xticks = _nice_ticks(xmin, xmax, 6)
-    yticks = _nice_ticks(ymin, ymax, 5)
-    xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
-    ymin_d, ymax_d = min(ymin, yticks[0]), max(ymax, yticks[-1])
-
-    def sx(xv: float) -> float:
-        return pad_l + (xv - xmin_d) / (xmax_d - xmin_d) * plot_w
-
-    def sy(yv: float) -> float:
-        return pad_t + plot_h - (yv - ymin_d) / (ymax_d - ymin_d) * plot_h
+    # Y axis ticks (decade grid for log_y, nice ticks for linear)
+    y_minor: list[float] = []
+    if log_y:
+        yticks, y_minor, ymin_d, ymax_d = _log_ticks(ymin, ymax)
+    else:
+        if abs(ymax - ymin) < 1e-12:
+            pad = abs(ymin) * 0.1 if ymin != 0 else 1.0
+            ymin -= pad
+            ymax += pad
+        else:
+            ypad = (ymax - ymin) * 0.06
+            ymin = max(0.0, ymin - ypad) if ymin >= 0 else (ymin - ypad)
+            ymax += ypad
+        yticks = _nice_ticks(ymin, ymax, 5)
+        ymin_d, ymax_d = min(ymin, yticks[0]), max(ymax, yticks[-1])
 
     # Secondary Y-axis range
     y2_ticks: list[float] = []
@@ -170,54 +242,202 @@ def build_plot_svg(
         y2_ticks = _nice_ticks(y2min, y2max, 5)
         y2_min_d, y2_max_d = min(y2min, y2_ticks[0]), max(y2max, y2_ticks[-1])
 
-    def sy2(yv: float) -> float:
-        return pad_t + plot_h - (yv - y2_min_d) / max(y2_max_d - y2_min_d, 1e-12) * plot_h
+    # Dynamic left/right margins so tick labels never collide with axis titles
+    y_tick_strs = [_fmt_decade_unicode(int(round(yt))) if log_y else _fmt_tick(yt) for yt in yticks]
+    max_y_chars = max((len(s) for s in y_tick_strs), default=3)
+    pad_l = max(64, min(92, int(28 + max_y_chars * 5.8)))
+
+    if has_y2:
+        y2_tick_strs = [_fmt_tick(y2t) for y2t in y2_ticks]
+        max_y2_chars = max((len(s) for s in y2_tick_strs), default=3)
+        pad_r = max(68, min(96, int(30 + max_y2_chars * 5.8)))
+    else:
+        pad_r = 24
+
+    plot_w = width - pad_l - pad_r
+
+    # Title wrapping and non-overlapping top legend bar (placed above plot frame)
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_block_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 10
 
     colors = ["#111111", "#1B4F72", "#1E6B3A", "#6C3483", "#A04000"]
     sec_colors = ["#B02A37", "#0D6EFD", "#9C27B0"]
     dash_patterns = ["", "6,3", "2,2", "8,3,2,3", "4,4"]
 
+    legend_items: list[tuple[str, str, str, str]] = []
+    if len(series) + len(sec) > 1:
+        for idx, s in enumerate(series):
+            lbl = str(s.get("label", f"y{idx+1}"))
+            if len(lbl) > 30:
+                lbl = lbl[:28] + "…"
+            legend_items.append((lbl, colors[idx % len(colors)], dash_patterns[idx % len(dash_patterns)], "#111111"))
+        for idx, s in enumerate(sec):
+            lbl = f"{str(s.get('label', f'y2_{idx+1}'))} [Y2]"
+            if len(lbl) > 34:
+                lbl = lbl[:28] + "… [Y2]"
+            legend_items.append((lbl, sec_colors[idx % len(sec_colors)], "6,3", "#B02A37"))
+
+    legend_rows: list[list[tuple[str, str, str, str, float]]] = []
+    if legend_items:
+        cur_row: list[tuple[str, str, str, str, float]] = []
+        cur_w = 0.0
+        for lbl, col, dash, txt_col in legend_items:
+            item_w = 24.0 + len(lbl) * 5.6 + 14.0
+            if cur_row and cur_w + item_w > plot_w:
+                legend_rows.append(cur_row)
+                cur_row = [(lbl, col, dash, txt_col, item_w)]
+                cur_w = item_w
+            else:
+                cur_row.append((lbl, col, dash, txt_col, item_w))
+                cur_w += item_w
+        if cur_row:
+            legend_rows.append(cur_row)
+
+    legend_block_h = (len(legend_rows) * 15 + 6) if legend_rows else 0
+    pad_t = int(round(title_block_h + legend_block_h + 6))
+    pad_b = 46
+    eff_height = max(height, pad_t + pad_b + 175)
+    plot_h = eff_height - pad_t - pad_b
+
+    def sx(xv: float) -> float:
+        return pad_l + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * plot_w
+
+    def sy(yv: float) -> float:
+        return pad_t + plot_h - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * plot_h
+
+    def sy2(yv: float) -> float:
+        return pad_t + plot_h - (yv - y2_min_d) / max(y2_max_d - y2_min_d, 1e-12) * plot_h
+
+    clip_id = f"om-clip-{abs(hash((title, x_label, y_label, log_x, log_y, len(series)))) % 1000000}"
+
     lines: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}">',
-        f'<rect x="0" y="0" width="{width}" height="{height}" fill="#FFFFFF"/>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        "<defs>",
+        f'  <clipPath id="{clip_id}"><rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}"/></clipPath>',
+        "</defs>",
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
     ]
 
-    if title:
+    # Title
+    ty_cur = 17.0
+    for tline in title_lines:
         lines.append(
-            f'<text x="{pad_l + plot_w / 2:.1f}" y="20" text-anchor="middle" '
-            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="13" font-weight="bold" fill="#000000">'
-            f"{html.escape(title)}</text>"
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
         )
+        ty_cur += title_fs + 3.5
 
-    # Fine gridlines
+    # Dedicated top legend bar (zero overlap with curves/frame/markers)
+    if legend_rows:
+        leg_start_y = title_block_h + 10.0
+        for r_idx, row in enumerate(legend_rows):
+            row_w = sum(it[4] for it in row) - 14.0
+            rx = max(float(pad_l), pad_l + (plot_w - row_w) / 2.0)
+            ly = leg_start_y + r_idx * 15.0
+            for lbl, col, dash, txt_col, item_w in row:
+                dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+                lines.append(
+                    f'<line x1="{rx:.1f}" y1="{ly - 3:.1f}" x2="{rx + 18:.1f}" y2="{ly - 3:.1f}" '
+                    f'stroke="{col}" stroke-width="1.9"{dash_attr}/>'
+                )
+                lines.append(
+                    f'<text x="{rx + 22:.1f}" y="{ly:.1f}" font-family="Arial, DejaVu Sans, sans-serif" '
+                    f'font-size="9.5" fill="{txt_col}">{html.escape(lbl)}</text>'
+                )
+                rx += item_w
+
+    # Minor logarithmic gridlines & ticks (2..9 per decade)
+    for xm in x_minor:
+        xp = sx(xm)
+        if pad_l + 0.5 < xp < pad_l + plot_w - 0.5:
+            lines.append(
+                f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
+                f'stroke="#EDEDED" stroke-width="0.55" data-minor-tick="x"/>'
+            )
+            lines.append(
+                f'<line x1="{xp:.1f}" y1="{pad_t + plot_h - 3}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
+                f'stroke="#555555" stroke-width="0.7"/>'
+            )
+
+    for ym in y_minor:
+        yp = sy(ym)
+        if pad_t + 0.5 < yp < pad_t + plot_h - 0.5:
+            lines.append(
+                f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
+                f'stroke="#EDEDED" stroke-width="0.55" data-minor-tick="y"/>'
+            )
+            lines.append(
+                f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + 3}" y2="{yp:.1f}" '
+                f'stroke="#555555" stroke-width="0.7"/>'
+            )
+
+    # Major X gridlines & non-overlapping tick labels
+    last_x_lbl_right = -1e9
     for xt in xticks:
         xp = sx(xt)
         if pad_l - 0.5 <= xp <= pad_l + plot_w + 0.5:
-            lbl = _fmt_tick(10 ** xt) if log_x else _fmt_tick(xt)
             lines.append(
                 f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
-                f'stroke="#DCDCDC" stroke-width="0.75"/>'
+                f'stroke="#D4D4D4" stroke-width="0.8"/>'
             )
             lines.append(
-                f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
-                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{lbl}</text>'
+                f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 4}" '
+                f'stroke="#000000" stroke-width="0.9"/>'
             )
+            if log_x:
+                exp_i = int(round(xt))
+                plain = f"10^{exp_i}"
+                est_w = len(plain) * 5.6
+                if xp - est_w / 2 >= last_x_lbl_right + 5:
+                    lines.append(
+                        f'<text x="{xp:.1f}" y="{pad_t + plot_h + 16}" text-anchor="middle" '
+                        f'data-decade="10^{exp_i}" font-family="Arial, DejaVu Sans, sans-serif" '
+                        f'font-size="10" fill="#111111">{_fmt_decade_svg(exp_i)}</text>'
+                    )
+                    last_x_lbl_right = xp + est_w / 2
+            else:
+                lbl = _fmt_tick(xt)
+                est_w = len(lbl) * 5.8
+                if xp - est_w / 2 >= last_x_lbl_right + 5:
+                    lines.append(
+                        f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
+                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{html.escape(lbl)}</text>'
+                    )
+                    last_x_lbl_right = xp + est_w / 2
 
+    # Major Y gridlines & non-overlapping tick labels
+    last_y_lbl_pos = 1e9
     for yt in yticks:
         yp = sy(yt)
         if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
-            lbl = _fmt_tick(10 ** yt) if log_y else _fmt_tick(yt)
             lines.append(
                 f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
-                f'stroke="#DCDCDC" stroke-width="0.75"/>'
+                f'stroke="#D4D4D4" stroke-width="0.8"/>'
             )
             lines.append(
-                f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
-                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{lbl}</text>'
+                f'<line x1="{pad_l - 4}" y1="{yp:.1f}" x2="{pad_l}" y2="{yp:.1f}" '
+                f'stroke="#000000" stroke-width="0.9"/>'
             )
+            if abs(last_y_lbl_pos - yp) >= 12.5:
+                if log_y:
+                    exp_i = int(round(yt))
+                    lines.append(
+                        f'<text x="{pad_l - 7}" y="{yp + 3.8:.1f}" text-anchor="end" '
+                        f'data-decade="10^{exp_i}" font-family="Arial, DejaVu Sans, sans-serif" '
+                        f'font-size="10" fill="#111111">{_fmt_decade_svg(exp_i)}</text>'
+                    )
+                else:
+                    lbl = _fmt_tick(yt)
+                    lines.append(
+                        f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
+                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{html.escape(lbl)}</text>'
+                    )
+                last_y_lbl_pos = yp
 
     # Secondary Y ticks (right side)
     if has_y2:
+        last_y2_pos = 1e9
         for y2t in y2_ticks:
             yp = sy2(y2t)
             if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
@@ -225,10 +445,12 @@ def build_plot_svg(
                     f'<line x1="{pad_l + plot_w}" y1="{yp:.1f}" x2="{pad_l + plot_w + 4}" y2="{yp:.1f}" '
                     f'stroke="#B02A37" stroke-width="1"/>'
                 )
-                lines.append(
-                    f'<text x="{pad_l + plot_w + 7}" y="{yp + 3.5:.1f}" text-anchor="start" '
-                    f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#B02A37">{_fmt_tick(y2t)}</text>'
-                )
+                if abs(last_y2_pos - yp) >= 12.5:
+                    lines.append(
+                        f'<text x="{pad_l + plot_w + 7}" y="{yp + 3.5:.1f}" text-anchor="start" '
+                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#B02A37">{_fmt_tick(y2t)}</text>'
+                    )
+                    last_y2_pos = yp
 
     # Zero axes if inside range (linear mode)
     if not log_y and ymin_d < 0 < ymax_d:
@@ -238,29 +460,8 @@ def build_plot_svg(
         x0 = sx(0.0)
         lines.append(f'<line x1="{x0:.1f}" y1="{pad_t}" x2="{x0:.1f}" y2="{pad_t + plot_h}" stroke="#777777" stroke-width="1"/>')
 
-    # Horizontal limit/tolerance markers
-    for mk in markers or []:
-        mv = mk.get("value")
-        if not isinstance(mv, (int, float)) or not math.isfinite(mv) or (log_y and mv <= 0):
-            continue
-        yp = sy(_ty(float(mv)))
-        if pad_t <= yp <= pad_t + plot_h:
-            lines.append(
-                f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
-                f'stroke="#C62828" stroke-width="1.2" stroke-dasharray="5,4"/>'
-            )
-            mk_lbl = str(mk.get("label", _fmt_tick(float(mv))))
-            lines.append(
-                f'<text x="{pad_l + plot_w - 4}" y="{yp - 4:.1f}" text-anchor="end" '
-                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#C62828">'
-                f"{html.escape(mk_lbl)}</text>"
-            )
-
-    # Outer plot box
-    lines.append(
-        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
-        f'fill="none" stroke="#000000" stroke-width="1.2"/>'
-    )
+    # Clipped curves group
+    lines.append(f'<g clip-path="url(#{clip_id})">')
 
     # Primary curves
     for idx, s in enumerate(series):
@@ -294,56 +495,272 @@ def build_plot_svg(
                 f'<polyline fill="none" stroke="{col}" stroke-width="1.8" stroke-dasharray="6,3" points="{" ".join(pts)}"/>'
             )
 
-    # Legend (if multiple series or dual Y)
-    total_curves = len(series) + len(sec)
-    if total_curves > 1:
-        leg_x = pad_l + 10
-        leg_y = pad_t + 13
-        row_i = 0
-        for idx, s in enumerate(series):
-            col = colors[idx % len(colors)]
-            dash = dash_patterns[idx % len(dash_patterns)]
-            dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
-            ly = leg_y + row_i * 14
+    # Horizontal limit/tolerance markers with collision-free label placement and white halo box
+    placed_right_ys: list[float] = []
+    placed_left_ys: list[float] = []
+    for mk in markers or []:
+        mv = mk.get("value")
+        if not isinstance(mv, (int, float)) or not math.isfinite(mv) or (log_y and mv <= 0):
+            continue
+        yp = sy(_ty(float(mv)))
+        if pad_t <= yp <= pad_t + plot_h:
             lines.append(
-                f'<line x1="{leg_x}" y1="{ly - 3}" x2="{leg_x + 18}" y2="{ly - 3}" '
-                f'stroke="{col}" stroke-width="1.8"{dash_attr}/>'
+                f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
+                f'stroke="#C62828" stroke-width="1.2" stroke-dasharray="5,4"/>'
+            )
+            mk_lbl = str(mk.get("label", _fmt_tick(float(mv))))
+            lbl_w = min(plot_w * 0.65, len(mk_lbl) * 5.6 + 8.0)
+            # Place below line if too close to top border, otherwise above
+            ly = (yp + 11.5) if (yp - 14.0 < pad_t) else (yp - 4.5)
+            # Keep inside plot vertical bounds
+            ly = max(pad_t + 11.0, min(pad_t + plot_h - 3.0, ly))
+            use_right = all(abs(ly - py) >= 13.5 for py in placed_right_ys)
+            if use_right:
+                placed_right_ys.append(ly)
+                bx = pad_l + plot_w - lbl_w - 4.0
+                tx = pad_l + plot_w - 7.0
+                anchor = "end"
+            else:
+                while any(abs(ly - py) < 13.5 for py in placed_left_ys):
+                    ly = ly + 13.5 if ly + 13.5 <= pad_t + plot_h - 3.0 else ly - 13.5
+                placed_left_ys.append(ly)
+                bx = pad_l + 4.0
+                tx = pad_l + 7.0
+                anchor = "start"
+            lines.append(
+                f'<rect x="{bx:.1f}" y="{ly - 9.5:.1f}" width="{lbl_w:.1f}" height="12.5" rx="2" '
+                f'fill="#FFFFFF" fill-opacity="0.92" stroke="#E5B4B4" stroke-width="0.5"/>'
             )
             lines.append(
-                f'<text x="{leg_x + 24}" y="{ly}" font-family="Arial, DejaVu Sans, sans-serif" '
-                f'font-size="9.5" fill="#111111">{html.escape(str(s.get("label", f"y{idx+1}")))}</text>'
+                f'<text x="{tx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#C62828">'
+                f"{html.escape(mk_lbl)}</text>"
             )
-            row_i += 1
-        for idx, s in enumerate(sec):
-            col = sec_colors[idx % len(sec_colors)]
-            ly = leg_y + row_i * 14
-            lines.append(
-                f'<line x1="{leg_x}" y1="{ly - 3}" x2="{leg_x + 18}" y2="{ly - 3}" '
-                f'stroke="{col}" stroke-width="1.8" stroke-dasharray="6,3"/>'
-            )
-            lines.append(
-                f'<text x="{leg_x + 24}" y="{ly}" font-family="Arial, DejaVu Sans, sans-serif" '
-                f'font-size="9.5" fill="#B02A37">{html.escape(str(s.get("label", f"y2_{idx+1}")))} [Y2]</text>'
-            )
-            row_i += 1
 
-    # Axis labels
+    lines.append("</g>")
+
+    # Outer plot box
     lines.append(
-        f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 10}" text-anchor="middle" '
+        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
+        f'fill="none" stroke="#000000" stroke-width="1.2"/>'
+    )
+
+    # Axis labels (guaranteed clear of ticks)
+    lines.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{eff_height - 10}" text-anchor="middle" '
         f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(x_label)}</text>'
     )
     lines.append(
-        f'<text x="16" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
-        f'transform="rotate(-90 16 {pad_t + plot_h / 2:.1f})" '
+        f'<text x="14" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 14 {pad_t + plot_h / 2:.1f})" '
         f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(y_label)}</text>'
     )
     if has_y2 and y2_label:
-        rx = width - 14
+        rx = width - 13
         lines.append(
             f'<text x="{rx}" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
             f'transform="rotate(90 {rx} {pad_t + plot_h / 2:.1f})" '
             f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#B02A37">{html.escape(y2_label)}</text>'
         )
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
+def build_quiver_svg(
+    xs: list[float],
+    ys: list[float],
+    u_mat: list[list[float]],
+    v_mat: list[list[float]],
+    mag_mat: list[list[float]],
+    title: str = "",
+    x_label: str = "x",
+    y_label: str = "y",
+    v_label: str = "|V|",
+    width: int = 560,
+    height: int = 340,
+) -> str:
+    """Render a crisp 2D vector field (quiver) SVG with scaled arrows and magnitude colorbar."""
+    finite_mags = [m for row in mag_mat for m in row if math.isfinite(m)]
+    if not xs or not ys or not finite_mags:
+        return build_plot_svg([], title=title, x_label=x_label, y_label=y_label, width=width, height=height)
+
+    xmin, xmax = min(xs), max(xs)
+    ymin, ymax = min(ys), max(ys)
+    xspan = max(xmax - xmin, 1e-12)
+    yspan = max(ymax - ymin, 1e-12)
+    mag_min = min(finite_mags)
+    mag_max = max(finite_mags)
+    mag_span = max(mag_max - mag_min, 1e-12)
+
+    yticks = _nice_ticks(ymin, ymax, 5)
+    xticks = _nice_ticks(xmin, xmax, 5)
+    max_y_chars = max((len(_fmt_tick(yt)) for yt in yticks), default=3)
+    pad_l = max(62, min(88, int(28 + max_y_chars * 5.8)))
+    pad_r = 92
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    pad_t = int(round((len(title_lines) * (title_fs + 3.5) + 24) if title_lines else 26))
+    pad_b = 46
+    eff_height = max(height, pad_t + pad_b + 190)
+    plot_w = width - pad_l - pad_r
+    plot_h = eff_height - pad_t - pad_b
+
+    # Slightly expand plotting frame by half a grid cell so edge arrows stay cleanly inside
+    dx_cell = xspan / max(len(xs) - 1, 1)
+    dy_cell = yspan / max(len(ys) - 1, 1)
+    xmin_d, xmax_d = xmin - 0.45 * dx_cell, xmax + 0.45 * dx_cell
+    ymin_d, ymax_d = ymin - 0.45 * dy_cell, ymax + 0.45 * dy_cell
+
+    def sx(xv: float) -> float:
+        return pad_l + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * plot_w
+
+    def sy(yv: float) -> float:
+        return pad_t + plot_h - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * plot_h
+
+    cell_px_x = plot_w / max(len(xs), 1)
+    cell_px_y = plot_h / max(len(ys), 1)
+    max_arrow_px = 0.86 * min(cell_px_x, cell_px_y)
+    clip_id = f"om-qclip-{abs(hash((title, x_label, y_label, len(xs), len(ys)))) % 1000000}"
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        "<defs>",
+        f'  <clipPath id="{clip_id}"><rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}"/></clipPath>',
+        "</defs>",
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    # Light background grid
+    for xt in xticks:
+        xp = sx(xt)
+        if pad_l - 0.5 <= xp <= pad_l + plot_w + 0.5:
+            lines.append(f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" stroke="#E5E5E5" stroke-width="0.7"/>')
+            lines.append(f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 4}" stroke="#000000" stroke-width="0.9"/>')
+            lines.append(
+                f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{_fmt_tick(xt)}</text>'
+            )
+    for yt in yticks:
+        yp = sy(yt)
+        if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
+            lines.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#E5E5E5" stroke-width="0.7"/>')
+            lines.append(f'<line x1="{pad_l - 4}" y1="{yp:.1f}" x2="{pad_l}" y2="{yp:.1f}" stroke="#000000" stroke-width="0.9"/>')
+            lines.append(
+                f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{_fmt_tick(yt)}</text>'
+            )
+
+    # Zero axes
+    if ymin_d < 0 < ymax_d:
+        y0 = sy(0.0)
+        lines.append(f'<line x1="{pad_l}" y1="{y0:.1f}" x2="{pad_l + plot_w}" y2="{y0:.1f}" stroke="#BDBDBD" stroke-width="0.9"/>')
+    if xmin_d < 0 < xmax_d:
+        x0 = sx(0.0)
+        lines.append(f'<line x1="{x0:.1f}" y1="{pad_t}" x2="{x0:.1f}" y2="{pad_t + plot_h}" stroke="#BDBDBD" stroke-width="0.9"/>')
+
+    # Vector arrows clipped to plot box
+    lines.append(f'<g clip-path="url(#{clip_id})">')
+    for j, yv in enumerate(ys):
+        py = sy(yv)
+        for i, xv in enumerate(xs):
+            uv = u_mat[j][i]
+            vv = v_mat[j][i]
+            mv = mag_mat[j][i]
+            if not (math.isfinite(uv) and math.isfinite(vv) and math.isfinite(mv)):
+                continue
+            px = sx(xv)
+            if mag_max <= 1e-15 or mv <= 1e-15:
+                lines.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="1.3" fill="#666666"/>')
+                continue
+
+            # Direction in screen coordinates (preserve visual angle on aspect-scaled axes)
+            dx_scr = (uv / xspan) * plot_w
+            dy_scr = -(vv / yspan) * plot_h
+            norm_scr = math.hypot(dx_scr, dy_scr)
+            if norm_scr <= 1e-15:
+                continue
+            ux_s = dx_scr / norm_scr
+            uy_s = dy_scr / norm_scr
+
+            rel_mag = mv / mag_max
+            arrow_len = max(4.5, max_arrow_px * (0.28 + 0.72 * rel_mag))
+            t_col = (mv - mag_min) / mag_span if mag_max > mag_min else 0.5
+            col = _rgb_hex(_colormap_engineering(t_col))
+
+            # Center arrow cleanly on grid node (-0.38 L .. +0.62 L)
+            x1 = px - 0.38 * arrow_len * ux_s
+            y1 = py - 0.38 * arrow_len * uy_s
+            tip_x = px + 0.62 * arrow_len * ux_s
+            tip_y = py + 0.62 * arrow_len * uy_s
+
+            head_len = max(3.6, min(7.5, arrow_len * 0.34))
+            head_half_w = head_len * 0.48
+            base_x = tip_x - head_len * ux_s
+            base_y = tip_y - head_len * uy_s
+            perp_x = -uy_s
+            perp_y = ux_s
+            hl_x = base_x + head_half_w * perp_x
+            hl_y = base_y + head_half_w * perp_y
+            hr_x = base_x - head_half_w * perp_x
+            hr_y = base_y - head_half_w * perp_y
+
+            lines.append(
+                f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{base_x:.2f}" y2="{base_y:.2f}" '
+                f'stroke="{col}" stroke-width="1.45" stroke-linecap="round"/>'
+            )
+            lines.append(
+                f'<polygon points="{tip_x:.2f},{tip_y:.2f} {hl_x:.2f},{hl_y:.2f} {hr_x:.2f},{hr_y:.2f}" '
+                f'fill="{col}"/>'
+            )
+    lines.append("</g>")
+
+    # Plot frame
+    lines.append(f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#000000" stroke-width="1.2"/>')
+
+    # Magnitude colorbar on the right
+    cb_x = pad_l + plot_w + 16
+    cb_w = 14
+    steps = 28
+    for s_i in range(steps):
+        t = s_i / (steps - 1)
+        cy = pad_t + plot_h - (s_i + 1) * (plot_h / steps)
+        lines.append(
+            f'<rect x="{cb_x}" y="{cy:.2f}" width="{cb_w}" height="{plot_h / steps + 0.5:.2f}" '
+            f'fill="{_rgb_hex(_colormap_engineering(t))}" fill-opacity="0.92"/>'
+        )
+    lines.append(f'<rect x="{cb_x}" y="{pad_t}" width="{cb_w}" height="{plot_h}" fill="none" stroke="#000000" stroke-width="0.9"/>')
+    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+        zv = mag_min + frac * (mag_max - mag_min)
+        zy = pad_t + plot_h - frac * plot_h
+        lines.append(f'<line x1="{cb_x + cb_w}" y1="{zy:.1f}" x2="{cb_x + cb_w + 3}" y2="{zy:.1f}" stroke="#000000" stroke-width="0.8"/>')
+        lines.append(
+            f'<text x="{cb_x + cb_w + 6}" y="{zy + 3.4:.1f}" font-family="Arial, DejaVu Sans, sans-serif" '
+            f'font-size="9.2" fill="#111111">{_fmt_tick(zv)}</text>'
+        )
+    lines.append(
+        f'<text x="{cb_x + cb_w / 2:.1f}" y="{pad_t - 6}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#111111">'
+        f"{html.escape(v_label)}</text>"
+    )
+
+    # Axis labels
+    lines.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{eff_height - 10}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(x_label)}</text>'
+    )
+    lines.append(
+        f'<text x="14" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 14 {pad_t + plot_h / 2:.1f})" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(y_label)}</text>'
+    )
     lines.append("</svg>")
     return "\n".join(lines)
 
@@ -668,9 +1085,110 @@ def evaluate_plot_region(
     eval_expr: Callable[[str, dict[str, Any]], Any],
     env: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
-    """Sample 2D XY (multi-curve + dual-Y + markers), Contour, or 3D Surface plots."""
+    """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Contour, or 3D Surface plots."""
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
+
+    # --- 2D Vector field / Quiver plot (u(x, y), v(x, y)) ---
+    if ptype == "quiver":
+        x0, x1, x_unit_obj = _extract_range(region.x_min or "-3", region.x_max or "3", region.x_unit, eval_expr, env)
+        y0, y1, y_unit_obj = _extract_range(region.y_min or "-3", region.y_max or "3", region.y_unit, eval_expr, env)
+        raw_n = int(region.samples or 13)
+        grid_n = 13 if raw_n > 28 else max(5, min(raw_n, 24))
+        xs = [round(float(v), 6) for v in np.linspace(x0, x1, grid_n)]
+        ys = [round(float(v), 6) for v in np.linspace(y0, y1, grid_n)]
+
+        exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
+        if len(exprs) == 1 and ";" in exprs[0]:
+            parts = [p.strip() for p in exprs[0].split(";") if p.strip()]
+            exprs = parts
+        u_expr = exprs[0] if len(exprs) >= 1 else "-y"
+        v_expr = exprs[1] if len(exprs) >= 2 else "x"
+
+        v_unit_obj = parse_unit(region.z_unit) if region.z_unit else None
+        detected_v_unit = v_unit_obj
+        u_mat: list[list[float]] = []
+        v_mat: list[list[float]] = []
+        mag_mat: list[list[float]] = []
+
+        vx = region.plot_var or "x"
+        vy = region.plot_var_y or "y"
+        for yv in ys:
+            row_u: list[float] = []
+            row_v: list[float] = []
+            row_m: list[float] = []
+            for xv in xs:
+                local_env = dict(env)
+                local_env[vx] = ureg.Quantity(float(xv), x_unit_obj) if x_unit_obj is not None else float(xv)
+                local_env[vy] = ureg.Quantity(float(yv), y_unit_obj) if y_unit_obj is not None else float(yv)
+                try:
+                    u_raw = eval_expr(u_expr, local_env)
+                    v_raw = eval_expr(v_expr, local_env)
+                    if isinstance(u_raw, pint.Quantity):
+                        if detected_v_unit is None:
+                            detected_v_unit = u_raw.units
+                        u_num = float(u_raw.to(detected_v_unit).magnitude)
+                    else:
+                        u_num = float(u_raw)
+                    if isinstance(v_raw, pint.Quantity):
+                        if detected_v_unit is None:
+                            detected_v_unit = v_raw.units
+                        v_num = float(v_raw.to(detected_v_unit).magnitude)
+                    else:
+                        v_num = float(v_raw)
+                    if math.isfinite(u_num) and math.isfinite(v_num):
+                        row_u.append(round(u_num, 6))
+                        row_v.append(round(v_num, 6))
+                        row_m.append(round(math.hypot(u_num, v_num), 6))
+                    else:
+                        row_u.append(float("nan"))
+                        row_v.append(float("nan"))
+                        row_m.append(float("nan"))
+                except Exception:
+                    row_u.append(float("nan"))
+                    row_v.append(float("nan"))
+                    row_m.append(float("nan"))
+            u_mat.append(row_u)
+            v_mat.append(row_v)
+            mag_mat.append(row_m)
+
+        x_u = format_unit_short(x_unit_obj) if x_unit_obj is not None else ""
+        y_u = format_unit_short(y_unit_obj) if y_unit_obj is not None else ""
+        v_u = format_unit_short(detected_v_unit) if detected_v_unit is not None else ""
+        xl = f"{region.x_label} [{x_u}]" if x_u and "[" not in region.x_label else region.x_label
+        yl = f"{region.y_label} [{y_u}]" if y_u and "[" not in region.y_label else region.y_label
+        base_vl = region.z_label if (region.z_label and region.z_label != "z") else "|V|"
+        vl = f"{base_vl} [{v_u}]" if v_u and "[" not in base_vl else base_vl
+
+        svg = build_quiver_svg(
+            xs,
+            ys,
+            u_mat,
+            v_mat,
+            mag_mat,
+            title=region.plot_title,
+            x_label=xl,
+            y_label=yl,
+            v_label=vl,
+        )
+        finite_m = [m for row in mag_mat for m in row if math.isfinite(m)]
+        grid_payload = {
+            "type": "quiver",
+            "x": xs,
+            "y": ys,
+            "u": [[None if not math.isfinite(val) else val for val in row] for row in u_mat],
+            "v": [[None if not math.isfinite(val) else val for val in row] for row in v_mat],
+            "mag": [[None if not math.isfinite(val) else val for val in row] for row in mag_mat],
+            "x_unit": x_u,
+            "y_unit": y_u,
+            "v_unit": v_u,
+            "v_label": vl,
+            "u_expr": u_expr,
+            "v_expr": v_expr,
+            "mag_min": min(finite_m) if finite_m else 0.0,
+            "mag_max": max(finite_m) if finite_m else 0.0,
+        }
+        return [], svg, grid_payload
 
     # --- Contour & 3D Surface plots z = f(x, y) ---
     if ptype in ("contour", "surface3d"):
@@ -743,11 +1261,17 @@ def evaluate_plot_region(
         }
         return [], svg, grid_payload
 
-    # --- Standard 2D XY plot (multi-curve + optional dual-Y + markers) ---
+    # --- Standard 2D XY plot (multi-curve + optional dual-Y + markers + log10) ---
     x0, x1, x_unit_obj = _extract_range(region.x_min or "0", region.x_max or "10", region.x_unit, eval_expr, env)
     n = max(10, min(int(region.samples or 120), 1000))
-    if region.log_x and x0 > 0 and x1 > 0:
-        grid = np.geomspace(x0, x1, n)
+    if region.log_x:
+        if x1 > 0:
+            x0_eff = x0 if x0 > 0 else max(x1 * 1e-4, 1e-6)
+            if x0_eff >= x1:
+                x0_eff = x1 * 0.01
+            grid = np.geomspace(x0_eff, x1, n)
+        else:
+            grid = np.linspace(x0, x1, n)
     else:
         grid = np.linspace(x0, x1, n)
 
@@ -841,4 +1365,6 @@ def evaluate_plot_region(
         markers=marker_objs,
     )
     all_series = series + sec_series
+    if marker_objs and all_series:
+        all_series[0]["markers"] = marker_objs
     return all_series, svg, None

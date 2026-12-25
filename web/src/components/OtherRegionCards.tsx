@@ -237,7 +237,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     const relX = (e.clientX - rect.left) / rect.width;
     const relY = (e.clientY - rect.top) / rect.height;
 
-    if (ptype === "contour" && region.result?.plot_grid) {
+    if (ptype === "contour" && region.result?.plot_grid && region.result.plot_grid.z) {
       const g = region.result.plot_grid;
       const leftRatio = 62 / 560;
       const rightRatio = 1 - 86 / 560;
@@ -251,7 +251,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       const ny = 1 - (relY - topRatio) / (botRatio - topRatio);
       const ix = Math.max(0, Math.min(g.x.length - 1, Math.round(nx * (g.x.length - 1))));
       const iy = Math.max(0, Math.min(g.y.length - 1, Math.round(ny * (g.y.length - 1))));
-      const zv = g.z[iy]?.[ix];
+      const zv = g.z?.[iy]?.[ix];
       setHoverInfo({
         lines: [
           `${region.plot_var || "x"} = ${g.x[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}`,
@@ -262,19 +262,67 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       return;
     }
 
+    if (ptype === "quiver" && region.result?.plot_grid && region.result.plot_grid.u && region.result.plot_grid.v) {
+      const g = region.result.plot_grid;
+      const leftRatio = 64 / 560;
+      const rightRatio = 1 - 92 / 560;
+      const topRatio = (region.plot_title ? 36 : 22) / 340;
+      const botRatio = 1 - 46 / 340;
+      if (relX < leftRatio || relX > rightRatio || relY < topRatio || relY > botRatio) {
+        setHoverInfo(null);
+        return;
+      }
+      const nx = (relX - leftRatio) / (rightRatio - leftRatio);
+      const ny = 1 - (relY - topRatio) / (botRatio - topRatio);
+      const ix = Math.max(0, Math.min(g.x.length - 1, Math.round(nx * (g.x.length - 1))));
+      const iy = Math.max(0, Math.min(g.y.length - 1, Math.round(ny * (g.y.length - 1))));
+      const uv = g.u?.[iy]?.[ix];
+      const vv = g.v?.[iy]?.[ix];
+      const mv = g.mag?.[iy]?.[ix];
+      const vu = g.v_unit ? " " + g.v_unit : "";
+      setHoverInfo({
+        lines: [
+          `${region.plot_var || "x"} = ${g.x[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}, ${region.plot_var_y || "y"} = ${g.y[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
+          `u = ${uv != null ? uv.toPrecision(4) : "—"}${vu}, v = ${vv != null ? vv.toPrecision(4) : "—"}${vu}`,
+          `|V| = ${mv != null ? mv.toPrecision(4) : "—"}${vu}`,
+        ],
+      });
+      return;
+    }
+
     if (ptype === "xy") {
       const series = region.result?.plot_series;
       if (!series || series.length === 0 || !series[0].x.length) return;
       const hasY2 = series.some((s) => s.axis === "y2");
-      const leftRatio = 64 / 560;
-      const rightRatio = 1 - (hasY2 ? 66 : 24) / 560;
+      const leftRatio = 68 / 560;
+      const rightRatio = 1 - (hasY2 ? 72 : 24) / 560;
       if (relX < leftRatio || relX > rightRatio) {
         setHoverInfo(null);
         return;
       }
-      const norm = (relX - leftRatio) / (rightRatio - leftRatio);
+      const norm = Math.max(0, Math.min(1, (relX - leftRatio) / (rightRatio - leftRatio)));
       const xs = series[0].x;
-      const idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
+      let idx = 0;
+      if (region.log_x) {
+        const posXs = xs.filter((v) => v > 0);
+        if (posXs.length > 0) {
+          const lmin = Math.floor(Math.log10(Math.min(...posXs)));
+          const lmax = Math.ceil(Math.log10(Math.max(...posXs)));
+          const targetLog = lmin + norm * Math.max(1, lmax - lmin);
+          let bestDist = Infinity;
+          xs.forEach((xv, i) => {
+            if (xv > 0) {
+              const d = Math.abs(Math.log10(xv) - targetLog);
+              if (d < bestDist) {
+                bestDist = d;
+                idx = i;
+              }
+            }
+          });
+        }
+      } else {
+        idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
+      }
       const out: string[] = [
         `${region.plot_var || "x"} = ${xs[idx].toPrecision(4)}${region.x_unit ? " " + region.x_unit : ""}`,
       ];
@@ -353,9 +401,19 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
             <select
               value={ptype}
               onChange={(e) => {
-                const nextType = e.target.value as "xy" | "contour" | "surface3d";
+                const nextType = e.target.value as "xy" | "contour" | "surface3d" | "quiver";
                 const updates: Partial<Region> = { plot_type: nextType };
-                if (nextType !== "xy" && (!region.plot_exprs[0] || !region.plot_exprs[0].includes("y"))) {
+                if (nextType === "quiver") {
+                  if (region.plot_exprs.length < 2) {
+                    updates.plot_exprs = ["-y", "x"];
+                  }
+                  updates.x_min = region.x_min === "0" ? "-3" : region.x_min;
+                  updates.x_max = region.x_max === "6.28" ? "3" : region.x_max;
+                  updates.y_min = region.y_min ?? "-3";
+                  updates.y_max = region.y_max ?? "3";
+                  updates.z_label = region.z_label && region.z_label !== "z" ? region.z_label : "|V|";
+                  updates.samples = 13;
+                } else if (nextType !== "xy" && (!region.plot_exprs[0] || !region.plot_exprs[0].includes("y"))) {
                   updates.plot_exprs = ["sin(x) * cos(y)"];
                   updates.x_min = "-3";
                   updates.x_max = "3";
@@ -367,6 +425,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               }}
             >
               <option value="xy">2D XY</option>
+              <option value="quiver">Векторное поле (Quiver)</option>
               <option value="contour">Контур (Contour)</option>
               <option value="surface3d">3D Поверхность</option>
             </select>
@@ -379,22 +438,77 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               onChange={(e) => onChange({ ...region, plot_title: e.target.value })}
             />
           </label>
-          <label>
-            {ptype === "xy" ? "Функции Y1 (;):" : "z(x, y):"}
-            <input
-              className="om-mini-input om-w-140"
-              value={region.plot_exprs.join("; ")}
-              onChange={(e) =>
-                onChange({
-                  ...region,
-                  plot_exprs: e.target.value
-                    .split(";")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-          </label>
+          {ptype === "quiver" ? (
+            <>
+              <label>
+                u(x, y):
+                <input
+                  className="om-mini-input om-w-100"
+                  value={region.plot_exprs[0] ?? "-y"}
+                  onChange={(e) =>
+                    onChange({
+                      ...region,
+                      plot_exprs: [e.target.value, region.plot_exprs[1] ?? "x"],
+                    })
+                  }
+                />
+              </label>
+              <label>
+                v(x, y):
+                <input
+                  className="om-mini-input om-w-100"
+                  value={region.plot_exprs[1] ?? "x"}
+                  onChange={(e) =>
+                    onChange({
+                      ...region,
+                      plot_exprs: [region.plot_exprs[0] ?? "-y", e.target.value],
+                    })
+                  }
+                />
+              </label>
+              <label>
+                Сетка:
+                <input
+                  type="number"
+                  min={5}
+                  max={24}
+                  className="om-mini-input om-w-45"
+                  value={region.samples > 24 ? 13 : region.samples}
+                  onChange={(e) =>
+                    onChange({
+                      ...region,
+                      samples: Math.max(5, Math.min(24, Number(e.target.value) || 13)),
+                    })
+                  }
+                />
+              </label>
+              <label>
+                Ед. |V|:
+                <input
+                  className="om-mini-input om-w-45"
+                  value={region.z_unit || ""}
+                  onChange={(e) => onChange({ ...region, z_unit: e.target.value })}
+                />
+              </label>
+            </>
+          ) : (
+            <label>
+              {ptype === "xy" ? "Функции Y1 (;):" : "z(x, y):"}
+              <input
+                className="om-mini-input om-w-140"
+                value={region.plot_exprs.join("; ")}
+                onChange={(e) =>
+                  onChange({
+                    ...region,
+                    plot_exprs: e.target.value
+                      .split(";")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+          )}
           {ptype === "xy" && (
             <>
               <label>

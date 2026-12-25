@@ -17,6 +17,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from openmath.engine.latex_parser import expr_to_latex
+from openmath.engine.plotting import _fmt_tick, _log_ticks, _nice_ticks
 from openmath.exporters.pdf_math2d import PdfMathRenderer
 from openmath.models import GostStamp, PageSettings, Region, Worksheet
 
@@ -99,9 +100,9 @@ def _draw_gost_frame(c: canvas.Canvas, page_w: float, page_h: float, stamp: Gost
     c.rect(left, bottom, tb_w, tb_h)
 
     # Vertical divisions
-    x_author = left + 55 * mm
-    x_code = page_w - right - 55 * mm
-    x_sheet = page_w - right - 15 * mm
+    x_author = left + 52 * mm
+    x_sheet = page_w - right - 22 * mm
+    x_code = x_sheet - 36 * mm
 
     c.line(x_author, bottom, x_author, bottom + tb_h)
     c.line(x_code, bottom, x_code, bottom + tb_h)
@@ -110,20 +111,130 @@ def _draw_gost_frame(c: canvas.Canvas, page_w: float, page_h: float, stamp: Gost
     c.line(x_sheet, bottom + tb_h / 2, page_w - right, bottom + tb_h / 2)
 
     c.setFillColor(colors.black)
-    c.setFont(_FONT_REGULAR, 8)
-    c.drawString(left + 2 * mm, bottom + tb_h - 5.5 * mm, f"Разраб.: {stamp.author or '—'}")
-    c.drawString(left + 2 * mm, bottom + 2.5 * mm, f"Пров.: {stamp.checker or '—'}")
+    c.setFont(_FONT_REGULAR, 7.8)
+    c.drawString(left + 2 * mm, bottom + tb_h - 5.3 * mm, f"Разраб.: {(stamp.author or '—')[:20]}")
+    c.drawString(left + 2 * mm, bottom + 2.4 * mm, f"Пров.: {(stamp.checker or '—')[:20]}")
 
-    c.setFont(_FONT_BOLD, 9.5)
-    c.drawCentredString((x_author + x_code) / 2, bottom + 5.5 * mm, (stamp.title or "Инженерный расчет")[:42])
-    c.setFont(_FONT_REGULAR, 8.5)
-    c.drawCentredString((x_code + x_sheet) / 2, bottom + 5.5 * mm, stamp.document_code or "ОМ-001")
+    c.setFont(_FONT_BOLD, 9.2)
+    c.drawCentredString((x_author + x_code) / 2, bottom + 5.5 * mm, (stamp.title or "Инженерный расчет")[:38])
+    c.setFont(_FONT_REGULAR, 8.2)
+    c.drawCentredString((x_code + x_sheet) / 2, bottom + 5.5 * mm, (stamp.document_code or "ОМ-001")[:16])
 
     c.setFont(_FONT_REGULAR, 7.5)
-    c.drawCentredString(x_sheet + 7.5 * mm, bottom + tb_h - 5.0 * mm, "Лист")
-    c.setFont(_FONT_BOLD, 9)
-    c.drawCentredString(x_sheet + 7.5 * mm, bottom + 2.2 * mm, f"{page_num}/{total_pages}")
+    c.drawCentredString(x_sheet + 11 * mm, bottom + tb_h - 5.0 * mm, "Лист")
+    c.setFont(_FONT_BOLD, 8.2)
+    c.drawCentredString(x_sheet + 11 * mm, bottom + 2.3 * mm, f"{page_num} из {total_pages}")
     c.restoreState()
+
+
+def _truncate_pdf_text(c: canvas.Canvas, text: str, font_name: str, font_size: float, max_w: float) -> str:
+    if not text or max_w <= 10:
+        return ""
+    if c.stringWidth(text, font_name, font_size) <= max_w:
+        return text
+    ell = "…"
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if c.stringWidth(text[:mid] + ell, font_name, font_size) <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (text[:lo] + ell) if lo > 0 else ""
+
+
+def _draw_page_headers_footers(
+    c: canvas.Canvas,
+    page_w: float,
+    page_h: float,
+    worksheet: Worksheet,
+    page_num: int,
+    total_pages: int,
+    left_margin: float,
+    right_margin: float,
+) -> None:
+    """Draw non-overlapping running header and footer respecting GOST frame geometry."""
+    ps = worksheet.page_settings
+    org_txt = (ps.gost_stamp.organization or "").strip()
+    date_txt = (ps.header_date or str(worksheet.metadata.get("date", "") or "")).strip()
+    hdr_right = " · ".join(p for p in (org_txt, date_txt) if p)
+    hdr_left = (ps.header_text or ("" if ps.gost_frame else (worksheet.title or ""))).strip()
+    ftr_left = (ps.footer_text or ("" if ps.gost_frame else (org_txt or worksheet.author or ""))).strip()
+    page_lbl = f"Лист {page_num} из {total_pages}"
+
+    c.saveState()
+    c.setFont(_FONT_REGULAR, 8.0)
+    c.setFillColor(colors.HexColor("#333333"))
+    c.setStrokeColor(colors.HexColor("#999999"))
+    c.setLineWidth(0.4)
+
+    if ps.gost_frame:
+        # Strictly inside GOST border (left=20mm, right=5mm, top=5mm, stamp top=20mm)
+        inner_l = 22.5 * mm
+        inner_r = page_w - 7.5 * mm
+        inner_w = inner_r - inner_l
+        if hdr_left or hdr_right:
+            line_y = page_h - 11.2 * mm
+            txt_y = page_h - 9.6 * mm
+            right_w = c.stringWidth(hdr_right, _FONT_REGULAR, 8.0) if hdr_right else 0.0
+            if hdr_right:
+                c.drawRightString(inner_r, txt_y, hdr_right)
+            if hdr_left:
+                avail_l = inner_w - (right_w + 6 * mm if hdr_right else 0.0)
+                c.drawString(inner_l, txt_y, _truncate_pdf_text(c, hdr_left, _FONT_REGULAR, 8.0, avail_l))
+            c.line(inner_l, line_y, inner_r, line_y)
+        if ftr_left:
+            # Place custom footer cleanly above GOST title block (20mm from page bottom)
+            txt_y = 21.8 * mm
+            c.drawString(inner_l, txt_y, _truncate_pdf_text(c, ftr_left, _FONT_REGULAR, 7.8, inner_w))
+    else:
+        x_l = left_margin
+        x_r = page_w - right_margin
+        span_w = x_r - x_l
+        if hdr_left or hdr_right:
+            line_y = page_h - 12.2 * mm
+            txt_y = page_h - 10.2 * mm
+            right_w = c.stringWidth(hdr_right, _FONT_REGULAR, 8.0) if hdr_right else 0.0
+            if hdr_right:
+                c.drawRightString(x_r, txt_y, hdr_right)
+            if hdr_left:
+                avail_l = span_w - (right_w + 6 * mm if hdr_right else 0.0)
+                c.drawString(x_l, txt_y, _truncate_pdf_text(c, hdr_left, _FONT_REGULAR, 8.0, avail_l))
+            c.line(x_l, line_y, x_r, line_y)
+
+        if ps.show_page_numbers or ftr_left:
+            line_y = 12.6 * mm
+            txt_y = 8.8 * mm
+            c.line(x_l, line_y, x_r, line_y)
+            right_w = c.stringWidth(page_lbl, _FONT_REGULAR, 8.0) if ps.show_page_numbers else 0.0
+            if ps.show_page_numbers:
+                c.drawRightString(x_r, txt_y, page_lbl)
+            if ftr_left:
+                avail_l = span_w - (right_w + 6 * mm if ps.show_page_numbers else 0.0)
+                c.drawString(x_l, txt_y, _truncate_pdf_text(c, ftr_left, _FONT_REGULAR, 8.0, avail_l))
+
+    c.restoreState()
+
+
+def _draw_pdf_decade_label(c: canvas.Canvas, x: float, y: float, exp: int, align: str = "center") -> None:
+    """Draw clean `10^k` label with superscript exponent on ReportLab canvas."""
+    base_sz = 7.4
+    sup_sz = 5.4
+    base_txt = "10"
+    sup_txt = str(int(exp))
+    bw = c.stringWidth(base_txt, _FONT_REGULAR, base_sz)
+    sw = c.stringWidth(sup_txt, _FONT_REGULAR, sup_sz)
+    tot = bw + sw
+    if align == "right":
+        start_x = x - tot
+    elif align == "center":
+        start_x = x - tot / 2.0
+    else:
+        start_x = x
+    c.setFont(_FONT_REGULAR, base_sz)
+    c.drawString(start_x, y, base_txt)
+    c.setFont(_FONT_REGULAR, sup_sz)
+    c.drawString(start_x + bw + 0.3, y + 2.4, sup_txt)
 
 
 def _pdf_colormap(t: float) -> colors.Color:
@@ -148,11 +259,152 @@ def _pdf_colormap(t: float) -> colors.Color:
 
 
 def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, w: float, h: float) -> None:
-    """Draw a vector 2D, Contour, or 3D Surface chart directly onto the ReportLab PDF canvas."""
+    """Draw a vector 2D (linear/log10/dual-Y/markers), Quiver, Contour, or 3D Surface chart on PDF canvas."""
     if region.result and region.result.plot_grid:
         g = region.result.plot_grid
+        gtype = g.get("type")
         xs = g.get("x") or []
         ys = g.get("y") or []
+
+        # --- Quiver 2D vector field ---
+        if gtype == "quiver":
+            u_mat = g.get("u") or []
+            v_mat = g.get("v") or []
+            mag_mat = g.get("mag") or []
+            finite_m = [m for row in mag_mat for m in row if isinstance(m, (int, float)) and math.isfinite(m)]
+            if not xs or not ys or not finite_m:
+                return
+            c.saveState()
+            y_bot = y_top - h
+            pad_l, pad_r, pad_t, pad_b = 16 * mm, 24 * mm, 9 * mm, 11 * mm
+            px0, py0 = x + pad_l, y_bot + pad_b
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            xmin, xmax = min(xs), max(xs)
+            ymin, ymax = min(ys), max(ys)
+            xspan = max(xmax - xmin, 1e-12)
+            yspan = max(ymax - ymin, 1e-12)
+            dx_c = xspan / max(len(xs) - 1, 1)
+            dy_c = yspan / max(len(ys) - 1, 1)
+            xmin_d, xmax_d = xmin - 0.45 * dx_c, xmax + 0.45 * dx_c
+            ymin_d, ymax_d = ymin - 0.45 * dy_c, ymax + 0.45 * dy_c
+            mag_min, mag_max = min(finite_m), max(finite_m)
+            mag_span = max(mag_max - mag_min, 1e-12)
+
+            def qsx(xv: float) -> float:
+                return px0 + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
+
+            def qsy(yv: float) -> float:
+                return py0 + (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
+
+            # Grid & ticks
+            c.setFont(_FONT_REGULAR, 7.2)
+            for xt in _nice_ticks(xmin, xmax, 5):
+                xp = qsx(xt)
+                if px0 - 0.5 <= xp <= px0 + pw + 0.5:
+                    c.setStrokeColor(colors.HexColor("#E4E4E4"))
+                    c.setLineWidth(0.35)
+                    c.line(xp, py0, xp, py0 + ph)
+                    c.setFillColor(colors.black)
+                    c.drawCentredString(xp, py0 - 3.6 * mm, _fmt_tick(xt))
+            for yt in _nice_ticks(ymin, ymax, 5):
+                yp = qsy(yt)
+                if py0 - 0.5 <= yp <= py0 + ph + 0.5:
+                    c.setStrokeColor(colors.HexColor("#E4E4E4"))
+                    c.setLineWidth(0.35)
+                    c.line(px0, yp, px0 + pw, yp)
+                    c.setFillColor(colors.black)
+                    c.drawRightString(px0 - 2 * mm, yp - 1 * mm, _fmt_tick(yt))
+
+            # Clipped vector arrows
+            c.saveState()
+            clip = c.beginPath()
+            clip.rect(px0, py0, pw, ph)
+            c.clipPath(clip, stroke=0, fill=0)
+
+            max_arrow = 0.85 * min(pw / max(len(xs), 1), ph / max(len(ys), 1))
+            for j, yv in enumerate(ys):
+                py = qsy(yv)
+                for i, xv in enumerate(xs):
+                    uv, vv, mv = u_mat[j][i], v_mat[j][i], mag_mat[j][i]
+                    if uv is None or vv is None or mv is None:
+                        continue
+                    if not (math.isfinite(uv) and math.isfinite(vv) and math.isfinite(mv)):
+                        continue
+                    px = qsx(xv)
+                    if mag_max <= 1e-15 or mv <= 1e-15:
+                        c.setFillColor(colors.HexColor("#666666"))
+                        c.circle(px, py, 0.7, stroke=0, fill=1)
+                        continue
+                    dx_p = (uv / xspan) * pw
+                    dy_p = (vv / yspan) * ph
+                    n_p = math.hypot(dx_p, dy_p)
+                    if n_p <= 1e-15:
+                        continue
+                    ux, uy = dx_p / n_p, dy_p / n_p
+                    alen = max(3.0, max_arrow * (0.28 + 0.72 * (mv / mag_max)))
+                    t_c = (mv - mag_min) / mag_span if mag_max > mag_min else 0.5
+                    col = _pdf_colormap(t_c)
+                    x1, y1 = px - 0.38 * alen * ux, py - 0.38 * alen * uy
+                    tx, ty = px + 0.62 * alen * ux, py + 0.62 * alen * uy
+                    hlen = max(2.2, min(4.8, alen * 0.34))
+                    hw = hlen * 0.48
+                    bx, by = tx - hlen * ux, ty - hlen * uy
+                    perpx, perpy = -uy, ux
+                    c.setStrokeColor(col)
+                    c.setFillColor(col)
+                    c.setLineWidth(0.95)
+                    c.line(x1, y1, bx, by)
+                    tri = c.beginPath()
+                    tri.moveTo(tx, ty)
+                    tri.lineTo(bx + hw * perpx, by + hw * perpy)
+                    tri.lineTo(bx - hw * perpx, by - hw * perpy)
+                    tri.close()
+                    c.drawPath(tri, stroke=0, fill=1)
+            c.restoreState()
+
+            # Plot frame
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.8)
+            c.rect(px0, py0, pw, ph, stroke=1, fill=0)
+
+            # Magnitude colorbar
+            cb_x = px0 + pw + 4.5 * mm
+            cb_w = 3.6 * mm
+            steps = 24
+            for si in range(steps):
+                t = si / (steps - 1)
+                cy0 = py0 + si * (ph / steps)
+                c.setFillColor(_pdf_colormap(t))
+                c.rect(cb_x, cy0, cb_w, ph / steps + 0.3, stroke=0, fill=1)
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.6)
+            c.rect(cb_x, py0, cb_w, ph, stroke=1, fill=0)
+            c.setFillColor(colors.black)
+            c.setFont(_FONT_REGULAR, 6.8)
+            for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+                zv = mag_min + frac * (mag_max - mag_min)
+                zy = py0 + frac * ph
+                c.drawString(cb_x + cb_w + 1.6 * mm, zy - 1.0 * mm, _fmt_tick(zv))
+            v_lbl = str(g.get("v_label") or region.z_label or "|V|")
+            c.setFont(_FONT_BOLD, 7.2)
+            c.drawCentredString(cb_x + cb_w / 2, py0 + ph + 1.8 * mm, v_lbl[:14])
+
+            # Title & axis labels
+            c.setFillColor(colors.black)
+            if region.plot_title:
+                c.setFont(_FONT_BOLD, 8.8)
+                c.drawCentredString(x + w / 2, y_top - 4.2 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 6 * mm))
+            c.setFont(_FONT_REGULAR, 7.8)
+            c.drawCentredString(px0 + pw / 2, y_bot + 1.6 * mm, region.x_label or "x")
+            c.saveState()
+            c.translate(x + 3.5 * mm, py0 + ph / 2)
+            c.rotate(90)
+            c.drawCentredString(0, 0, region.y_label or "y")
+            c.restoreState()
+            c.restoreState()
+            return
+
+        # --- Contour & 3D Surface ---
         z_mat = g.get("z") or []
         finite_z = [z for row in z_mat for z in row if isinstance(z, (int, float)) and math.isfinite(z)]
         if not xs or not ys or not finite_z:
@@ -165,7 +417,7 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
         ymin, ymax = min(ys), max(ys)
         xspan, yspan = max(xmax - xmin, 1e-12), max(ymax - ymin, 1e-12)
 
-        if g.get("type") == "surface3d":
+        if gtype == "surface3d":
             az = math.radians(float(region.azimuth or 40.0))
             el = math.radians(float(region.elevation or 28.0))
             ca, sa, ce, se = math.cos(az), math.sin(az), math.cos(el), math.sin(el)
@@ -226,84 +478,303 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
         c.setFillColor(colors.black)
         if region.plot_title:
             c.setFont(_FONT_BOLD, 9)
-            c.drawCentredString(x + w / 2, y_top - 4.5 * mm, region.plot_title)
+            c.drawCentredString(x + w / 2, y_top - 4.5 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 9, w - 6 * mm))
         c.restoreState()
         return
 
-    series = region.result.plot_series if (region.result and region.result.plot_series) else []
-    all_x = [v for s in series for v in s.get("x", []) if math.isfinite(v)]
-    all_y = [v for s in series for v in s.get("y", []) if math.isfinite(v)]
+    # --- 2D XY Plot (linear/log10 decade grid, dual-Y, markers, top legend) ---
+    all_series = region.result.plot_series if (region.result and region.result.plot_series) else []
+    prim_series = [s for s in all_series if s.get("axis", "y1") != "y2"]
+    sec_series = [s for s in all_series if s.get("axis") == "y2" and s.get("x") and s.get("y")]
+    has_y2 = len(sec_series) > 0
+    markers = (all_series[0].get("markers") or []) if all_series else []
+
+    log_x = bool(region.log_x)
+    log_y = bool(region.log_y)
+
+    def _tx(v: float) -> float:
+        return math.log10(v) if log_x else v
+
+    def _ty(v: float) -> float:
+        return math.log10(v) if log_y else v
+
+    all_x = [v for s in all_series for v in s.get("x", []) if math.isfinite(v) and (not log_x or v > 0)]
+    all_y = [v for s in prim_series for v in s.get("y", []) if math.isfinite(v) and (not log_y or v > 0)]
+    for mk in markers:
+        mv = mk.get("value")
+        if isinstance(mv, (int, float)) and math.isfinite(mv) and (not log_y or mv > 0):
+            all_y.append(float(mv))
     if not all_x or not all_y:
         return
 
     c.saveState()
     y_bot = y_top - h
-    pad_l, pad_r, pad_t, pad_b = 14 * mm, 5 * mm, 8 * mm, 11 * mm
+    has_legend = len(all_series) > 1
+    pad_l = 18 * mm
+    pad_r = (17 * mm) if has_y2 else (5 * mm)
+    pad_t = (13.5 * mm) if has_legend else (8.5 * mm)
+    pad_b = 11.5 * mm
     px0, py0 = x + pad_l, y_bot + pad_b
     pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
 
-    xmin, xmax = min(all_x), max(all_x)
-    ymin, ymax = min(all_y), max(all_y)
-    if abs(xmax - xmin) < 1e-12:
-        xmin -= 1
-        xmax += 1
-    if abs(ymax - ymin) < 1e-12:
-        ymin -= 1
-        ymax += 1
+    xmin, xmax = min(_tx(v) for v in all_x), max(_tx(v) for v in all_x)
+    ymin, ymax = min(_ty(v) for v in all_y), max(_ty(v) for v in all_y)
+
+    x_minor: list[float] = []
+    if log_x:
+        xticks, x_minor, xmin_d, xmax_d = _log_ticks(xmin, xmax)
     else:
-        yp = (ymax - ymin) * 0.06
-        ymin = max(0.0, ymin - yp) if ymin >= 0 else (ymin - yp)
-        ymax += yp
+        if abs(xmax - xmin) < 1e-12:
+            xmin -= 1
+            xmax += 1
+        xticks = _nice_ticks(xmin, xmax, 6)
+        xmin_d, xmax_d = min(xmin, xticks[0]), max(xmax, xticks[-1])
+
+    y_minor: list[float] = []
+    if log_y:
+        yticks, y_minor, ymin_d, ymax_d = _log_ticks(ymin, ymax)
+    else:
+        if abs(ymax - ymin) < 1e-12:
+            ymin -= 1
+            ymax += 1
+        else:
+            yp = (ymax - ymin) * 0.06
+            ymin = max(0.0, ymin - yp) if ymin >= 0 else (ymin - yp)
+            ymax += yp
+        yticks = _nice_ticks(ymin, ymax, 5)
+        ymin_d, ymax_d = min(ymin, yticks[0]), max(ymax, yticks[-1])
 
     def sx(xv: float) -> float:
-        return px0 + (xv - xmin) / (xmax - xmin) * pw
+        return px0 + (xv - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
 
     def sy(yv: float) -> float:
-        return py0 + (yv - ymin) / (ymax - ymin) * ph
+        return py0 + (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
 
-    # Grid & ticks
-    c.setFont(_FONT_REGULAR, 7.5)
-    for i in range(6):
-        fx = xmin + (xmax - xmin) * i / 5
-        xp = sx(fx)
-        c.setStrokeColor(colors.HexColor("#DCDCDC"))
-        c.setLineWidth(0.4)
-        c.line(xp, py0, xp, py0 + ph)
-        c.setFillColor(colors.black)
-        c.drawCentredString(xp, py0 - 3.8 * mm, f"{fx:.3g}")
-    for i in range(5):
-        fy = ymin + (ymax - ymin) * i / 4
-        yp = sy(fy)
-        c.setStrokeColor(colors.HexColor("#DCDCDC"))
-        c.setLineWidth(0.4)
-        c.line(px0, yp, px0 + pw, yp)
-        c.setFillColor(colors.black)
-        c.drawRightString(px0 - 2 * mm, yp - 1 * mm, f"{fy:.3g}")
+    y2_ticks: list[float] = []
+    y2_min_d, y2_max_d = 0.0, 1.0
+    if has_y2:
+        all_y2 = [v for s in sec_series for v in s.get("y", []) if math.isfinite(v)]
+        y2min, y2max = min(all_y2), max(all_y2)
+        if abs(y2max - y2min) < 1e-12:
+            y2min -= 1
+            y2max += 1
+        else:
+            p2 = (y2max - y2min) * 0.06
+            y2min = max(0.0, y2min - p2) if y2min >= 0 else (y2min - p2)
+            y2max += p2
+        y2_ticks = _nice_ticks(y2min, y2max, 5)
+        y2_min_d, y2_max_d = min(y2min, y2_ticks[0]), max(y2max, y2_ticks[-1])
 
-    # Plot frame
-    c.setStrokeColor(colors.black)
-    c.setLineWidth(0.8)
-    c.rect(px0, py0, pw, ph)
+    def sy2(yv: float) -> float:
+        return py0 + (yv - y2_min_d) / max(y2_max_d - y2_min_d, 1e-12) * ph
 
-    # Vector curves
-    palette = [colors.black, colors.HexColor("#1B4F72"), colors.HexColor("#8E1B1B"), colors.HexColor("#1E6B3A")]
-    for idx, s in enumerate(series):
-        pts = [(sx(xv), sy(yv)) for xv, yv in zip(s.get("x", []), s.get("y", [])) if math.isfinite(xv) and math.isfinite(yv)]
+    # Minor log gridlines & ticks
+    c.setStrokeColor(colors.HexColor("#EAEAEA"))
+    c.setLineWidth(0.3)
+    for xm in x_minor:
+        xp = sx(xm)
+        if px0 + 0.5 < xp < px0 + pw - 0.5:
+            c.line(xp, py0, xp, py0 + ph)
+            c.saveState()
+            c.setStrokeColor(colors.HexColor("#555555"))
+            c.line(xp, py0, xp, py0 + 1.0 * mm)
+            c.restoreState()
+    for ym in y_minor:
+        yp = sy(ym)
+        if py0 + 0.5 < yp < py0 + ph - 0.5:
+            c.line(px0, yp, px0 + pw, yp)
+            c.saveState()
+            c.setStrokeColor(colors.HexColor("#555555"))
+            c.line(px0, yp, px0 + 1.0 * mm, yp)
+            c.restoreState()
+
+    # Major grid & ticks
+    c.setFont(_FONT_REGULAR, 7.2)
+    last_x_r = -1e9
+    for xt in xticks:
+        xp = sx(xt)
+        if px0 - 0.5 <= xp <= px0 + pw + 0.5:
+            c.setStrokeColor(colors.HexColor("#D4D4D4"))
+            c.setLineWidth(0.45)
+            c.line(xp, py0, xp, py0 + ph)
+            c.setStrokeColor(colors.black)
+            c.line(xp, py0, xp, py0 - 1.2 * mm)
+            c.setFillColor(colors.black)
+            if log_x:
+                if xp - 7 >= last_x_r + 3:
+                    _draw_pdf_decade_label(c, xp, py0 - 4.0 * mm, int(round(xt)), align="center")
+                    last_x_r = xp + 7
+            else:
+                lbl = _fmt_tick(xt)
+                lw = c.stringWidth(lbl, _FONT_REGULAR, 7.2)
+                if xp - lw / 2 >= last_x_r + 3:
+                    c.drawCentredString(xp, py0 - 3.9 * mm, lbl)
+                    last_x_r = xp + lw / 2
+
+    last_y_p = -1e9
+    for yt in yticks:
+        yp = sy(yt)
+        if py0 - 0.5 <= yp <= py0 + ph + 0.5:
+            c.setStrokeColor(colors.HexColor("#D4D4D4"))
+            c.setLineWidth(0.45)
+            c.line(px0, yp, px0 + pw, yp)
+            c.setStrokeColor(colors.black)
+            c.line(px0 - 1.2 * mm, yp, px0, yp)
+            c.setFillColor(colors.black)
+            if abs(yp - last_y_p) >= 8.5:
+                if log_y:
+                    _draw_pdf_decade_label(c, px0 - 2.0 * mm, yp - 1.0 * mm, int(round(yt)), align="right")
+                else:
+                    c.setFont(_FONT_REGULAR, 7.2)
+                    c.drawRightString(px0 - 2.0 * mm, yp - 1.0 * mm, _fmt_tick(yt))
+                last_y_p = yp
+
+    if has_y2:
+        c.setFont(_FONT_REGULAR, 7.2)
+        for y2t in y2_ticks:
+            yp = sy2(y2t)
+            if py0 - 0.5 <= yp <= py0 + ph + 0.5:
+                c.setStrokeColor(colors.HexColor("#B02A37"))
+                c.setLineWidth(0.6)
+                c.line(px0 + pw, yp, px0 + pw + 1.2 * mm, yp)
+                c.setFillColor(colors.HexColor("#B02A37"))
+                c.drawString(px0 + pw + 2.0 * mm, yp - 1.0 * mm, _fmt_tick(y2t))
+
+    # Clipped vector curves & markers
+    palette = [
+        colors.black,
+        colors.HexColor("#1B4F72"),
+        colors.HexColor("#1E6B3A"),
+        colors.HexColor("#6C3483"),
+        colors.HexColor("#A04000"),
+    ]
+    sec_palette = [colors.HexColor("#B02A37"), colors.HexColor("#0D6EFD")]
+    dashes = [[], [4, 2], [1.5, 1.5], [5, 2, 1.5, 2]]
+
+    c.saveState()
+    clip = c.beginPath()
+    clip.rect(px0, py0, pw, ph)
+    c.clipPath(clip, stroke=0, fill=0)
+
+    for idx, s in enumerate(prim_series):
+        pts = [
+            (sx(_tx(xv)), sy(_ty(yv)))
+            for xv, yv in zip(s.get("x", []), s.get("y", []))
+            if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0) and (not log_y or yv > 0)
+        ]
         if len(pts) >= 2:
             c.setStrokeColor(palette[idx % len(palette)])
             c.setLineWidth(1.3)
+            dpat = dashes[idx % len(dashes)]
+            c.setDash(dpat) if dpat else c.setDash()
             path = c.beginPath()
             path.moveTo(pts[0][0], pts[0][1])
             for pt in pts[1:]:
                 path.lineTo(pt[0], pt[1])
             c.drawPath(path, stroke=1, fill=0)
 
+    for idx, s in enumerate(sec_series):
+        pts = [
+            (sx(_tx(xv)), sy2(yv))
+            for xv, yv in zip(s.get("x", []), s.get("y", []))
+            if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0)
+        ]
+        if len(pts) >= 2:
+            c.setStrokeColor(sec_palette[idx % len(sec_palette)])
+            c.setLineWidth(1.3)
+            c.setDash([4, 2])
+            path = c.beginPath()
+            path.moveTo(pts[0][0], pts[0][1])
+            for pt in pts[1:]:
+                path.lineTo(pt[0], pt[1])
+            c.drawPath(path, stroke=1, fill=0)
+
+    # Tolerance / limit markers
+    placed_mk_ys: list[float] = []
+    for mk in markers:
+        mv = mk.get("value")
+        if not isinstance(mv, (int, float)) or not math.isfinite(mv) or (log_y and mv <= 0):
+            continue
+        yp = sy(_ty(float(mv)))
+        if py0 <= yp <= py0 + ph:
+            c.setStrokeColor(colors.HexColor("#C62828"))
+            c.setLineWidth(0.9)
+            c.setDash([3.5, 2.5])
+            c.line(px0, yp, px0 + pw, yp)
+            c.setDash()
+            mk_lbl = str(mk.get("label", _fmt_tick(float(mv))))
+            c.setFont(_FONT_BOLD, 6.8)
+            lw = c.stringWidth(mk_lbl, _FONT_BOLD, 6.8) + 4
+            ly = (yp - 3.6 * mm) if (yp + 4.5 * mm > py0 + ph) else (yp + 1.4 * mm)
+            for prev_y in placed_mk_ys:
+                if abs(ly - prev_y) < 3.5 * mm:
+                    ly = max(py0 + 1.5 * mm, ly - 3.8 * mm)
+            placed_mk_ys.append(ly)
+            bx = px0 + pw - lw - 1.5 * mm
+            c.setFillColor(colors.white)
+            c.rect(bx, ly - 0.8 * mm, lw, 3.2 * mm, stroke=0, fill=1)
+            c.setFillColor(colors.HexColor("#C62828"))
+            c.drawRightString(px0 + pw - 2.2 * mm, ly, mk_lbl)
+    c.restoreState()
+
+    # Plot frame
+    c.setStrokeColor(colors.black)
+    c.setLineWidth(0.8)
+    c.setDash()
+    c.rect(px0, py0, pw, ph)
+
+    # Top legend strip (above plot frame -> zero overlap with curves)
+    if has_legend:
+        leg_y = py0 + ph + 2.2 * mm
+        c.setFont(_FONT_REGULAR, 7.0)
+        cur_x = px0
+        for idx, s in enumerate(prim_series):
+            lbl = str(s.get("label", f"y{idx+1}"))[:22]
+            item_w = 8 * mm + c.stringWidth(lbl, _FONT_REGULAR, 7.0) + 4 * mm
+            if cur_x + item_w > px0 + pw:
+                break
+            c.setStrokeColor(palette[idx % len(palette)])
+            c.setLineWidth(1.3)
+            dpat = dashes[idx % len(dashes)]
+            c.setDash(dpat) if dpat else c.setDash()
+            c.line(cur_x, leg_y + 1.0 * mm, cur_x + 5.5 * mm, leg_y + 1.0 * mm)
+            c.setDash()
+            c.setFillColor(colors.black)
+            c.drawString(cur_x + 7 * mm, leg_y, lbl)
+            cur_x += item_w
+        for idx, s in enumerate(sec_series):
+            lbl = f"{str(s.get('label', f'y2_{idx+1}'))[:18]} [Y2]"
+            item_w = 8 * mm + c.stringWidth(lbl, _FONT_REGULAR, 7.0) + 4 * mm
+            if cur_x + item_w > px0 + pw:
+                break
+            c.setStrokeColor(sec_palette[idx % len(sec_palette)])
+            c.setLineWidth(1.3)
+            c.setDash([4, 2])
+            c.line(cur_x, leg_y + 1.0 * mm, cur_x + 5.5 * mm, leg_y + 1.0 * mm)
+            c.setDash()
+            c.setFillColor(colors.HexColor("#B02A37"))
+            c.drawString(cur_x + 7 * mm, leg_y, lbl)
+            cur_x += item_w
+
+    # Title & axis labels
     c.setFillColor(colors.black)
     if region.plot_title:
-        c.setFont(_FONT_BOLD, 9)
-        c.drawCentredString(px0 + pw / 2, y_top - 4.5 * mm, region.plot_title)
-    c.setFont(_FONT_REGULAR, 8)
-    c.drawCentredString(px0 + pw / 2, y_bot + 1.5 * mm, region.x_label or "x")
+        c.setFont(_FONT_BOLD, 8.8)
+        c.drawCentredString(px0 + pw / 2, y_top - 4.0 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 4 * mm))
+    c.setFont(_FONT_REGULAR, 7.8)
+    c.drawCentredString(px0 + pw / 2, y_bot + 1.6 * mm, region.x_label or "x")
+    c.saveState()
+    c.translate(x + 3.5 * mm, py0 + ph / 2)
+    c.rotate(90)
+    c.drawCentredString(0, 0, region.y_label or "y")
+    c.restoreState()
+    if has_y2 and region.y2_label:
+        c.saveState()
+        c.setFillColor(colors.HexColor("#B02A37"))
+        c.translate(x + w - 3.2 * mm, py0 + ph / 2)
+        c.rotate(-90)
+        c.drawCentredString(0, 0, region.y2_label)
+        c.restoreState()
     c.restoreState()
 
 
@@ -340,6 +811,53 @@ def _build_math_latex(region: Region) -> str:
     return lhs_tex
 
 
+def _estimate_region_min_height(
+    c: canvas.Canvas,
+    math_renderer: PdfMathRenderer,
+    region: Region,
+    usable_w: float,
+) -> float:
+    """Estimate the minimum indivisible vertical height of a region for keep-together page breaks."""
+    if region.kind == "area":
+        return 10.0 * mm
+    if region.kind == "text":
+        is_hdr = region.text_style in ("title", "heading")
+        fname = _FONT_BOLD if is_hdr else _FONT_REGULAR
+        fsize = 12 if region.text_style == "title" else (11 if region.text_style == "heading" else 10)
+        lines = _wrap_text(c, region.text or "", fname, fsize, usable_w)
+        # Keep short paragraphs (<= 6 lines) and all headings intact; long paragraphs keep at least 2 lines
+        keep_lines = len(lines) if (is_hdr or len(lines) <= 6) else 2
+        return keep_lines * 5.0 * mm + 4.5 * mm
+    if region.kind == "math":
+        tex = _build_math_latex(region)
+        box, scale = math_renderer.measure_latex(c, tex, max_width=usable_w - 6 * mm)
+        err_h = (5.0 * mm) if (region.result and not region.result.ok and region.result.error) else 0.0
+        return max(9.5 * mm, box.height * scale + 6.5) + err_h
+    if region.kind == "plot":
+        return 74.0 * mm + 6.0 * mm
+    if region.kind == "table":
+        row_h = 6.5 * mm
+        return (
+            (5.5 * mm if region.table_name else 0.0)
+            + (row_h if region.headers else 0.0)
+            + min(2, len(region.rows)) * row_h
+            + 5.0 * mm
+        )
+    if region.kind == "solve":
+        eq_texes = [expr_to_latex(f"{k} := {v}") for k, v in region.guesses.items()]
+        eq_texes.extend(expr_to_latex(constr) for constr in region.constraints)
+        if region.result and region.result.ok and region.result.latex:
+            eq_texes.append(region.result.latex)
+        return 12.0 * mm + sum(
+            max(8.0 * mm, math_renderer.measure_latex(c, t, usable_w - 12 * mm)[0].height + 4.0)
+            for t in eq_texes
+        )
+    if region.kind == "program":
+        code_lines = (region.program_code or "").splitlines()
+        return (len(code_lines) + 2) * 4.5 * mm + 10.0 * mm
+    return 12.0 * mm
+
+
 def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: int) -> int:
     ps: PageSettings = worksheet.page_settings
     base_size = LETTER if ps.paper_size == "Letter" else A4
@@ -351,31 +869,48 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
 
     math_renderer = PdfMathRenderer(_FONT_REGULAR, _FONT_ITALIC, _FONT_BOLD, base_size=10.5)
 
-    left_margin = (25 if ps.gost_frame else ps.margin_left_mm) * mm
-    right_margin = (10 if ps.gost_frame else ps.margin_right_mm) * mm
-    top_margin = (12 if ps.gost_frame else ps.margin_top_mm) * mm
-    bottom_limit = (25 if ps.gost_frame else ps.margin_bottom_mm) * mm
+    has_gost_header = bool(ps.header_text or ps.header_date or ps.gost_stamp.organization or worksheet.metadata.get("date"))
+    has_std_header = bool(ps.header_text or worksheet.title or ps.header_date or ps.gost_stamp.organization or worksheet.metadata.get("date"))
+    has_std_footer = bool(ps.show_page_numbers or ps.footer_text or ps.gost_stamp.organization or worksheet.author)
+
+    left_margin = (25.0 if ps.gost_frame else ps.margin_left_mm) * mm
+    right_margin = (10.0 if ps.gost_frame else ps.margin_right_mm) * mm
+    if ps.gost_frame:
+        top_margin = (16.5 if has_gost_header else 12.0) * mm
+        bottom_limit = (27.5 if ps.footer_text else 24.5) * mm
+    else:
+        top_margin = max(ps.margin_top_mm, 17.5 if has_std_header else ps.margin_top_mm) * mm
+        bottom_limit = max(ps.margin_bottom_mm, 17.5 if has_std_footer else ps.margin_bottom_mm) * mm
+
     usable_w = page_w - left_margin - right_margin
+    usable_page_h = page_h - top_margin - bottom_limit
 
     pages_drawn = 1
     y = page_h - top_margin
 
     def _start_page(page_no: int) -> float:
+        tot = max(total_pages_hint, page_no)
         if ps.gost_frame:
             stamp = ps.gost_stamp.model_copy()
             if not stamp.title:
                 stamp.title = worksheet.title
             if not stamp.author:
                 stamp.author = worksheet.author
-            _draw_gost_frame(c, page_w, page_h, stamp, page_no, max(total_pages_hint, page_no))
+            _draw_gost_frame(c, page_w, page_h, stamp, page_no, tot)
+        _draw_page_headers_footers(c, page_w, page_h, worksheet, page_no, tot, left_margin, right_margin)
         return page_h - top_margin
 
-    def _ensure_space(needed: float) -> None:
+    def _new_page() -> None:
         nonlocal y, pages_drawn
-        if y - needed < bottom_limit:
-            c.showPage()
-            pages_drawn += 1
-            y = _start_page(pages_drawn)
+        c.showPage()
+        pages_drawn += 1
+        y = _start_page(pages_drawn)
+
+    def _ensure_space(needed: float) -> None:
+        # Never force an empty page if block itself exceeds total page height
+        eff_needed = min(needed, usable_page_h - 2 * mm)
+        if y - eff_needed < bottom_limit and y < (page_h - top_margin - 1.0 * mm):
+            _new_page()
 
     y = _start_page(1)
 
@@ -383,7 +918,7 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
     if worksheet.title:
         c.setFont(_FONT_BOLD, 14)
         c.setFillColor(colors.black)
-        c.drawCentredString(left_margin + usable_w / 2, y - 5 * mm, worksheet.title)
+        c.drawCentredString(left_margin + usable_w / 2, y - 5 * mm, _truncate_pdf_text(c, worksheet.title, _FONT_BOLD, 14, usable_w))
         y -= 11 * mm
     if worksheet.description:
         c.setFont(_FONT_REGULAR, 9.5)
@@ -404,11 +939,19 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
                 return True
         return False
 
-    for region in ordered_regions:
-        if _hidden_in_area(region):
-            continue
+    visible_regions = [r for r in ordered_regions if not _hidden_in_area(r)]
+
+    for r_idx, region in enumerate(visible_regions):
+        next_region = visible_regions[r_idx + 1] if (r_idx + 1) < len(visible_regions) else None
+
         if region.kind == "area":
-            _ensure_space(10 * mm)
+            hdr_h = _estimate_region_min_height(c, math_renderer, region, usable_w)
+            keep_h = hdr_h
+            if next_region is not None and not region.area_collapsed:
+                next_h = _estimate_region_min_height(c, math_renderer, next_region, usable_w)
+                if hdr_h + next_h <= usable_page_h:
+                    keep_h = hdr_h + next_h
+            _ensure_space(keep_h)
             c.setFont(_FONT_BOLD, 10.5)
             c.setFillColor(colors.black)
             suffix = " [свёрнуто]" if region.area_collapsed else ""
@@ -418,17 +961,35 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             c.line(left_margin, y - 1.8 * mm, left_margin + usable_w, y - 1.8 * mm)
             y -= 7 * mm
             continue
+
         if region.kind == "text":
             is_hdr = region.text_style in ("title", "heading")
-            if is_hdr and y < page_h - top_margin - 10 * mm:
-                y -= 4.5 * mm
+            pre_gap = (4.5 * mm) if (is_hdr and y < page_h - top_margin - 10 * mm) else 0.0
             fname = _FONT_BOLD if is_hdr else _FONT_REGULAR
             fsize = 12 if region.text_style == "title" else (11 if region.text_style == "heading" else 10)
             lines = _wrap_text(c, region.text or "", fname, fsize, usable_w)
-            _ensure_space(len(lines) * 5.2 * mm + 5 * mm)
+            text_h = len(lines) * 5.0 * mm + 3.5 * mm
+
+            # Keep headings/titles together with the following formula, plot, table, or paragraph
+            if is_hdr and next_region is not None:
+                next_h = _estimate_region_min_height(c, math_renderer, next_region, usable_w)
+                if pre_gap + text_h + next_h <= usable_page_h and y - (pre_gap + text_h + next_h) < bottom_limit:
+                    _new_page()
+                    pre_gap = 0.0
+            elif len(lines) <= 6:
+                _ensure_space(pre_gap + text_h)
+            else:
+                _ensure_space(pre_gap + 2 * 5.0 * mm + 3.0 * mm)
+
+            if pre_gap > 0 and y < page_h - top_margin - 10 * mm:
+                y -= pre_gap
             c.setFont(fname, fsize)
             c.setFillColor(colors.black)
-            for line in lines:
+            for li, line in enumerate(lines):
+                if y - 5.0 * mm < bottom_limit:
+                    _new_page()
+                    c.setFont(fname, fsize)
+                    c.setFillColor(colors.black)
                 c.drawString(left_margin, y, line)
                 y -= 5.0 * mm
             y -= 3.0 * mm
@@ -436,8 +997,9 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
         elif region.kind == "math":
             tex = _build_math_latex(region)
             box, scale = math_renderer.measure_latex(c, tex, max_width=usable_w - 6 * mm)
-            needed = max(9 * mm, box.height * scale + 5.0)
-            _ensure_space(needed + (5 * mm if region.result and not region.result.ok else 0))
+            err_h = (5.0 * mm) if (region.result and not region.result.ok and region.result.error) else 0.0
+            needed = max(9.5 * mm, box.height * scale + 6.5) + err_h
+            _ensure_space(needed)
             used = math_renderer.draw_latex(c, tex, left_margin + 3 * mm, y, max_width=usable_w - 6 * mm)
             y -= used + 2.5
             if region.result and not region.result.ok and region.result.error:
@@ -483,9 +1045,7 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
                 _draw_tbl_row(hdr_cells, is_hdr=True)
             for r in region.rows:
                 if y - row_h < bottom_limit:
-                    c.showPage()
-                    pages_drawn += 1
-                    y = _start_page(pages_drawn)
+                    _new_page()
                     if hdr_cells is not None:
                         _draw_tbl_row(hdr_cells, is_hdr=True)
                 _draw_tbl_row(r, is_hdr=False)
@@ -516,12 +1076,15 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             y -= 6 * mm
 
         elif region.kind == "program":
-            if y < page_h - top_margin - 10 * mm:
-                y -= 4.5 * mm
             code_lines = (region.program_code or "").splitlines()
             hdr = f"Программный блок ({region.program_lang}): {region.program_target}" if region.program_target else f"Программный блок ({region.program_lang})"
-            total_h = (len(code_lines) + 2) * 4.5 * mm + 8 * mm
-            _ensure_space(total_h)
+            total_h = (len(code_lines) + 2) * 4.5 * mm + 10 * mm
+            if total_h <= usable_page_h:
+                _ensure_space(total_h)
+            else:
+                _ensure_space(20 * mm)
+            if y < page_h - top_margin - 10 * mm:
+                y -= 4.5 * mm
             c.setFont(_FONT_BOLD, 9.5)
             c.setFillColor(colors.black)
             c.drawString(left_margin, y, hdr)
@@ -529,6 +1092,13 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             bar_top = y + 2 * mm
             c.setFont(_FONT_MONO, 8.5)
             for cl in code_lines:
+                if y - 4.5 * mm < bottom_limit:
+                    c.setStrokeColor(colors.black)
+                    c.setLineWidth(1.2)
+                    c.line(left_margin + 2.5 * mm, bar_top, left_margin + 2.5 * mm, y + 2 * mm)
+                    _new_page()
+                    bar_top = y + 2 * mm
+                    c.setFont(_FONT_MONO, 8.5)
                 c.drawString(left_margin + 5 * mm, y, cl[:95])
                 y -= 4.2 * mm
             c.setStrokeColor(colors.black)
@@ -536,12 +1106,15 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             c.line(left_margin + 2.5 * mm, bar_top, left_margin + 2.5 * mm, y + 2 * mm)
             if region.result and region.result.ok and region.result.latex:
                 tgt = f"{expr_to_latex(region.program_target)} = " if region.program_target else ""
-                used = math_renderer.draw_latex(c, f"{tgt}{region.result.latex}", left_margin + 5 * mm, y, max_width=usable_w - 10 * mm)
+                res_tex = f"{tgt}{region.result.latex}"
+                rbox, rscale = math_renderer.measure_latex(c, res_tex, max_width=usable_w - 10 * mm)
+                _ensure_space(max(9 * mm, rbox.height * rscale + 5))
+                used = math_renderer.draw_latex(c, res_tex, left_margin + 5 * mm, y, max_width=usable_w - 10 * mm)
                 y -= used + 2.0
             y -= 4 * mm
 
         elif region.kind == "plot":
-            plot_h = 68 * mm
+            plot_h = 74 * mm
             _ensure_space(plot_h + 6 * mm)
             _draw_vector_plot(c, region, left_margin, y, usable_w, plot_h)
             y -= plot_h + 6 * mm
@@ -551,13 +1124,13 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
 
 
 def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
-    """Export an evaluated OpenMath `Worksheet` into a vector 2D-math PDF (A4/Letter, optional GOST frame)."""
+    """Export an evaluated OpenMath `Worksheet` into a vector 2D-math PDF (A4/Letter, headers/footers, optional GOST frame)."""
     _register_unicode_fonts()
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
 
-    # Two-pass render when GOST frame is enabled so page counter shows exact `Лист N / Total`
+    # Two-pass render whenever document has >1 page so `Лист X из Y` is exact on every page
     pages = _render_pdf_pass(worksheet, dst, total_pages_hint=1)
-    if worksheet.page_settings.gost_frame and pages > 1:
+    if pages > 1:
         _render_pdf_pass(worksheet, dst, total_pages_hint=pages)
     return dst

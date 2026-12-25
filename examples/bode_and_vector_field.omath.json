@@ -1,0 +1,217 @@
+{
+  "schema_version": "1.0",
+  "title": "Логарифмическая АЧХ (Боде) RLC-фильтра и 2D поле скоростей",
+  "author": "Инженер-расчетчик",
+  "description": "Инженерный расчет амплитудно-частотной характеристики колебательного звена 2-го порядка в логарифмическом масштабе (декадная сетка 10^k с уровнем среза -3 дБ) и визуализация 2D векторного поля скоростей вихревого течения (Quiver).",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "width_mm": 210.0,
+    "height_mm": 297.0,
+    "margin_top_mm": 18.0,
+    "margin_bottom_mm": 18.0,
+    "margin_left_mm": 20.0,
+    "margin_right_mm": 10.0,
+    "show_grid": true,
+    "grid_step_mm": 5.0,
+    "gost_frame": false,
+    "gost_stamp": {
+      "document_code": "ОМ-АЧХ-02",
+      "title": "АЧХ Боде и 2D векторное поле",
+      "organization": "КБ Приборостроения",
+      "author": "Инженер",
+      "checker": "Вед. инженер",
+      "sheet_number": 1,
+      "sheets_total": 2
+    },
+    "precision": 4,
+    "origin": 0,
+    "header_text": "Расчет АЧХ RLC-фильтра и поля скоростей",
+    "footer_text": "КБ Приборостроения · Расчетная записка",
+    "header_date": "2026",
+    "show_page_numbers": true
+  },
+  "regions": [
+    {
+      "id": "r_h1",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 20.0,
+      "width": 170.0,
+      "text": "1. Параметры RLC-фильтра низких частот и логарифмическая АЧХ (Боде)",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_L",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 32.0,
+      "width": 80.0,
+      "expression": "L_f := 10 mH",
+      "operator": "define"
+    },
+    {
+      "id": "r_C",
+      "kind": "math",
+      "page": 1,
+      "x": 105.0,
+      "y": 32.0,
+      "width": 85.0,
+      "expression": "C_f := 2.53 uF",
+      "operator": "define"
+    },
+    {
+      "id": "r_f0",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 46.0,
+      "width": 170.0,
+      "expression": "f_0 := 1 / (2 * pi * sqrt(L_f * C_f))",
+      "operator": "define_eval",
+      "result_unit": "Hz"
+    },
+    {
+      "id": "r_z1",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 62.0,
+      "width": 80.0,
+      "expression": "zeta_1 := 0.25",
+      "operator": "define"
+    },
+    {
+      "id": "r_z2",
+      "kind": "math",
+      "page": 1,
+      "x": 105.0,
+      "y": 62.0,
+      "width": 85.0,
+      "expression": "zeta_2 := 0.707",
+      "operator": "define"
+    },
+    {
+      "id": "r_cut",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 74.0,
+      "width": 170.0,
+      "expression": "H_cut := 1 / sqrt(2)",
+      "operator": "define_eval"
+    },
+    {
+      "id": "r_H1",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 89.0,
+      "width": 170.0,
+      "expression": "H_res(f) := 1 / sqrt((1 - (f / f_0)^2)^2 + (2 * zeta_1 * f / f_0)^2)",
+      "operator": "define"
+    },
+    {
+      "id": "r_H2",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 114.0,
+      "width": 170.0,
+      "expression": "H_but(f) := 1 / sqrt((1 - (f / f_0)^2)^2 + (2 * zeta_2 * f / f_0)^2)",
+      "operator": "define"
+    },
+    {
+      "id": "r_plot_bode",
+      "kind": "plot",
+      "page": 1,
+      "x": 20.0,
+      "y": 144.0,
+      "width": 170.0,
+      "plot_type": "xy",
+      "plot_title": "АЧХ RLC-фильтра |H(f)| (логарифмическая шкала, декадная сетка)",
+      "plot_exprs": ["H_res(f)", "H_but(f)"],
+      "plot_markers": ["H_cut"],
+      "plot_var": "f",
+      "x_min": "10 Hz",
+      "x_max": "100000 Hz",
+      "x_unit": "Hz",
+      "y_unit": "",
+      "x_label": "Частота f",
+      "y_label": "|H(f)|",
+      "log_x": true,
+      "log_y": true,
+      "samples": 180
+    },
+    {
+      "id": "r_h2",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 20.0,
+      "width": 170.0,
+      "text": "2. 2D векторное поле скоростей (Quiver) вихревого течения с обтеканием",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_U0",
+      "kind": "math",
+      "page": 2,
+      "x": 20.0,
+      "y": 34.0,
+      "width": 80.0,
+      "expression": "U_0 := 1.2",
+      "operator": "define"
+    },
+    {
+      "id": "r_Gamma",
+      "kind": "math",
+      "page": 2,
+      "x": 105.0,
+      "y": 34.0,
+      "width": 85.0,
+      "expression": "Gamma := 3.5",
+      "operator": "define"
+    },
+    {
+      "id": "r_rc",
+      "kind": "math",
+      "page": 2,
+      "x": 20.0,
+      "y": 48.0,
+      "width": 170.0,
+      "expression": "r_core := 0.8",
+      "operator": "define"
+    },
+    {
+      "id": "r_plot_quiver",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 66.0,
+      "width": 170.0,
+      "plot_type": "quiver",
+      "plot_title": "Поле скоростей V(x, y) = (u, v) суперпозиции потока и вихря Рэнкина",
+      "plot_exprs": [
+        "U_0 - Gamma * y / (x^2 + y^2 + r_core^2)",
+        "Gamma * x / (x^2 + y^2 + r_core^2)"
+      ],
+      "plot_var": "x",
+      "plot_var_y": "y",
+      "x_min": "-3",
+      "x_max": "3",
+      "y_min": "-3",
+      "y_max": "3",
+      "x_label": "x [м]",
+      "y_label": "y [м]",
+      "z_label": "|V| [м/с]",
+      "samples": 13
+    }
+  ],
+  "metadata": {
+    "domain": "signal_and_fluid_mechanics",
+    "date": "2026"
+  }
+}

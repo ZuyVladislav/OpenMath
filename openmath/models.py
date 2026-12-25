@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class GostStamp(BaseModel):
@@ -37,6 +37,8 @@ class PageSettings(BaseModel):
     origin: int = 0  # Mathcad ORIGIN (0 or 1)
     header_text: str = ""
     footer_text: str = ""
+    header_date: str = ""
+    show_page_numbers: bool = True
 
 
 class EvalResult(BaseModel):
@@ -88,7 +90,7 @@ class Region(BaseModel):
     column_units: list[str] = Field(default_factory=list)
 
     # Plot region fields
-    plot_type: Literal["xy", "contour", "surface3d"] = "xy"
+    plot_type: Literal["xy", "contour", "surface3d", "quiver"] = "xy"
     plot_title: str = ""
     plot_exprs: list[str] = Field(default_factory=list)
     plot_secondary_exprs: list[str] = Field(default_factory=list)
@@ -140,6 +142,40 @@ class Region(BaseModel):
 
     # Computed output (populated by evaluator)
     result: EvalResult | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_log_aliases(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "x_log" in data and "log_x" not in data:
+                data = dict(data)
+                data["log_x"] = bool(data.pop("x_log"))
+            elif "x_log" in data:
+                data = dict(data)
+                data.pop("x_log", None)
+            if "y_log" in data and "log_y" not in data:
+                data = dict(data)
+                data["log_y"] = bool(data.pop("y_log"))
+            elif "y_log" in data:
+                data = dict(data)
+                data.pop("y_log", None)
+        return data
+
+    @property
+    def x_log(self) -> bool:
+        return self.log_x
+
+    @x_log.setter
+    def x_log(self, value: bool) -> None:
+        self.log_x = bool(value)
+
+    @property
+    def y_log(self) -> bool:
+        return self.log_y
+
+    @y_log.setter
+    def y_log(self, value: bool) -> None:
+        self.log_y = bool(value)
 
 
 class Worksheet(BaseModel):

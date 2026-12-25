@@ -62,7 +62,7 @@ def test_generate_10_diverse_engineering_docx_reports(tmp_path: pathlib.Path):
         )
     )
 
-    assert len(worksheets) == 10
+    assert len(worksheets) >= 10
     for name, ws in worksheets:
         ev = evaluate_worksheet(ws)
         out = export_docx(ev, tmp_path / f"{name}.docx")
