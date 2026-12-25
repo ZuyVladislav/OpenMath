@@ -19,9 +19,29 @@ from openmath.mcdx.namespaces import A4_HEIGHT_PX, PX_PER_MM, localname
 from openmath.models import EvalResult, PageSettings, Region, Worksheet
 
 
+_CONSTANT_LABEL_MAP = {
+    "c": "c_0",
+    "g": "g_0",
+    "h": "h_planck",
+    "ℏ": "hbar",
+    "k": "k_B",
+    "R": "R_gas",
+    "NA": "N_A",
+    "ec": "e_charge",
+    "me": "m_e",
+    "mp": "m_p",
+    "ε0": "eps_0",
+    "μ0": "mu_0",
+    "G": "G_grav",
+    "σ": "sigma_sb",
+    "Φ0": "Phi_0",
+    "γ": "euler_gamma",
+    "∞": "inf",
+}
+
+
 def _extract_id_text(el: etree._Element) -> str:
-    """Extract identifier name from <ml:id>, preserving Mathcad subscript conventions."""
-    # Mathcad Prime sometimes embeds subscript in child elements or plain text
+    """Extract identifier name from <ml:id>, preserving Mathcad subscript and CONSTANT label semantics."""
     parts: list[str] = []
     if el.text:
         parts.append(el.text)
@@ -35,7 +55,12 @@ def _extract_id_text(el: etree._Element) -> str:
                 parts.append(txt)
         if child.tail:
             parts.append(child.tail)
-    return "".join(parts).strip()
+    name = "".join(parts).strip()
+    if (el.get("labels") or "").upper() == "CONSTANT" and name in _CONSTANT_LABEL_MAP:
+        return _CONSTANT_LABEL_MAP[name]
+    if name == "∞":
+        return "inf"
+    return name
 
 
 def _parse_ml_node(el: etree._Element | None) -> str:
@@ -179,11 +204,37 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             return f"matrow({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
         if op_tag == "vectorize" and len(args) >= 1:
             return _parse_ml_node(args[0])
-        if op_tag in ("and", "or", "xor") and len(args) >= 2:
-            py_op = {"and": " and ", "or": " or ", "xor": " ^ "}[op_tag]
+        if op_tag == "xor" and len(args) == 2:
+            return f"xor({_parse_ml_node(args[0])}, {_parse_ml_node(args[1])})"
+        if op_tag in ("and", "or") and len(args) >= 2:
+            py_op = {"and": " and ", "or": " or "}[op_tag]
             return "(" + py_op.join(_parse_ml_node(a) for a in args) + ")"
         if op_tag == "not" and len(args) == 1:
             return f"(not ({_parse_ml_node(args[0])}))"
+        if op_tag == "summation" and len(args) >= 1:
+            # Mathcad <ml:apply><ml:summation/><ml:lambda><ml:boundVars>v</ml:boundVars><body/></ml:lambda>[<upperBound>][<lowerBound>]</ml:apply>
+            lam = args[0]
+            var_s = ""
+            body_s = ""
+            if localname(lam.tag) == "lambda":
+                lch = list(lam)
+                if len(lch) >= 2:
+                    var_s = _parse_ml_node(lch[0]).strip()
+                    body_s = _parse_ml_node(lch[1]).strip()
+            else:
+                body_s = _parse_ml_node(lam).strip()
+            lo_s, hi_s = "", ""
+            for extra in args[1:]:
+                et = localname(extra.tag)
+                if et == "lowerBound":
+                    lo_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+                elif et == "upperBound":
+                    hi_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+            if not var_s:
+                return f"sum_vec({body_s})"
+            if lo_s and hi_s:
+                return f"summation({body_s}, {var_s}, {lo_s}, {hi_s})"
+            return f"summation({body_s}, {var_s})"
         if op_tag == "indexer" and len(args) >= 2:
             arr_s = _parse_ml_node(args[0])
             idx_s = ", ".join(_parse_ml_node(a) for a in args[1:])
@@ -321,15 +372,16 @@ def _parse_cached_results(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _iter_regions(container: etree._Element) -> list[etree._Element]:
-    """Flatten top-level <region> elements, descending into collapsible <Area> containers."""
-    found: list[etree._Element] = []
+def _iter_regions(container: etree._Element, y_offset: float = 0.0) -> list[tuple[etree._Element, float]]:
+    """Flatten top-level <region> elements, descending into collapsible <Area> containers with accumulated top offset."""
+    found: list[tuple[etree._Element, float]] = []
     for reg in container.xpath("./*[local-name()='region']"):
+        reg_top = float(reg.get("top") or 0.0) + y_offset
         area_regions = reg.xpath("./*[local-name()='Area']/*[local-name()='regions']")
         if area_regions:
-            found.extend(_iter_regions(area_regions[0]))
+            found.extend(_iter_regions(area_regions[0], y_offset=reg_top))
         else:
-            found.append(reg)
+            found.append((reg, reg_top))
     return found
 
 
@@ -505,9 +557,8 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
         regs_containers = ws_root.xpath("./*[local-name()='regions']")
         region_els = _iter_regions(regs_containers[0]) if regs_containers else []
 
-        for idx, reg_el in enumerate(region_els):
+        for idx, (reg_el, top_px) in enumerate(region_els):
             rid_attr = reg_el.get("region-id") or str(idx)
-            top_px = float(reg_el.get("top") or 0.0)
             left_px = float(reg_el.get("left") or 0.0)
             width_px = float(reg_el.get("actualWidth") or reg_el.get("width") or 400.0)
 

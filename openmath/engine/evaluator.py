@@ -15,6 +15,7 @@ import ast
 import copy
 import math
 import re
+import unicodedata
 from typing import Any
 
 import numpy as np
@@ -84,8 +85,55 @@ def _abs_fn(x):
     return abs(x)
 
 
-def _matrix_fn(data):
-    return np.array(data, dtype=float)
+def _matrix_fn(*args):
+    """Supports both matrix([[...]]) and Mathcad 3-arg constructor matrix(rows, cols, f)."""
+    if len(args) == 3 and callable(args[2]):
+        r_cnt = int(round(float(_strip_if_dimensionless(args[0]))))
+        c_cnt = int(round(float(_strip_if_dimensionless(args[1]))))
+        fn = args[2]
+        rows = [[float(_strip_if_dimensionless(fn(r, c))) for c in range(c_cnt)] for r in range(r_cnt)]
+        return np.array(rows, dtype=float)
+    data = args[0]
+    try:
+        return np.array(data, dtype=float)
+    except (ValueError, TypeError):
+        return np.array(data, dtype=object)
+
+
+def _mc_ln(x):
+    if isinstance(x, pint.Quantity):
+        if not x.dimensionless:
+            raise pint.DimensionalityError(x.units, "dimensionless")
+        x = float(x.to(get_ureg().dimensionless).magnitude)
+    if isinstance(x, (int, float)) and x < 0:
+        import cmath
+        return cmath.log(x)
+    return _math_unary(math.log, x)
+
+
+def _mc_min(*args):
+    if len(args) == 1:
+        a = args[0]
+        if isinstance(a, pint.Quantity):
+            return get_ureg().Quantity(float(np.min(a.magnitude)), a.units)
+        return float(np.min(np.asarray(a, dtype=float)))
+    return min(args)
+
+
+def _mc_max(*args):
+    if len(args) == 1:
+        a = args[0]
+        if isinstance(a, pint.Quantity):
+            return get_ureg().Quantity(float(np.max(a.magnitude)), a.units)
+        return float(np.max(np.asarray(a, dtype=float)))
+    return max(args)
+
+
+def _mc_log(x, base=None):
+    xv = float(_strip_if_dimensionless(x))
+    if base is None:
+        return math.log10(xv)
+    return math.log(xv, float(_strip_if_dimensionless(base)))
 
 
 def _det_fn(m):
@@ -152,7 +200,7 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "asin": lambda x: ureg.Quantity(_math_unary(math.asin, x), "rad"),
         "acos": lambda x: ureg.Quantity(_math_unary(math.acos, x), "rad"),
         "atan": lambda x: ureg.Quantity(_math_unary(math.atan, x), "rad"),
-        "atan2": lambda y, x: ureg.Quantity(
+        "atan2": lambda x, y: ureg.Quantity(
             math.atan2(
                 float(y.to_base_units().magnitude if isinstance(y, pint.Quantity) else y),
                 float(x.to_base_units().magnitude if isinstance(x, pint.Quantity) else x),
@@ -165,14 +213,14 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "sqrt": _sqrt_fn,
         "abs": _abs_fn,
         "exp": lambda x: _math_unary(math.exp, x),
-        "ln": lambda x: _math_unary(math.log, x),
-        "log": lambda x: _math_unary(math.log10, x),
+        "ln": _mc_ln,
+        "log": _mc_log,
         "log10": lambda x: _math_unary(math.log10, x),
         "ceil": lambda x: math.ceil(float(_strip_if_dimensionless(x))),
         "floor": lambda x: math.floor(float(_strip_if_dimensionless(x))),
         "round": lambda x, n=0: round(float(_strip_if_dimensionless(x)), int(n)),
-        "min": lambda *args: min(args[0]) if len(args) == 1 and isinstance(args[0], (list, tuple, np.ndarray)) else min(args),
-        "max": lambda *args: max(args[0]) if len(args) == 1 and isinstance(args[0], (list, tuple, np.ndarray)) else max(args),
+        "min": _mc_min,
+        "max": _mc_max,
         "mean": lambda a: np.mean(a.magnitude) * a.units if isinstance(a, pint.Quantity) else float(np.mean(a)),
         "stdev": lambda a: np.std(a.magnitude, ddof=1) * a.units if isinstance(a, pint.Quantity) else float(np.std(a, ddof=1)),
         # Matrices & linear algebra
@@ -204,7 +252,11 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     if not s:
         return s
 
+    # Replace math set symbols BEFORE NFKC (since NFKC turns ℤ->Z, ℝ->R, ℂ->C)
+    s = s.replace("ℤ", "Z_set").replace("ℝ", "R_set").replace("ℂ", "C_set").replace("ℚ", "Q_set")
+    s = s.replace("∞", "inf")
     # Replace Unicode operators
+    s = unicodedata.normalize("NFKC", s)
     s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("−", "-").replace("–", "-")
     s = s.replace("≡", ":=")
@@ -335,9 +387,22 @@ def _eval_calculus_calls(expr: str, env: dict[str, Any], defined_vars: set[str])
                 sym_expr = sp.sympify(body_src)
                 return sp.diff(sym_expr, sym_x)
 
-        if fname == "summation" and len(tree.body.args) == 4:
+        if fname == "summation" and len(tree.body.args) in (2, 4):
             body_src = ast.unparse(tree.body.args[0])
             var_name = ast.unparse(tree.body.args[1]).strip()
+            if len(tree.body.args) == 2:
+                # Range-variable summation: iterate over already-defined range vector `var_name`
+                seq = env.get(var_name)
+                if seq is None:
+                    raise NameError(f"Range variable '{var_name}' is not defined")
+                it_vals = seq.magnitude if isinstance(seq, pint.Quantity) else seq
+                acc = None
+                for idx in it_vals:
+                    le = dict(env)
+                    le[var_name] = int(round(float(idx))) if float(idx).is_integer() else float(idx)
+                    term = _eval_ast_expr(body_src, le, defined_vars | {var_name})
+                    acc = term if acc is None else (acc + term)
+                return acc if acc is not None else 0.0
             start = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)))))
             end = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars)))))
             acc = None
@@ -449,6 +514,10 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
                 idx = int(_strip_if_dimensionless(idx)) - orig
             return target[idx]
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in ("summation", "integrate", "diff"):
+                sub_res = _eval_calculus_calls(ast.unparse(node), env, defined_vars)
+                if sub_res is not None:
+                    return sub_res
             fn = _visit(node.func)
             args = [_visit(a) for a in node.args]
             kwargs = {kw.arg: _visit(kw.value) for kw in node.keywords if kw.arg}
@@ -746,13 +815,54 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 # Split definition vs evaluation
                 if ":=" in raw:
                     lhs_raw, rhs_raw = raw.split(":=", 1)
-                    lhs = lhs_raw.strip()
+                    lhs = unicodedata.normalize("NFKC", lhs_raw.strip())
                     rhs = rhs_raw.strip()
                     # Check trailing '=' in define_eval (e.g. "sigma := M / W =")
                     inline_eval = region.operator == "define_eval"
                     if rhs.endswith("=") and not rhs.endswith("==") and not rhs.endswith("<=") and not rhs.endswith(">="):
                         rhs = rhs[:-1].strip()
                         inline_eval = True
+
+                    # Indexed vector/matrix definition using range variables: X[i] := expr or M[i, j] := expr
+                    idx_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]$", lhs)
+                    if idx_m:
+                        arr_name = idx_m.group(1)
+                        idx_exprs = [s.strip() for s in idx_m.group(2).split(",")]
+                        orig = int(env.get("ORIGIN", 0))
+                        if len(idx_exprs) == 1:
+                            ivar = idx_exprs[0]
+                            rng = env.get(ivar)
+                            if isinstance(rng, (np.ndarray, list, tuple)):
+                                vals = []
+                                for iv in rng:
+                                    le = dict(env)
+                                    le[ivar] = int(round(float(iv)))
+                                    vals.append(_eval_ast_expr(preprocess_expression(rhs, defined_vars | {ivar}), le, defined_vars | {ivar}))
+                                out_arr = np.array([float(v.magnitude if isinstance(v, pint.Quantity) else v) for v in vals], dtype=float)
+                                env[arr_name] = out_arr
+                                defined_vars.add(arr_name)
+                                jval, disp, u_short, res_tex = _format_value(out_arr, region.result_unit, precision)
+                                region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                                continue
+                        elif len(idx_exprs) == 2:
+                            iv1, iv2 = idx_exprs
+                            r1, r2 = env.get(iv1), env.get(iv2)
+                            if isinstance(r1, (np.ndarray, list, tuple)) and isinstance(r2, (np.ndarray, list, tuple)):
+                                mat_rows = []
+                                for v1 in r1:
+                                    row_vals = []
+                                    for v2 in r2:
+                                        le = dict(env)
+                                        le[iv1] = int(round(float(v1)))
+                                        le[iv2] = int(round(float(v2)))
+                                        row_vals.append(_eval_ast_expr(preprocess_expression(rhs, defined_vars | {iv1, iv2}), le, defined_vars | {iv1, iv2}))
+                                    mat_rows.append([float(v.magnitude if isinstance(v, pint.Quantity) else v) for v in row_vals])
+                                out_mat = np.array(mat_rows, dtype=float)
+                                env[arr_name] = out_mat
+                                defined_vars.add(arr_name)
+                                jval, disp, u_short, res_tex = _format_value(out_mat, region.result_unit, precision)
+                                region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                                continue
 
                     # User-defined function f(x) := ...
                     fn_sig = _parse_user_function(lhs)

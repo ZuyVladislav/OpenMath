@@ -350,9 +350,121 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def factorial(n: Any) -> int:
         return math.factorial(int(round(float(_strip_dimless(n)))))
 
+    def mod_fn(x: Any, y: Any) -> Any:
+        if isinstance(x, pint.Quantity) and isinstance(y, pint.Quantity):
+            yv = y.to(x.units).magnitude
+            return ureg.Quantity(np.remainder(x.magnitude, yv), x.units)
+        return np.remainder(_mag(x), _mag(y))
+
+    def diag_fn(v_or_m: Any) -> Any:
+        u = _unit_of(v_or_m)
+        arr = np.asarray(_mag(v_or_m))
+        res = np.diag(arr.ravel()) if arr.ndim == 1 or (arr.ndim == 2 and 1 in arr.shape) else np.diag(arr)
+        return ureg.Quantity(res, u) if u is not None else res
+
+    def tr_fn(M: Any) -> Any:
+        u = _unit_of(M)
+        val = float(np.trace(np.asarray(_mag(M), dtype=float)))
+        return ureg.Quantity(val, u) if u is not None else val
+
+    def sum_vec(v: Any) -> Any:
+        u = _unit_of(v)
+        val = float(np.sum(np.asarray(_mag(v), dtype=float)))
+        return ureg.Quantity(val, u) if u is not None else val
+
+    def xor_fn(a: Any, b: Any) -> int:
+        return 1 if (bool(a) != bool(b)) else 0
+
+    def element_of(val: Any, num_set: str) -> int:
+        v = _mag(val)
+        if num_set == "Z":
+            if isinstance(v, complex) and abs(v.imag) > 1e-12:
+                return 0
+            rv = float(v.real if isinstance(v, complex) else v)
+            return 1 if math.isfinite(rv) and abs(rv - round(rv)) < 1e-12 else 0
+        if num_set == "R":
+            if isinstance(v, complex) and abs(v.imag) > 1e-12:
+                return 0
+            return 1
+        if num_set == "C":
+            return 1
+        if num_set == "Q":
+            if isinstance(v, complex) and abs(v.imag) > 1e-12:
+                return 0
+            return 1
+        return 0
+
+    def ln0_fn(x: Any) -> float:
+        xv = float(_strip_dimless(x))
+        return -1e307 if xv == 0 else math.log(xv)
+
+    def log0_fn(x: Any, base: Any = 10.0) -> float:
+        xv = float(_strip_dimless(x))
+        return -1e307 if xv == 0 else math.log(xv, float(_strip_dimless(base)))
+
+    def _trig_rad(x: Any) -> float:
+        if isinstance(x, pint.Quantity):
+            return float(x.to("rad").magnitude) if not x.dimensionless else float(x.magnitude)
+        return float(x)
+
+    def logspace_fn(a: Any, b: Any, n: Any) -> np.ndarray:
+        av = float(_strip_dimless(a))
+        bv = float(_strip_dimless(b))
+        nv = max(2, int(round(float(_strip_dimless(n)))))
+        return np.logspace(math.log10(av), math.log10(bv), nv)
+
+    def angle_fn(x: Any, y: Any) -> pint.Quantity:
+        ang = math.atan2(float(_mag(y)), float(_mag(x)))
+        if ang < 0:
+            ang += 2.0 * math.pi
+        return ureg.Quantity(ang, "rad")
+
+    def sinc_fn(x: Any) -> float:
+        xv = _trig_rad(x)
+        return 1.0 if abs(xv) < 1e-12 else math.sin(xv) / xv
+
+    def eigenvec_fn(M: Any, eigval: Any) -> np.ndarray:
+        vals, vecs = np.linalg.eig(np.asarray(_mag(M), dtype=float))
+        idx = int(np.argmin(np.abs(vals - complex(_mag(eigval)))))
+        vec = vecs[:, idx]
+        return np.real(vec) if np.all(np.abs(np.imag(vec)) < 1e-10) else vec
+
     return {
         "ORIGIN": origin,
         "mrange": mrange,
+        "mod": mod_fn,
+        "diag": diag_fn,
+        "tr": tr_fn,
+        "sum_vec": sum_vec,
+        "xor": xor_fn,
+        "elementOf": element_of,
+        "logspace": logspace_fn,
+        "angle": angle_fn,
+        "sinc": sinc_fn,
+        "eigenvec": eigenvec_fn,
+        "euler_gamma": 0.5772156649015329,
+        "Z_set": "Z",
+        "R_set": "R",
+        "C_set": "C",
+        "Q_set": "Q",
+        "ln0": ln0_fn,
+        "log0": log0_fn,
+        "cot": lambda x: 1.0 / math.tan(_trig_rad(x)),
+        "sec": lambda x: 1.0 / math.cos(_trig_rad(x)),
+        "csc": lambda x: 1.0 / math.sin(_trig_rad(x)),
+        "acot": lambda x: ureg.Quantity(math.atan(1.0 / float(_strip_dimless(x))), "rad"),
+        "asec": lambda x: ureg.Quantity(math.acos(1.0 / float(_strip_dimless(x))), "rad"),
+        "acsc": lambda x: ureg.Quantity(math.asin(1.0 / float(_strip_dimless(x))), "rad"),
+        "coth": lambda x: 1.0 / math.tanh(float(_strip_dimless(x))),
+        "sech": lambda x: 1.0 / math.cosh(float(_strip_dimless(x))),
+        "csch": lambda x: 1.0 / math.sinh(float(_strip_dimless(x))),
+        "asinh": lambda x: math.asinh(float(_strip_dimless(x))),
+        "acosh": lambda x: math.acosh(float(_strip_dimless(x))),
+        "atanh": lambda x: math.atanh(float(_strip_dimless(x))),
+        "acoth": lambda x: math.atanh(1.0 / float(_strip_dimless(x))),
+        "asech": lambda x: math.acosh(1.0 / float(_strip_dimless(x))),
+        "acsch": lambda x: math.asinh(1.0 / float(_strip_dimless(x))),
+        "inf": math.inf,
         "i": 1j,
         "j": 1j,
         "Re": Re,
@@ -403,7 +515,16 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         # Physical constants (Mathcad Prime built-ins)
         "c_0": ureg.Quantity(299792458.0, "m / s"),
         "h_planck": ureg.Quantity(6.62607015e-34, "J * s"),
+        "hbar": ureg.Quantity(1.054571817e-34, "J * s"),
         "k_B": ureg.Quantity(1.380649e-23, "J / K"),
         "R_gas": ureg.Quantity(8.314462618, "J / (mol * K)"),
         "N_A": ureg.Quantity(6.02214076e23, "1 / mol"),
+        "e_charge": ureg.Quantity(1.602176634e-19, "C"),
+        "m_e": ureg.Quantity(9.1093837015e-31, "kg"),
+        "m_p": ureg.Quantity(1.67262192369e-27, "kg"),
+        "eps_0": ureg.Quantity(8.8541878128e-12, "F / m"),
+        "mu_0": ureg.Quantity(1.25663706212e-6, "H / m"),
+        "G_grav": ureg.Quantity(6.67430e-11, "m**3 / (kg * s**2)"),
+        "sigma_sb": ureg.Quantity(5.670374419e-8, "W / (m**2 * K**4)"),
+        "Phi_0": ureg.Quantity(2.067833848e-15, "Wb"),
     }
