@@ -1,0 +1,235 @@
+import React, { useRef } from "react";
+import type { MathfieldElement } from "mathlive";
+import type { Region, Worksheet } from "../types";
+import { MathRegionCard } from "./MathRegionCard";
+import {
+  PlotRegionCard,
+  ProgramRegionCard,
+  SolveRegionCard,
+  TableRegionCard,
+  TextRegionCard,
+} from "./OtherRegionCards";
+
+interface MathCanvasProps {
+  worksheet: Worksheet;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  onUpdateRegion: (updated: Region) => void;
+  onDeleteRegion: (id: string) => void;
+  onFocusMathField: (mf: MathfieldElement | null) => void;
+}
+
+// 1 mm = 3.779527559 px at 96 DPI (exact 1-to-1 match with Mathcad Prime DIP)
+const PX_PER_MM = 96 / 25.4;
+
+export const MathCanvas: React.FC<MathCanvasProps> = ({
+  worksheet,
+  selectedId,
+  onSelect,
+  onUpdateRegion,
+  onDeleteRegion,
+  onFocusMathField,
+}) => {
+  const ps = worksheet.page_settings;
+  const pageWmm = ps.orientation === "landscape" ? 297 : 210;
+  const pageHmm = ps.orientation === "landscape" ? 210 : 297;
+  const pageWpx = Math.round(pageWmm * PX_PER_MM);
+  const pageHpx = Math.round(pageHmm * PX_PER_MM);
+  const gridPx = Math.max(8, Math.round((ps.grid_step_mm || 5) * PX_PER_MM));
+
+  const maxPage = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+  const pages = Array.from({ length: maxPage }, (_, i) => i + 1);
+
+  const dragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    mode: "move" | "resize";
+    origW: number;
+  } | null>(null);
+
+  const startDrag = (
+    e: React.MouseEvent,
+    region: Region,
+    mode: "move" | "resize"
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onSelect(region.id);
+    dragRef.current = {
+      id: region.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: region.x,
+      origY: region.y,
+      mode,
+      origW: region.width,
+    };
+
+    const step = ps.show_grid ? ps.grid_step_mm || 5 : 1;
+    const onMove = (ev: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const dxMm = (ev.clientX - d.startX) / PX_PER_MM;
+      const dyMm = (ev.clientY - d.startY) / PX_PER_MM;
+      if (d.mode === "move") {
+        const nx = Math.max(5, Math.min(pageWmm - 30, Math.round((d.origX + dxMm) / step) * step));
+        const ny = Math.max(5, Math.min(pageHmm - 25, Math.round((d.origY + dyMm) / step) * step));
+        onUpdateRegion({ ...region, x: nx, y: ny });
+      } else {
+        const nw = Math.max(40, Math.min(pageWmm - region.x - 5, Math.round((d.origW + dxMm) / step) * step));
+        onUpdateRegion({ ...region, width: nw });
+      }
+    };
+
+    const onUp = () => {
+      dragRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div className="om-canvas-scroll" onMouseDown={() => onSelect(null)}>
+      {pages.map((pageNum) => {
+        const pageRegions = worksheet.regions.filter((r) => (r.page || 1) === pageNum);
+        return (
+          <div
+            key={pageNum}
+            className={`om-page ${ps.show_grid ? "om-page-grid" : ""}`}
+            style={{
+              width: `${pageWpx}px`,
+              minHeight: `${pageHpx}px`,
+              backgroundSize: ps.show_grid ? `${gridPx}px ${gridPx}px` : undefined,
+            }}
+          >
+            {ps.gost_frame && (
+              <div className="om-gost-frame">
+                <div className="om-gost-stamp">
+                  <div className="om-gost-col om-gost-people">
+                    <div>Разраб.: {ps.gost_stamp.author || worksheet.author || "—"}</div>
+                    <div>Пров.: {ps.gost_stamp.checker || "—"}</div>
+                  </div>
+                  <div className="om-gost-col om-gost-title">
+                    {ps.gost_stamp.title || worksheet.title}
+                  </div>
+                  <div className="om-gost-col om-gost-code">
+                    {ps.gost_stamp.document_code || "ОМ-001"}
+                  </div>
+                  <div className="om-gost-col om-gost-sheet">
+                    <div>Лист</div>
+                    <strong>
+                      {pageNum}/{maxPage}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="om-page-badge">
+              {ps.paper_size} · Стр. {pageNum} из {maxPage}
+            </div>
+
+            {pageRegions.map((region) => {
+              const isSelected = selectedId === region.id;
+              return (
+                <div
+                  key={region.id}
+                  className={`om-region ${isSelected ? "om-region-selected" : ""}`}
+                  style={{
+                    left: `${Math.round(region.x * PX_PER_MM)}px`,
+                    top: `${Math.round(region.y * PX_PER_MM)}px`,
+                    width: `${Math.round(region.width * PX_PER_MM)}px`,
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    onSelect(region.id);
+                  }}
+                >
+                  <div
+                    className="om-region-handle"
+                    title="Перетащить блок по полотну"
+                    onMouseDown={(e) => startDrag(e, region, "move")}
+                  >
+                    <span>⋮⋮</span>
+                    {region.alias && (
+                      <span className={`om-alias-pill om-alias-${region.alias_role || "input"}`}>
+                        {region.alias_role === "output" ? "OUT" : "IN"}: {region.alias}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="om-del-btn"
+                      title="Удалить блок"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteRegion(region.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  {region.kind === "math" && (
+                    <MathRegionCard
+                      region={region}
+                      selected={isSelected}
+                      onChange={onUpdateRegion}
+                      onFocusMathField={onFocusMathField}
+                    />
+                  )}
+                  {region.kind === "text" && (
+                    <TextRegionCard
+                      region={region}
+                      selected={isSelected}
+                      onChange={onUpdateRegion}
+                    />
+                  )}
+                  {region.kind === "table" && (
+                    <TableRegionCard
+                      region={region}
+                      selected={isSelected}
+                      onChange={onUpdateRegion}
+                    />
+                  )}
+                  {region.kind === "plot" && (
+                    <PlotRegionCard
+                      region={region}
+                      selected={isSelected}
+                      onChange={onUpdateRegion}
+                    />
+                  )}
+                  {region.kind === "solve" && (
+                    <SolveRegionCard
+                      region={region}
+                      selected={isSelected}
+                      onChange={onUpdateRegion}
+                    />
+                  )}
+                  {region.kind === "program" && (
+                    <ProgramRegionCard
+                      region={region}
+                      selected={isSelected}
+                      onChange={onUpdateRegion}
+                    />
+                  )}
+
+                  <div
+                    className="om-resize-handle"
+                    title="Изменить ширину блока"
+                    onMouseDown={(e) => startDrag(e, region, "resize")}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
