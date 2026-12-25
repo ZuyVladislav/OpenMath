@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+web/node_modules/
+web/dist/
+npm-debug.log*
+
+# Local outputs & temporary artifacts
+.cache/
+out/
+out_*/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
