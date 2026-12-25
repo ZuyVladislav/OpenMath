@@ -34,6 +34,8 @@
         <xs:element name="spec-table" type="ws:SpecTableRegionType" />
         <xs:element name="excelComponent" type="ws:ExcelComponentRegionType" />
         <xs:element name="pageBreak" type="ws:PageBreakRegionType" />
+        <xs:element name="solveblock" type="ws:SolveBlockRegionType" />
+        <xs:element name="plot" type="ws:PlotRegionType" />
       </xs:choice>
     </xs:sequence>
 
@@ -126,6 +128,20 @@
 
   
   <xs:complexType name="PageBreakRegionType">
+    <xs:sequence>
+      <xs:any namespace="##any" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:anyAttribute processContents="lax" />
+  </xs:complexType>
+
+  <xs:complexType name="SolveBlockRegionType">
+    <xs:sequence>
+      <xs:element name="regions" type="ws:RegionsType" minOccurs="0" maxOccurs="1" />
+    </xs:sequence>
+    <xs:anyAttribute processContents="lax" />
+  </xs:complexType>
+
+  <xs:complexType name="PlotRegionType">
     <xs:sequence>
       <xs:any namespace="##any" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
     </xs:sequence>

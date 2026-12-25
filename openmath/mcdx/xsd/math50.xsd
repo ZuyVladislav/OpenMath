@@ -147,6 +147,12 @@
         <xs:element ref="placeholder"/>
         <xs:element ref="transpose"/>
         <xs:element ref="integral"/>
+        <xs:element ref="factorial"/>
+        <xs:element ref="matcol"/>
+        <xs:element ref="matrow"/>
+        <xs:element ref="crossProduct"/>
+        <xs:element ref="not"/>
+        <xs:element ref="xor"/>
         <!-- Allow id elements in operator position for function calls -->
         <xs:element ref="id"/>
       </xs:choice>
@@ -372,5 +378,14 @@
     </xs:sequence>
     <xs:anyAttribute processContents="lax"/>
   </xs:complexType>
+
+  <xs:complexType name="OperatorTokenType">
+    <xs:anyAttribute processContents="lax"/>
+  </xs:complexType>
+  <xs:element name="factorial" type="OperatorTokenType"/>
+  <xs:element name="matrow" type="OperatorTokenType"/>
+  <xs:element name="crossProduct" type="OperatorTokenType"/>
+  <xs:element name="not" type="OperatorTokenType"/>
+  <xs:element name="xor" type="OperatorTokenType"/>
 
 </xs:schema>
