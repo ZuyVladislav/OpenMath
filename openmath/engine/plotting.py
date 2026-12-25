@@ -87,7 +87,7 @@ def build_plot_svg(
         ymax += pad
     else:
         ypad = (ymax - ymin) * 0.06
-        ymin -= ypad
+        ymin = max(0.0, ymin - ypad) if ymin >= 0 else (ymin - ypad)
         ymax += ypad
 
     xticks = _nice_ticks(xmin, xmax, 6)

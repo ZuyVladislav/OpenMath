@@ -16,34 +16,57 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
+from openmath.engine.latex_parser import expr_to_latex
+from openmath.exporters.pdf_math2d import PdfMathRenderer
 from openmath.models import GostStamp, PageSettings, Region, Worksheet
 
 _FONTS_REGISTERED = False
 _FONT_REGULAR = "Helvetica"
+_FONT_ITALIC = "Helvetica-Oblique"
 _FONT_BOLD = "Helvetica-Bold"
 _FONT_MONO = "Courier"
 
 
 def _register_unicode_fonts() -> None:
     """Discover and register Cyrillic+Greek capable TrueType fonts across Windows & Linux."""
-    global _FONTS_REGISTERED, _FONT_REGULAR, _FONT_BOLD, _FONT_MONO
+    global _FONTS_REGISTERED, _FONT_REGULAR, _FONT_ITALIC, _FONT_BOLD, _FONT_MONO
     if _FONTS_REGISTERED:
         return
 
     candidates = [
         # Linux DejaVu
-        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        ),
         # Windows Arial / Consolas
-        (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\consola.ttf"),
+        (
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\ariali.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+            r"C:\Windows\Fonts\consola.ttf",
+        ),
         # Linux Liberation
-        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"),
+        (
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        ),
     ]
 
-    for reg_p, bold_p, mono_p in candidates:
+    for reg_p, ital_p, bold_p, mono_p in candidates:
         if os.path.exists(reg_p):
             try:
                 pdfmetrics.registerFont(TTFont("OpenMathSans", reg_p))
                 _FONT_REGULAR = "OpenMathSans"
+                if os.path.exists(ital_p):
+                    pdfmetrics.registerFont(TTFont("OpenMathSans-Italic", ital_p))
+                    _FONT_ITALIC = "OpenMathSans-Italic"
+                else:
+                    _FONT_ITALIC = _FONT_REGULAR
                 if os.path.exists(bold_p):
                     pdfmetrics.registerFont(TTFont("OpenMathSans-Bold", bold_p))
                     _FONT_BOLD = "OpenMathSans-Bold"
@@ -127,7 +150,7 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
         ymax += 1
     else:
         yp = (ymax - ymin) * 0.06
-        ymin -= yp
+        ymin = max(0.0, ymin - yp) if ymin >= 0 else (ymin - yp)
         ymax += yp
 
     def sx(xv: float) -> float:
@@ -199,12 +222,23 @@ def _wrap_text(c: canvas.Canvas, text: str, font_name: str, font_size: float, ma
     return lines
 
 
-def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
-    """Export an evaluated OpenMath `Worksheet` into a vector PDF (A4/Letter, optional GOST frame)."""
-    _register_unicode_fonts()
-    dst = pathlib.Path(out_path).resolve()
-    dst.parent.mkdir(parents=True, exist_ok=True)
+def _build_math_latex(region: Region) -> str:
+    lhs_tex = region.latex or expr_to_latex(region.expression)
+    if region.result and region.result.ok:
+        if region.operator == "symbolic" and region.result.symbolic_latex:
+            base = lhs_tex.split(r"\rightarrow")[0].strip()
+            return rf"{base} \rightarrow {region.result.symbolic_latex}"
+        if region.result.latex:
+            if ":=" in region.expression and region.operator == "define":
+                return lhs_tex
+            if region.result.substitution_latex and region.show_substitution:
+                return f"{lhs_tex} = {region.result.substitution_latex} = {region.result.latex}"
+            clean_lhs = lhs_tex.rstrip("= ")
+            return f"{clean_lhs} = {region.result.latex}"
+    return lhs_tex
 
+
+def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: int) -> int:
     ps: PageSettings = worksheet.page_settings
     base_size = LETTER if ps.paper_size == "Letter" else A4
     page_w, page_h = landscape(base_size) if ps.orientation == "landscape" else base_size
@@ -213,13 +247,14 @@ def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
     c.setTitle(worksheet.title or "OpenMath Calculation")
     c.setAuthor(worksheet.author or "")
 
+    math_renderer = PdfMathRenderer(_FONT_REGULAR, _FONT_ITALIC, _FONT_BOLD, base_size=10.5)
+
     left_margin = (25 if ps.gost_frame else ps.margin_left_mm) * mm
     right_margin = (10 if ps.gost_frame else ps.margin_right_mm) * mm
     top_margin = (12 if ps.gost_frame else ps.margin_top_mm) * mm
     bottom_limit = (25 if ps.gost_frame else ps.margin_bottom_mm) * mm
     usable_w = page_w - left_margin - right_margin
 
-    # Two-pass pagination is lightweight; track pages via simple sequential flow
     pages_drawn = 1
     y = page_h - top_margin
 
@@ -230,7 +265,7 @@ def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 stamp.title = worksheet.title
             if not stamp.author:
                 stamp.author = worksheet.author
-            _draw_gost_frame(c, page_w, page_h, stamp, page_no, max(page_no, stamp.sheets_total))
+            _draw_gost_frame(c, page_w, page_h, stamp, page_no, max(total_pages_hint, page_no))
         return page_h - top_margin
 
     def _ensure_space(needed: float) -> None:
@@ -249,49 +284,42 @@ def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         c.drawCentredString(left_margin + usable_w / 2, y - 5 * mm, worksheet.title)
         y -= 11 * mm
     if worksheet.description:
-        c.setFont(_FONT_REGULAR, 10)
-        for line in _wrap_text(c, worksheet.description, _FONT_REGULAR, 10, usable_w):
+        c.setFont(_FONT_REGULAR, 9.5)
+        for line in _wrap_text(c, worksheet.description, _FONT_REGULAR, 9.5, usable_w):
             _ensure_space(5 * mm)
             c.drawString(left_margin, y, line)
-            y -= 4.8 * mm
+            y -= 4.6 * mm
         y -= 3 * mm
 
     for region in worksheet.sorted_regions():
         if region.kind == "text":
             is_hdr = region.text_style in ("title", "heading")
+            if is_hdr and y < page_h - top_margin - 10 * mm:
+                y -= 4.5 * mm
             fname = _FONT_BOLD if is_hdr else _FONT_REGULAR
             fsize = 12 if region.text_style == "title" else (11 if region.text_style == "heading" else 10)
             lines = _wrap_text(c, region.text or "", fname, fsize, usable_w)
-            _ensure_space(len(lines) * 5.2 * mm + 3 * mm)
+            _ensure_space(len(lines) * 5.2 * mm + 5 * mm)
             c.setFont(fname, fsize)
             c.setFillColor(colors.black)
             for line in lines:
                 c.drawString(left_margin, y, line)
                 y -= 5.0 * mm
-            y -= 2.5 * mm
+            y -= 3.0 * mm
 
         elif region.kind == "math":
-            _ensure_space(10 * mm)
-            c.setFillColor(colors.black)
-            c.setFont(_FONT_REGULAR, 10.5)
-            expr_clean = (region.expression or "").strip()
-            res_str = ""
-            if region.result and region.result.ok:
-                if region.operator == "symbolic" and region.result.value:
-                    res_str = f" → {region.result.value}"
-                elif region.result.display_value:
-                    u = f" {region.result.unit}" if region.result.unit else ""
-                    if ":=" in expr_clean and region.operator == "define":
-                        res_str = ""
-                    else:
-                        eq = "" if expr_clean.endswith("=") else " = "
-                        res_str = f"{eq}{region.result.display_value}{u}"
-            elif region.result and not region.result.ok:
-                res_str = f"  [Error: {region.result.error}]"
-
-            full_line = f"{expr_clean}{res_str}"
-            c.drawString(left_margin + 4 * mm, y, full_line)
-            y -= 6.5 * mm
+            tex = _build_math_latex(region)
+            box, scale = math_renderer.measure_latex(c, tex, max_width=usable_w - 6 * mm)
+            needed = max(9 * mm, box.height * scale + 5.0)
+            _ensure_space(needed + (5 * mm if region.result and not region.result.ok else 0))
+            used = math_renderer.draw_latex(c, tex, left_margin + 3 * mm, y, max_width=usable_w - 6 * mm)
+            y -= used + 2.5
+            if region.result and not region.result.ok and region.result.error:
+                c.setFont(_FONT_ITALIC, 8.5)
+                c.setFillColor(colors.HexColor("#8B0000"))
+                c.drawString(left_margin + 4 * mm, y, f"Error: {region.result.error}")
+                c.setFillColor(colors.black)
+                y -= 4.5 * mm
 
         elif region.kind == "table":
             ncols = max(len(region.headers), max((len(r) for r in region.rows), default=1))
@@ -317,46 +345,58 @@ def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     cx = left_margin + ci * col_w
                     c.rect(cx, y - row_h, col_w, row_h, stroke=1, fill=0)
                     txt = str(row_cells[ci]) if ci < len(row_cells) else ""
-                    c.drawString(cx + 1.8 * mm, y - row_h + 2.0 * mm, txt[:28])
+                    c.drawString(cx + 1.8 * mm, y - row_h + 2.0 * mm, txt[:32])
                 y -= row_h
             y -= 5 * mm
 
         elif region.kind == "solve":
-            lines = [f"Solve Block ({region.solve_mode.upper()})"]
-            for k, v in region.guesses.items():
-                lines.append(f"  Guess: {k} := {v}")
-            for constr in region.constraints:
-                lines.append(f"  Constraint: {constr}")
-            if region.result and region.result.display_value:
-                lines.append(f"  Result: {region.result.display_value}")
-            _ensure_space(len(lines) * 5 * mm + 5 * mm)
+            # Render Solve Block with crisp 2D equations inside a bordered engineering box
+            eq_texes = [expr_to_latex(f"{k} := {v}") for k, v in region.guesses.items()]
+            eq_texes.extend(expr_to_latex(constr) for constr in region.constraints)
+            if region.result and region.result.ok and region.result.latex:
+                eq_texes.append(region.result.latex)
+            est_h = 10 * mm + sum(
+                max(8 * mm, math_renderer.measure_latex(c, t, usable_w - 12 * mm)[0].height + 4)
+                for t in eq_texes
+            )
+            _ensure_space(est_h + 6 * mm)
+            box_top = y + 3 * mm
+            c.setFont(_FONT_BOLD, 9.5)
+            c.setFillColor(colors.black)
+            c.drawString(left_margin + 3 * mm, y - 1 * mm, f"Блок решения (Solve Block — {region.solve_mode.upper()})")
+            y -= 6.5 * mm
+            for t in eq_texes:
+                used = math_renderer.draw_latex(c, t, left_margin + 6 * mm, y, max_width=usable_w - 12 * mm)
+                y -= used + 2.0
             c.setStrokeColor(colors.black)
             c.setLineWidth(0.6)
-            box_h = len(lines) * 4.8 * mm + 3 * mm
-            c.rect(left_margin, y - box_h + 3 * mm, usable_w, box_h, stroke=1, fill=0)
-            for i_l, ln in enumerate(lines):
-                c.setFont(_FONT_BOLD if i_l == 0 else _FONT_REGULAR, 9.5)
-                c.drawString(left_margin + 3 * mm, y - i_l * 4.8 * mm, ln)
-            y -= box_h + 3 * mm
+            c.rect(left_margin, y - 1 * mm, usable_w, box_top - (y - 1 * mm), stroke=1, fill=0)
+            y -= 6 * mm
 
         elif region.kind == "program":
+            if y < page_h - top_margin - 10 * mm:
+                y -= 4.5 * mm
             code_lines = (region.program_code or "").splitlines()
-            hdr = f"Program ({region.program_lang}): {region.program_target}" if region.program_target else f"Program ({region.program_lang})"
-            total_h = (len(code_lines) + 2) * 4.5 * mm + 4 * mm
+            hdr = f"Программный блок ({region.program_lang}): {region.program_target}" if region.program_target else f"Программный блок ({region.program_lang})"
+            total_h = (len(code_lines) + 2) * 4.5 * mm + 8 * mm
             _ensure_space(total_h)
             c.setFont(_FONT_BOLD, 9.5)
+            c.setFillColor(colors.black)
             c.drawString(left_margin, y, hdr)
             y -= 4.8 * mm
+            bar_top = y + 2 * mm
             c.setFont(_FONT_MONO, 8.5)
             for cl in code_lines:
-                c.drawString(left_margin + 4 * mm, y, cl[:95])
+                c.drawString(left_margin + 5 * mm, y, cl[:95])
                 y -= 4.2 * mm
-            if region.result and region.result.ok and region.result.display_value:
-                c.setFont(_FONT_BOLD, 9.5)
-                u = f" {region.result.unit}" if region.result.unit else ""
-                c.drawString(left_margin + 4 * mm, y, f"=> {region.result.display_value}{u}")
-                y -= 5 * mm
-            y -= 3 * mm
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(1.2)
+            c.line(left_margin + 2.5 * mm, bar_top, left_margin + 2.5 * mm, y + 2 * mm)
+            if region.result and region.result.ok and region.result.latex:
+                tgt = f"{expr_to_latex(region.program_target)} = " if region.program_target else ""
+                used = math_renderer.draw_latex(c, f"{tgt}{region.result.latex}", left_margin + 5 * mm, y, max_width=usable_w - 10 * mm)
+                y -= used + 2.0
+            y -= 4 * mm
 
         elif region.kind == "plot":
             plot_h = 68 * mm
@@ -365,4 +405,17 @@ def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             y -= plot_h + 6 * mm
 
     c.save()
+    return pages_drawn
+
+
+def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
+    """Export an evaluated OpenMath `Worksheet` into a vector 2D-math PDF (A4/Letter, optional GOST frame)."""
+    _register_unicode_fonts()
+    dst = pathlib.Path(out_path).resolve()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    # Two-pass render when GOST frame is enabled so page counter shows exact `Лист N / Total`
+    pages = _render_pdf_pass(worksheet, dst, total_pages_hint=1)
+    if worksheet.page_settings.gost_frame and pages > 1:
+        _render_pdf_pass(worksheet, dst, total_pages_hint=pages)
     return dst

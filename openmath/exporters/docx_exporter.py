@@ -212,7 +212,7 @@ def _render_plot_png(region: Region) -> bytes | None:
         ymax += 1
     else:
         ypad = (ymax - ymin) * 0.06
-        ymin -= ypad
+        ymin = max(0.0, ymin - ypad) if ymin >= 0 else (ymin - ypad)
         ymax += ypad
 
     def sx(xv: float) -> float:
