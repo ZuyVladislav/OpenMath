@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { MathfieldElement } from "mathlive";
 import type { Region, Worksheet } from "../types";
 import { MathRegionCard } from "./MathRegionCard";
@@ -33,6 +33,8 @@ interface MathCanvasProps {
   cursor: CanvasCursor | null;
   zoom: number;
   minPages: number;
+  showRulers?: boolean;
+  onZoomChange?: (nextZoom: number) => void;
   onSelect: (id: string | null, additive?: boolean) => void;
   onSelectMany: (ids: string[]) => void;
   onSetCursor: (pos: CanvasCursor | null) => void;
@@ -64,6 +66,8 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   cursor,
   zoom,
   minPages,
+  showRulers = true,
+  onZoomChange,
   onSelect,
   onSelectMany,
   onSetCursor,
@@ -87,6 +91,36 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   const searchHitSet = new Set(searchMatchIds);
 
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Ctrl + Mouse Wheel smooth zooming on canvas
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !onZoomChange) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      const next = Math.max(0.5, Math.min(1.6, Math.round((zoom + delta) * 100) / 100));
+      if (next !== zoom) {
+        onZoomChange(next);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoom, onZoomChange]);
+
+  const topRulerMarks = useMemo(() => {
+    const marks: number[] = [];
+    for (let m = 0; m <= pageWmm; m += 5) marks.push(m);
+    return marks;
+  }, [pageWmm]);
+
+  const leftRulerMarks = useMemo(() => {
+    const marks: number[] = [];
+    for (let m = 0; m <= pageHmm; m += 5) marks.push(m);
+    return marks;
+  }, [pageHmm]);
 
   const dragRef = useRef<{
     id: string;
@@ -246,6 +280,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
 
   return (
     <div
+      ref={scrollRef}
       className="om-canvas-scroll"
       onMouseDown={() => {
         onSelect(null);
@@ -313,6 +348,45 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 }
               }}
             >
+              {showRulers && (
+                <>
+                  <div className="om-ruler-top" aria-hidden="true">
+                    {topRulerMarks.map((mmVal) => {
+                      const isMajor = mmVal % 10 === 0;
+                      return (
+                        <span
+                          key={mmVal}
+                          className={`om-ruler-tick-h ${isMajor ? "om-ruler-major" : ""}`}
+                          style={{ left: `${Math.round(mmVal * PX_PER_MM)}px` }}
+                        >
+                          {isMajor && mmVal > 0 && mmVal < pageWmm ? (
+                            <i className="om-ruler-lbl-h">{mmVal}</i>
+                          ) : null}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="om-ruler-left" aria-hidden="true">
+                    {leftRulerMarks.map((mmVal) => {
+                      const isMajor = mmVal % 20 === 0;
+                      const isMid = mmVal % 10 === 0;
+                      return (
+                        <span
+                          key={mmVal}
+                          className={`om-ruler-tick-v ${
+                            isMajor ? "om-ruler-major" : isMid ? "om-ruler-mid" : ""
+                          }`}
+                          style={{ top: `${Math.round(mmVal * PX_PER_MM)}px` }}
+                        >
+                          {isMajor && mmVal > 0 && mmVal < pageHmm ? (
+                            <i className="om-ruler-lbl-v">{mmVal}</i>
+                          ) : null}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
               {marquee && marquee.page === pageNum && (
                 <div
                   className="om-marquee-rect"

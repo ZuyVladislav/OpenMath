@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 
 export interface FunctionEntry {
   name: string;
@@ -230,6 +231,7 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
     });
   }, [query, activeCat]);
 
+  const { t } = useI18n();
   return (
     <div className="om-fn-dropdown" ref={rootRef}>
       <button
@@ -239,7 +241,7 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
         aria-label="Справочник инженерных и ГОСТ/СП функций"
         onClick={() => setOpen((v) => !v)}
       >
-        ƒx Функции ГОСТ / СП / ОДУ ▾
+        {t("math.fnCatalog")}
       </button>
       {open && (
         <div className="om-fn-popover" role="dialog" aria-label="Каталог функций">

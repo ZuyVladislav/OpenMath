@@ -1,4 +1,5 @@
 import React from "react";
+import { useI18n } from "../i18n";
 
 interface HotkeysModalProps {
   onClose: () => void;
@@ -57,6 +58,7 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
 ];
 
 export const HotkeysModal: React.FC<HotkeysModalProps> = ({ onClose }) => {
+  const { t } = useI18n();
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
       <div
@@ -66,7 +68,7 @@ export const HotkeysModal: React.FC<HotkeysModalProps> = ({ onClose }) => {
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="om-modal-header">
-          <h3>Шпаргалка горячих клавиш OpenMath (совместимость с Mathcad Prime)</h3>
+          <h3>{t("hotkeys.title")}</h3>
           <button type="button" className="om-btn" onClick={onClose}>
             ✕
           </button>

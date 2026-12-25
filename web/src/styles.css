@@ -261,11 +261,11 @@ body,
 .om-canvas-scroll {
   flex: 1;
   overflow: auto;
-  padding: 24px;
+  padding: 36px 28px 28px 42px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 34px;
 }
 
 .om-page {
@@ -1816,4 +1816,333 @@ body,
   border-radius: 2px;
   background: #ffffff;
   color: #111827;
+}
+
+/* Millimeter A4 Rulers */
+.om-ruler-top {
+  position: absolute;
+  top: -19px;
+  left: 0;
+  right: 0;
+  height: 18px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-bottom: none;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+
+.om-ruler-left {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -25px;
+  width: 24px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-right: none;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+
+.om-ruler-tick-h {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: #94a3b8;
+}
+
+.om-ruler-tick-h.om-ruler-major {
+  height: 10px;
+  background: #475569;
+}
+
+.om-ruler-lbl-h {
+  position: absolute;
+  top: -7px;
+  left: 2px;
+  font-style: normal;
+  font-size: 8.5px;
+  color: #475569;
+  line-height: 1;
+}
+
+.om-ruler-tick-v {
+  position: absolute;
+  right: 0;
+  height: 1px;
+  width: 4px;
+  background: #94a3b8;
+}
+
+.om-ruler-tick-v.om-ruler-mid {
+  width: 7px;
+  background: #64748b;
+}
+
+.om-ruler-tick-v.om-ruler-major {
+  width: 11px;
+  background: #475569;
+}
+
+.om-ruler-lbl-v {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  font-style: normal;
+  font-size: 8.5px;
+  color: #475569;
+  line-height: 1;
+}
+
+.om-report-mode .om-ruler-top,
+.om-report-mode .om-ruler-left {
+  display: none !important;
+}
+
+@media print {
+  .om-ruler-top,
+  .om-ruler-left,
+  .om-pdf-split-pane {
+    display: none !important;
+  }
+}
+
+/* Split PDF Live Preview Pane */
+.om-pdf-split-pane {
+  width: 37%;
+  min-width: 360px;
+  max-width: 560px;
+  background: #ffffff;
+  border-left: 1.5px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+}
+
+.om-pdf-split-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.om-pdf-size-badge {
+  font-size: 11px;
+  font-family: Consolas, "Courier New", monospace;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.2);
+  color: var(--text-muted);
+}
+
+.om-pdf-split-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.om-pdf-split-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.om-pdf-split-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: #525659;
+}
+
+.om-pdf-split-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.om-pdf-loading {
+  padding: 20px;
+  text-align: center;
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.om-lang-btn {
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 5px 7px;
+}
+
+.om-theme-btn {
+  min-width: 28px;
+  padding: 5px 7px;
+}
+
+/* Dark UI Chrome Theme (preserves pure white A4 GOST paper sheet) */
+.om-theme-dark {
+  --bg-desk: #0f172a;
+  --bg-surface: #1e293b;
+  --border-subtle: #334155;
+  --border-strong: #e2e8f0;
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #60a5fa;
+  --accent-soft: #1e3a5f;
+  background: #0f172a;
+  color: #f1f5f9;
+}
+
+.om-theme-dark .om-ribbon,
+.om-theme-dark .om-palette,
+.om-theme-dark .om-vars-drawer,
+.om-theme-dark .om-pdf-split-pane,
+.om-theme-dark .om-search-bar,
+.om-theme-dark .om-error-drawer,
+.om-theme-dark .om-lint-drawer,
+.om-theme-dark .om-modal,
+.om-theme-dark .om-fn-popover,
+.om-theme-dark .om-recovery-banner,
+.om-theme-dark .om-drop-overlay-box {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-ribbon-top,
+.om-theme-dark .om-ribbon-tabs,
+.om-theme-dark .om-ribbon-bar {
+  background: #111827;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-tab-active {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-btn,
+.om-theme-dark .om-tool,
+.om-theme-dark .om-select,
+.om-theme-dark .om-chip,
+.om-theme-dark .om-mini-btn,
+.om-theme-dark .om-fn-cat-btn,
+.om-theme-dark .om-fn-item,
+.om-theme-dark .om-tpl-card,
+.om-theme-dark .om-hotkeys-section,
+.om-theme-dark .om-error-row,
+.om-theme-dark .om-lint-row {
+  background: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-btn:hover,
+.om-theme-dark .om-tool:hover,
+.om-theme-dark .om-chip:hover {
+  background: #334155;
+}
+
+.om-theme-dark .om-btn-primary {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
+
+.om-theme-dark .om-error-pill-ok {
+  background: #064e3b;
+  color: #a7f3d0;
+  border-color: #059669;
+}
+
+.om-theme-dark .om-error-pill-bad {
+  background: #7f1d1d;
+  color: #fecaca;
+  border-color: #dc2626;
+}
+
+.om-theme-dark .om-chip-unit {
+  color: #93c5fd;
+}
+
+.om-theme-dark .om-title-input,
+.om-theme-dark .om-search-input,
+.om-theme-dark .om-fn-search-input,
+.om-theme-dark .om-mini-input,
+.om-theme-dark .om-batch-json {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #475569;
+}
+
+.om-theme-dark .om-vars-table th {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+
+.om-theme-dark .om-vars-table td {
+  border-color: #334155;
+}
+
+.om-theme-dark .om-vars-table tbody tr:hover {
+  background: #334155;
+}
+
+.om-theme-dark .om-vars-unit {
+  color: #93c5fd;
+}
+
+.om-theme-dark .om-hotkey-keys kbd {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #64748b;
+}
+
+.om-theme-dark .om-ruler-top,
+.om-theme-dark .om-ruler-left {
+  background: #1e293b;
+  border-color: #475569;
+}
+
+.om-theme-dark .om-ruler-lbl-h,
+.om-theme-dark .om-ruler-lbl-v {
+  color: #cbd5e1;
+}
+
+/* Keep the A4 sheet strictly crisp white paper with dark ink in Dark UI Chrome */
+.om-theme-dark .om-page {
+  background-color: #ffffff;
+  color: #111827;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+}
+
+.om-theme-dark .om-page .om-mini-btn,
+.om-theme-dark .om-page .om-mini-input,
+.om-theme-dark .om-page .om-select,
+.om-theme-dark .om-page .om-region-inspector {
+  background: #ffffff;
+  color: #111827;
+  border-color: #d1d5db;
+}
+
+.om-theme-dark .om-page .om-area-card,
+.om-theme-dark .om-page .om-area-toggle,
+.om-theme-dark .om-page .om-solve-card,
+.om-theme-dark .om-page .om-program-card {
+  background: #ffffff;
+  color: #111827;
+}
+
+.om-theme-dark .om-canvas-scroll {
+  background: #0f172a;
 }

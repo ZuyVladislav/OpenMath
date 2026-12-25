@@ -563,4 +563,99 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W11: RU/EN i18n toggle, Dark UI chrome theme (white A4 sheet), mm rulers, Ctrl+Wheel zoom, and Split PDF preview", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Millimeter A4 rulers visible on page edges by default
+    await expect(page.locator(".om-ruler-top").first()).toBeVisible();
+    await expect(page.locator(".om-ruler-left").first()).toBeVisible();
+    await expect(page.locator(".om-ruler-top").first()).toContainText("100");
+
+    // 2. Ctrl+Wheel zooms canvas smoothly
+    const canvasScroll = page.locator(".om-canvas-scroll");
+    const box = await canvasScroll.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.4);
+      await page.keyboard.down("Control");
+      await page.mouse.wheel(0, -120);
+      await page.keyboard.up("Control");
+    }
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await expect(page.locator(".om-ribbon-bar select").nth(2)).toHaveValue("1.1");
+
+    // 3. Switch language RU -> EN -> verify ribbon, palette, modals, localStorage -> switch back to RU
+    const langBtn = page.getByRole("button", {
+      name: "Переключить язык интерфейса (RU / EN)",
+    });
+    await langBtn.click();
+    await expect(page.getByRole("button", { name: "Math", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Matrices & Tables", exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Plots", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Document & GOST", exact: true })
+    ).toBeVisible();
+    await expect(page.locator(".om-palette")).toContainText("2D Operators");
+    await expect(page.getByRole("button", { name: "Batch Variants" })).toBeVisible();
+    const savedLangEn = await page.evaluate(() => window.localStorage.getItem("openmath_lang_v1"));
+    expect(savedLangEn).toBe("en");
+
+    // Check Hotkeys modal translates to EN
+    await page.getByRole("button", { name: "Шпаргалка горячих клавиш" }).click();
+    await expect(page.getByRole("dialog", { name: "Шпаргалка горячих клавиш" })).toContainText(
+      "OpenMath Keyboard Shortcuts"
+    );
+    await page.keyboard.press("Escape");
+
+    // Switch back to RU
+    await langBtn.click();
+    await expect(page.getByRole("button", { name: "Математика" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Графики" })).toBeVisible();
+
+    // 4. Toggle Dark UI chrome theme: shell turns dark while A4 sheet stays strictly white (#ffffff)
+    const themeBtn = page.getByRole("button", { name: "Переключить тему интерфейса" });
+    await themeBtn.click();
+    await expect(page.locator(".om-app")).toHaveClass(/om-theme-dark/);
+    const pageBg = await page
+      .locator(".om-page")
+      .first()
+      .evaluate((el) => window.getComputedStyle(el).backgroundColor);
+    expect(pageBg).toBe("rgb(255, 255, 255)");
+    const savedTheme = await page.evaluate(() => window.localStorage.getItem("openmath_theme_v1"));
+    expect(savedTheme).toBe("dark");
+    await themeBtn.click();
+    await expect(page.locator(".om-app")).not.toHaveClass(/om-theme-dark/);
+
+    // 5. Split Preview: Canvas | Live PDF A4 preview via /api/export/pdf -> blob: iframe
+    await page.getByRole("button", { name: "PDF Split" }).click();
+    const pdfPane = page.getByLabel("Предпросмотр PDF A4");
+    await expect(pdfPane).toBeVisible();
+    const pdfFrame = pdfPane.locator("iframe.om-pdf-split-frame");
+    await expect(pdfFrame).toBeVisible({ timeout: 15_000 });
+    const frameSrc = await pdfFrame.getAttribute("src");
+    expect(frameSrc).toMatch(/^blob:/);
+    await pdfPane.getByRole("button", { name: "✕" }).click();
+    await expect(pdfPane).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
