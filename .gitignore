@@ -15,6 +15,7 @@ build/
 web/node_modules/
 web/dist/
 desktop/src-tauri/target/
+*.tsbuildinfo
 npm-debug.log*
 
 # Local outputs & temporary artifacts
