@@ -2,7 +2,7 @@
 
 OpenMath builds on and interoperates with the following open-source libraries and
 community engineering specifications. All dependencies use permissive open-source
-licenses compatible with MIT.
+licenses (MIT, BSD-3-Clause, Apache-2.0) compatible with Apache License 2.0.
 
 ## Core Libraries
 
