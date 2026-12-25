@@ -317,7 +317,7 @@ export const ProgramRegionCard: React.FC<CardProps> = ({ region, selected, onCha
         <div className="om-program-bar" />
         <textarea
           className="om-code-area"
-          rows={Math.max(3, (region.program_code || "").split("\n").length)}
+          rows={Math.max(4, (region.program_code || "").split("\n").length + 2)}
           value={region.program_code}
           onChange={(e) => onChange({ ...region, program_code: e.target.value })}
         />

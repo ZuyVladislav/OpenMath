@@ -724,6 +724,8 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
             if not raw and region.latex:
                 raw = latex_to_expr(region.latex)
                 region.expression = raw
+            if raw and not region.latex:
+                region.latex = expr_to_latex(raw)
             if not raw:
                 region.result = EvalResult(ok=True)
                 continue
