@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=OpenMath
+GenericName=Engineering Calculation Notebook
+GenericName[ru]=Инженерные расчеты
+Comment=Open-source engineering calculation notebook compatible with Mathcad Prime (.mcdx)
+Comment[ru]=Инженерные расчеты с физическими единицами и поддержкой .mcdx
+Exec=openmath-desktop %f
+Icon=openmath
+Terminal=false
+Categories=Science;Math;Engineering;Education;
+MimeType=application/x-mathcad-prime;application/x-openmath-sheet;
+StartupNotify=true

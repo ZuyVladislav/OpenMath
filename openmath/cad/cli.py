@@ -1,0 +1,171 @@
+"""CLI subcommands for `openmath cad` (export, import, inspect)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import sys
+
+from openmath.batch import load_template
+from openmath.cad.base import CadBridgeError
+from openmath.cad.sync import (
+    detect_cad_bridge,
+    export_worksheet_to_cad,
+    import_cad_to_worksheet,
+)
+
+
+def _parse_kv_pairs(raw: str | None) -> dict[str, str]:
+    if not raw:
+        return {}
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        chunk = item.strip()
+        if not chunk:
+            continue
+        if "=" not in chunk:
+            raise ValueError(f"Expected 'key=value' pair, got '{chunk}'")
+        k, v = chunk.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def _parse_csv(raw: str | None) -> list[str] | None:
+    if not raw:
+        return None
+    items = [x.strip() for x in raw.split(",") if x.strip()]
+    return items or None
+
+
+def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
+    """Register `openmath cad {export,import,inspect}` commands."""
+    p_cad = subparsers.add_parser(
+        "cad",
+        help="Bidirectional parametric CAD sync (KOMPAS-3D .m3d/.a3d, FreeCAD .FCStd, JSON)",
+    )
+    cad_sub = p_cad.add_subparsers(dest="cad_command", required=True)
+
+    # openmath cad export
+    p_exp = cad_sub.add_parser(
+        "export",
+        help="Export computed OpenMath worksheet parameters to KOMPAS-3D, FreeCAD, or JSON manifest",
+    )
+    p_exp.add_argument("sheet", help="Input .omath.json or .mcdx worksheet")
+    p_exp.add_argument("-t", "--target", required=True, help="Target CAD file (.m3d, .a3d, .FCStd, .json)")
+    p_exp.add_argument(
+        "--backend",
+        default="auto",
+        choices=("auto", "kompas3d", "freecad", "json"),
+        help="CAD backend (default: auto by extension)",
+    )
+    p_exp.add_argument("--vars", default="", help="Comma-separated OpenMath variable/alias names to export")
+    p_exp.add_argument(
+        "--role",
+        default="output",
+        choices=("output", "input", "all"),
+        help="Alias role filter when --vars is not specified (default: output)",
+    )
+    p_exp.add_argument("--map", default="", help="Comma-separated OpenMath=CAD variable rename map")
+    p_exp.add_argument("--unit", default="", help="Comma-separated var=unit overrides (e.g. d_std=mm,L=m)")
+    p_exp.add_argument("--no-rebuild", action="store_true", help="Do not trigger CAD model rebuild")
+    p_exp.add_argument("--dry-run", action="store_true", help="Compute conversions without saving CAD file")
+    p_exp.add_argument(
+        "--emit-macro",
+        action="store_true",
+        help="Generate FreeCAD .FCMacro recompute script alongside .FCStd",
+    )
+
+    # openmath cad import
+    p_imp = cad_sub.add_parser(
+        "import",
+        help="Import CAD parameters back into OpenMath input variables and recalculate",
+    )
+    p_imp.add_argument("sheet", help="Input .omath.json or .mcdx worksheet")
+    p_imp.add_argument("-s", "--source", required=True, help="Source CAD file (.m3d, .a3d, .FCStd, .json)")
+    p_imp.add_argument("-o", "--output", help="Save recalculated .omath.json worksheet")
+    p_imp.add_argument(
+        "--backend",
+        default="auto",
+        choices=("auto", "kompas3d", "freecad", "json"),
+        help="CAD backend (default: auto by extension)",
+    )
+    p_imp.add_argument("--vars", default="", help="Comma-separated CAD/OpenMath variable names to import")
+    p_imp.add_argument("--map", default="", help="Comma-separated CAD=OpenMath variable rename map")
+    p_imp.add_argument("--unit", default="", help="Comma-separated var=unit overrides when reading CAD")
+    p_imp.add_argument(
+        "--all-vars",
+        action="store_true",
+        help="Allow updating non-input math definitions in addition to alias_role=input",
+    )
+
+    # openmath cad inspect
+    p_ins = cad_sub.add_parser(
+        "inspect",
+        help="Read and print parametric variables from a CAD model or JSON manifest",
+    )
+    p_ins.add_argument("source", help="CAD file (.m3d, .a3d, .FCStd, .json)")
+    p_ins.add_argument(
+        "--backend",
+        default="auto",
+        choices=("auto", "kompas3d", "freecad", "json"),
+        help="CAD backend (default: auto by extension)",
+    )
+    p_ins.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
+
+
+def handle_cad_command(args: argparse.Namespace) -> int:
+    """Execute `openmath cad ...` subcommand and print JSON summary."""
+    try:
+        if args.cad_command == "export":
+            ws = load_template(args.sheet)
+            report = export_worksheet_to_cad(
+                ws,
+                args.target,
+                backend=args.backend,
+                names=_parse_csv(args.vars),
+                role=args.role,
+                name_map=_parse_kv_pairs(args.map) or None,
+                unit_map=_parse_kv_pairs(args.unit) or None,
+                rebuild=not args.no_rebuild,
+                save=not args.dry_run,
+                emit_macro=bool(args.emit_macro),
+            )
+            print(report.model_dump_json(indent=2))
+            return 0
+
+        if args.cad_command == "import":
+            ws = load_template(args.sheet)
+            ws_eval, report = import_cad_to_worksheet(
+                ws,
+                args.source,
+                backend=args.backend,
+                names=_parse_csv(args.vars),
+                name_map=_parse_kv_pairs(args.map) or None,
+                unit_map=_parse_kv_pairs(args.unit) or None,
+                only_inputs=not args.all_vars,
+                recalculate=True,
+            )
+            if args.output:
+                out_p = pathlib.Path(args.output)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(ws_eval.to_json(indent=2), encoding="utf-8")
+            print(report.model_dump_json(indent=2))
+            return 0
+
+        if args.cad_command == "inspect":
+            bridge = detect_cad_bridge(args.source, backend=args.backend)
+            params = bridge.read_variables(args.source, unit_map=_parse_kv_pairs(args.unit) or None)
+            payload = {
+                "backend": bridge.backend_name,
+                "diagnostics": bridge.diagnostics(),
+                "parameters": [p.model_dump() for p in params],
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+
+    except (CadBridgeError, ValueError) as exc:
+        print(f"CAD bridge error: {exc}", file=sys.stderr)
+        return 2
+
+    return 1

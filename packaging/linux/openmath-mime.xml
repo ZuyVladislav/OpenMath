@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-mathcad-prime">
+    <comment>Mathcad Prime Worksheet</comment>
+    <comment xml:lang="ru">Расчетный лист Mathcad Prime</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mcdx"/>
+    <icon name="openmath"/>
+  </mime-type>
+  <mime-type type="application/x-openmath-sheet">
+    <comment>OpenMath Engineering Worksheet</comment>
+    <comment xml:lang="ru">Расчетный лист OpenMath</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.omath.json"/>
+    <icon name="openmath"/>
+  </mime-type>
+</mime-info>
