@@ -161,3 +161,41 @@ export interface BatchSummaryRow {
   inputs: Record<string, unknown>;
   outputs: Record<string, { value: unknown; display: string; unit: string; ok: boolean; error?: string | null }>;
 }
+
+export interface CadParameter {
+  name: string;
+  value: number;
+  unit: string;
+  comment?: string;
+  expression?: string | null;
+  source?: string | null;
+}
+
+export interface CadInspectResponse {
+  backend: string;
+  diagnostics: Record<string, unknown>;
+  parameters: CadParameter[];
+}
+
+export interface CadSyncReport {
+  backend: string;
+  direction: string;
+  target: string;
+  updated: Record<string, unknown>;
+  skipped: string[];
+  rebuilt?: boolean;
+  saved?: boolean;
+  macro_path?: string | null;
+}
+
+export interface CadExportResponse {
+  report: CadSyncReport;
+  fcstd_base64?: string;
+  macro_text?: string;
+  manifest?: Record<string, unknown>;
+}
+
+export interface CadImportResponse {
+  worksheet: Worksheet;
+  report: CadSyncReport;
+}
