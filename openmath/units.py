@@ -78,6 +78,11 @@ UNIT_ALIASES: dict[str, str] = {
     # Temperature (delta & absolute)
     "К": "K",
     "degC": "degC",
+    "°C": "degC",
+    "degF": "degF",
+    "°F": "degF",
+    "Δ°C": "delta_degC",
+    "Δ°F": "delta_degF",
     # Electrical
     "А": "A",
     "мА": "mA",
@@ -86,9 +91,35 @@ UNIT_ALIASES: dict[str, str] = {
     "Ом": "ohm",
     "кОм": "kohm",
     "МОм": "Mohm",
+    "Ω": "ohm",
+    "kΩ": "kohm",
+    "MΩ": "Mohm",
+    "mΩ": "mohm",
+    "μΩ": "uohm",
+    "µΩ": "uohm",
     "Ф": "F",
     "мкФ": "uF",
     "Гн": "H",
+    # Greek micro prefixes & PTC Mathcad unit aliases
+    "μs": "us",
+    "µs": "us",
+    "μm": "um",
+    "µm": "um",
+    "μH": "uH",
+    "µH": "uH",
+    "μF": "uF",
+    "µF": "uF",
+    "μA": "uA",
+    "µA": "uA",
+    "μV": "uV",
+    "µV": "uV",
+    "μPa": "uPa",
+    "µPa": "uPa",
+    "μg": "ug",
+    "µg": "ug",
+    "tonnef": "tf",
+    "gm": "g",
+    "BTU": "Btu",
     # Construction / Labor (ENiR)
     "чел_ч": "man_hour",
     "челч": "man_hour",
@@ -141,17 +172,21 @@ PRETTY_UNIT_MAP: dict[str, str] = {
 # Tokens recognized as bare unit symbols inside expressions
 KNOWN_UNIT_SYMBOLS: set[str] = {
     # ASCII SI & engineering units
-    "mm", "cm", "dm", "m", "km", "um", "nm", "in", "ft", "yd", "mi",
-    "mg", "g", "kg", "tonne", "metric_ton", "lb", "lbm",
-    "ms", "s", "min", "hr", "hour", "day",
-    "N", "kN", "MN", "GN", "lbf", "kgf", "tf",
-    "Pa", "kPa", "MPa", "GPa", "bar", "atm", "psi", "ksi",
-    "J", "kJ", "MJ", "GJ", "Wh", "kWh",
-    "W", "kW", "MW", "GW", "hp",
+    "mm", "cm", "dm", "m", "km", "um", "nm", "in", "inch", "ft", "yd", "mi",
+    "mg", "g", "gm", "kg", "tonne", "metric_ton", "lb", "lbm", "slug",
+    "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr",
+    "cN", "daN", "N", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef",
+    "uPa", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "mbar", "atm", "torr", "mmHg",
+    "psi", "ksi", "psf", "ksf", "pcf", "plf", "klf",
+    "J", "kJ", "MJ", "GJ", "Wh", "kWh", "cal", "kcal", "Btu", "BTU", "eV",
+    "mW", "W", "kW", "MW", "GW", "hp", "kVA", "MVA",
     "Hz", "kHz", "MHz", "GHz", "rpm",
     "rad", "deg", "turn",
-    "L", "mL",
-    "K", "A", "mA", "V", "kV", "ohm", "kohm", "Mohm", "F", "uF", "H",
+    "L", "mL", "gal",
+    "K", "degC", "degF", "delta_degC", "delta_degF", "degR",
+    "uA", "mA", "A", "uV", "mV", "V", "kV",
+    "mohm", "ohm", "kohm", "Mohm", "pF", "nF", "uF", "mF", "F", "uH", "mH", "H",
+    "Wb", "mol", "kmol", "cd", "lm", "lx",
     "man_hour", "machine_hour", "shift", "RUB", "kRUB",
 } | set(UNIT_ALIASES.keys())
 
@@ -160,8 +195,21 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
 def get_ureg() -> pint.UnitRegistry:
     """Create and configure the singleton engineering Pint UnitRegistry."""
     ureg = pint.UnitRegistry(autoconvert_offset_to_baseunit=True)
-    # Custom engineering & construction (ENiR) units
+    # Custom engineering & construction (ENiR + structural US/imperial) units
     ureg.define("tf = 1000 * kgf")
+    ureg.define("daN = 10 * newton")
+    ureg.define("cN = 0.01 * newton")
+    for name, expr in (
+        ("kip", "1000 * lbf"),
+        ("ksi", "1000 * psi"),
+        ("psf", "lbf / ft**2"),
+        ("ksf", "1000 * lbf / ft**2"),
+        ("pcf", "lbf / ft**3"),
+        ("plf", "lbf / ft"),
+        ("klf", "1000 * lbf / ft"),
+    ):
+        if name not in ureg:
+            ureg.define(f"{name} = {expr}")
     ureg.define("man_hour = [labor]")
     ureg.define("machine_hour = [machine_time]")
     ureg.define("shift = 8 * hour")
@@ -182,6 +230,11 @@ def normalize_unit_expr(unit_str: str) -> str:
     s = s.replace("²", "**2").replace("³", "**3").replace("⁴", "**4")
     s = s.replace("⁻¹", "**(-1)").replace("⁻²", "**(-2)").replace("⁻³", "**(-3)")
     s = s.replace("^", "**")
+    s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
+    s = s.replace("Δ°F", "delta_degF").replace("Δ°C", "delta_degC")
+    s = s.replace("°F", "degF").replace("°C", "degC")
+    s = s.replace("µ", "u").replace("μ", "u")
+    s = s.replace("Ω", "ohm")
 
     # Handle Russian compound idioms before token replacement
     s = re.sub(r"об\s*/\s*мин", "rpm", s)
@@ -205,9 +258,11 @@ def normalize_unit_expr(unit_str: str) -> str:
     # Match Unicode word tokens
     def _replace_tok(match: re.Match[str]) -> str:
         tok = match.group(0)
+        if tok == "in":
+            return "inch"
         return UNIT_ALIASES.get(tok, tok)
 
-    s = re.sub(r"[A-Za-zА-Яа-яЁё°_]+", _replace_tok, s)
+    s = re.sub(r"[A-Za-zА-Яа-яЁёΑ-Ωα-ω°ΩµμΔ_]+", _replace_tok, s)
     return s
 
 
@@ -296,22 +351,33 @@ def unit_to_latex(unit: pint.Unit | str) -> str:
     return r"\cdot ".join(latex_parts)
 
 
-def simplify_quantity(q: pint.Quantity, target_unit: str = "") -> pint.Quantity:
+def simplify_quantity(
+    q: pint.Quantity,
+    target_unit: str = "",
+    *,
+    si_base_default: bool = False,
+) -> pint.Quantity:
     """Convert a quantity to target_unit or auto-simplify compound SI units."""
     ureg = get_ureg()
     if target_unit and target_unit.strip():
         try:
-            return q.to(parse_unit(target_unit))
+            u = parse_unit(target_unit)
         except Exception:
-            # Some Mathcad unitOverrides include numeric scaling factors (e.g. 10^-34 J*s);
-            # preserve dimensional errors when units are truly incompatible.
+            u = None
+        if u is not None:
             try:
-                u = parse_unit(target_unit)
                 return q.to(u)
             except pint.DimensionalityError:
+                # PTC Mathcad Prime partial unitOverride semantics (e.g. `mA` on `mA * V` = `W`):
+                # scale by `u` and keep remaining base SI units (`mA * V` -> magnitude in `mA`, units `mA * V`).
+                try:
+                    u_q = ureg.Quantity(1.0, u)
+                    if not u_q.dimensionless:
+                        residual = (q / u_q).to_base_units()
+                        return ureg.Quantity(residual.magnitude, u * residual.units)
+                except Exception:
+                    pass
                 raise
-            except Exception:
-                pass
 
     # Try reducing to clean compact units if dimensionless or base compound
     try:
@@ -321,6 +387,14 @@ def simplify_quantity(q: pint.Quantity, target_unit: str = "") -> pint.Quantity:
 
     if q_red.dimensionless:
         return q_red.to(ureg.dimensionless)
+
+    if si_base_default:
+        # Mathcad Prime without an explicit unitOverride outputs coherent SI base units
+        # (m, kg, s, A, K, mol, N, Pa, J, W, V, ohm, etc. all have base-SI factor 1.0).
+        try:
+            return q_red.to_base_units()
+        except Exception:
+            return q_red
 
     # Smart engineering auto-unit mapping by dimensionality
     dim = q_red.dimensionality

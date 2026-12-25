@@ -27,8 +27,8 @@ The following PTC Mathcad Prime behaviors rely on undisclosed proprietary intern
 - Some `.mcdx` worksheets attach a `resultRef` entry in `mathcad/result.xml` to assignment-only (`:=`) or stale regions whose displayed value was captured under a different worksheet state or external file dependency.
 - OpenMath evaluates worksheets deterministically top-to-bottom, left-to-right from current definitions; `tools/corpus_benchmark.py` reports both aggregate parity and `eval_only` parity so assignment-cache artifacts are clearly separated from live evaluation mismatches.
 
-### 2.4 External OS / COM / Proprietary Add-In Integrations
-- Worksheets depending on Windows COM automation objects, external `.dll` user-defined functions (such as NIST REFPROP `rp_*` / `REFPROP` or CoolProp `HAProp` external wrappers), proprietary PTC Creo/Windchill live links, or local filesystem paths absent from the `.mcdx` archive cannot reproduce cached external outputs without the original external binaries or files.
+### 2.4 External OS / COM / Proprietary Add-In Integrations & Unbundled External Files
+- Worksheets depending on Windows COM automation objects, external `.dll` user-defined functions (such as NIST REFPROP `rp_*` / `REFPROP` or CoolProp `HAProp` external wrappers), proprietary PTC Creo/Windchill live links, external `<ws:include>` referenced `.mcdx` libraries, or local `READCSV`/`READEXCEL` data files absent from the `.mcdx` archive cannot reproduce cached external outputs without the original external binaries or files.
 
 ## 3. Active Engineering Backlog Categories
 
@@ -52,3 +52,4 @@ Tracked by `tools/corpus_benchmark.py`:
 | Wave | Corpus Split | Readable Files | Exact 100% Sheets | Matched / Total (All Cached) | Matched / Total (Excl. PRNG/Cache) | Top Pareto Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | W1 Baseline | `open_train` (74 sheets) | 73 / 74 (1 timeout) | 10 | 658 / 1652 (39.83%) | 658 / 1639 (40.15%) | Range-indexed assignments, Pint unit/variable disambiguation, missing `<ml:*>` tags, display unit conversion |
+| W2 Pack 1 | `open_train` (74 sheets) | 74 / 74 (0 timeouts) | 26 | 1318 / 1695 (77.76%) | 1318 / 1680 (78.45%) | Identifier sanitization, explicit `UNIT` labels, partial `unitOverride` & coherent SI default, `<spec-table>`, `<excelComponent>`, `<tryCatch>`, auto-growing program arrays, vector norm/dot, heterogeneous `Quantity` matrix inverse, complex `sqrt(-1)` + range arrays |
