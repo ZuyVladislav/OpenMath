@@ -126,8 +126,110 @@ def _draw_gost_frame(c: canvas.Canvas, page_w: float, page_h: float, stamp: Gost
     c.restoreState()
 
 
+def _pdf_colormap(t: float) -> colors.Color:
+    t = max(0.0, min(1.0, t))
+    stops = [
+        (0.00, (32, 74, 135)),
+        (0.35, (44, 148, 158)),
+        (0.68, (232, 189, 78)),
+        (1.00, (186, 44, 44)),
+    ]
+    for i in range(len(stops) - 1):
+        t0, c0 = stops[i]
+        t1, c1 = stops[i + 1]
+        if t <= t1:
+            f = (t - t0) / max(t1 - t0, 1e-9)
+            r = (c0[0] + f * (c1[0] - c0[0])) / 255.0
+            g = (c0[1] + f * (c1[1] - c0[1])) / 255.0
+            b = (c0[2] + f * (c1[2] - c0[2])) / 255.0
+            return colors.Color(r, g, b)
+    c_last = stops[-1][1]
+    return colors.Color(c_last[0] / 255.0, c_last[1] / 255.0, c_last[2] / 255.0)
+
+
 def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, w: float, h: float) -> None:
-    """Draw a vector 2D chart directly onto the ReportLab PDF canvas."""
+    """Draw a vector 2D, Contour, or 3D Surface chart directly onto the ReportLab PDF canvas."""
+    if region.result and region.result.plot_grid:
+        g = region.result.plot_grid
+        xs = g.get("x") or []
+        ys = g.get("y") or []
+        z_mat = g.get("z") or []
+        finite_z = [z for row in z_mat for z in row if isinstance(z, (int, float)) and math.isfinite(z)]
+        if not xs or not ys or not finite_z:
+            return
+        c.saveState()
+        y_bot = y_top - h
+        zmin, zmax = min(finite_z), max(finite_z)
+        zspan = max(zmax - zmin, 1e-12)
+        xmin, xmax = min(xs), max(xs)
+        ymin, ymax = min(ys), max(ys)
+        xspan, yspan = max(xmax - xmin, 1e-12), max(ymax - ymin, 1e-12)
+
+        if g.get("type") == "surface3d":
+            az = math.radians(float(region.azimuth or 40.0))
+            el = math.radians(float(region.elevation or 28.0))
+            ca, sa, ce, se = math.cos(az), math.sin(az), math.cos(el), math.sin(el)
+            cx_p, cy_p = x + w * 0.48, y_bot + h * 0.48
+            sc = min(w, h) * 0.34
+
+            def proj(xv: float, yv: float, zv: float) -> tuple[float, float, float]:
+                nx = 2.0 * (xv - xmin) / xspan - 1.0
+                ny = 2.0 * (yv - ymin) / yspan - 1.0
+                nz = 1.4 * (zv - zmin) / zspan - 0.7
+                xr = nx * ca - ny * sa
+                yr = nx * sa + ny * ca
+                return cx_p + xr * sc, cy_p + (nz * ce - yr * se) * sc, yr * ce + nz * se
+
+            quads = []
+            for j in range(len(ys) - 1):
+                for i in range(len(xs) - 1):
+                    vals = (z_mat[j][i], z_mat[j][i + 1], z_mat[j + 1][i + 1], z_mat[j + 1][i])
+                    if any(v is None or not math.isfinite(v) for v in vals):
+                        continue
+                    p00 = proj(xs[i], ys[j], vals[0])
+                    p10 = proj(xs[i + 1], ys[j], vals[1])
+                    p11 = proj(xs[i + 1], ys[j + 1], vals[2])
+                    p01 = proj(xs[i], ys[j + 1], vals[3])
+                    depth = 0.25 * (p00[2] + p10[2] + p11[2] + p01[2])
+                    col = _pdf_colormap((0.25 * sum(vals) - zmin) / zspan)
+                    quads.append((depth, [p00, p10, p11, p01], col))
+            quads.sort(key=lambda q: q[0], reverse=True)
+            c.setLineWidth(0.35)
+            c.setStrokeColor(colors.HexColor("#222222"))
+            for _d, pts, col in quads:
+                c.setFillColor(col)
+                p = c.beginPath()
+                p.moveTo(pts[0][0], pts[0][1])
+                for pt in pts[1:]:
+                    p.lineTo(pt[0], pt[1])
+                p.close()
+                c.drawPath(p, stroke=1, fill=1)
+        else:
+            pad_l, pad_r, pad_t, pad_b = 14 * mm, 12 * mm, 8 * mm, 10 * mm
+            px0, py0 = x + pad_l, y_bot + pad_b
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            for j in range(len(ys) - 1):
+                y0 = py0 + (ys[j] - ymin) / yspan * ph
+                y1 = py0 + (ys[j + 1] - ymin) / yspan * ph
+                for i in range(len(xs) - 1):
+                    vals = (z_mat[j][i], z_mat[j][i + 1], z_mat[j + 1][i + 1], z_mat[j + 1][i])
+                    if any(v is None or not math.isfinite(v) for v in vals):
+                        continue
+                    x0 = px0 + (xs[i] - xmin) / xspan * pw
+                    x1 = px0 + (xs[i + 1] - xmin) / xspan * pw
+                    c.setFillColor(_pdf_colormap((0.25 * sum(vals) - zmin) / zspan))
+                    c.rect(x0, y0, max(0.3, x1 - x0), max(0.3, y1 - y0), stroke=0, fill=1)
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.8)
+            c.rect(px0, py0, pw, ph, stroke=1, fill=0)
+
+        c.setFillColor(colors.black)
+        if region.plot_title:
+            c.setFont(_FONT_BOLD, 9)
+            c.drawCentredString(x + w / 2, y_top - 4.5 * mm, region.plot_title)
+        c.restoreState()
+        return
+
     series = region.result.plot_series if (region.result and region.result.plot_series) else []
     all_x = [v for s in series for v in s.get("x", []) if math.isfinite(v)]
     all_y = [v for s in series for v in s.get("y", []) if math.isfinite(v)]
@@ -291,7 +393,31 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             y -= 4.6 * mm
         y -= 3 * mm
 
-    for region in worksheet.sorted_regions():
+    ordered_regions = worksheet.sorted_regions()
+    collapsed_areas = [r for r in ordered_regions if r.kind == "area" and r.area_collapsed]
+
+    def _hidden_in_area(r: Region) -> bool:
+        if r.kind == "area":
+            return False
+        for a in collapsed_areas:
+            if a.page == r.page and a.y < r.y < a.y + (a.area_height_mm or 70.0):
+                return True
+        return False
+
+    for region in ordered_regions:
+        if _hidden_in_area(region):
+            continue
+        if region.kind == "area":
+            _ensure_space(10 * mm)
+            c.setFont(_FONT_BOLD, 10.5)
+            c.setFillColor(colors.black)
+            suffix = " [свёрнуто]" if region.area_collapsed else ""
+            c.drawString(left_margin, y, f"{region.area_title or 'Область расчёта'}{suffix}")
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.6)
+            c.line(left_margin, y - 1.8 * mm, left_margin + usable_w, y - 1.8 * mm)
+            y -= 7 * mm
+            continue
         if region.kind == "text":
             is_hdr = region.text_style in ("title", "heading")
             if is_hdr and y < page_h - top_margin - 10 * mm:
@@ -334,7 +460,11 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             col_w = usable_w / max(ncols, 1)
             all_rows: list[tuple[list[Any], bool]] = []
             if region.headers:
-                all_rows.append((region.headers, True))
+                hdrs_with_units = [
+                    f"{h}, {region.column_units[i]}" if (i < len(region.column_units) and region.column_units[i]) else h
+                    for i, h in enumerate(region.headers)
+                ]
+                all_rows.append((hdrs_with_units, True))
             for r in region.rows:
                 all_rows.append((r, False))
             c.setStrokeColor(colors.black)

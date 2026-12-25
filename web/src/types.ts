@@ -37,12 +37,23 @@ export interface EvalResult {
   symbolic_latex: string;
   error?: string | null;
   plot_svg?: string | null;
-  plot_series?: Array<{ label: string; x: number[]; y: number[] }> | null;
+  plot_series?: Array<{ label: string; x: number[]; y: number[]; axis?: "y1" | "y2" }> | null;
+  plot_grid?: {
+    type: "contour" | "surface3d";
+    x: number[];
+    y: number[];
+    z: Array<Array<number | null>>;
+    x_unit?: string;
+    y_unit?: string;
+    z_unit?: string;
+    z_min?: number;
+    z_max?: number;
+  } | null;
   stdout?: string | null;
   solved_variables?: Record<string, { value: number; display: string; unit: string }> | null;
 }
 
-export type RegionKind = "math" | "text" | "table" | "plot" | "solve" | "program";
+export type RegionKind = "math" | "text" | "table" | "plot" | "solve" | "program" | "area";
 
 export interface Region {
   id: string;
@@ -69,18 +80,34 @@ export interface Region {
   rows: Array<Array<string | number>>;
   column_units: string[];
 
+  plot_type?: "xy" | "contour" | "surface3d";
   plot_title: string;
   plot_exprs: string[];
+  plot_secondary_exprs?: string[];
+  plot_markers?: string[];
   plot_var: string;
+  plot_var_y?: string;
   x_min: string;
   x_max: string;
+  y_min?: string;
+  y_max?: string;
   x_unit: string;
   y_unit: string;
+  y2_unit?: string;
+  z_unit?: string;
   x_label: string;
   y_label: string;
+  y2_label?: string;
+  z_label?: string;
   samples: number;
   log_x?: boolean;
   log_y?: boolean;
+  azimuth?: number;
+  elevation?: number;
+
+  area_title?: string;
+  area_collapsed?: boolean;
+  area_height_mm?: number;
 
   solve_mode: "find" | "minimize" | "maximize";
   guesses: Record<string, string>;

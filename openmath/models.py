@@ -52,6 +52,7 @@ class EvalResult(BaseModel):
     error: str | None = None
     plot_svg: str | None = None
     plot_series: list[dict[str, Any]] | None = None
+    plot_grid: dict[str, Any] | None = None
     stdout: str | None = None
     solved_variables: dict[str, dict[str, Any]] | None = None
 
@@ -60,7 +61,7 @@ class Region(BaseModel):
     """A single positioned 2D block on the worksheet canvas."""
 
     id: str
-    kind: Literal["math", "text", "table", "plot", "solve", "program"] = "math"
+    kind: Literal["math", "text", "table", "plot", "solve", "program", "area"] = "math"
     page: int = 1
     x: float = 25.0  # mm from left page edge
     y: float = 20.0  # mm from top page edge
@@ -87,18 +88,35 @@ class Region(BaseModel):
     column_units: list[str] = Field(default_factory=list)
 
     # Plot region fields
+    plot_type: Literal["xy", "contour", "surface3d"] = "xy"
     plot_title: str = ""
     plot_exprs: list[str] = Field(default_factory=list)
+    plot_secondary_exprs: list[str] = Field(default_factory=list)
+    plot_markers: list[str] = Field(default_factory=list)
     plot_var: str = "x"
+    plot_var_y: str = "y"
     x_min: str = "0"
     x_max: str = "10"
+    y_min: str = "-3"
+    y_max: str = "3"
     x_unit: str = ""
     y_unit: str = ""
+    y2_unit: str = ""
+    z_unit: str = ""
     x_label: str = "x"
     y_label: str = "y"
+    y2_label: str = ""
+    z_label: str = "z"
     samples: int = 120
     log_x: bool = False
     log_y: bool = False
+    azimuth: float = 40.0
+    elevation: float = 28.0
+
+    # Collapsible Area region fields (Mathcad Prime Area)
+    area_title: str = "Сворачиваемая область"
+    area_collapsed: bool = False
+    area_height_mm: float = 70.0
 
     # Solve block fields (Given / Constraints / Find / Minimize)
     solve_mode: Literal["find", "minimize", "maximize"] = "find"

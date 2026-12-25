@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from openmath import __version__
 from openmath.batch import batch_variants_zip_bytes
 from openmath.engine.evaluator import evaluate_worksheet
+from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
@@ -97,6 +98,14 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=f"Failed to parse .mcdx: {exc}") from exc
         finally:
             tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/import/table")
+    async def api_import_table(file: UploadFile = File(...), sheet: str = "") -> dict[str, Any]:
+        data = await file.read()
+        try:
+            return parse_uploaded_table(file.filename or "table.csv", data, sheet=sheet)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse table file: {exc}") from exc
 
     @app.post("/api/inspect/mcdx")
     async def api_inspect_mcdx(file: UploadFile = File(...)) -> dict[str, Any]:

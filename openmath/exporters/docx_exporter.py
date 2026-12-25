@@ -186,9 +186,114 @@ def _add_table(body: etree._Element, headers: list[str], rows: list[list[Any]]) 
         _emit_row(row, is_header=False)
 
 
+def _colormap_rgb(t: float) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    stops = [
+        (0.00, (32, 74, 135)),
+        (0.35, (44, 148, 158)),
+        (0.68, (232, 189, 78)),
+        (1.00, (186, 44, 44)),
+    ]
+    for i in range(len(stops) - 1):
+        t0, c0 = stops[i]
+        t1, c1 = stops[i + 1]
+        if t <= t1:
+            f = (t - t0) / max(t1 - t0, 1e-9)
+            return (
+                int(round(c0[0] + f * (c1[0] - c0[0]))),
+                int(round(c0[1] + f * (c1[1] - c0[1]))),
+                int(round(c0[2] + f * (c1[2] - c0[2]))),
+            )
+    return stops[-1][1]
+
+
 def _render_plot_png(region: Region) -> bytes | None:
-    """Render a high-resolution crisp PNG chart from evaluated plot_series using Pillow."""
-    if not region.result or not region.result.plot_series:
+    """Render a high-resolution crisp PNG chart (2D XY, Contour, or 3D Surface) via Pillow."""
+    if not region.result:
+        return None
+
+    # Contour / 3D Surface rendering from plot_grid
+    if region.result.plot_grid:
+        g = region.result.plot_grid
+        xs = g.get("x") or []
+        ys = g.get("y") or []
+        z_mat = g.get("z") or []
+        finite_z = [z for row in z_mat for z in row if isinstance(z, (int, float)) and math.isfinite(z)]
+        if not xs or not ys or not finite_z:
+            return None
+        w, h = 1120, 640
+        img = Image.new("RGB", (w, h), "white")
+        draw = ImageDraw.Draw(img)
+        try:
+            font = ImageFont.truetype("arial.ttf", 20)
+            font_sm = ImageFont.truetype("arial.ttf", 16)
+        except Exception:
+            font = ImageFont.load_default()
+            font_sm = font
+
+        zmin, zmax = min(finite_z), max(finite_z)
+        zspan = max(zmax - zmin, 1e-12)
+        if region.plot_title:
+            draw.text((w // 2 - len(region.plot_title) * 5, 14), region.plot_title, fill=(0, 0, 0), font=font)
+
+        if g.get("type") == "surface3d":
+            xmin, xmax = min(xs), max(xs)
+            ymin, ymax = min(ys), max(ys)
+            xspan, yspan = max(xmax - xmin, 1e-12), max(ymax - ymin, 1e-12)
+            az = math.radians(float(region.azimuth or 40.0))
+            el = math.radians(float(region.elevation or 28.0))
+            ca, sa, ce, se = math.cos(az), math.sin(az), math.cos(el), math.sin(el)
+            cx, cy, sc = w * 0.48, h * 0.56, min(w, h) * 0.36
+
+            def proj(xv: float, yv: float, zv: float) -> tuple[float, float, float]:
+                nx = 2.0 * (xv - xmin) / xspan - 1.0
+                ny = 2.0 * (yv - ymin) / yspan - 1.0
+                nz = 1.4 * (zv - zmin) / zspan - 0.7
+                xr = nx * ca - ny * sa
+                yr = nx * sa + ny * ca
+                return cx + xr * sc, cy - (nz * ce - yr * se) * sc, yr * ce + nz * se
+
+            quads = []
+            for j in range(len(ys) - 1):
+                for i in range(len(xs) - 1):
+                    vals = (z_mat[j][i], z_mat[j][i + 1], z_mat[j + 1][i + 1], z_mat[j + 1][i])
+                    if any(v is None or not math.isfinite(v) for v in vals):
+                        continue
+                    p00 = proj(xs[i], ys[j], vals[0])
+                    p10 = proj(xs[i + 1], ys[j], vals[1])
+                    p11 = proj(xs[i + 1], ys[j + 1], vals[2])
+                    p01 = proj(xs[i], ys[j + 1], vals[3])
+                    depth = 0.25 * (p00[2] + p10[2] + p11[2] + p01[2])
+                    col = _colormap_rgb((0.25 * sum(vals) - zmin) / zspan)
+                    quads.append((depth, [(p00[0], p00[1]), (p10[0], p10[1]), (p11[0], p11[1]), (p01[0], p01[1])], col))
+            quads.sort(key=lambda q: q[0], reverse=True)
+            for _d, poly, col in quads:
+                draw.polygon(poly, fill=col, outline=(30, 30, 30))
+        else:
+            pad_l, pad_r, pad_t, pad_b = 100, 120, 60, 75
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            xmin, xmax = min(xs), max(xs)
+            ymin, ymax = min(ys), max(ys)
+            xspan, yspan = max(xmax - xmin, 1e-12), max(ymax - ymin, 1e-12)
+            for j in range(len(ys) - 1):
+                y_top = pad_t + ph - (ys[j + 1] - ymin) / yspan * ph
+                y_bot = pad_t + ph - (ys[j] - ymin) / yspan * ph
+                for i in range(len(xs) - 1):
+                    vals = (z_mat[j][i], z_mat[j][i + 1], z_mat[j + 1][i + 1], z_mat[j + 1][i])
+                    if any(v is None or not math.isfinite(v) for v in vals):
+                        continue
+                    x_l = pad_l + (xs[i] - xmin) / xspan * pw
+                    x_r = pad_l + (xs[i + 1] - xmin) / xspan * pw
+                    col = _colormap_rgb((0.25 * sum(vals) - zmin) / zspan)
+                    draw.rectangle([x_l, y_top, x_r, y_bot], fill=col)
+            draw.rectangle([pad_l, pad_t, pad_l + pw, pad_t + ph], outline=(0, 0, 0), width=2)
+            draw.text((pad_l + pw // 2 - 20, h - 36), region.x_label or "x", fill=(0, 0, 0), font=font_sm)
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    if not region.result.plot_series:
         return None
     series = region.result.plot_series
     all_x = [v for s in series for v in s.get("x", []) if math.isfinite(v)]
@@ -391,7 +496,25 @@ def export_docx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.P
     fig_counter = 0
     tbl_counter = 0
 
-    for region in worksheet.sorted_regions():
+    ordered_regions = worksheet.sorted_regions()
+    collapsed_areas = [r for r in ordered_regions if r.kind == "area" and r.area_collapsed]
+
+    def _hidden_in_area(r: Region) -> bool:
+        if r.kind == "area":
+            return False
+        for a in collapsed_areas:
+            if a.page == r.page and a.y < r.y < a.y + (a.area_height_mm or 70.0):
+                return True
+        return False
+
+    for region in ordered_regions:
+        if _hidden_in_area(region):
+            continue
+        if region.kind == "area":
+            p = _make_p(body, jc="left", space_before=140, space_after=60, keep_next=True)
+            suffix = " [свёрнуто]" if region.area_collapsed else ""
+            _add_run(p, f"{region.area_title or 'Область расчёта'}{suffix}", bold=True, size_pt=12.0)
+            continue
         if region.kind == "text":
             if region.text_style in ("title", "heading"):
                 p = _make_p(body, jc="left", space_before=160, space_after=80, keep_next=True)
@@ -428,7 +551,11 @@ def export_docx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.P
             cap = _make_p(body, jc="left", space_before=120, space_after=60, keep_next=True)
             title_t = f"Таблица {tbl_counter} — {region.table_name}" if region.table_name else f"Таблица {tbl_counter}"
             _add_run(cap, title_t, bold=True, size_pt=11.5)
-            _add_table(body, region.headers, region.rows)
+            hdrs_with_units = [
+                f"{h}, {region.column_units[i]}" if (i < len(region.column_units) and region.column_units[i]) else h
+                for i, h in enumerate(region.headers)
+            ]
+            _add_table(body, hdrs_with_units, region.rows)
             _add_blank_line(body)
 
         elif region.kind == "solve":

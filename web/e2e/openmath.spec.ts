@@ -76,6 +76,27 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-solve-result", { hasText: "38 mm" })).toBeVisible();
     await expect(page.locator(".om-res-tex", { hasText: "21.27" }).first()).toBeVisible();
 
+    // 7. Test v1.2 Engineering Suite: GOST catalog, table units, collapsible Area, Dual-Y & 3D/Contour plots
+    await page
+      .getByLabel("Инженерные примеры")
+      .selectOption("gost_beam_and_3d_plate");
+    await expect(page.locator(".om-res-tex", { hasText: "27" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-res-tex", { hasText: "218.3" }).first()).toBeVisible();
+    await expect(page.locator("input.om-cell-unit").first()).toHaveValue("kN/m");
+
+    // Collapse Area: hidden child blocks disappear visually, downstream sigma=218.3 stays active
+    const countBeforeCollapse = await page.locator(".om-region").count();
+    await page.locator(".om-area-toggle").first().click();
+    await expect(page.locator(".om-area-meta").first()).toContainText("Свёрнуто блоков");
+    const countAfterCollapse = await page.locator(".om-region").count();
+    expect(countAfterCollapse).toBeLessThan(countBeforeCollapse);
+    await expect(page.locator(".om-res-tex", { hasText: "218.3" }).first()).toBeVisible();
+
+    // Verify 3D surface (<polygon>) and contour plot SVGs rendered on page 2
+    await expect(page.locator(".om-plot-svg svg polygon").first()).toBeVisible();
+
     expect(consoleErrors).toEqual([]);
   });
 });

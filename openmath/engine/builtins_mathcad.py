@@ -19,6 +19,8 @@ from scipy import interpolate as sp_interp
 from scipy import optimize as sp_opt
 from scipy import stats as sp_stats
 
+from openmath.engine.excel_io import make_excel_builtins
+from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.units import get_ureg
 
 
@@ -527,4 +529,6 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "G_grav": ureg.Quantity(6.67430e-11, "m**3 / (kg * s**2)"),
         "sigma_sb": ureg.Quantity(5.670374419e-8, "W / (m**2 * K**4)"),
         "Phi_0": ureg.Quantity(2.067833848e-15, "Wb"),
+        **make_gost_builtins(),
+        **make_excel_builtins(),
     }
