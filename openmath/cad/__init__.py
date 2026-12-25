@@ -1,4 +1,4 @@
-"""Bidirectional parametric CAD bridges for OpenMath (KOMPAS-3D, FreeCAD, JSON manifest)."""
+"""Bidirectional parametric CAD bridges for OpenMath (KOMPAS-3D, FreeCAD, DXF R12, OpenSCAD, JSON)."""
 
 from openmath.cad.base import (
     CadBridge,
@@ -15,6 +15,11 @@ from openmath.cad.base import (
     normalize_cad_parameters,
 )
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
+from openmath.cad.dxf_profile import (
+    DXF_PROFILE_KINDS,
+    build_gost_profile_dxf,
+    export_gost_profile_dxf,
+)
 from openmath.cad.freecad_bridge import (
     FREECAD_PARTDESIGN_PROPS,
     FREECAD_PROPERTY_UNITS,
@@ -30,6 +35,11 @@ from openmath.cad.kompas3d import (
     KompasComAdapter,
     KompasRawVariable,
     Win32KompasAdapter,
+)
+from openmath.cad.openscad_bridge import (
+    OpenSCADBridge,
+    generate_openscad_from_worksheet,
+    render_openscad_source,
 )
 from openmath.cad.sync import (
     batch_cad_variants,
@@ -49,6 +59,7 @@ from openmath.cad.templates import (
 
 __all__ = [
     "CAD_MANIFEST_SCHEMA",
+    "DXF_PROFILE_KINDS",
     "FREECAD_PARTDESIGN_PROPS",
     "FREECAD_PROPERTY_UNITS",
     "FREECAD_SKETCH_CONSTRAINT_TYPES",
@@ -67,17 +78,21 @@ __all__ = [
     "Kompas3DBridge",
     "KompasComAdapter",
     "KompasRawVariable",
+    "OpenSCADBridge",
     "Win32KompasAdapter",
     "batch_cad_variants",
     "batch_cad_variants_zip_bytes",
+    "build_gost_profile_dxf",
     "convert_parameter_for_cad",
     "create_fcstd_template",
     "detect_cad_bridge",
+    "export_gost_profile_dxf",
     "export_worksheet_to_cad",
     "extract_unit_from_comment",
     "extract_worksheet_cad_parameters",
     "format_cad_doctor_text",
     "generate_cad_template",
+    "generate_openscad_from_worksheet",
     "generate_recompute_macro",
     "get_template_parameters",
     "import_cad_to_worksheet",
@@ -85,5 +100,6 @@ __all__ = [
     "is_length_unit",
     "list_cad_templates",
     "normalize_cad_parameters",
+    "render_openscad_source",
     "run_cad_doctor",
 ]

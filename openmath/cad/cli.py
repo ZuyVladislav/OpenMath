@@ -10,6 +10,8 @@ import sys
 from openmath.batch import load_template
 from openmath.cad.base import CadBridgeError
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
+from openmath.cad.dxf_profile import DXF_PROFILE_KINDS, export_gost_profile_dxf
+from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.cad.sync import (
     detect_cad_bridge,
     export_worksheet_to_cad,
@@ -155,6 +157,40 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     )
     p_doc.add_argument("--json", dest="as_json", action="store_true", help="Shorthand for --format json")
 
+    # openmath cad dxf
+    p_dxf = cad_sub.add_parser(
+        "dxf",
+        help="Export a 2D DXF R12 cross-section for GOST profiles (ibeam, channel, angle, flange, pipe, box)",
+    )
+    p_dxf.add_argument("kind", choices=DXF_PROFILE_KINDS, help="GOST profile kind")
+    p_dxf.add_argument("--profile", default=None, help="Standard profile number/size (e.g. 20, 75x6, 108x4)")
+    p_dxf.add_argument("--set", dest="params", default="", help="Comma-separated numeric dimension overrides in mm")
+    p_dxf.add_argument("-o", "--output", required=True, help="Output .dxf file path")
+    p_dxf.add_argument("--no-axes", action="store_true", help="Omit centerlines on AXES layer")
+    p_dxf.add_argument("--no-label", action="store_true", help="Omit profile text label")
+
+    # openmath cad openscad
+    p_scad = cad_sub.add_parser(
+        "openscad",
+        help="Generate a parametric OpenSCAD (.scad) 3D model from an OpenMath worksheet",
+    )
+    p_scad.add_argument("sheet", help="Input .omath.json or .mcdx worksheet")
+    p_scad.add_argument("-o", "--output", required=True, help="Output .scad file path")
+    p_scad.add_argument(
+        "--template",
+        default="generic",
+        choices=("generic", "shaft", "flange", "ibeam", "plate"),
+        help="Built-in parametric 3D OpenSCAD geometry template (default: generic)",
+    )
+    p_scad.add_argument("--vars", default="", help="Comma-separated variable names to export")
+    p_scad.add_argument(
+        "--role",
+        default="all",
+        choices=("output", "input", "all"),
+        help="Alias role filter when --vars is omitted (default: all)",
+    )
+    p_scad.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
+
 
 def handle_cad_command(args: argparse.Namespace) -> int:
     """Execute `openmath cad ...` subcommand and print JSON summary."""
@@ -234,6 +270,34 @@ def handle_cad_command(args: argparse.Namespace) -> int:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
             else:
                 print(format_cad_doctor_text(report))
+            return 0
+
+        if args.cad_command == "dxf":
+            raw_params = _parse_kv_pairs(args.params)
+            parsed_params = {k: float(v) for k, v in raw_params.items()} if raw_params else None
+            info = export_gost_profile_dxf(
+                args.kind,
+                args.output,
+                profile=args.profile,
+                params=parsed_params,
+                include_axes=not args.no_axes,
+                include_label=not args.no_label,
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "openscad":
+            ws = load_template(args.sheet)
+            info = generate_openscad_from_worksheet(
+                ws,
+                args.output,
+                template=args.template,
+                names=_parse_csv(args.vars),
+                role=args.role,
+                unit_map=_parse_kv_pairs(args.unit) or None,
+            )
+            summary = {k: v for k, v in info.items() if k != "scad_text"}
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
             return 0
 
     except (CadBridgeError, ValueError) as exc:
