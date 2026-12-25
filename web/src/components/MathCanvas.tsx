@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import type { MathfieldElement } from "mathlive";
 import type { Region, Worksheet } from "../types";
 import { MathRegionCard } from "./MathRegionCard";
@@ -17,17 +17,27 @@ export interface CanvasCursor {
   y: number;
 }
 
+interface MarqueeBox {
+  page: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 interface MathCanvasProps {
   worksheet: Worksheet;
-  selectedId: string | null;
+  selectedIds: string[];
   autoFocusId: string | null;
   cursor: CanvasCursor | null;
   zoom: number;
   minPages: number;
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string | null, additive?: boolean) => void;
+  onSelectMany: (ids: string[]) => void;
   onSetCursor: (pos: CanvasCursor | null) => void;
   onCreateAt: (page: number, x: number, y: number, kind?: "math" | "text", initialExpr?: string) => void;
   onUpdateRegion: (updated: Region, commitHistory?: boolean) => void;
+  onMoveRegions: (updates: Array<{ id: string; x: number; y: number }>, commitHistory?: boolean) => void;
   onDuplicateRegion: (id: string) => void;
   onDeleteRegion: (id: string) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
@@ -36,17 +46,28 @@ interface MathCanvasProps {
 // 1 mm = 3.779527559 px at 96 DPI (exact 1-to-1 match with Mathcad Prime DIP)
 const PX_PER_MM = 96 / 25.4;
 
+function estHeightPx(r: Region): number {
+  if (r.kind === "plot") return Math.round(80 * PX_PER_MM);
+  if (r.kind === "table") return Math.round((24 + Math.max(1, r.rows.length) * 8) * PX_PER_MM);
+  if (r.kind === "solve") return Math.round(45 * PX_PER_MM);
+  if (r.kind === "program") return Math.round(45 * PX_PER_MM);
+  if (r.kind === "area") return Math.round(14 * PX_PER_MM);
+  return Math.round(15 * PX_PER_MM);
+}
+
 export const MathCanvas: React.FC<MathCanvasProps> = ({
   worksheet,
-  selectedId,
+  selectedIds,
   autoFocusId,
   cursor,
   zoom,
   minPages,
   onSelect,
+  onSelectMany,
   onSetCursor,
   onCreateAt,
   onUpdateRegion,
+  onMoveRegions,
   onDuplicateRegion,
   onDeleteRegion,
   onFocusMathField,
@@ -60,16 +81,19 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
 
   const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
   const pages = Array.from({ length: maxPage }, (_, i) => i + 1);
+  const selectedSet = new Set(selectedIds);
+
+  const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
 
   const dragRef = useRef<{
     id: string;
     startX: number;
     startY: number;
-    origX: number;
-    origY: number;
     mode: "move" | "resize";
     origW: number;
-    latest: Region;
+    group: Array<{ id: string; origX: number; origY: number }>;
+    latestSingle: Region;
+    latestGroup: Array<{ id: string; x: number; y: number }>;
   } | null>(null);
 
   const startDrag = (
@@ -79,16 +103,24 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   ) => {
     e.stopPropagation();
     e.preventDefault();
-    onSelect(region.id);
+    const isInGroup = selectedSet.has(region.id) && selectedIds.length > 1;
+    if (!isInGroup) {
+      onSelect(region.id);
+    }
+    const groupRegions =
+      mode === "move" && isInGroup
+        ? worksheet.regions.filter((r) => selectedSet.has(r.id) && (r.page || 1) === (region.page || 1))
+        : [region];
+
     dragRef.current = {
       id: region.id,
       startX: e.clientX,
       startY: e.clientY,
-      origX: region.x,
-      origY: region.y,
       mode,
       origW: region.width,
-      latest: region,
+      group: groupRegions.map((r) => ({ id: r.id, origX: r.x, origY: r.y })),
+      latestSingle: region,
+      latestGroup: groupRegions.map((r) => ({ id: r.id, x: r.x, y: r.y })),
     };
 
     const step = ps.show_grid ? ps.grid_step_mm || 5 : 1;
@@ -98,14 +130,24 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
       const dxMm = (ev.clientX - d.startX) / (PX_PER_MM * zoom);
       const dyMm = (ev.clientY - d.startY) / (PX_PER_MM * zoom);
       if (d.mode === "move") {
-        const nx = Math.max(5, Math.min(pageWmm - 30, Math.round((d.origX + dxMm) / step) * step));
-        const ny = Math.max(5, Math.min(pageHmm - 25, Math.round((d.origY + dyMm) / step) * step));
-        d.latest = { ...region, x: nx, y: ny };
-        onUpdateRegion(d.latest, false);
+        if (d.group.length > 1) {
+          d.latestGroup = d.group.map((g) => ({
+            id: g.id,
+            x: Math.max(5, Math.min(pageWmm - 30, Math.round((g.origX + dxMm) / step) * step)),
+            y: Math.max(5, Math.min(pageHmm - 20, Math.round((g.origY + dyMm) / step) * step)),
+          }));
+          onMoveRegions(d.latestGroup, false);
+        } else {
+          const g = d.group[0];
+          const nx = Math.max(5, Math.min(pageWmm - 30, Math.round((g.origX + dxMm) / step) * step));
+          const ny = Math.max(5, Math.min(pageHmm - 20, Math.round((g.origY + dyMm) / step) * step));
+          d.latestSingle = { ...region, x: nx, y: ny };
+          onUpdateRegion(d.latestSingle, false);
+        }
       } else {
         const nw = Math.max(40, Math.min(pageWmm - region.x - 5, Math.round((d.origW + dxMm) / step) * step));
-        d.latest = { ...region, width: nw };
-        onUpdateRegion(d.latest, false);
+        d.latestSingle = { ...region, width: nw };
+        onUpdateRegion(d.latestSingle, false);
       }
     };
 
@@ -115,7 +157,11 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       if (d) {
-        onUpdateRegion(d.latest, true);
+        if (d.mode === "move" && d.group.length > 1) {
+          onMoveRegions(d.latestGroup, true);
+        } else {
+          onUpdateRegion(d.latestSingle, true);
+        }
       }
     };
 
@@ -132,6 +178,63 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
     const x = Math.max(minX, Math.min(pageWmm - 45, Math.round(rawX / step) * step));
     const y = Math.max(10, Math.min(pageHmm - 30, Math.round(rawY / step) * step));
     return { page: pageNum, x, y };
+  };
+
+  const startPageMarqueeOrCursor = (
+    e: React.MouseEvent<HTMLDivElement>,
+    pageNum: number,
+    pageRegions: Region[]
+  ) => {
+    if (e.target !== e.currentTarget) return;
+    e.stopPropagation();
+    const pageEl = e.currentTarget;
+    const rect = pageEl.getBoundingClientRect();
+    const startPxX = (e.clientX - rect.left) / zoom;
+    const startPxY = (e.clientY - rect.top) / zoom;
+    const clickCursor = pagePointFromEvent(e, pageNum);
+    let dragging = false;
+    let curBox: MarqueeBox = { page: pageNum, x0: startPxX, y0: startPxY, x1: startPxX, y1: startPxY };
+
+    const onMove = (ev: MouseEvent) => {
+      const cx = (ev.clientX - rect.left) / zoom;
+      const cy = (ev.clientY - rect.top) / zoom;
+      if (!dragging && (Math.abs(cx - startPxX) > 6 || Math.abs(cy - startPxY) > 6)) {
+        dragging = true;
+        onSetCursor(null);
+      }
+      if (dragging) {
+        curBox = { page: pageNum, x0: startPxX, y0: startPxY, x1: cx, y1: cy };
+        setMarquee(curBox);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (dragging) {
+        setMarquee(null);
+        const minX = Math.min(curBox.x0, curBox.x1);
+        const maxX = Math.max(curBox.x0, curBox.x1);
+        const minY = Math.min(curBox.y0, curBox.y1);
+        const maxY = Math.max(curBox.y0, curBox.y1);
+        const hits = pageRegions
+          .filter((r) => {
+            const rx0 = r.x * PX_PER_MM;
+            const ry0 = r.y * PX_PER_MM;
+            const rx1 = rx0 + r.width * PX_PER_MM;
+            const ry1 = ry0 + estHeightPx(r);
+            return rx0 <= maxX && rx1 >= minX && ry0 <= maxY && ry1 >= minY;
+          })
+          .map((r) => r.id);
+        onSelectMany(hits);
+      } else {
+        onSelect(null);
+        onSetCursor(clickCursor);
+      }
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   return (
@@ -193,13 +296,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 minHeight: `${pageHpx}px`,
                 backgroundSize: ps.show_grid ? `${gridPx}px ${gridPx}px` : undefined,
               }}
-              onMouseDown={(e) => {
-                if (e.target === e.currentTarget) {
-                  e.stopPropagation();
-                  onSelect(null);
-                  onSetCursor(pagePointFromEvent(e, pageNum));
-                }
-              }}
+              onMouseDown={(e) => startPageMarqueeOrCursor(e, pageNum, pageRegions)}
               onDoubleClick={(e) => {
                 if (e.target === e.currentTarget) {
                   e.stopPropagation();
@@ -209,6 +306,18 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 }
               }}
             >
+              {marquee && marquee.page === pageNum && (
+                <div
+                  className="om-marquee-rect"
+                  style={{
+                    left: `${Math.min(marquee.x0, marquee.x1)}px`,
+                    top: `${Math.min(marquee.y0, marquee.y1)}px`,
+                    width: `${Math.abs(marquee.x1 - marquee.x0)}px`,
+                    height: `${Math.abs(marquee.y1 - marquee.y0)}px`,
+                  }}
+                />
+              )}
+
               {cursor && cursor.page === pageNum && (
                 <div
                   className="om-mathcad-crosshair"
@@ -273,7 +382,8 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
 
               {pageRegions.map((region) => {
                 if (isHiddenByCollapsedArea(region)) return null;
-                const isSelected = selectedId === region.id;
+                const isSelected = selectedSet.has(region.id);
+                const isPrimarySelected = selectedIds.length === 1 && selectedIds[0] === region.id;
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
                 return (
                   <div
@@ -288,12 +398,12 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     }}
                     onMouseDown={(e) => {
                       e.stopPropagation();
-                      onSelect(region.id);
+                      onSelect(region.id, e.ctrlKey || e.metaKey || e.shiftKey);
                     }}
                   >
                     <div
                       className="om-region-handle"
-                      title="Перетащить блок по полотну"
+                      title="Перетащить блок (или выделенную группу) по полотну"
                       onMouseDown={(e) => startDrag(e, region, "move")}
                     >
                       <span>⋮⋮</span>
@@ -316,7 +426,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       <button
                         type="button"
                         className="om-del-btn"
-                        title="Удалить блок"
+                        title="Удалить блок (Del)"
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteRegion(region.id);
@@ -329,7 +439,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     {region.kind === "math" && (
                       <MathRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         autoFocus={autoFocusId === region.id}
                         onChange={(u) => onUpdateRegion(u, true)}
                         onFocusMathField={onFocusMathField}
@@ -338,42 +448,42 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     {region.kind === "text" && (
                       <TextRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />
                     )}
                     {region.kind === "table" && (
                       <TableRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />
                     )}
                     {region.kind === "plot" && (
                       <PlotRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />
                     )}
                     {region.kind === "solve" && (
                       <SolveRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />
                     )}
                     {region.kind === "program" && (
                       <ProgramRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />
                     )}
                     {region.kind === "area" && (
                       <AreaRegionCard
                         region={region}
-                        selected={isSelected}
+                        selected={isPrimarySelected}
                         childCount={areaChildCount.get(region.id) ?? 0}
                         onChange={(u) => onUpdateRegion(u, true)}
                       />

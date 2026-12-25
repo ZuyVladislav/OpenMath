@@ -21,7 +21,7 @@ function renderKatexHtml(tex: string): string {
   }
 }
 
-export const MathRegionCard: React.FC<MathRegionCardProps> = ({
+const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   region,
   selected,
   autoFocus,
@@ -195,3 +195,11 @@ export const MathRegionCard: React.FC<MathRegionCardProps> = ({
     </div>
   );
 };
+
+export const MathRegionCard = React.memo(
+  MathRegionCardInner,
+  (prev, next) =>
+    prev.region === next.region &&
+    prev.selected === next.selected &&
+    prev.autoFocus === next.autoFocus
+);

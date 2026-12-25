@@ -23,11 +23,12 @@ async function handleJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function evaluateWorksheet(ws: Worksheet): Promise<Worksheet> {
+export async function evaluateWorksheet(ws: Worksheet, signal?: AbortSignal): Promise<Worksheet> {
   const res = await fetch(`${API_BASE}/api/evaluate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
+    signal,
   });
   return handleJson<Worksheet>(res);
 }

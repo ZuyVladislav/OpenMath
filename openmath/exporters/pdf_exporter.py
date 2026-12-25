@@ -449,34 +449,46 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
 
         elif region.kind == "table":
             ncols = max(len(region.headers), max((len(r) for r in region.rows), default=1))
-            nrows = len(region.rows) + (1 if region.headers else 0)
             row_h = 6.5 * mm
-            needed = nrows * row_h + 10 * mm
-            _ensure_space(needed)
-            if region.table_name:
-                c.setFont(_FONT_BOLD, 10)
-                c.drawString(left_margin, y, region.table_name)
-                y -= 5 * mm
             col_w = usable_w / max(ncols, 1)
-            all_rows: list[tuple[list[Any], bool]] = []
+            hdr_cells: list[str] | None = None
             if region.headers:
-                hdrs_with_units = [
+                hdr_cells = [
                     f"{h}, {region.column_units[i]}" if (i < len(region.column_units) and region.column_units[i]) else h
                     for i, h in enumerate(region.headers)
                 ]
-                all_rows.append((hdrs_with_units, True))
-            for r in region.rows:
-                all_rows.append((r, False))
-            c.setStrokeColor(colors.black)
-            c.setLineWidth(0.5)
-            for row_cells, is_hdr in all_rows:
+
+            def _draw_tbl_row(cells: list[Any], is_hdr: bool) -> None:
+                nonlocal y
+                c.setStrokeColor(colors.black)
+                c.setLineWidth(0.5)
+                c.setFillColor(colors.black)
                 c.setFont(_FONT_BOLD if is_hdr else _FONT_REGULAR, 9)
                 for ci in range(ncols):
                     cx = left_margin + ci * col_w
                     c.rect(cx, y - row_h, col_w, row_h, stroke=1, fill=0)
-                    txt = str(row_cells[ci]) if ci < len(row_cells) else ""
+                    txt = str(cells[ci]) if ci < len(cells) else ""
                     c.drawString(cx + 1.8 * mm, y - row_h + 2.0 * mm, txt[:32])
                 y -= row_h
+
+            # Keep title + header + at least 2 body rows together on start page
+            min_start_h = (5 * mm if region.table_name else 0) + (row_h if hdr_cells else 0) + min(2, len(region.rows)) * row_h + 4 * mm
+            _ensure_space(min_start_h)
+            if region.table_name:
+                c.setFont(_FONT_BOLD, 10)
+                c.setFillColor(colors.black)
+                c.drawString(left_margin, y, region.table_name)
+                y -= 5 * mm
+            if hdr_cells is not None:
+                _draw_tbl_row(hdr_cells, is_hdr=True)
+            for r in region.rows:
+                if y - row_h < bottom_limit:
+                    c.showPage()
+                    pages_drawn += 1
+                    y = _start_page(pages_drawn)
+                    if hdr_cells is not None:
+                        _draw_tbl_row(hdr_cells, is_hdr=True)
+                _draw_tbl_row(r, is_hdr=False)
             y -= 5 * mm
 
         elif region.kind == "solve":
