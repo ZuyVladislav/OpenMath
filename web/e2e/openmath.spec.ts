@@ -720,4 +720,81 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W13: Right-click ContextMenu, interactive What-If Slider, and Semantic Revision Diff modal", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+    await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible();
+
+    // 1. Right-click empty A4 canvas -> ContextMenu inserts a Text block at cursor coordinates
+    const page2 = page.locator(".om-page").nth(1);
+    await page2.scrollIntoViewIfNeeded();
+    const countBefore = await page.locator(".om-region").count();
+    await page2.click({ button: "right", position: { x: 260, y: 420 } });
+    const ctxMenu = page.getByRole("menu", { name: "Контекстное меню" });
+    await expect(ctxMenu).toBeVisible();
+    await ctxMenu.getByRole("menuitem", { name: "+ Текст" }).click();
+    await expect(page.locator(".om-region")).toHaveCount(countBefore + 1);
+
+    // 2. Right-click numeric parameter card `q := 14 kN/m` -> toggle What-If Slider -> change value -> live recalc
+    const page1 = page.locator(".om-page").first();
+    await page1.scrollIntoViewIfNeeded();
+    const qCard = page.locator('.om-region[data-region-id="r_q"]');
+    await qCard.click({ button: "right", position: { x: 40, y: 18 } });
+    await expect(ctxMenu).toBeVisible();
+    await ctxMenu.getByRole("menuitem", { name: /Вкл\/выкл ползунок/ }).click();
+
+    const sliderBar = qCard.locator(".om-slider-bar");
+    await expect(sliderBar).toBeVisible();
+    const rangeInput = sliderBar.locator('input[type="range"]');
+    await rangeInput.fill("20");
+    // M_max = q * L^2 / 8 = 20 * 4.5^2 / 8 = 50.625 -> 50.62 / 50.63 kN*m
+    await expect(page.locator(".om-res-tex", { hasText: /50\.6[23]/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 3. Open Revision Diff modal -> compare modified sheet against original beam example
+    await page.getByRole("button", { name: "Сравнить (Diff)" }).click();
+    const diffDialog = page.getByRole("dialog", { name: "Сравнение ревизий расчёта" });
+    await expect(diffDialog).toBeVisible();
+    await diffDialog
+      .getByLabel("Выбрать базовый пример для Diff")
+      .selectOption("beam_bending_sopromat");
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("M_max", {
+      timeout: 10_000,
+    });
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("value_changed");
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("+42.86%");
+
+    // Download HTML & Markdown Diff reports
+    const htmlDlPromise = page.waitForEvent("download");
+    await diffDialog.getByRole("button", { name: "↓ HTML Diff" }).click();
+    const htmlDl = await htmlDlPromise;
+    expect(htmlDl.suggestedFilename().toLowerCase()).toMatch(/\.html$/);
+
+    const mdDlPromise = page.waitForEvent("download");
+    await diffDialog.getByRole("button", { name: "↓ Markdown Diff" }).click();
+    const mdDl = await mdDlPromise;
+    expect(mdDl.suggestedFilename().toLowerCase()).toMatch(/\.md$/);
+
+    await diffDialog.getByRole("button", { name: "✕" }).click();
+    await expect(diffDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

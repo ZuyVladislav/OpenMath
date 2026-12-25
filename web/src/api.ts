@@ -10,6 +10,7 @@ import type {
   ExampleMeta,
   LintReport,
   Worksheet,
+  WorksheetDiffReport,
 } from "./types";
 
 function resolveApiBase(): string {
@@ -100,6 +101,57 @@ export async function fetchPdfBlob(ws: Worksheet, signal?: AbortSignal): Promise
     throw new Error(await res.text());
   }
   return await res.blob();
+}
+
+export async function diffWorksheetsApi(
+  oldWorksheet: Worksheet,
+  newWorksheet: Worksheet,
+  includeUnchanged = false
+): Promise<WorksheetDiffReport> {
+  const res = await fetch(`${API_BASE}/api/diff`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      old_worksheet: oldWorksheet,
+      new_worksheet: newWorksheet,
+      include_unchanged: includeUnchanged,
+      format: "json",
+    }),
+  });
+  return handleJson<WorksheetDiffReport>(res);
+}
+
+export async function downloadDiffReport(
+  oldWorksheet: Worksheet,
+  newWorksheet: Worksheet,
+  format: "html" | "md",
+  includeUnchanged = false
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/diff`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      old_worksheet: oldWorksheet,
+      new_worksheet: newWorksheet,
+      include_unchanged: includeUnchanged,
+      format,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (newWorksheet.title || "OpenMath")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 22);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"} Diff.${format}`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export type ExportFormat = "mcdx" | "pdf" | "docx" | "latex" | "markdown" | "html";

@@ -1,15 +1,68 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import { MathfieldElement } from "mathlive";
+import { useI18n } from "../i18n";
 import type { Region } from "../types";
 
 // Prevent MathLive from requesting missing sound assets (/assets/sounds/plonk.wav -> 404)
 MathfieldElement.soundsDirectory = null;
 
+export interface ParsedNumericDef {
+  lhs: string;
+  value: number;
+  unit: string;
+}
+
+/**
+ * Detect simple numeric parameter definitions such as `q := 14 kN/m`, `L := 4.5 m`, `n := 25`
+ * so the UI can attach an interactive What-If slider while preserving Pint units.
+ */
+export function parseNumericDefinition(region: Region): ParsedNumericDef | null {
+  if (region.kind !== "math") return null;
+  const expr = (region.expression || "").trim();
+  if (expr && expr.includes(":=")) {
+    const idx = expr.indexOf(":=");
+    const lhs = expr.slice(0, idx).trim();
+    const rhs = expr.slice(idx + 2).trim();
+    if (!lhs || lhs.includes("(") || !rhs) return null;
+    const m = rhs.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\s*(.*))?$/);
+    if (!m) return null;
+    const num = Number(m[1]);
+    if (!Number.isFinite(num)) return null;
+    const tail = (m[2] || "").trim();
+    // Exclude expressions like `10 + 5` or `2 * x` (only allow unit suffix: letters, /, *, ^, %, °, µ, etc.)
+    if (tail && /[+=(),[\]]/.test(tail)) return null;
+    return { lhs, value: num, unit: tail };
+  }
+  return null;
+}
+
+function defaultSliderBounds(val: number): { min: number; max: number; step: number } {
+  if (!Number.isFinite(val) || val === 0) {
+    return { min: -10, max: 10, step: 0.5 };
+  }
+  const absV = Math.abs(val);
+  const mag = Math.pow(10, Math.floor(Math.log10(absV)));
+  const rawStep = absV / 25;
+  const stepNorm = rawStep / (mag / 10);
+  const stepFactor = stepNorm <= 1 ? 1 : stepNorm <= 2 ? 2 : stepNorm <= 5 ? 5 : 10;
+  const step = Number((stepFactor * (mag / 10)).toPrecision(3)) || 0.1;
+  if (val > 0) {
+    const min = Number((Math.floor((val * 0.2) / step) * step).toPrecision(6));
+    const max = Number((Math.ceil((val * 2.0) / step) * step).toPrecision(6));
+    return { min: Math.max(0, min), max: max > min ? max : min + step * 10, step };
+  }
+  const min = Number((Math.floor((val * 2.0) / step) * step).toPrecision(6));
+  const max = Number((Math.ceil((val * 0.2) / step) * step).toPrecision(6));
+  return { min, max: max > min ? max : min + step * 10, step };
+}
+
 interface MathRegionCardProps {
   region: Region;
   selected: boolean;
   autoFocus?: boolean;
+  sliderEnabled?: boolean;
+  onToggleSlider?: () => void;
   onChange: (updated: Region) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
 }
@@ -27,14 +80,43 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   region,
   selected,
   autoFocus,
+  sliderEnabled = false,
+  onToggleSlider,
   onChange,
   onFocusMathField,
 }) => {
+  const { t } = useI18n();
   const mfRef = useRef<MathfieldElement | null>(null);
   const didAutoFocusRef = useRef(false);
   const onFocusRef = useRef(onFocusMathField);
   onFocusRef.current = onFocusMathField;
   const [rawMode, setRawMode] = useState(false);
+
+  const parsedNum = useMemo(() => parseNumericDefinition(region), [region]);
+  const [sliderCfg, setSliderCfg] = useState<{ min: number; max: number; step: number }>(() =>
+    defaultSliderBounds(parsedNum?.value ?? 10)
+  );
+
+  // Sync default bounds once when slider is freshly turned on
+  const prevSliderRef = useRef(false);
+  useEffect(() => {
+    if (sliderEnabled && !prevSliderRef.current && parsedNum) {
+      setSliderCfg(defaultSliderBounds(parsedNum.value));
+    }
+    prevSliderRef.current = sliderEnabled;
+  }, [sliderEnabled, parsedNum]);
+
+  const handleSliderValue = (nextVal: number) => {
+    if (!parsedNum || !Number.isFinite(nextVal)) return;
+    const cleanNum = Number(nextVal.toPrecision(6));
+    const unitPart = parsedNum.unit ? ` ${parsedNum.unit}` : "";
+    const nextExpr = `${parsedNum.lhs} := ${cleanNum}${unitPart}`;
+    onChange({
+      ...region,
+      expression: nextExpr,
+      latex: "",
+    });
+  };
 
   // Auto-focus newly clicked-to-create MathLive field strictly ONCE and place caret at the end
   useEffect(() => {
@@ -166,6 +248,63 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
         <div className="om-error-banner">{res.error}</div>
       )}
 
+      {sliderEnabled && parsedNum && (
+        <div
+          className="om-slider-bar"
+          aria-label={`Ползунок параметра ${parsedNum.lhs}`}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <input
+            type="range"
+            className="om-slider-range"
+            aria-label={`Значение ${parsedNum.lhs}`}
+            min={sliderCfg.min}
+            max={sliderCfg.max}
+            step={sliderCfg.step}
+            value={Math.max(sliderCfg.min, Math.min(sliderCfg.max, parsedNum.value))}
+            onChange={(e) => handleSliderValue(Number(e.target.value))}
+          />
+          <span className="om-slider-val">
+            {parsedNum.value}
+            {parsedNum.unit ? ` ${parsedNum.unit}` : ""}
+          </span>
+          <label className="om-slider-cfg">
+            {t("slider.min")}:
+            <input
+              type="number"
+              className="om-mini-input om-w-50"
+              value={sliderCfg.min}
+              onChange={(e) =>
+                setSliderCfg((c) => ({ ...c, min: Number(e.target.value) }))
+              }
+            />
+          </label>
+          <label className="om-slider-cfg">
+            {t("slider.max")}:
+            <input
+              type="number"
+              className="om-mini-input om-w-50"
+              value={sliderCfg.max}
+              onChange={(e) =>
+                setSliderCfg((c) => ({ ...c, max: Number(e.target.value) }))
+              }
+            />
+          </label>
+          <label className="om-slider-cfg">
+            {t("slider.step")}:
+            <input
+              type="number"
+              className="om-mini-input om-w-45"
+              value={sliderCfg.step}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v > 0) setSliderCfg((c) => ({ ...c, step: v }));
+              }}
+            />
+          </label>
+        </div>
+      )}
+
       {selected && (
         <div className="om-region-inspector" onMouseDown={(e) => e.stopPropagation()}>
           <label>
@@ -223,6 +362,15 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
             />
             Подстановка
           </label>
+          {parsedNum && onToggleSlider && (
+            <button
+              type="button"
+              className={`om-mini-btn ${sliderEnabled ? "om-mini-btn-active" : ""}`}
+              onClick={onToggleSlider}
+            >
+              ⇄ {t("slider.btn")}
+            </button>
+          )}
           <button
             type="button"
             className="om-mini-btn"
@@ -241,5 +389,6 @@ export const MathRegionCard = React.memo(
   (prev, next) =>
     prev.region === next.region &&
     prev.selected === next.selected &&
-    prev.autoFocus === next.autoFocus
+    prev.autoFocus === next.autoFocus &&
+    prev.sliderEnabled === next.sliderEnabled
 );
