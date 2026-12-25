@@ -11,8 +11,6 @@ from typing import Any
 
 from openmath.batch import apply_inputs, batch_variants, extract_outputs, load_template
 from openmath.engine.evaluator import evaluate_worksheet
-from openmath.exporters.docx_exporter import export_docx
-from openmath.exporters.pdf_exporter import export_pdf
 from openmath.mcdx.reader import read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
@@ -209,9 +207,25 @@ def export_sheet_service(
         if validate_mcdx:
             validation = validate_mcdx_archive(dst)
     elif fmt == "pdf":
+        from openmath.exporters.pdf_exporter import export_pdf
+
         export_pdf(ws_eval, dst)
     elif fmt == "docx":
+        from openmath.exporters.docx_exporter import export_docx
+
         export_docx(ws_eval, dst)
+    elif fmt in ("tex", "latex"):
+        from openmath.exporters.latex_exporter import export_latex
+
+        export_latex(ws_eval, dst)
+    elif fmt in ("md", "markdown"):
+        from openmath.exporters.markdown_exporter import export_markdown
+
+        export_markdown(ws_eval, dst)
+    elif fmt in ("html", "htm"):
+        from openmath.exporters.html_exporter import export_html
+
+        export_html(ws_eval, dst)
     elif fmt in ("omath", "json", "omath.json"):
         dst.write_text(ws_eval.to_json(indent=2), encoding="utf-8")
     else:
