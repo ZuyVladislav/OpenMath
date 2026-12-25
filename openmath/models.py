@@ -120,11 +120,17 @@ class Region(BaseModel):
 
     # Solve block fields (Given / Constraints / Find / Minimize)
     solve_mode: Literal["find", "minimize", "maximize"] = "find"
+    solve_func_name: str = ""
+    solve_func_params: list[str] = Field(default_factory=list)
     guesses: dict[str, str] = Field(default_factory=dict)
     constraints: list[str] = Field(default_factory=list)
     objective: str = ""
     targets: list[str] = Field(default_factory=list)
     target_units: dict[str, str] = Field(default_factory=dict)
+
+    # Embedded image metadata (preserved from .mcdx <ws:picture>)
+    image_data_uri: str = ""
+    image_caption: str = ""
 
     # Program block fields
     program_lang: Literal["mathcad", "python"] = "mathcad"

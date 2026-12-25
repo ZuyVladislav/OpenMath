@@ -59,10 +59,10 @@ def _strip_if_dimensionless(val: Any) -> Any:
 
 def _math_unary(fn, x):
     if isinstance(x, pint.Quantity):
-        if x.dimensionless:
-            return float(fn(float(x.to(get_ureg().dimensionless).magnitude)))
         if fn in (math.sin, math.cos, math.tan):
             return float(fn(float(x.to("rad").magnitude)))
+        if x.dimensionless:
+            return float(fn(float(x.to(get_ureg().dimensionless).magnitude)))
         raise pint.DimensionalityError(x.units, "dimensionless")
     if isinstance(x, np.ndarray):
         return getattr(np, fn.__name__)(x)
@@ -158,6 +158,30 @@ def _transpose_fn(m):
     return np.transpose(np.asarray(m))
 
 
+def _stack_fn(*args):
+    arrs = []
+    for a in args:
+        v = np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a)
+        if v.ndim == 0:
+            v = v.reshape(1, 1)
+        elif v.ndim == 1:
+            v = v.reshape(-1, 1)
+        arrs.append(v)
+    return np.vstack(arrs)
+
+
+def _augment_fn(*args):
+    arrs = []
+    for a in args:
+        v = np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a)
+        if v.ndim == 0:
+            v = v.reshape(1, 1)
+        elif v.ndim == 1:
+            v = v.reshape(-1, 1)
+        arrs.append(v)
+    return np.hstack(arrs)
+
+
 def _linterp_fn(xs, ys, xq):
     x_arr = np.asarray(xs.magnitude if isinstance(xs, pint.Quantity) else xs, dtype=float)
     y_arr = np.asarray(ys.magnitude if isinstance(ys, pint.Quantity) else ys, dtype=float)
@@ -231,8 +255,8 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "transpose": _transpose_fn,
         "dot": lambda a, b: np.dot(a, b),
         "cross": lambda a, b: np.cross(a, b),
-        "stack": lambda *args: np.vstack(args),
-        "augment": lambda *args: np.hstack(args),
+        "stack": _stack_fn,
+        "augment": _augment_fn,
         "rows": lambda a: np.asarray(a).shape[0],
         "cols": lambda a: np.asarray(a).shape[1] if np.asarray(a).ndim > 1 else 1,
         # Interpolation
@@ -306,6 +330,8 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
         space = m.group(2)
         ident = m.group(3)
         if not space and ident in ("e", "E", "j", "J"):
+            return m.group(0)
+        if ident in ("and", "or", "not", "in", "is", "if", "else", "for"):
             return m.group(0)
         return f"{num}*{ident}"
 
@@ -462,6 +488,19 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
             if isinstance(node.op, ast.Not):
                 return not operand
             raise ValueError(f"Unsupported unary operator: {type(node.op).__name__}")
+        if isinstance(node, ast.BoolOp):
+            if isinstance(node.op, ast.And):
+                res = True
+                for v in node.values:
+                    if not bool(_visit(v)):
+                        return False
+                return res
+            if isinstance(node.op, ast.Or):
+                for v in node.values:
+                    if bool(_visit(v)):
+                        return True
+                return False
+            raise ValueError(f"Unsupported boolean operator: {type(node.op).__name__}")
         if isinstance(node, ast.BinOp):
             left = _visit(node.left)
             right = _visit(node.right)
@@ -470,7 +509,14 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
             if isinstance(node.op, ast.Sub):
                 return left - right
             if isinstance(node.op, ast.Mult):
-                if isinstance(left, np.ndarray) and isinstance(right, np.ndarray) and left.ndim == 2 and right.ndim == 2:
+                if (
+                    not env.get("__vectorize_mode__")
+                    and isinstance(left, np.ndarray)
+                    and isinstance(right, np.ndarray)
+                    and left.ndim == 2
+                    and right.ndim == 2
+                    and left.shape[1] == right.shape[0]
+                ):
                     return left @ right
                 return left * right
             if isinstance(node.op, ast.MatMult):
@@ -526,6 +572,11 @@ def _eval_ast_expr(expr: str, env: dict[str, Any], defined_vars: set[str]) -> An
                 idx = int(_strip_if_dimensionless(idx)) - orig
             return target[idx]
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "vectorize" and len(node.args) == 1:
+                vec_env = dict(env)
+                vec_env["__vectorize_mode__"] = True
+                inner_src = ast.unparse(node.args[0])
+                return _eval_ast_expr(inner_src, vec_env, defined_vars)
             if isinstance(node.func, ast.Name) and node.func.id in ("summation", "integrate", "diff"):
                 sub_res = _eval_calculus_calls(ast.unparse(node), env, defined_vars)
                 if sub_res is not None:
@@ -589,15 +640,28 @@ def _format_scalar(mag: float, precision: int) -> str:
     return f"{mag:.{precision}g}"
 
 
-def _format_value(val: Any, target_unit: str, precision: int) -> tuple[Any, str, str, str]:
+def _format_value(val: Any, target_unit: str, precision: int, env: dict[str, Any] | None = None) -> tuple[Any, str, str, str]:
     """Return (json_value, display_value, unit_short, result_latex)."""
     if isinstance(val, pint.Quantity):
+        # Handle scaled Mathcad unitOverride like "(10)**(-34) * (kg * (m)**(2)) / (s)"
+        if target_unit and any(ch in target_unit for ch in ("(", "**", "10^")):
+            try:
+                scale_q = _eval_ast_expr(preprocess_expression(target_unit, set()), env or {}, set())
+                if isinstance(scale_q, pint.Quantity):
+                    ratio = (val / scale_q).to(get_ureg().dimensionless).magnitude
+                    fmag = float(ratio)
+                    disp = _format_scalar(fmag, precision)
+                    val_tex = _scalar_to_latex(fmag, precision)
+                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                    return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
+            except Exception:
+                pass
         q = simplify_quantity(val, target_unit)
         u_short = format_unit_short(q.units)
         u_tex = unit_to_latex(q.units)
         mag = q.magnitude
         if isinstance(mag, np.ndarray):
-            arr_list = np.round(mag, precision).tolist()
+            arr_list = np.round(mag, precision).tolist() if np.issubdtype(mag.dtype, np.number) else mag.tolist()
             disp = _matrix_to_text(arr_list, precision)
             m_tex = _matrix_to_latex(arr_list, precision)
             full_tex = f"{m_tex}\\,{u_tex}" if u_tex else m_tex
@@ -606,7 +670,8 @@ def _format_value(val: Any, target_unit: str, precision: int) -> tuple[Any, str,
         disp = _format_scalar(fmag, precision)
         val_tex = _scalar_to_latex(fmag, precision)
         full_tex = f"{val_tex}\\,{u_tex}" if u_tex else val_tex
-        return round(fmag, max(precision + 2, 6)) if math.isfinite(fmag) else fmag, disp, u_short, full_tex
+        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+        return jval, disp, u_short, full_tex
 
     if isinstance(val, complex):
         re_s = _format_scalar(val.real, precision)
@@ -620,8 +685,11 @@ def _format_value(val: Any, target_unit: str, precision: int) -> tuple[Any, str,
             arr_list = [{"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)} for z in val.ravel()]
             disp = "[" + ", ".join(f"{z['real']:g}{'+' if z['imag']>=0 else ''}{z['imag']:g}i" for z in arr_list[:8]) + ("]" if len(arr_list) <= 8 else ", ...]")
             return arr_list, disp, "", disp
-        arr_list = np.round(val, precision).tolist()
-        return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
+        if np.issubdtype(val.dtype, np.number):
+            arr_list = np.round(val, precision).tolist()
+            return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
+        arr_list = val.tolist()
+        return arr_list, str(arr_list), "", str(arr_list)
 
     if isinstance(val, (list, tuple)):
         return list(val), str(val), "", str(val)
@@ -633,7 +701,8 @@ def _format_value(val: Any, target_unit: str, precision: int) -> tuple[Any, str,
     if isinstance(val, (int, float, np.number)):
         fval = float(val)
         disp = _format_scalar(fval, precision)
-        return round(fval, max(precision + 2, 6)) if math.isfinite(fval) else fval, disp, "", _scalar_to_latex(fval, precision)
+        jval = fval if (not math.isfinite(fval) or (0 < abs(fval) < 1e-4)) else round(fval, max(precision + 2, 6))
+        return jval, disp, "", _scalar_to_latex(fval, precision)
 
     if isinstance(val, sp.Basic):
         return str(val), str(val), "", sp.latex(val)
@@ -915,7 +984,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                     env[lhs] = val
                     defined_vars.add(lhs)
-                    jval, disp, u_short, res_tex = _format_value(val, region.result_unit, precision)
+                    jval, disp, u_short, res_tex = _format_value(val, region.result_unit, precision, env)
                     sub_tex = (
                         _build_substitution_latex(rhs, env, defined_vars - {lhs}, precision)
                         if region.show_substitution
@@ -935,7 +1004,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 eval_expr_raw = raw[:-1].strip() if raw.endswith("=") and not raw.endswith("==") else raw
                 pre = preprocess_expression(eval_expr_raw, defined_vars)
                 val = _eval_ast_expr(pre, env, defined_vars)
-                jval, disp, u_short, res_tex = _format_value(val, region.result_unit, precision)
+                jval, disp, u_short, res_tex = _format_value(val, region.result_unit, precision, env)
                 sub_tex = (
                     _build_substitution_latex(eval_expr_raw, env, defined_vars, precision)
                     if region.show_substitution
@@ -960,6 +1029,35 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "solve":
             try:
+                if region.solve_func_name and region.solve_func_params:
+                    # Parametric Solve Block function: e.g., f(a, b) := Find(x)
+                    sb_reg = region
+                    sb_base_env = dict(env)
+                    sb_params = list(region.solve_func_params)
+
+                    def _make_solve_fn(reg_obj: Region, base_e: dict[str, Any], p_names: list[str]):
+                        def _sb_fn(*call_args):
+                            loc_e = dict(base_e)
+                            for pn, av in zip(p_names, call_args):
+                                loc_e[pn] = av
+                            loc_vars = set(loc_e.keys())
+
+                            def _loc_eval(expr_s: str, e_in: dict[str, Any]) -> Any:
+                                return _eval_ast_expr(preprocess_expression(expr_s, set(e_in.keys()) | loc_vars), e_in, set(e_in.keys()) | loc_vars)
+
+                            s_env, _sum = execute_solve_block(reg_obj, _loc_eval, loc_e, precision=precision)
+                            vals = [s_env[t] for t in (reg_obj.targets or list(s_env.keys())) if t in s_env]
+                            return vals[0] if len(vals) == 1 else np.array(vals)
+                        return _sb_fn
+
+                    env[region.solve_func_name] = _make_solve_fn(sb_reg, sb_base_env, sb_params)
+                    defined_vars.add(region.solve_func_name)
+                    region.result = EvalResult(
+                        ok=True,
+                        display_value=f"{region.solve_func_name}({', '.join(sb_params)}) defined",
+                    )
+                    continue
+
                 solved_env, summary = execute_solve_block(region, _eval_helper, env, precision=precision)
                 for k, v in solved_env.items():
                     env[k] = v
