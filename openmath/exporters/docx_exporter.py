@@ -266,6 +266,93 @@ def _render_plot_png(region: Region) -> bytes | None:
         g = region.result.plot_grid
         gtype = g.get("type")
 
+        if gtype == "truss2d":
+            nodes_m = g.get("nodes") or []
+            elems = g.get("elements") or []
+            disp_m = g.get("disp") or []
+            forces_kn = g.get("forces_kn") or []
+            scale = float(g.get("scale") or 1.0)
+            if len(nodes_m) < 2 or not elems:
+                return None
+            w, h = 1120, 680
+            img = Image.new("RGB", (w, h), "white")
+            draw = ImageDraw.Draw(img)
+            def_n = [
+                [
+                    nodes_m[i][0] + (disp_m[i][0] * scale if i < len(disp_m) else 0.0),
+                    nodes_m[i][1] + (disp_m[i][1] * scale if i < len(disp_m) else 0.0),
+                ]
+                for i in range(len(nodes_m))
+            ]
+            all_x = [p[0] for p in nodes_m] + [p[0] for p in def_n]
+            all_y = [p[1] for p in nodes_m] + [p[1] for p in def_n]
+            xmin, xmax = min(all_x), max(all_x)
+            ymin, ymax = min(all_y), max(all_y)
+            ppm = min((w - 140) / max((xmax - xmin) * 1.16, 1e-6), (h - 170) / max((ymax - ymin) * 1.24, 1e-6))
+            cx_m, cy_m = 0.5 * (xmin + xmax), 0.5 * (ymin + ymax)
+            cx_p, cy_p = w / 2.0, h / 2.0 + 10
+
+            def tsx(xm: float) -> float:
+                return cx_p + (xm - cx_m) * ppm
+
+            def tsy(ym: float) -> float:
+                return cy_p - (ym - cy_m) * ppm
+
+            max_f = max((abs(float(f)) for f in forces_kn), default=1.0) or 1.0
+            for ni, nj in elems:
+                if 0 <= ni < len(nodes_m) and 0 <= nj < len(nodes_m):
+                    draw.line([(tsx(nodes_m[ni][0]), tsy(nodes_m[ni][1])), (tsx(nodes_m[nj][0]), tsy(nodes_m[nj][1]))], fill=(160, 160, 160), width=2)
+            for idx, (ni, nj) in enumerate(elems):
+                if 0 <= ni < len(def_n) and 0 <= nj < len(def_n):
+                    fk = float(forces_kn[idx]) if idx < len(forces_kn) else 0.0
+                    col = (107, 114, 128) if abs(fk) < 0.01 * max_f else ((176, 42, 55) if fk > 0 else (27, 79, 114))
+                    draw.line([(tsx(def_n[ni][0]), tsy(def_n[ni][1])), (tsx(def_n[nj][0]), tsy(def_n[nj][1]))], fill=col, width=4)
+            for xn, yn in def_n:
+                px, py = tsx(xn), tsy(yn)
+                draw.ellipse([(px - 5, py - 5), (px + 5, py + 5)], fill=(255, 255, 255), outline=(0, 0, 0), width=2)
+            if region.plot_title:
+                draw.text((w // 2 - len(region.plot_title) * 5, 16), region.plot_title, fill=(0, 0, 0), font=font)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+
+        if gtype == "tornado":
+            items = g.get("items") or []
+            if not items:
+                return None
+            base_v = float(g.get("base") or 0.0)
+            w, h = 1120, 640
+            img = Image.new("RGB", (w, h), "white")
+            draw = ImageDraw.Draw(img)
+            pad_l, pad_r, pad_t, pad_b = 260, 120, 68, 72
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            all_v = [base_v] + [float(it["low"]) for it in items] + [float(it["high"]) for it in items]
+            vmin, vmax = min(all_v), max(all_v)
+            vspan = max(vmax - vmin, abs(base_v) * 0.1, 1e-6)
+            xmin_d, xmax_d = vmin - 0.1 * vspan, vmax + 0.1 * vspan
+
+            def sx_t(v: float) -> float:
+                return pad_l + (v - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
+
+            base_x = sx_t(base_v)
+            step_y = ph / max(len(items), 1)
+            bh = min(44, int(step_y * 0.62))
+            for idx, it in enumerate(items):
+                cy = pad_t + (idx + 0.5) * step_y
+                y0, y1 = cy - bh / 2, cy + bh / 2
+                x_lo, x_hi = sx_t(float(it["low"])), sx_t(float(it["high"]))
+                draw.rectangle([(min(x_lo, base_x), y0), (max(x_lo, base_x), y1)], fill=(27, 79, 114), outline=(0, 0, 0), width=1)
+                draw.rectangle([(min(x_hi, base_x), y0), (max(x_hi, base_x), y1)], fill=(176, 42, 55), outline=(0, 0, 0), width=1)
+                draw.text((16, cy - 9), str(it["name"])[:24], fill=(0, 0, 0), font=font_sm)
+                draw.text((pad_l + pw + 12, cy - 9), f"{float(it.get('impact_pct', 0.0)):.1f}%", fill=(0, 0, 0), font=font_sm)
+            draw.line([(base_x, pad_t), (base_x, pad_t + ph)], fill=(0, 0, 0), width=2)
+            draw.rectangle([(pad_l, pad_t), (pad_l + pw, pad_t + ph)], outline=(0, 0, 0), width=2)
+            if region.plot_title:
+                draw.text((w // 2 - len(region.plot_title) * 5, 16), region.plot_title, fill=(0, 0, 0), font=font)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+
         if gtype == "polar":
             curves = [cv for cv in (g.get("curves") or []) if cv.get("theta_rad") and cv.get("r")]
             all_r = [abs(float(rv)) for cv in curves for rv in cv.get("r", []) if isinstance(rv, (int, float)) and math.isfinite(rv)]

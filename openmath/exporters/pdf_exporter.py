@@ -264,6 +264,167 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
         g = region.result.plot_grid
         gtype = g.get("type")
 
+        # --- 2D FEM Truss plot ---
+        if gtype == "truss2d":
+            nodes_m = g.get("nodes") or []
+            elems = g.get("elements") or []
+            disp_m = g.get("disp") or []
+            forces_kn = g.get("forces_kn") or []
+            supports = g.get("supports") or []
+            scale = float(g.get("scale") or 1.0)
+            max_disp_mm = float(g.get("max_disp_mm") or 0.0)
+            if len(nodes_m) < 2 or not elems:
+                return
+            c.saveState()
+            y_bot = y_top - h
+            def_n = [
+                [
+                    nodes_m[i][0] + (disp_m[i][0] * scale if i < len(disp_m) else 0.0),
+                    nodes_m[i][1] + (disp_m[i][1] * scale if i < len(disp_m) else 0.0),
+                ]
+                for i in range(len(nodes_m))
+            ]
+            all_x = [p[0] for p in nodes_m] + [p[0] for p in def_n]
+            all_y = [p[1] for p in nodes_m] + [p[1] for p in def_n]
+            xmin, xmax = min(all_x), max(all_x)
+            ymin, ymax = min(all_y), max(all_y)
+            xspan = max(xmax - xmin, 1e-6)
+            yspan = max(ymax - ymin, 1e-6)
+
+            pad_l, pad_r, pad_t, pad_b = 10 * mm, 10 * mm, 12 * mm, 14 * mm
+            avail_w, avail_h = w - pad_l - pad_r, h - pad_t - pad_b
+            ppm = min(avail_w / (xspan * 1.16), avail_h / (yspan * 1.24))
+            cx_m, cy_m = 0.5 * (xmin + xmax), 0.5 * (ymin + ymax)
+            cx_p, cy_p = x + pad_l + avail_w / 2.0, y_bot + pad_b + avail_h / 2.0
+
+            def tsx(xm: float) -> float:
+                return cx_p + (xm - cx_m) * ppm
+
+            def tsy(ym: float) -> float:
+                return cy_p + (ym - cy_m) * ppm
+
+            max_f = max((abs(float(f)) for f in forces_kn), default=1.0) or 1.0
+
+            # Undeformed dashed bars
+            c.setStrokeColor(colors.HexColor("#9CA3AF"))
+            c.setLineWidth(0.6)
+            c.setDash([2.5, 2.0])
+            for ni, nj in elems:
+                if 0 <= ni < len(nodes_m) and 0 <= nj < len(nodes_m):
+                    c.line(tsx(nodes_m[ni][0]), tsy(nodes_m[ni][1]), tsx(nodes_m[nj][0]), tsy(nodes_m[nj][1]))
+            c.setDash([])
+
+            # Supports
+            c.setStrokeColor(colors.black)
+            c.setFillColor(colors.white)
+            c.setLineWidth(0.75)
+            for sup in supports:
+                if len(sup) >= 3 and 0 <= int(sup[0]) < len(nodes_m):
+                    px, py = tsx(nodes_m[int(sup[0])][0]), tsy(nodes_m[int(sup[0])][1])
+                    tri = c.beginPath()
+                    tri.moveTo(px, py - 1.0 * mm)
+                    tri.lineTo(px - 2.4 * mm, py - 4.4 * mm)
+                    tri.lineTo(px + 2.4 * mm, py - 4.4 * mm)
+                    tri.close()
+                    c.drawPath(tri, stroke=1, fill=1)
+
+            # Deformed colored bars
+            for idx, (ni, nj) in enumerate(elems):
+                if not (0 <= ni < len(def_n) and 0 <= nj < len(def_n)):
+                    continue
+                fk = float(forces_kn[idx]) if idx < len(forces_kn) else 0.0
+                if abs(fk) < 0.01 * max_f:
+                    col = colors.HexColor("#6B7280")
+                elif fk > 0:
+                    col = colors.HexColor("#B02A37")
+                else:
+                    col = colors.HexColor("#1B4F72")
+                c.setStrokeColor(col)
+                c.setLineWidth(1.0 + 1.1 * min(1.0, abs(fk) / max_f))
+                c.line(tsx(def_n[ni][0]), tsy(def_n[ni][1]), tsx(def_n[nj][0]), tsy(def_n[nj][1]))
+
+            # Nodes
+            c.setStrokeColor(colors.black)
+            c.setFillColor(colors.white)
+            c.setLineWidth(0.7)
+            for xn, yn in def_n:
+                c.circle(tsx(xn), tsy(yn), 1.1 * mm, stroke=1, fill=1)
+
+            # Title & caption
+            c.setFillColor(colors.black)
+            if region.plot_title:
+                c.setFont(_FONT_BOLD, 8.8)
+                c.drawCentredString(x + w / 2.0, y_top - 4.2 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 6 * mm))
+            c.setFont(_FONT_REGULAR, 7.2)
+            c.drawCentredString(
+                x + w / 2.0,
+                y_bot + 2.4 * mm,
+                f"max |u| = {_fmt_tick(max_disp_mm)} mm · масштаб ×{_fmt_tick(scale)} · синий = сжатие (−{_fmt_tick(max_f)} кН), красный = растяжение (+{_fmt_tick(max_f)} кН)",
+            )
+            c.restoreState()
+            return
+
+        # --- Tornado sensitivity chart ---
+        if gtype == "tornado":
+            items = g.get("items") or []
+            if not items:
+                return
+            base_v = float(g.get("base") or 0.0)
+            unit_s = str(g.get("unit") or "")
+            c.saveState()
+            y_bot = y_top - h
+            pad_l, pad_r, pad_t, pad_b = 34 * mm, 16 * mm, 10 * mm, 10 * mm
+            px0, py0 = x + pad_l, y_bot + pad_b
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+
+            all_v = [base_v] + [float(it["low"]) for it in items] + [float(it["high"]) for it in items]
+            vmin, vmax = min(all_v), max(all_v)
+            vspan = max(vmax - vmin, abs(base_v) * 0.1, 1e-6)
+            xmin_d, xmax_d = vmin - 0.1 * vspan, vmax + 0.1 * vspan
+
+            def sx_t(v: float) -> float:
+                return px0 + (v - xmin_d) / max(xmax_d - xmin_d, 1e-12) * pw
+
+            base_x = sx_t(base_v)
+            step_y = ph / max(len(items), 1)
+            bar_h = min(6.2 * mm, step_y * 0.62)
+
+            c.setFont(_FONT_REGULAR, 7.2)
+            for idx, it in enumerate(items):
+                cy = py0 + ph - (idx + 0.5) * step_y
+                by = cy - bar_h / 2.0
+                x_lo, x_hi = sx_t(float(it["low"])), sx_t(float(it["high"]))
+                lo0, lo1 = min(x_lo, base_x), max(x_lo, base_x)
+                hi0, hi1 = min(x_hi, base_x), max(x_hi, base_x)
+                c.setStrokeColor(colors.black)
+                c.setLineWidth(0.45)
+                if lo1 - lo0 > 0.3:
+                    c.setFillColor(colors.HexColor("#1B4F72"))
+                    c.rect(lo0, by, lo1 - lo0, bar_h, stroke=1, fill=1)
+                if hi1 - hi0 > 0.3:
+                    c.setFillColor(colors.HexColor("#B02A37"))
+                    c.rect(hi0, by, hi1 - hi0, bar_h, stroke=1, fill=1)
+                c.setFillColor(colors.black)
+                c.drawRightString(px0 - 2 * mm, cy - 1.0 * mm, _truncate_pdf_text(c, str(it["name"]), _FONT_REGULAR, 7.2, pad_l - 4 * mm))
+                c.drawString(px0 + pw + 1.8 * mm, cy - 1.0 * mm, f"{float(it.get('impact_pct', 0.0)):.1f}%")
+
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.9)
+            c.setDash([2.5, 1.8])
+            c.line(base_x, py0, base_x, py0 + ph)
+            c.setDash([])
+            c.setLineWidth(0.75)
+            c.rect(px0, py0, pw, ph, stroke=1, fill=0)
+
+            c.setFillColor(colors.black)
+            if region.plot_title:
+                c.setFont(_FONT_BOLD, 8.8)
+                c.drawCentredString(x + w / 2.0, y_top - 4.2 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 6 * mm))
+            c.setFont(_FONT_REGULAR, 7.2)
+            c.drawCentredString(px0 + pw / 2.0, y_bot + 2.0 * mm, f"{g.get('x_label') or 'Отклик'}{(' [' + unit_s + ']') if unit_s else ''} · База = {_fmt_tick(base_v)}")
+            c.restoreState()
+            return
+
         # --- Polar plot r(theta) ---
         if gtype == "polar":
             curves = [cv for cv in (g.get("curves") or []) if cv.get("theta_rad") and cv.get("r")]

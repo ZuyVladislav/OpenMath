@@ -43,7 +43,7 @@ export interface EvalResult {
   plot_svg?: string | null;
   plot_series?: Array<{ label: string; x: number[]; y: number[]; axis?: "y1" | "y2" }> | null;
   plot_grid?: {
-    type: "contour" | "surface3d" | "quiver" | "polar" | "histogram";
+    type: "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado";
     x?: number[];
     y?: number[];
     z?: Array<Array<number | null>>;
@@ -57,6 +57,17 @@ export interface EvalResult {
     std?: number;
     n?: number;
     bins?: number;
+    nodes?: number[][];
+    elements?: number[][];
+    disp?: number[][];
+    forces_kn?: number[];
+    supports?: number[][];
+    scale?: number;
+    max_disp_mm?: number;
+    max_force_kn?: number;
+    base?: number;
+    items?: Array<{ name: string; low: number; high: number; swing: number; impact_pct: number }>;
+    unit?: string;
     r_max?: number;
     r_unit?: string;
     r_label?: string;
@@ -106,7 +117,7 @@ export interface Region {
   rows: Array<Array<string | number>>;
   column_units: string[];
 
-  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram";
+  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado";
   plot_title: string;
   plot_exprs: string[];
   plot_secondary_exprs?: string[];

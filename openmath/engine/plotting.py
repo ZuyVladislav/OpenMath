@@ -1,5 +1,5 @@
 """2D (multi-curve, dual-Y, markers, log10 decade grid), Quiver (2D vector field),
-Polar r(theta), Histogram, Contour, and 3D Surface vector SVG plots.
+Polar r(theta), Histogram, 2D FEM Truss, Tornado Sensitivity, Contour, and 3D Surface SVG plots.
 """
 
 from __future__ import annotations
@@ -1373,6 +1373,332 @@ def _flatten_numeric_samples(val: Any) -> tuple[list[float], pint.Unit | None]:
         fv = float(raw)
         return ([fv] if math.isfinite(fv) else []), unit_obj
     return [], unit_obj
+
+
+def _force_color_hex(force_kn: float, max_abs_kn: float) -> str:
+    """Color truss members by axial force: blue = compression (<0), red = tension (>0), gray = ~0."""
+    if max_abs_kn <= 1e-12 or abs(force_kn) < 0.01 * max_abs_kn:
+        return "#6B7280"
+    ratio = min(1.0, abs(force_kn) / max_abs_kn)
+    if force_kn > 0:
+        # Tension: light coral -> deep crimson
+        r = int(round(190 + 20 * ratio))
+        g = int(round(115 - 75 * ratio))
+        b = int(round(115 - 70 * ratio))
+        return f"#{r:02X}{g:02X}{b:02X}"
+    # Compression: muted slate blue -> deep engineering navy
+    r = int(round(105 - 78 * ratio))
+    g = int(round(145 - 66 * ratio))
+    b = int(round(195 - 55 * ratio))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def build_truss2d_svg(
+    nodes: list[list[float]],
+    elements: list[list[int]],
+    disp: list[list[float]],
+    forces_kn: list[float],
+    supports: list[list[int]],
+    scale: float,
+    max_disp_mm: float,
+    title: str = "",
+    width: int = 560,
+    height: int = 340,
+) -> str:
+    """Render a 2D FEM truss SVG: dashed undeformed shape, scaled deformed mesh colored by axial force."""
+    if len(nodes) < 2 or not elements:
+        return build_plot_svg([], title=title, x_label="x [m]", y_label="y [m]", width=width, height=height)
+
+    def_nodes = [
+        [
+            nodes[i][0] + (disp[i][0] * scale if i < len(disp) else 0.0),
+            nodes[i][1] + (disp[i][1] * scale if i < len(disp) else 0.0),
+        ]
+        for i in range(len(nodes))
+    ]
+    all_x = [p[0] for p in nodes] + [p[0] for p in def_nodes]
+    all_y = [p[1] for p in nodes] + [p[1] for p in def_nodes]
+    xmin, xmax = min(all_x), max(all_x)
+    ymin, ymax = min(all_y), max(all_y)
+    xspan = max(xmax - xmin, 1e-6)
+    yspan = max(ymax - ymin, 1e-6)
+
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 8
+    pad_l, pad_r = 44.0, 30.0
+    pad_t = title_h + 24.0
+    pad_b = 58.0
+    eff_height = max(height, int(round(pad_t + pad_b + 200)))
+    avail_w = width - pad_l - pad_r
+    avail_h = eff_height - pad_t - pad_b
+
+    # Uniform isotropic aspect scale so truss angles are geometrically true
+    px_per_m = min(avail_w / (xspan * 1.16), avail_h / (yspan * 1.24))
+    cx_m = 0.5 * (xmin + xmax)
+    cy_m = 0.5 * (ymin + ymax)
+    cx_px = pad_l + avail_w / 2.0
+    cy_px = pad_t + avail_h / 2.0
+
+    def sx(xm: float) -> float:
+        return cx_px + (xm - cx_m) * px_per_m
+
+    def sy(ym: float) -> float:
+        return cy_px - (ym - cy_m) * px_per_m
+
+    max_abs_f = max((abs(f) for f in forces_kn if math.isfinite(f)), default=1.0)
+    if max_abs_f <= 1e-12:
+        max_abs_f = 1.0
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    # Subtitle with displacement amplification factor and max deflection
+    sub_txt = f"max |u| = {_fmt_tick(max_disp_mm)} mm · масштаб деформ. ×{_fmt_tick(scale)}"
+    lines.append(
+        f'<text x="{width / 2:.1f}" y="{title_h + 13:.1f}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" fill="#444444">{html.escape(sub_txt)}</text>'
+    )
+
+    # 1) Undeformed geometry (dashed gray)
+    for ni, nj in elements:
+        if 0 <= ni < len(nodes) and 0 <= nj < len(nodes):
+            lines.append(
+                f'<line x1="{sx(nodes[ni][0]):.2f}" y1="{sy(nodes[ni][1]):.2f}" '
+                f'x2="{sx(nodes[nj][0]):.2f}" y2="{sy(nodes[nj][1]):.2f}" '
+                f'stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="4,3" data-truss-orig="1"/>'
+            )
+
+    # 2) Support triangles (pin / roller)
+    for sup in supports:
+        if len(sup) < 3:
+            continue
+        ni, fx, fy = int(sup[0]), int(sup[1]), int(sup[2])
+        if not (0 <= ni < len(nodes)):
+            continue
+        px, py = sx(nodes[ni][0]), sy(nodes[ni][1])
+        tri_pts = f"{px:.1f},{py + 3:.1f} {px - 8:.1f},{py + 15:.1f} {px + 8:.1f},{py + 15:.1f}"
+        lines.append(
+            f'<polygon points="{tri_pts}" fill="#FFFFFF" stroke="#111111" stroke-width="1.2" data-truss-support="{ni}"/>'
+        )
+        if fx and fy:
+            # Pin support ground hatch
+            lines.append(f'<line x1="{px - 10:.1f}" y1="{py + 15:.1f}" x2="{px + 10:.1f}" y2="{py + 15:.1f}" stroke="#111111" stroke-width="1.2"/>')
+        else:
+            # Roller circles
+            lines.append(f'<circle cx="{px - 4.5:.1f}" cy="{py + 17.5:.1f}" r="2.2" fill="#FFFFFF" stroke="#111111" stroke-width="1"/>')
+            lines.append(f'<circle cx="{px + 4.5:.1f}" cy="{py + 17.5:.1f}" r="2.2" fill="#FFFFFF" stroke="#111111" stroke-width="1"/>')
+
+    # 3) Deformed truss bars colored by axial force
+    for idx, (ni, nj) in enumerate(elements):
+        if not (0 <= ni < len(def_nodes) and 0 <= nj < len(def_nodes)):
+            continue
+        f_kn = forces_kn[idx] if idx < len(forces_kn) else 0.0
+        col = _force_color_hex(f_kn, max_abs_f)
+        lw = 1.8 + 2.2 * min(1.0, abs(f_kn) / max_abs_f)
+        x1, y1 = sx(def_nodes[ni][0]), sy(def_nodes[ni][1])
+        x2, y2 = sx(def_nodes[nj][0]), sy(def_nodes[nj][1])
+        lines.append(
+            f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" '
+            f'stroke="{col}" stroke-width="{lw:.2f}" stroke-linecap="round" data-truss-bar="{idx}"/>'
+        )
+        # Compact mid-bar axial force label (for up to 15 bars to avoid clutter)
+        if len(elements) <= 15 and math.hypot(x2 - x1, y2 - y1) >= 34:
+            mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+            lbl = f"{f_kn:+.1f}"
+            lines.append(
+                f'<rect x="{mx - 15:.1f}" y="{my - 6.5:.1f}" width="30" height="11" rx="2" '
+                f'fill="#FFFFFF" fill-opacity="0.86"/>'
+            )
+            lines.append(
+                f'<text x="{mx:.1f}" y="{my + 2.2:.1f}" text-anchor="middle" '
+                f'font-family="Consolas, DejaVu Sans Mono, monospace" font-size="8.2" font-weight="bold" fill="{col}">{lbl}</text>'
+            )
+
+    # 4) Deformed nodes
+    for i, (xn, yn) in enumerate(def_nodes):
+        px, py = sx(xn), sy(yn)
+        lines.append(
+            f'<circle cx="{px:.2f}" cy="{py:.2f}" r="3.4" fill="#FFFFFF" stroke="#111111" stroke-width="1.3" data-truss-node="{i}"/>'
+        )
+        lines.append(
+            f'<text x="{px + 5.5:.1f}" y="{py - 4.5:.1f}" font-family="Arial, sans-serif" font-size="8.5" fill="#111111">{i}</text>'
+        )
+
+    # 5) Bottom axial force colorbar (Compression blue <- 0 -> Tension red)
+    bar_w = 240.0
+    bar_x = (width - bar_w) / 2.0
+    bar_y = eff_height - 28.0
+    bar_h = 9.0
+    steps = 24
+    for s_i in range(steps):
+        frac = -1.0 + 2.0 * (s_i / (steps - 1))
+        col = _force_color_hex(frac * max_abs_f, max_abs_f)
+        bx = bar_x + s_i * (bar_w / steps)
+        lines.append(
+            f'<rect x="{bx:.2f}" y="{bar_y:.1f}" width="{bar_w / steps + 0.6:.2f}" height="{bar_h:.1f}" fill="{col}"/>'
+        )
+    lines.append(f'<rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="{bar_w:.1f}" height="{bar_h:.1f}" fill="none" stroke="#111111" stroke-width="0.8"/>')
+    lines.append(
+        f'<text x="{bar_x - 6:.1f}" y="{bar_y + 7.5:.1f}" text-anchor="end" font-family="Arial, sans-serif" font-size="9" fill="#1B4F72">'
+        f'−{_fmt_tick(max_abs_f)} кН (сжатие)</text>'
+    )
+    lines.append(
+        f'<text x="{bar_x + bar_w / 2:.1f}" y="{bar_y + 20:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="8.8" fill="#444444">0 (N, кН)</text>'
+    )
+    lines.append(
+        f'<text x="{bar_x + bar_w + 6:.1f}" y="{bar_y + 7.5:.1f}" text-anchor="start" font-family="Arial, sans-serif" font-size="9" fill="#B02A37">'
+        f'+{_fmt_tick(max_abs_f)} кН (растяжение)</text>'
+    )
+
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
+def build_tornado_svg(
+    items: list[dict[str, Any]],
+    base_val: float,
+    title: str = "",
+    x_label: str = "Значение отклика",
+    unit: str = "",
+    width: int = 560,
+    height: int = 320,
+) -> str:
+    """Render a classic two-sided horizontal sensitivity Tornado chart sorted by impact."""
+    if not items:
+        return build_plot_svg([], title=title, x_label=x_label, y_label="", width=width, height=height)
+
+    all_vals = [base_val]
+    for it in items:
+        all_vals.append(float(it["low"]))
+        all_vals.append(float(it["high"]))
+    xmin_raw, xmax_raw = min(all_vals), max(all_vals)
+    span = max(xmax_raw - xmin_raw, abs(base_val) * 0.1, 1e-6)
+    xmin_d = xmin_raw - span * 0.12
+    xmax_d = xmax_raw + span * 0.12
+    xticks = _nice_ticks(xmin_d, xmax_d, 6)
+    xmin_d = min(xmin_d, xticks[0])
+    xmax_d = max(xmax_d, xticks[-1])
+
+    max_lbl = max((len(str(it["name"])) for it in items), default=6)
+    pad_l = max(86, min(145, int(20 + max_lbl * 6.0)))
+    pad_r = 66
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 8
+    pad_t = int(round(title_h + 20))
+    pad_b = 46
+    row_h = max(24, min(38, int(200 / max(len(items), 1))))
+    eff_height = max(height, pad_t + pad_b + len(items) * row_h + 16)
+    plot_w = width - pad_l - pad_r
+    plot_h = eff_height - pad_t - pad_b
+
+    def sx(v: float) -> float:
+        return pad_l + (v - xmin_d) / max(xmax_d - xmin_d, 1e-12) * plot_w
+
+    base_x = sx(base_val)
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    # Compact legend above plot frame
+    leg_y = title_h + 12.0
+    lines.append(f'<rect x="{pad_l}" y="{leg_y - 7:.1f}" width="11" height="8" fill="#1B4F72"/>')
+    lines.append(f'<text x="{pad_l + 15}" y="{leg_y:.1f}" font-family="Arial, sans-serif" font-size="9.2" fill="#111111">−Δ (нижн.)</text>')
+    lines.append(f'<rect x="{pad_l + 82}" y="{leg_y - 7:.1f}" width="11" height="8" fill="#B02A37"/>')
+    lines.append(f'<text x="{pad_l + 97}" y="{leg_y:.1f}" font-family="Arial, sans-serif" font-size="9.2" fill="#111111">+Δ (верхн.)</text>')
+    base_str = f"База = {_fmt_tick(base_val)}{(' ' + unit) if unit else ''}"
+    lines.append(
+        f'<text x="{pad_l + plot_w:.1f}" y="{leg_y:.1f}" text-anchor="end" '
+        f'font-family="Arial, sans-serif" font-size="9.2" fill="#333333">{html.escape(base_str)}</text>'
+    )
+
+    # Vertical grid & x ticks
+    last_x_r = -1e9
+    for xt in xticks:
+        xp = sx(xt)
+        if pad_l - 0.5 <= xp <= pad_l + plot_w + 0.5:
+            lines.append(f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" stroke="#E5E5E5" stroke-width="0.75"/>')
+            lines.append(f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 4}" stroke="#000000" stroke-width="0.9"/>')
+            lbl = _fmt_tick(xt)
+            est_w = len(lbl) * 5.6
+            if xp - est_w / 2 >= last_x_r + 5:
+                lines.append(
+                    f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
+                    f'font-family="Arial, sans-serif" font-size="9.8" fill="#111111">{html.escape(lbl)}</text>'
+                )
+                last_x_r = xp + est_w / 2
+
+    # Horizontal bars per parameter
+    step_y = plot_h / max(len(items), 1)
+    bar_h = min(22.0, step_y * 0.62)
+    for idx, it in enumerate(items):
+        cy = pad_t + (idx + 0.5) * step_y
+        by = cy - bar_h / 2.0
+        lo = float(it["low"])
+        hi = float(it["high"])
+        x_lo = sx(lo)
+        x_hi = sx(hi)
+
+        # Left side (below base -> blue) & Right side (above base -> red)
+        lo_x0, lo_x1 = min(x_lo, base_x), max(x_lo, base_x)
+        hi_x0, hi_x1 = min(x_hi, base_x), max(x_hi, base_x)
+        if lo_x1 - lo_x0 > 0.5:
+            lines.append(
+                f'<rect x="{lo_x0:.2f}" y="{by:.2f}" width="{lo_x1 - lo_x0:.2f}" height="{bar_h:.2f}" '
+                f'fill="#1B4F72" fill-opacity="0.82" stroke="#111111" stroke-width="0.7" data-tornado-bar="{idx}"/>'
+            )
+        if hi_x1 - hi_x0 > 0.5:
+            lines.append(
+                f'<rect x="{hi_x0:.2f}" y="{by:.2f}" width="{hi_x1 - hi_x0:.2f}" height="{bar_h:.2f}" '
+                f'fill="#B02A37" fill-opacity="0.82" stroke="#111111" stroke-width="0.7" data-tornado-bar="{idx}"/>'
+            )
+
+        name_txt = str(it["name"])
+        if len(name_txt) > 20:
+            name_txt = name_txt[:18] + "…"
+        lines.append(
+            f'<text x="{pad_l - 7:.1f}" y="{cy + 3.5:.1f}" text-anchor="end" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#111111">{html.escape(name_txt)}</text>'
+        )
+        pct = float(it.get("impact_pct", 0.0))
+        lines.append(
+            f'<text x="{pad_l + plot_w + 6:.1f}" y="{cy + 3.5:.1f}" text-anchor="start" '
+            f'font-family="Consolas, DejaVu Sans Mono, monospace" font-size="9.5" fill="#111111">{pct:.1f}%</text>'
+        )
+
+    # Vertical baseline
+    lines.append(
+        f'<line x1="{base_x:.2f}" y1="{pad_t}" x2="{base_x:.2f}" y2="{pad_t + plot_h}" '
+        f'stroke="#111111" stroke-width="1.35" stroke-dasharray="4,2" data-tornado-base="1"/>'
+    )
+    lines.append(f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#000000" stroke-width="1.1"/>')
+    xl_full = f"{x_label} [{unit}]" if unit and "[" not in x_label else x_label
+    lines.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{eff_height - 10}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(xl_full)}</text>'
+    )
+    lines.append("</svg>")
+    return "\n".join(lines)
 def _extract_range(
     expr_min: str,
     expr_max: str,
@@ -1406,6 +1732,228 @@ def evaluate_plot_region(
     """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Polar, Histogram, Contour, or 3D Surface plots."""
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
+
+    # --- 2D FEM Truss plot (undeformed + scaled deformed + axial force colors) ---
+    if ptype == "truss2d":
+        def _to_float_rows(obj: Any, unit_si: str | None = None) -> list[list[float]]:
+            if obj is None:
+                return []
+            if isinstance(obj, pint.Quantity):
+                arr = np.asarray(obj.to(unit_si).magnitude if unit_si else obj.magnitude, dtype=float)
+            else:
+                arr = np.asarray(obj, dtype=object)
+            if arr.ndim == 1:
+                arr = arr.reshape(1, -1)
+            out_r: list[list[float]] = []
+            for row in arr:
+                r_f: list[float] = []
+                for cell in row:
+                    if isinstance(cell, pint.Quantity):
+                        r_f.append(float(cell.to(unit_si).magnitude if unit_si else cell.magnitude))
+                    else:
+                        r_f.append(float(cell))
+                out_r.append(r_f)
+            return out_r
+
+        exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
+        res_obj: dict[str, Any] | None = None
+        nodes_raw: Any = None
+        elems_raw: Any = None
+        sup_raw: Any = None
+
+        for e_idx, ex in enumerate(exprs):
+            try:
+                val = eval_expr(ex, env)
+            except Exception:
+                continue
+            if isinstance(val, dict) and ("disp" in val or "forces" in val or "nodes" in val):
+                res_obj = val
+            elif e_idx == 1 and nodes_raw is None:
+                nodes_raw = val
+            elif e_idx == 2 and elems_raw is None:
+                elems_raw = val
+            elif e_idx == 3 and sup_raw is None:
+                sup_raw = val
+
+        # Fallback: auto-discover fem_truss_2d result & geometry variables in worksheet env
+        if res_obj is None:
+            for v in env.values():
+                if isinstance(v, dict) and v.get("kind") == "fem_truss_2d":
+                    res_obj = v
+                    break
+        if res_obj is not None:
+            if nodes_raw is None:
+                nodes_raw = res_obj.get("nodes") or env.get("nodes") or env.get("Nodes") or env.get("N_coords")
+            if elems_raw is None:
+                elems_raw = res_obj.get("elements") or env.get("elements") or env.get("Elements") or env.get("bars")
+            if sup_raw is None:
+                sup_raw = res_obj.get("supports") or env.get("supports") or env.get("Supports")
+
+        nodes_m: list[list[float]] = []
+        elems_idx: list[list[int]] = []
+        disp_m: list[list[float]] = []
+        forces_kn: list[float] = []
+        supports_list: list[list[int]] = []
+
+        if res_obj is not None and nodes_raw is not None and elems_raw is not None:
+            try:
+                nodes_m = [[r[0], r[1]] for r in _to_float_rows(nodes_raw, "m") if len(r) >= 2]
+                raw_el = _to_float_rows(elems_raw)
+                origin_shift = 1 if (raw_el and min(min(int(round(r[0])), int(round(r[1]))) for r in raw_el) >= 1 and max(max(int(round(r[0])), int(round(r[1]))) for r in raw_el) == len(nodes_m)) else 0
+                elems_idx = [[int(round(r[0])) - origin_shift, int(round(r[1])) - origin_shift] for r in raw_el if len(r) >= 2]
+                disp_m = [[r[0], r[1]] for r in _to_float_rows(res_obj.get("disp"), "m") if len(r) >= 2]
+                raw_f = res_obj.get("forces") or []
+                forces_kn = [
+                    (float(f.to("kN").magnitude) if isinstance(f, pint.Quantity) else float(f) / 1000.0)
+                    for f in raw_f
+                ]
+                if sup_raw is not None:
+                    for row in np.asarray(sup_raw, dtype=object).tolist():
+                        if isinstance(row, list) and len(row) >= 2:
+                            ni = int(round(float(row[0]))) - origin_shift
+                            if len(row) >= 3 and not isinstance(row[1], str):
+                                supports_list.append([ni, int(bool(row[1])), int(bool(row[2]))])
+                            else:
+                                mode = str(row[1]).lower()
+                                supports_list.append([ni, 1 if mode in ("pin", "fixed", "roller_x") else 0, 1 if mode in ("pin", "fixed", "roller_y") else 0])
+                elif res_obj.get("reactions"):
+                    for ni, rpair in enumerate(res_obj["reactions"]):
+                        rx = abs(float(rpair[0])) > 1e-6
+                        ry = abs(float(rpair[1])) > 1e-6
+                        if rx or ry:
+                            supports_list.append([ni, int(rx), int(ry)])
+            except Exception:
+                nodes_m = []
+
+        # Built-in engineering demo truss when user clicks "+ FEM Truss" before defining variables
+        if len(nodes_m) < 2 or not elems_idx:
+            nodes_m = [
+                [0.0, 0.0],
+                [3.0, 0.0],
+                [6.0, 0.0],
+                [1.5, 2.0],
+                [4.5, 2.0],
+            ]
+            elems_idx = [[0, 1], [1, 2], [3, 4], [0, 3], [3, 1], [1, 4], [4, 2]]
+            disp_m = [
+                [0.0, 0.0],
+                [0.0006, -0.0042],
+                [0.0012, 0.0],
+                [0.0009, -0.0031],
+                [0.0003, -0.0031],
+            ]
+            forces_kn = [37.5, 37.5, -75.0, -62.5, 62.5, 62.5, -62.5]
+            supports_list = [[0, 1, 1], [2, 0, 1]]
+
+        max_d_m = max((math.hypot(d[0], d[1]) for d in disp_m), default=0.0)
+        xs_n = [p[0] for p in nodes_m]
+        ys_n = [p[1] for p in nodes_m]
+        char_len = max(max(xs_n) - min(xs_n), max(ys_n) - min(ys_n), 1.0)
+        scale_eff = (0.11 * char_len / max_d_m) if max_d_m > 1e-12 else 1.0
+        # Round scale to a clean engineering multiplier
+        if scale_eff > 10:
+            scale_eff = round(scale_eff / 10.0) * 10.0
+        else:
+            scale_eff = round(scale_eff, 1)
+
+        svg = build_truss2d_svg(
+            nodes_m,
+            elems_idx,
+            disp_m,
+            forces_kn,
+            supports_list,
+            scale=scale_eff,
+            max_disp_mm=max_d_m * 1000.0,
+            title=region.plot_title or "Деформированная схема 2D МКЭ-фермы",
+        )
+        grid_payload = {
+            "type": "truss2d",
+            "nodes": nodes_m,
+            "elements": elems_idx,
+            "disp": disp_m,
+            "forces_kn": [round(f, 3) for f in forces_kn],
+            "supports": supports_list,
+            "scale": scale_eff,
+            "max_disp_mm": round(max_d_m * 1000.0, 4),
+            "max_force_kn": round(max((abs(f) for f in forces_kn), default=0.0), 3),
+        }
+        return [], svg, grid_payload
+
+    # --- Tornado sensitivity chart ---
+    if ptype == "tornado":
+        expr = (region.plot_exprs[0] if region.plot_exprs else "").strip()
+        tornado_items: list[dict[str, Any]] = []
+        detected_u: pint.Unit | None = parse_unit(region.x_unit) if region.x_unit else None
+
+        if expr:
+            try:
+                raw_val = eval_expr(expr, env)
+                rows_raw = raw_val.tolist() if isinstance(raw_val, np.ndarray) else raw_val
+                if isinstance(rows_raw, (list, tuple)):
+                    for row in rows_raw:
+                        if not isinstance(row, (list, tuple)) or len(row) < 3:
+                            continue
+                        name_s = str(row[0])
+                        lo_r, hi_r = row[1], row[2]
+                        if isinstance(lo_r, pint.Quantity):
+                            if detected_u is None:
+                                detected_u = lo_r.units
+                            lo_v = float(lo_r.to(detected_u).magnitude)
+                        else:
+                            lo_v = float(lo_r)
+                        if isinstance(hi_r, pint.Quantity):
+                            if detected_u is None:
+                                detected_u = hi_r.units
+                            hi_v = float(hi_r.to(detected_u).magnitude)
+                        else:
+                            hi_v = float(hi_r)
+                        swing_v = abs(hi_v - lo_v)
+                        pct_v = float(row[4]) if len(row) >= 5 else None
+                        if math.isfinite(lo_v) and math.isfinite(hi_v):
+                            tornado_items.append(
+                                {
+                                    "name": name_s,
+                                    "low": lo_v,
+                                    "high": hi_v,
+                                    "swing": swing_v,
+                                    "impact_pct": pct_v,
+                                }
+                            )
+            except Exception:
+                tornado_items = []
+
+        if not tornado_items:
+            # Clean engineering sensitivity preset (±10% parameter impact on beam stress sigma)
+            tornado_items = [
+                {"name": "Пролёт L (±10%)", "low": 123.7, "high": 184.8, "swing": 61.1, "impact_pct": 50.0},
+                {"name": "Нагрузка q (±10%)", "low": 137.4, "high": 168.0, "swing": 30.6, "impact_pct": 25.0},
+                {"name": "Момент сопр. Wx (±10%)", "low": 169.7, "high": 138.8, "swing": 30.9, "impact_pct": 25.0},
+            ]
+
+        tot_swing = sum(it["swing"] for it in tornado_items) or 1.0
+        for it in tornado_items:
+            if it["impact_pct"] is None or not math.isfinite(float(it["impact_pct"])):
+                it["impact_pct"] = round(100.0 * it["swing"] / tot_swing, 2)
+        tornado_items.sort(key=lambda it: float(it["swing"]), reverse=True)
+
+        base_v = float(np.mean([0.5 * (it["low"] + it["high"]) for it in tornado_items]))
+        u_str = format_unit_short(detected_u) if detected_u is not None else (region.x_unit or "")
+        xl = region.x_label if (region.x_label and region.x_label != "x") else "Отклик"
+        svg = build_tornado_svg(
+            tornado_items,
+            base_val=base_v,
+            title=region.plot_title or "Торнадо-диаграмма чувствительности",
+            x_label=xl,
+            unit=u_str,
+        )
+        grid_payload = {
+            "type": "tornado",
+            "base": round(base_v, 6),
+            "items": tornado_items,
+            "unit": u_str,
+            "x_label": xl,
+        }
+        return [], svg, grid_payload
 
     # --- Polar plot r(theta) ---
     if ptype == "polar":

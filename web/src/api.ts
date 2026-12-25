@@ -183,12 +183,13 @@ export async function verifyWorksheetApi(
   return handleJson<VerifyReport>(res);
 }
 
-export type ExportFormat = "mcdx" | "pdf" | "docx" | "latex" | "markdown" | "html";
+export type ExportFormat = "mcdx" | "pdf" | "docx" | "xlsx" | "latex" | "markdown" | "html";
 
 const EXPORT_EXT: Record<ExportFormat, string> = {
   mcdx: "mcdx",
   pdf: "pdf",
   docx: "docx",
+  xlsx: "xlsx",
   latex: "tex",
   markdown: "md",
   html: "html",

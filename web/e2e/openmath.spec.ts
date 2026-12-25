@@ -1020,4 +1020,63 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W17: 2D FEM Truss & Tornado plots, Excel (.xlsx) publish menu item, and FEM/Monte-Carlo catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Add 2D FEM Truss & Tornado Sensitivity plots from the Plots ribbon tab
+    await page.getByRole("button", { name: "Графики" }).click();
+    await page.getByRole("button", { name: "+ МКЭ Ферма" }).click();
+    await expect(page.locator('svg [data-truss-node="0"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-plot-type-tag", { hasText: "FEM Truss 2D" })).toBeVisible();
+
+    await page.getByRole("button", { name: "+ Торнадо" }).click();
+    await expect(page.locator('svg [data-tornado-bar="0"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-plot-type-tag", { hasText: "Tornado" })).toBeVisible();
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 2. Verify Excel (.xlsx) option is present in Publication export dropdown
+    await expect(
+      page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="xlsx"]')
+    ).toHaveText("Excel (.xlsx)");
+
+    // 3. Verify FEM, Cross-Sections, and Monte-Carlo functions in Function Catalog
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toContainText("МКЭ и сечения");
+    await expect(catDialog).toContainText("Монте-Карло и риски");
+
+    await catDialog.locator(".om-fn-search-input").fill("fem_truss_2d");
+    await expect(catDialog).toContainText("fem_truss_2d(nodes, elements, supports, loads)");
+
+    await catDialog.locator(".om-fn-search-input").fill("section_tbeam");
+    await expect(catDialog).toContainText('section_tbeam(bf, tf, hw, tw, "Ix")');
+
+    await catDialog.locator(".om-fn-search-input").fill("sensitivity_tornado");
+    await expect(catDialog).toContainText("sensitivity_tornado(fn, names, nominal, delta_pct)");
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
