@@ -1,0 +1,182 @@
+import React, { createContext, useContext } from "react";
+
+export type Lang = "ru" | "en";
+
+const DICT: Record<string, { ru: string; en: string }> = {
+  // Top bar
+  "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
+  "top.import": { ru: "Импорт .mcdx / .json", en: "Import .mcdx / .json" },
+  "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
+  "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
+  "top.hotkeys": { ru: "Шпаргалка горячих клавиш", en: "Keyboard Shortcuts" },
+  "top.themeToggle": { ru: "Переключить тему интерфейса", en: "Toggle UI Theme" },
+  "top.langToggle": { ru: "Переключить язык интерфейса (RU / EN)", en: "Switch interface language (RU / EN)" },
+
+  // Ribbon tabs
+  "tab.math": { ru: "Математика", en: "Math" },
+  "tab.matrices": { ru: "Матрицы и таблицы", en: "Matrices & Tables" },
+  "tab.plots": { ru: "Графики", en: "Plots" },
+  "tab.document": { ru: "Документ и ГОСТ", en: "Document & GOST" },
+
+  // Right status controls
+  "ctrl.reportMode": { ru: "Вид отчёта", en: "Report View" },
+  "ctrl.print": { ru: "Печать (Ctrl+P)", en: "Print (Ctrl+P)" },
+  "ctrl.splitPdf": { ru: "PDF Split", en: "PDF Split" },
+  "ctrl.variables": { ru: "Переменные", en: "Variables" },
+  "ctrl.lint": { ru: "Проверить лист (Lint)", en: "Lint Sheet" },
+  "ctrl.lintBusy": { ru: "Проверка...", en: "Checking..." },
+  "ctrl.search": { ru: "Поиск", en: "Search" },
+  "ctrl.errors": { ru: "Ошибок", en: "Errors" },
+
+  // Math tab
+  "math.addMath": { ru: "+ Формула", en: "+ Formula" },
+  "math.addText": { ru: "+ Текст", en: "+ Text" },
+  "math.addSolve": { ru: "+ Solve Block", en: "+ Solve Block" },
+  "math.addProgram": { ru: "+ Программа", en: "+ Program" },
+  "math.addArea": { ru: "+ Область (Area)", en: "+ Area" },
+  "math.gostSelect": { ru: "+ ГОСТ-сортамент...", en: "+ GOST Catalog..." },
+  "math.fnCatalog": { ru: "ƒx Функции ГОСТ / СП / ОДУ ▾", en: "ƒx GOST / SP / ODE Functions ▾" },
+  "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
+  "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
+
+  // Matrices tab
+  "mat.addTable": { ru: "+ Таблица", en: "+ Table" },
+  "mat.addMatrix": { ru: "+ Матрица 2×2", en: "+ 2×2 Matrix" },
+  "mat.addRange": { ru: "+ Диапазон 0..5", en: "+ Range 0..5" },
+  "mat.addLsolve": { ru: "+ СЛАУ lsolve", en: "+ Linear lsolve" },
+
+  // Plots tab
+  "plot.addXy": { ru: "+ 2D График XY", en: "+ 2D XY Plot" },
+  "plot.addQuiver": { ru: "+ Векторное поле (Quiver)", en: "+ Vector Field (Quiver)" },
+  "plot.addContour": { ru: "+ Контур (Contour)", en: "+ Contour Plot" },
+  "plot.addSurface": { ru: "+ 3D Поверхность", en: "+ 3D Surface" },
+  "plot.addFunc": { ru: "+ Задать f(x)", en: "+ Define f(x)" },
+
+  // Document tab
+  "doc.grid": { ru: "Сетка A4", en: "A4 Grid" },
+  "doc.rulers": { ru: "Линейки мм", en: "mm Rulers" },
+  "doc.autoReflow": { ru: "Авто-сдвиг", en: "Auto-Reflow" },
+  "doc.autoPaginate": { ru: "Авторазбивка A4", en: "Auto-Paginate A4" },
+  "doc.gostFrame": { ru: "ГОСТ-рамка", en: "GOST Frame" },
+  "doc.portrait": { ru: "A4 Книжная", en: "A4 Portrait" },
+  "doc.landscape": { ru: "A4 Альбомная", en: "A4 Landscape" },
+  "doc.precision": { ru: "Знаков:", en: "Digits:" },
+  "doc.zoom": { ru: "Зум:", en: "Zoom:" },
+  "doc.addPage": { ru: "+ Лист", en: "+ Page" },
+  "doc.pageNumbers": { ru: "Лист X из Y", en: "Page X of Y" },
+
+  // Units palette
+  "palette.operators": { ru: "Операторы 2D", en: "2D Operators" },
+  "palette.greek": { ru: "Греческие", en: "Greek" },
+  "palette.units": { ru: "Единицы СИ / ГОСТ", en: "SI / GOST Units" },
+
+  // Search / Errors / Lint / Variables
+  "search.placeholder": {
+    ru: "Поиск переменной, формулы, текста или ячейки...",
+    en: "Search variable, formula, text, or table cell...",
+  },
+  "search.enterQuery": { ru: "Введите запрос", en: "Type to search" },
+  "search.noMatches": { ru: "0 совпадений", en: "0 matches" },
+  "errors.title": { ru: "Ошибки расчёта", en: "Calculation Errors" },
+  "errors.prev": { ru: "↑ Пред.", en: "↑ Prev" },
+  "errors.next": { ru: "↓ След.", en: "↓ Next" },
+  "lint.title": { ru: "Инженерный линтер:", en: "Engineering Linter:" },
+  "lint.passed": {
+    ru: "Лист прошёл проверку (0 ошибок, 0 предупреждений)",
+    en: "Sheet passed all checks (0 errors, 0 warnings)",
+  },
+  "lint.errors": { ru: "Ошибок:", en: "Errors:" },
+  "lint.warnings": { ru: "Предупреждений:", en: "Warnings:" },
+  "lint.all": { ru: "Все", en: "All" },
+  "lint.refresh": { ru: "↻ Обновить", en: "↻ Refresh" },
+  "lint.hint": { ru: "Подсказка:", en: "Hint:" },
+  "vars.title": { ru: "Переменные листа", en: "Sheet Variables" },
+  "vars.filterPlaceholder": {
+    ru: "Фильтр по имени, значению, ед...",
+    en: "Filter by name, value, unit...",
+  },
+  "vars.all": { ru: "Все", en: "All" },
+  "vars.errors": { ru: "Ошибки", en: "Errors" },
+  "vars.empty": { ru: "Переменные не найдены", en: "No variables found" },
+  "vars.colName": { ru: "Имя", en: "Name" },
+  "vars.colRole": { ru: "Роль", en: "Role" },
+  "vars.colValue": { ru: "Значение", en: "Value" },
+  "vars.colPage": { ru: "Стр.", en: "Pg." },
+
+  // Split PDF Preview
+  "splitPdf.title": { ru: "Предпросмотр PDF A4", en: "Live PDF A4 Preview" },
+  "splitPdf.refresh": { ru: "↻ Обновить", en: "↻ Refresh" },
+  "splitPdf.download": { ru: "↓ Скачать PDF", en: "↓ Download PDF" },
+  "splitPdf.openTab": { ru: "↗ Открыть", en: "↗ Open" },
+  "splitPdf.loading": { ru: "Генерация векторного PDF...", en: "Rendering vector PDF..." },
+
+  // Modals
+  "batch.title": {
+    ru: "Пакетная генерация вариантов (batch_variants)",
+    en: "Batch Variants Generator (batch_variants)",
+  },
+  "batch.upload": { ru: "Загрузить варианты (.xlsx / .csv)", en: "Load variants (.xlsx / .csv)" },
+  "batch.preview": { ru: "Предпросмотр таблицы", en: "Preview Summary Table" },
+  "batch.download": { ru: "Скачать ZIP (summary.xlsx + CSV)", en: "Download ZIP (summary.xlsx + CSV)" },
+  "cad.title": {
+    ru: "CAD 3D — Параметрический мост (FreeCAD / КОМПАС-3D / ГОСТ-шаблоны)",
+    en: "CAD 3D — Parametric Bridge (FreeCAD / KOMPAS-3D / GOST Templates)",
+  },
+  "cad.tabSync": { ru: "Синхронизация файла", en: "File Sync" },
+  "cad.tabTemplates": {
+    ru: "ГОСТ-шаблоны 3D + DXF/OpenSCAD + Doctor",
+    en: "GOST 3D Templates + DXF/OpenSCAD + Doctor",
+  },
+  "hotkeys.title": {
+    ru: "Шпаргалка горячих клавиш OpenMath (совместимость с Mathcad Prime)",
+    en: "OpenMath Keyboard Shortcuts (Mathcad Prime Compatible)",
+  },
+  "dnd.title": {
+    ru: "Отпустите файл .mcdx или .omath.json",
+    en: "Drop .mcdx or .omath.json file here",
+  },
+  "dnd.sub": {
+    ru: "Лист откроется и пересчитается автоматически",
+    en: "The calculation sheet will open and evaluate automatically",
+  },
+};
+
+export interface I18nContextValue {
+  lang: Lang;
+  setLang: (lang: Lang) => void;
+  t: (key: string) => string;
+}
+
+export function translate(lang: Lang, key: string): string {
+  const entry = DICT[key];
+  if (!entry) return key;
+  return entry[lang] || entry.ru;
+}
+
+export const I18nContext = createContext<I18nContextValue>({
+  lang: "ru",
+  setLang: () => {},
+  t: (key) => translate("ru", key),
+});
+
+export function useI18n(): I18nContextValue {
+  return useContext(I18nContext);
+}
+
+export function loadSavedLang(): Lang {
+  try {
+    const raw = window.localStorage.getItem("openmath_lang_v1");
+    if (raw === "en" || raw === "ru") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "ru";
+}
+
+export function saveLang(lang: Lang): void {
+  try {
+    window.localStorage.setItem("openmath_lang_v1", lang);
+  } catch {
+    // ignore storage errors
+  }
+}

@@ -9,6 +9,7 @@ import {
   importCadToWorksheet,
   inspectCadFile,
 } from "../api";
+import { useI18n } from "../i18n";
 import type {
   CadDoctorReport,
   CadParameter,
@@ -56,6 +57,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   onApplyWorksheet,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [modalTab, setModalTab] = useState<"sync" | "templates">("sync");
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [cadFilename, setCadFilename] = useState<string>("");
@@ -347,7 +349,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="om-modal-header">
-          <h3>CAD 3D — Параметрический мост (FreeCAD / КОМПАС-3D / ГОСТ-шаблоны)</h3>
+          <h3>{t("cad.title")}</h3>
           <button type="button" className="om-btn" onClick={onClose}>
             ✕
           </button>
@@ -364,7 +366,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
               setError(null);
             }}
           >
-            Синхронизация файла
+            {t("cad.tabSync")}
           </button>
           <button
             type="button"
@@ -376,7 +378,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
               setError(null);
             }}
           >
-            ГОСТ-шаблоны 3D + DXF/OpenSCAD + Doctor
+            {t("cad.tabTemplates")}
           </button>
         </div>
 

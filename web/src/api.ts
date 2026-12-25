@@ -89,6 +89,19 @@ export async function importTableFile(file: File): Promise<{
   return handleJson(res);
 }
 
+export async function fetchPdfBlob(ws: Worksheet, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/api/export/pdf`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  return await res.blob();
+}
+
 export async function downloadExport(ws: Worksheet, format: "mcdx" | "pdf" | "docx"): Promise<void> {
   const res = await fetch(`${API_BASE}/api/export/${format}`, {
     method: "POST",

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useI18n } from "../i18n";
 import type { Region } from "../types";
 
 export interface VariableRow {
@@ -85,6 +86,7 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
   onSelectRegion,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | "IN" | "OUT" | "err">("all");
 
@@ -111,7 +113,9 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
   return (
     <aside className="om-vars-drawer" aria-label="Переменные листа">
       <div className="om-vars-head">
-        <strong>Переменные листа ({allVars.length})</strong>
+        <strong>
+          {t("vars.title")} ({allVars.length})
+        </strong>
         <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
           ✕
         </button>
@@ -120,7 +124,7 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
         <input
           type="text"
           className="om-fn-search-input"
-          placeholder="Фильтр по имени, значению, ед..."
+          placeholder={t("vars.filterPlaceholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -130,7 +134,7 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
             className={`om-fn-cat-btn ${roleFilter === "all" ? "om-fn-cat-active" : ""}`}
             onClick={() => setRoleFilter("all")}
           >
-            Все ({allVars.length})
+            {t("vars.all")} ({allVars.length})
           </button>
           <button
             type="button"
@@ -151,22 +155,22 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
             className={`om-fn-cat-btn ${roleFilter === "err" ? "om-fn-cat-active" : ""}`}
             onClick={() => setRoleFilter("err")}
           >
-            Ошибки
+            {t("vars.errors")}
           </button>
         </div>
       </div>
 
       <div className="om-vars-table-wrap">
         {filtered.length === 0 ? (
-          <div className="om-fn-empty">Переменные не найдены</div>
+          <div className="om-fn-empty">{t("vars.empty")}</div>
         ) : (
           <table className="om-vars-table">
             <thead>
               <tr>
-                <th>Имя</th>
-                <th>Роль</th>
-                <th>Значение</th>
-                <th>Стр.</th>
+                <th>{t("vars.colName")}</th>
+                <th>{t("vars.colRole")}</th>
+                <th>{t("vars.colValue")}</th>
+                <th>{t("vars.colPage")}</th>
               </tr>
             </thead>
             <tbody>

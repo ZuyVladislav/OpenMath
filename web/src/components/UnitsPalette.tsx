@@ -1,4 +1,5 @@
 import React from "react";
+import { useI18n } from "../i18n";
 
 interface UnitsPaletteProps {
   onInsertLatex: (snippet: string) => void;
@@ -47,10 +48,11 @@ const UNITS = [
 ];
 
 export const UnitsPalette: React.FC<UnitsPaletteProps> = ({ onInsertLatex }) => {
+  const { t } = useI18n();
   return (
     <aside className="om-palette">
       <div className="om-palette-section">
-        <div className="om-palette-title">Операторы 2D</div>
+        <div className="om-palette-title">{t("palette.operators")}</div>
         <div className="om-palette-grid">
           {OPERATORS.map((op) => (
             <button
@@ -70,7 +72,7 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({ onInsertLatex }) => 
       </div>
 
       <div className="om-palette-section">
-        <div className="om-palette-title">Греческие</div>
+        <div className="om-palette-title">{t("palette.greek")}</div>
         <div className="om-palette-grid om-grid-4">
           {GREEK.map((g) => (
             <button
@@ -89,7 +91,7 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({ onInsertLatex }) => 
       </div>
 
       <div className="om-palette-section">
-        <div className="om-palette-title">Единицы СИ / ГОСТ</div>
+        <div className="om-palette-title">{t("palette.units")}</div>
         <div className="om-palette-grid">
           {UNITS.map((u) => (
             <button

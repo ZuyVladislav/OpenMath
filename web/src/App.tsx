@@ -14,8 +14,10 @@ import { CadSyncModal } from "./components/CadSyncModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
+import { PdfSplitPane } from "./components/PdfSplitPane";
 import { UnitsPalette } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
+import { I18nContext, loadSavedLang, saveLang, translate, type Lang } from "./i18n";
 import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
 
 type RibbonTab = "math" | "matrices" | "plots" | "document";
@@ -212,8 +214,37 @@ export const App: React.FC = () => {
   const [showHotkeys, setShowHotkeys] = useState(false);
   const [reportMode, setReportMode] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
+  const [splitPdf, setSplitPdf] = useState(false);
+  const [showRulers, setShowRulers] = useState(true);
+  const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
+  const [darkTheme, setDarkTheme] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("openmath_theme_v1") === "dark";
+    } catch {
+      return false;
+    }
+  });
   const [fileDragActive, setFileDragActive] = useState(false);
   const dragDepthRef = useRef<number>(0);
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    saveLang(next);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setDarkTheme((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("openmath_theme_v1", next ? "dark" : "light");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const t = useCallback((key: string) => translate(lang, key), [lang]);
   const [showErrorsPanel, setShowErrorsPanel] = useState(false);
   const [activeErrorIdx, setActiveErrorIdx] = useState(0);
   const [lintReport, setLintReport] = useState<LintReport | null>(null);
@@ -973,8 +1004,11 @@ export const App: React.FC = () => {
   );
 
   return (
+    <I18nContext.Provider value={{ lang, setLang, t }}>
     <div
-      className={`om-app ${reportMode ? "om-report-mode" : ""}`}
+      className={`om-app ${reportMode ? "om-report-mode" : ""} ${
+        darkTheme ? "om-theme-dark" : ""
+      }`}
       onDragEnter={handleAppDragEnter}
       onDragOver={handleAppDragOver}
       onDragLeave={handleAppDragLeave}
@@ -983,8 +1017,8 @@ export const App: React.FC = () => {
       {fileDragActive && (
         <div className="om-drop-overlay" aria-label="Зона перетаскивания расчётного файла">
           <div className="om-drop-overlay-box">
-            <strong>Отпустите файл .mcdx или .omath.json</strong>
-            <span>Лист откроется и пересчитается автоматически</span>
+            <strong>{t("dnd.title")}</strong>
+            <span>{t("dnd.sub")}</span>
           </div>
         </div>
       )}
@@ -1017,7 +1051,7 @@ export const App: React.FC = () => {
               }}
             >
               <option value="" disabled>
-                Инженерные примеры...
+                {t("top.examplesPlaceholder")}
               </option>
               {examples.map((ex) => (
                 <option key={ex.id} value={ex.id}>
@@ -1034,13 +1068,13 @@ export const App: React.FC = () => {
               onChange={handleFileOpen}
             />
             <button type="button" className="om-btn" onClick={() => fileInputRef.current?.click()}>
-              Импорт .mcdx / .json
+              {t("top.import")}
             </button>
             <button type="button" className="om-btn" onClick={handleExportOmath}>
               .omath.json
             </button>
             <button type="button" className="om-btn" onClick={() => handleExportFormat("mcdx")}>
-              Экспорт .mcdx
+              {t("top.exportMcdx")}
             </button>
             <button type="button" className="om-btn" onClick={() => handleExportFormat("pdf")}>
               PDF 2D
@@ -1056,12 +1090,31 @@ export const App: React.FC = () => {
               className="om-btn om-btn-primary"
               onClick={() => setShowBatch(true)}
             >
-              Пакет вариантов
+              {t("top.batch")}
+            </button>
+            <button
+              type="button"
+              className="om-btn om-lang-btn"
+              title={t("top.langToggle")}
+              aria-label="Переключить язык интерфейса (RU / EN)"
+              onClick={() => setLang(lang === "ru" ? "en" : "ru")}
+            >
+              {lang === "ru" ? "RU | EN" : "EN | RU"}
+            </button>
+            <button
+              type="button"
+              className={`om-btn om-theme-btn ${darkTheme ? "om-tool-active" : ""}`}
+              title={t("top.themeToggle")}
+              aria-label="Переключить тему интерфейса"
+              aria-pressed={darkTheme}
+              onClick={toggleTheme}
+            >
+              {darkTheme ? "☀" : "☾"}
             </button>
             <button
               type="button"
               className="om-btn om-help-btn"
-              title="Шпаргалка горячих клавиш (F1)"
+              title={`${t("top.hotkeys")} (F1)`}
               aria-label="Шпаргалка горячих клавиш"
               onClick={() => setShowHotkeys(true)}
             >
@@ -1073,10 +1126,10 @@ export const App: React.FC = () => {
         <div className="om-ribbon-tabs">
           {(
             [
-              ["math", "Математика"],
-              ["matrices", "Матрицы и таблицы"],
-              ["plots", "Графики"],
-              ["document", "Документ и ГОСТ"],
+              ["math", t("tab.math")],
+              ["matrices", t("tab.matrices")],
+              ["plots", t("tab.plots")],
+              ["document", t("tab.document")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1100,7 +1153,7 @@ export const App: React.FC = () => {
                 setCursor(null);
               }}
             >
-              Вид отчёта
+              {t("ctrl.reportMode")}
             </button>
             {reportMode && (
               <button
@@ -1109,16 +1162,37 @@ export const App: React.FC = () => {
                 title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
                 onClick={() => window.print()}
               >
-                Печать (Ctrl+P)
+                {t("ctrl.print")}
               </button>
             )}
             <button
               type="button"
+              className={`om-tool ${splitPdf ? "om-tool-active" : ""}`}
+              aria-pressed={splitPdf}
+              title="Разделённый режим: холст слева, живой предпросмотр PDF A4 справа"
+              onClick={() => {
+                setSplitPdf((v) => {
+                  const next = !v;
+                  if (next) setShowVariables(false);
+                  return next;
+                });
+              }}
+            >
+              {t("ctrl.splitPdf")}
+            </button>
+            <button
+              type="button"
               className={`om-tool ${showVariables ? "om-tool-active" : ""}`}
               title="Сводная таблица всех переменных листа с быстрым переходом"
-              onClick={() => setShowVariables((v) => !v)}
+              onClick={() => {
+                setShowVariables((v) => {
+                  const next = !v;
+                  if (next) setSplitPdf(false);
+                  return next;
+                });
+              }}
             >
-              Переменные ({totalVarsCount})
+              {t("ctrl.variables")} ({totalVarsCount})
             </button>
             <button
               type="button"
@@ -1127,7 +1201,7 @@ export const App: React.FC = () => {
               title="Инженерная проверка листа (ошибки, размерности, NaN, опечатки, границы A4 и ГОСТ-штамп)"
               onClick={handleRunLint}
             >
-              {lintBusy ? "Проверка..." : "Проверить лист (Lint)"}
+              {lintBusy ? t("ctrl.lintBusy") : t("ctrl.lint")}
             </button>
             <button
               type="button"
@@ -1138,7 +1212,7 @@ export const App: React.FC = () => {
                 window.setTimeout(() => searchInputRef.current?.focus(), 20);
               }}
             >
-              Поиск
+              {t("ctrl.search")}
             </button>
             <button
               type="button"
@@ -1154,7 +1228,7 @@ export const App: React.FC = () => {
                 }
               }}
             >
-              Ошибок: {errorRegions.length}
+              {t("ctrl.errors")}: {errorRegions.length}
             </button>
             <button
               type="button"
@@ -1182,19 +1256,19 @@ export const App: React.FC = () => {
           {activeTab === "math" && (
             <div className="om-tool-group">
               <button type="button" className="om-tool" onClick={() => addRegion("math")}>
-                + Формула
+                {t("math.addMath")}
               </button>
               <button type="button" className="om-tool" onClick={() => addRegion("text")}>
-                + Текст
+                {t("math.addText")}
               </button>
               <button type="button" className="om-tool" onClick={() => addRegion("solve")}>
-                + Solve Block
+                {t("math.addSolve")}
               </button>
               <button type="button" className="om-tool" onClick={() => addRegion("program")}>
-                + Программа
+                {t("math.addProgram")}
               </button>
               <button type="button" className="om-tool" onClick={() => addRegion("area")}>
-                + Область (Area)
+                {t("math.addArea")}
               </button>
               <FunctionCatalogDropdown onPick={handlePickCatalogFunction} />
               <select
@@ -1208,7 +1282,7 @@ export const App: React.FC = () => {
                 }}
               >
                 <option value="" disabled>
-                  + ГОСТ-сортамент...
+                  {t("math.gostSelect")}
                 </option>
                 <option value='W_b := gost_ibeam("20", "Wx")'>Двутавр №20 Wx (ГОСТ 8239)</option>
                 <option value='N_prof := gost_pick_ibeam(210 cm^3)'>Подбор двутавра по Wx</option>
@@ -1222,10 +1296,10 @@ export const App: React.FC = () => {
                 disabled={!selectedId}
                 onClick={() => selectedId && handleDuplicateRegion(selectedId)}
               >
-                ⧉ Дублировать
+                {t("math.duplicate")}
               </button>
               <button type="button" className="om-tool" onClick={() => triggerEvaluate(worksheet)}>
-                ↻ Пересчитать
+                {t("math.recalc")}
               </button>
             </div>
           )}
@@ -1233,28 +1307,28 @@ export const App: React.FC = () => {
           {activeTab === "matrices" && (
             <div className="om-tool-group">
               <button type="button" className="om-tool" onClick={() => addRegion("table")}>
-                + Таблица
+                {t("mat.addTable")}
               </button>
               <button
                 type="button"
                 className="om-tool"
                 onClick={() => addRegion("math", "M := matrix([[2, 1], [1, 3]])")}
               >
-                + Матрица 2×2
+                {t("mat.addMatrix")}
               </button>
               <button
                 type="button"
                 className="om-tool"
                 onClick={() => addRegion("math", "v := 0, 1..5")}
               >
-                + Диапазон 0..5
+                {t("mat.addRange")}
               </button>
               <button
                 type="button"
                 className="om-tool"
                 onClick={() => addRegion("math", "x_sol := lsolve(M, vector(5, 10))")}
               >
-                + СЛАУ lsolve
+                {t("mat.addLsolve")}
               </button>
               <button
                 type="button"
@@ -1279,7 +1353,7 @@ export const App: React.FC = () => {
           {activeTab === "plots" && (
             <div className="om-tool-group">
               <button type="button" className="om-tool" onClick={() => addRegion("plot")}>
-                + 2D График XY
+                {t("plot.addXy")}
               </button>
               <button
                 type="button"
@@ -1308,7 +1382,7 @@ export const App: React.FC = () => {
                   setSelectedIds([reg.id]);
                 }}
               >
-                + Векторное поле (Quiver)
+                {t("plot.addQuiver")}
               </button>
               <button
                 type="button"
@@ -1334,7 +1408,7 @@ export const App: React.FC = () => {
                   setSelectedIds([reg.id]);
                 }}
               >
-                + Контур (Contour)
+                {t("plot.addContour")}
               </button>
               <button
                 type="button"
@@ -1362,7 +1436,7 @@ export const App: React.FC = () => {
                   setSelectedIds([reg.id]);
                 }}
               >
-                + 3D Поверхность
+                {t("plot.addSurface")}
               </button>
               {(() => {
                 const selectedPlot = worksheet.regions.find(
@@ -1429,7 +1503,7 @@ export const App: React.FC = () => {
                 className="om-tool"
                 onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
               >
-                + Задать f(x)
+                {t("plot.addFunc")}
               </button>
             </div>
           )}
@@ -1441,14 +1515,21 @@ export const App: React.FC = () => {
                 className={`om-tool ${ps.show_grid ? "om-tool-active" : ""}`}
                 onClick={() => updatePageSettings({ show_grid: !ps.show_grid })}
               >
-                Сетка A4
+                {t("doc.grid")}
+              </button>
+              <button
+                type="button"
+                className={`om-tool ${showRulers ? "om-tool-active" : ""}`}
+                onClick={() => setShowRulers((v) => !v)}
+              >
+                {t("doc.rulers")}
               </button>
               <button
                 type="button"
                 className={`om-tool ${autoReflow ? "om-tool-active" : ""}`}
                 onClick={() => setAutoReflow((v) => !v)}
               >
-                Авто-сдвиг
+                {t("doc.autoReflow")}
               </button>
               <button
                 type="button"
@@ -1456,7 +1537,7 @@ export const App: React.FC = () => {
                 title="Перенести выходящие за границы A4 блоки и графики целиком на следующую страницу"
                 onClick={handleAutoPaginate}
               >
-                Авторазбивка A4
+                {t("doc.autoPaginate")}
               </button>
               {selectedIds.length >= 2 && (
                 <>
@@ -1481,7 +1562,7 @@ export const App: React.FC = () => {
                 className={`om-tool ${ps.gost_frame ? "om-tool-active" : ""}`}
                 onClick={() => updatePageSettings({ gost_frame: !ps.gost_frame })}
               >
-                ГОСТ-рамка
+                {t("doc.gostFrame")}
               </button>
               <select
                 className="om-select"
@@ -1490,11 +1571,11 @@ export const App: React.FC = () => {
                   updatePageSettings({ orientation: e.target.value as "portrait" | "landscape" })
                 }
               >
-                <option value="portrait">A4 Книжная</option>
-                <option value="landscape">A4 Альбомная</option>
+                <option value="portrait">{t("doc.portrait")}</option>
+                <option value="landscape">{t("doc.landscape")}</option>
               </select>
               <label className="om-inline-field">
-                Знаков:
+                {t("doc.precision")}
                 <select
                   value={ps.precision}
                   onChange={(e) => updatePageSettings({ precision: Number(e.target.value) }, true)}
@@ -1507,13 +1588,16 @@ export const App: React.FC = () => {
                 </select>
               </label>
               <label className="om-inline-field">
-                Зум:
+                {t("doc.zoom")}
                 <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
-                  <option value={0.75}>75%</option>
-                  <option value={0.9}>90%</option>
-                  <option value={1.0}>100%</option>
-                  <option value={1.15}>115%</option>
-                  <option value={1.3}>130%</option>
+                  {[0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].map((z) => (
+                    <option key={z} value={z}>
+                      {Math.round(z * 100)}%
+                    </option>
+                  ))}
+                  {![0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].includes(zoom) && (
+                    <option value={zoom}>{Math.round(zoom * 100)}%</option>
+                  )}
                 </select>
               </label>
               <button
@@ -1525,7 +1609,7 @@ export const App: React.FC = () => {
                   )
                 }
               >
-                + Лист
+                {t("doc.addPage")}
               </button>
               <button
                 type="button"
@@ -1535,7 +1619,7 @@ export const App: React.FC = () => {
                   updatePageSettings({ show_page_numbers: ps.show_page_numbers === false })
                 }
               >
-                Лист X из Y
+                {t("doc.pageNumbers")}
               </button>
               <input
                 className="om-mini-input om-w-100"
@@ -1618,7 +1702,7 @@ export const App: React.FC = () => {
             ref={searchInputRef}
             type="text"
             className="om-search-input"
-            placeholder="Поиск переменной, формулы, текста или ячейки..."
+            placeholder={t("search.placeholder")}
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
@@ -1639,8 +1723,8 @@ export const App: React.FC = () => {
             {searchQuery.trim()
               ? searchMatches.length > 0
                 ? `${Math.min(searchIdx + 1, searchMatches.length)} / ${searchMatches.length}`
-                : "0 совпадений"
-              : "Введите запрос"}
+                : t("search.noMatches")
+              : t("search.enterQuery")}
           </span>
           <button
             type="button"
@@ -1677,21 +1761,21 @@ export const App: React.FC = () => {
       {showErrorsPanel && errorRegions.length > 0 && (
         <div className="om-error-drawer" role="region" aria-label="Навигация по ошибкам расчёта">
           <div className="om-error-drawer-head">
-            <strong>Ошибки расчёта ({errorRegions.length})</strong>
+            <strong>{t("errors.title")} ({errorRegions.length})</strong>
             <div className="om-error-drawer-nav">
               <button
                 type="button"
                 className="om-mini-btn"
                 onClick={() => jumpToError(activeErrorIdx - 1)}
               >
-                ↑ Пред.
+                {t("errors.prev")}
               </button>
               <button
                 type="button"
                 className="om-mini-btn"
                 onClick={() => jumpToError(activeErrorIdx + 1)}
               >
-                ↓ След.
+                {t("errors.next")}
               </button>
               <button
                 type="button"
@@ -1731,13 +1815,13 @@ export const App: React.FC = () => {
         <div className="om-lint-drawer" role="region" aria-label="Результаты проверки листа (Lint)">
           <div className="om-error-drawer-head">
             <div className="om-lint-summary">
-              <strong>Инженерный линтер:</strong>{" "}
+              <strong>{t("lint.title")}</strong>{" "}
               {lintReport.error_count === 0 && lintReport.warning_count === 0 ? (
-                <span className="om-lint-ok">Лист прошёл проверку (0 ошибок, 0 предупреждений)</span>
+                <span className="om-lint-ok">{t("lint.passed")}</span>
               ) : (
                 <span>
-                  <span className="om-lint-err-cnt">Ошибок: {lintReport.error_count}</span> ·{" "}
-                  <span className="om-lint-warn-cnt">Предупреждений: {lintReport.warning_count}</span>
+                  <span className="om-lint-err-cnt">{t("lint.errors")} {lintReport.error_count}</span> ·{" "}
+                  <span className="om-lint-warn-cnt">{t("lint.warnings")} {lintReport.warning_count}</span>
                 </span>
               )}
             </div>
@@ -1747,7 +1831,7 @@ export const App: React.FC = () => {
                 className={`om-mini-btn ${lintFilter === "all" ? "om-mini-btn-active" : ""}`}
                 onClick={() => setLintFilter("all")}
               >
-                Все ({lintReport.issues.length})
+                {t("lint.all")} ({lintReport.issues.length})
               </button>
               <button
                 type="button"
@@ -1764,7 +1848,7 @@ export const App: React.FC = () => {
                 Warning ({lintReport.warning_count})
               </button>
               <button type="button" className="om-mini-btn" onClick={handleRunLint}>
-                ↻ Обновить
+                {t("lint.refresh")}
               </button>
               <button
                 type="button"
@@ -1791,10 +1875,10 @@ export const App: React.FC = () => {
                       {issue.severity.toUpperCase()}
                     </span>
                     <code className="om-lint-code">{issue.code}</code>
-                    <span className="om-error-row-loc">Стр. {issue.page}</span>
+                    <span className="om-error-row-loc">{t("vars.colPage")} {issue.page}</span>
                     <span className="om-lint-msg">{issue.message}</span>
                     {issue.suggestion && (
-                      <span className="om-lint-hint">Подсказка: {issue.suggestion}</span>
+                      <span className="om-lint-hint">{t("lint.hint")} {issue.suggestion}</span>
                     )}
                   </button>
                 ))}
@@ -1813,6 +1897,8 @@ export const App: React.FC = () => {
           cursor={reportMode ? null : cursor}
           zoom={zoom}
           minPages={minPages}
+          showRulers={showRulers && !reportMode}
+          onZoomChange={setZoom}
           onSelect={handleSelect}
           onSelectMany={(ids) => {
             setSelectedIds(ids);
@@ -1834,6 +1920,9 @@ export const App: React.FC = () => {
             onClose={() => setShowVariables(false)}
           />
         )}
+        {splitPdf && !reportMode && (
+          <PdfSplitPane worksheet={worksheet} onClose={() => setSplitPdf(false)} />
+        )}
       </div>
 
       {showBatch && (
@@ -1853,5 +1942,6 @@ export const App: React.FC = () => {
       )}
       {showHotkeys && <HotkeysModal onClose={() => setShowHotkeys(false)} />}
     </div>
+    </I18nContext.Provider>
   );
 };

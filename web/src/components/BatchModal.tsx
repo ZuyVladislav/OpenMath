@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { downloadBatchZip, importTableFile, previewBatch } from "../api";
+import { useI18n } from "../i18n";
 import type { BatchSummaryRow, BatchVariantItem, Worksheet } from "../types";
 
 interface BatchModalProps {
@@ -18,6 +19,7 @@ const DEFAULT_VARIANTS = JSON.stringify(
 );
 
 export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) => {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [variantsJson, setVariantsJson] = useState(DEFAULT_VARIANTS);
   const [formats, setFormats] = useState<string[]>(["omath", "mcdx", "pdf", "docx"]);
@@ -124,7 +126,7 @@ export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) =>
     <div className="om-modal-backdrop" onMouseDown={onClose}>
       <div className="om-modal" onMouseDown={(e) => e.stopPropagation()}>
         <div className="om-modal-header">
-          <h3>Пакетная генерация вариантов (batch_variants)</h3>
+          <h3>{t("batch.title")}</h3>
           <button type="button" className="om-btn" onClick={onClose}>
             ✕
           </button>
@@ -150,7 +152,7 @@ export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) =>
             disabled={busy}
             onClick={() => fileInputRef.current?.click()}
           >
-            Загрузить варианты (.xlsx / .csv)
+            {t("batch.upload")}
           </button>
           {importNote && <span className="om-table-note">{importNote}</span>}
         </div>
@@ -177,7 +179,7 @@ export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) =>
           </div>
           <div className="om-batch-btns">
             <button type="button" className="om-btn" disabled={busy} onClick={handlePreview}>
-              {busy ? "Считаем..." : "Предпросмотр таблицы"}
+              {busy ? "..." : t("batch.preview")}
             </button>
             <button
               type="button"
@@ -185,7 +187,7 @@ export const BatchModal: React.FC<BatchModalProps> = ({ worksheet, onClose }) =>
               disabled={busy || formats.length === 0}
               onClick={handleDownload}
             >
-              Скачать ZIP (summary.xlsx + CSV)
+              {t("batch.download")}
             </button>
           </div>
         </div>
