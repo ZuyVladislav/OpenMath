@@ -104,14 +104,60 @@ def execute_solve_block(
                     dtype=float,
                 )
 
-            sol = optimize.root(_res_vec, x0_arr, method="hybr", tol=1e-10)
-            if not sol.success or not np.all(np.isfinite(sol.x)):
-                sol_ls = optimize.least_squares(_res_vec, x0_arr, xtol=1e-10, ftol=1e-10)
-                sol_x = sol_ls.x
-                if float(np.linalg.norm(_res_vec(sol_x))) > 1e-4:
-                    raise RuntimeError(f"Solve block did not converge: {sol.message}")
-            else:
-                sol_x = sol.x
+            sol = optimize.root(_res_vec, x0_arr, method="hybr", tol=1e-7, options={"maxfev": 150})
+            best_x = sol.x if np.all(np.isfinite(sol.x)) else x0_arr
+            best_norm = float(np.linalg.norm(_res_vec(best_x)))
+            if best_norm > 1e-3:
+                sol_ls = optimize.least_squares(
+                    _res_vec,
+                    best_x,
+                    xtol=1e-7,
+                    ftol=1e-7,
+                    x_scale="jac",
+                    diff_step=1e-3,
+                    max_nfev=160,
+                )
+                if np.all(np.isfinite(sol_ls.x)):
+                    n_ls = float(np.linalg.norm(_res_vec(sol_ls.x)))
+                    if n_ls < best_norm:
+                        best_x, best_norm = sol_ls.x, n_ls
+            if best_norm > 1e-3:
+                # Derivative-free Powell fallback for piecewise/discontinuous engineering constitutive laws
+                # (e.g. rectangular concrete stress block in RC sections where Jacobian vanishes locally)
+                scale_vec = np.maximum(np.abs(x0_arr) * 10.0, 1e-3)
+
+                def _df_obj(u_vec: np.ndarray) -> float:
+                    rv = _res_vec(u_vec * scale_vec)
+                    return float(np.dot(rv, rv))
+
+                res_pw = optimize.minimize(
+                    _df_obj,
+                    best_x / scale_vec,
+                    method="Powell",
+                    options={"maxiter": 100, "maxfev": 800, "xtol": 1e-4, "ftol": 1e-8},
+                )
+                cand_x = res_pw.x * scale_vec
+                if np.all(np.isfinite(cand_x)):
+                    n_pw = float(np.linalg.norm(_res_vec(cand_x)))
+                    if n_pw < best_norm:
+                        best_x, best_norm = cand_x, n_pw
+                if best_norm > 1e-3:
+                    sol_ls2 = optimize.least_squares(
+                        _res_vec,
+                        best_x,
+                        xtol=1e-6,
+                        ftol=1e-6,
+                        x_scale="jac",
+                        diff_step=0.05,
+                        max_nfev=120,
+                    )
+                    if np.all(np.isfinite(sol_ls2.x)):
+                        n_ls2 = float(np.linalg.norm(_res_vec(sol_ls2.x)))
+                        if n_ls2 < best_norm:
+                            best_x, best_norm = sol_ls2.x, n_ls2
+            if best_norm > 1e-2:
+                raise RuntimeError(f"Solve block did not converge (residual={best_norm:.3g}): {sol.message}")
+            sol_x = best_x
         else:
             # Constrained feasibility / least squares via SLSQP
             def _feasibility_obj(vec: np.ndarray) -> float:

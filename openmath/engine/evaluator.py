@@ -60,9 +60,15 @@ def _strip_if_dimensionless(val: Any) -> Any:
 def _math_unary(fn, x):
     if isinstance(x, pint.Quantity):
         if fn in (math.sin, math.cos, math.tan):
-            return float(fn(float(x.to("rad").magnitude)))
+            mag = x.to("rad").magnitude
+            if isinstance(mag, np.ndarray):
+                return getattr(np, fn.__name__)(mag)
+            return float(fn(float(mag)))
         if x.dimensionless:
-            return float(fn(float(x.to(get_ureg().dimensionless).magnitude)))
+            mag = x.to(get_ureg().dimensionless).magnitude
+            if isinstance(mag, np.ndarray):
+                return getattr(np, fn.__name__)(mag)
+            return float(fn(float(mag)))
         raise pint.DimensionalityError(x.units, "dimensionless")
     if isinstance(x, np.ndarray):
         return getattr(np, fn.__name__)(x)
@@ -197,6 +203,18 @@ def _mc_min(*args):
                 return get_ureg().Quantity(min(float(x.to(u0).magnitude) for x in flat), u0)
             return min(flat)
         return float(np.min(np.asarray(a, dtype=float)))
+    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in args)
+    if has_arr:
+        if all(isinstance(x, pint.Quantity) for x in args):
+            u0 = args[0].units
+            acc = args[0].magnitude
+            for x in args[1:]:
+                acc = np.minimum(acc, x.to(u0).magnitude)
+            return get_ureg().Quantity(acc, u0)
+        acc = args[0].magnitude if isinstance(args[0], pint.Quantity) else args[0]
+        for x in args[1:]:
+            acc = np.minimum(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
+        return acc
     if all(isinstance(x, pint.Quantity) for x in args):
         u0 = args[0].units
         return get_ureg().Quantity(min(float(x.to(u0).magnitude) for x in args), u0)
@@ -216,6 +234,18 @@ def _mc_max(*args):
                 return get_ureg().Quantity(max(float(x.to(u0).magnitude) for x in flat), u0)
             return max(flat)
         return float(np.max(np.asarray(a, dtype=float)))
+    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in args)
+    if has_arr:
+        if all(isinstance(x, pint.Quantity) for x in args):
+            u0 = args[0].units
+            acc = args[0].magnitude
+            for x in args[1:]:
+                acc = np.maximum(acc, x.to(u0).magnitude)
+            return get_ureg().Quantity(acc, u0)
+        acc = args[0].magnitude if isinstance(args[0], pint.Quantity) else args[0]
+        for x in args[1:]:
+            acc = np.maximum(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
+        return acc
     if all(isinstance(x, pint.Quantity) for x in args):
         u0 = args[0].units
         return get_ureg().Quantity(max(float(x.to(u0).magnitude) for x in args), u0)
@@ -231,6 +261,9 @@ def _mc_log(x, base=None):
 
 def _det_fn(m):
     arr = m.magnitude if isinstance(m, pint.Quantity) else np.asarray(m, dtype=float)
+    # Scalar inside vertical bars |s| -> absolute value
+    if arr.ndim == 0:
+        return abs(m)
     # In Mathcad Prime, vertical bars |v| on a vector compute the Euclidean norm; on a square matrix, determinant
     if arr.ndim == 1 or (arr.ndim == 2 and arr.shape[0] != arr.shape[1]):
         val = float(np.linalg.norm(arr))
@@ -320,10 +353,18 @@ def _matmul_any(left: Any, right: Any) -> Any:
                 for t in range(k):
                     a_el = ureg.Quantity(la2[i, t], lu) if lu is not None else la2[i, t]
                     b_el = ureg.Quantity(ra2[t, j], ru) if ru is not None else ra2[t, j]
+                    a_mag = a_el.magnitude if isinstance(a_el, pint.Quantity) else a_el
+                    b_mag = b_el.magnitude if isinstance(b_el, pint.Quantity) else b_el
+                    if (isinstance(a_mag, (int, float, np.number)) and float(a_mag) == 0.0) or (
+                        isinstance(b_mag, (int, float, np.number)) and float(b_mag) == 0.0
+                    ):
+                        continue
                     term = a_el * b_el
                     if isinstance(term, pint.Quantity):
                         term = term.to_base_units()
                     acc = term if acc is None else (acc + term)
+                if acc is None:
+                    acc = 0.0
                 if isinstance(acc, pint.Quantity):
                     acc = acc.to_reduced_units()
                     if acc.dimensionless:
@@ -341,6 +382,80 @@ def _matmul_any(left: Any, right: Any) -> Any:
     if ru is not None:
         return ureg.Quantity(res, ru)
     return res
+
+
+def _if_cond_fn(cond: Any, a: Any, b: Any) -> Any:
+    """Scalar and elementwise NumPy/Pint conditional `if(cond, a, b)`."""
+    if isinstance(cond, pint.Quantity):
+        cond = cond.magnitude
+    if isinstance(cond, np.ndarray):
+        ureg = get_ureg()
+        au = a.units if isinstance(a, pint.Quantity) else None
+        bu = b.units if isinstance(b, pint.Quantity) else None
+        am = a.magnitude if isinstance(a, pint.Quantity) else a
+        bm = b.magnitude if isinstance(b, pint.Quantity) else b
+        if au is not None and bu is not None:
+            bm = b.to(au).magnitude
+            return ureg.Quantity(np.where(cond, am, bm), au)
+        if au is not None and isinstance(bm, (int, float, np.number)) and float(bm) == 0.0:
+            return ureg.Quantity(np.where(cond, am, 0.0), au)
+        if bu is not None and isinstance(am, (int, float, np.number)) and float(am) == 0.0:
+            return ureg.Quantity(np.where(cond, 0.0, bm), bu)
+        return np.where(cond, am, bm)
+    return a if cond else b
+
+
+def _vectorize_apply(fn: Any, args: list[Any], kwargs: dict[str, Any]) -> Any:
+    """Elementwise fallback for Mathcad vectorize(f(v1, v2, ...)) when f uses scalar control flow."""
+    ureg = get_ureg()
+    arr_shapes = []
+    for a in args:
+        m = a.magnitude if isinstance(a, pint.Quantity) else a
+        if isinstance(m, np.ndarray):
+            arr_shapes.append(m.shape)
+    if not arr_shapes:
+        return fn(*args, **kwargs)
+    target_shape = arr_shapes[0]
+    n_elems = int(np.prod(target_shape))
+    if n_elems > 2500:
+        raise ValueError(f"Vectorized scalar fallback exceeded limit ({n_elems} elements)")
+    results: list[Any] = []
+    for idx in range(n_elems):
+        el_args = []
+        for a in args:
+            if isinstance(a, pint.Quantity) and isinstance(a.magnitude, np.ndarray):
+                raw_el = a.magnitude.ravel()[idx]
+                el_args.append(ureg.Quantity(raw_el.item() if isinstance(raw_el, np.generic) else raw_el, a.units))
+            elif isinstance(a, np.ndarray):
+                raw_el = a.ravel()[idx]
+                el_args.append(raw_el.item() if isinstance(raw_el, np.generic) else raw_el)
+            else:
+                el_args.append(a)
+        results.append(fn(*el_args, **kwargs))
+
+    if results and all(isinstance(r, pint.Quantity) for r in results):
+        u0 = results[0].units
+        mags = np.array([float(r.to(u0).magnitude) for r in results], dtype=float).reshape(target_shape)
+        return ureg.Quantity(mags, u0)
+    if results and all(isinstance(r, (int, float, np.number, bool)) for r in results):
+        return np.array([float(r) for r in results], dtype=float).reshape(target_shape)
+    out = np.empty(n_elems, dtype=object)
+    for idx, r in enumerate(results):
+        out[idx] = r
+    return out.reshape(target_shape)
+
+
+def _object_array_scale(arr: np.ndarray, scalar: Any, *, op: str = "mul", left_scalar: bool = False) -> np.ndarray:
+    """Elementwise multiply/divide an object-dtype Quantity matrix by a scalar or Pint Quantity."""
+    out = np.empty(arr.shape, dtype=object)
+    for idx in np.ndindex(arr.shape):
+        el = arr[idx]
+        if op == "mul":
+            val = (scalar * el) if left_scalar else (el * scalar)
+        else:
+            val = (scalar / el) if left_scalar else (el / scalar)
+        out[idx] = val
+    return out
 
 
 def _fderiv_fn(fn: Any, order: Any = 1):
@@ -433,6 +548,8 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "g_0": ureg.Quantity(9.80665, "m / s**2"),
         "g_n": ureg.Quantity(9.80665, "m / s**2"),
         "alpha_fs": 7.2973525693e-3,
+        "NaN": float("nan"),
+        "nan": float("nan"),
         # Math functions
         "sin": lambda x: _math_unary(math.sin, x),
         "Sin": lambda x: _math_unary(math.sin, x),
@@ -502,8 +619,8 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "linterp": _linterp_fn,
         "cspline": _cspline_fn,
         # Conditionals
-        "if_cond": lambda cond, a, b: a if cond else b,
-        "if_v": lambda cond, a, b: a if cond else b,
+        "if_cond": _if_cond_fn,
+        "if_v": _if_cond_fn,
         "Q": make_quantity,
         "__om_unit__": _make_unit_token,
     }
@@ -823,12 +940,20 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                             or (la.ndim == 1 and ra.ndim == 2 and la.shape[0] == ra.shape[0])
                         ):
                             return _matmul_any(left, right)
+                if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
+                    return _object_array_scale(left, right, op="mul", left_scalar=False)
+                if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
+                    return _object_array_scale(right, left, op="mul", left_scalar=True)
                 return left * right
             if isinstance(node.op, ast.MatMult):
                 return _matmul_any(left, right)
             if isinstance(node.op, ast.Div):
                 if isinstance(right, _OffsetUnitToken):
                     return left / ureg.Quantity(1.0, f"delta_{right.unit_name}")
+                if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
+                    return _object_array_scale(left, right, op="div", left_scalar=False)
+                if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
+                    return _object_array_scale(right, left, op="div", left_scalar=True)
                 return left / right
             if isinstance(node.op, ast.FloorDiv):
                 return left // right
@@ -859,6 +984,24 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
         if isinstance(node, ast.Compare):
             left = _visit(node.left)
+            if len(node.ops) == 1:
+                right = _visit(node.comparators[0])
+                op = node.ops[0]
+                l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+                r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+                if l_is_arr or r_is_arr:
+                    if isinstance(op, ast.Lt):
+                        return left < right
+                    if isinstance(op, ast.LtE):
+                        return left <= right
+                    if isinstance(op, ast.Gt):
+                        return left > right
+                    if isinstance(op, ast.GtE):
+                        return left >= right
+                    if isinstance(op, ast.Eq):
+                        return left == right
+                    if isinstance(op, ast.NotEq):
+                        return left != right
             for op, comp in zip(node.ops, node.comparators):
                 right = _visit(comp)
                 ok = False
@@ -920,50 +1063,273 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             fn = _visit(node.func)
             args = [_visit(a) for a in node.args]
             kwargs = {kw.arg: _visit(kw.value) for kw in node.keywords if kw.arg}
-            return fn(*args, **kwargs)
+            try:
+                return fn(*args, **kwargs)
+            except (ValueError, TypeError) as exc:
+                msg = str(exc)
+                has_arr = any(
+                    isinstance(a.magnitude if isinstance(a, pint.Quantity) else a, np.ndarray)
+                    for a in args
+                )
+                if has_arr and (
+                    "truth value of an array" in msg
+                    or "only length-1 arrays can be converted" in msg
+                    or "only 0-dimensional arrays can be converted" in msg
+                ):
+                    return _vectorize_apply(fn, args, kwargs)
+                raise
         raise ValueError(f"Unsupported expression syntax: {type(node).__name__}")
 
     return _visit(tree)
 
 
-def _eval_symbolic(expr_str: str, env: dict[str, Any]) -> tuple[str, str]:
-    """Run SymPy symbolic operations: 'expr -> simplify', 'expr -> expand', 'expr -> solve, x', etc."""
+def _sympy_parse_piece(expr_s: str) -> sp.Basic:
+    """Parse an OpenMath expression or equality (`a == b`) into a SymPy object."""
+    s = expr_s.strip().replace("^", "**")
+    # Convert __om_unit__("deg") -> pi/180, other __om_unit__("...") -> base SI factor
+    def _unit_to_sym(m: re.Match[str]) -> str:
+        u_name = m.group(1)
+        try:
+            q = make_quantity(1.0, u_name)
+            if u_name in ("deg", "°"):
+                return "(pi/180)"
+            qb = q.to_base_units()
+            return repr(float(qb.magnitude))
+        except Exception:
+            return "1"
+
+    s = re.sub(r'__om_unit__\("([^"]+)"\)', _unit_to_sym, s)
+    s = s.replace("π", "pi")
+    local_ns = {
+        "pi": sp.pi,
+        "e": sp.E,
+        "Q": sp.Symbol("Q"),
+        "S": sp.Symbol("S"),
+        "N": sp.Symbol("N"),
+        "O": sp.Symbol("O"),
+        "C": sp.Symbol("C"),
+        "I": sp.Symbol("I"),
+        "E": sp.Symbol("E"),
+        "beta": sp.Symbol("beta"),
+        "gamma": sp.Symbol("gamma"),
+        "sin": sp.sin,
+        "cos": sp.cos,
+        "tan": sp.tan,
+        "asin": sp.asin,
+        "acos": sp.acos,
+        "atan": sp.atan,
+        "sqrt": sp.sqrt,
+        "ln": sp.log,
+        "log": lambda x, b=10: sp.log(x, b),
+        "exp": sp.exp,
+        "abs": sp.Abs,
+    }
+    if "==" in s:
+        l_part, r_part = s.split("==", 1)
+        return sp.Eq(sp.sympify(l_part.strip(), locals=local_ns), sp.sympify(r_part.strip(), locals=local_ns))
+    return sp.sympify(s, locals=local_ns)
+
+
+def _eval_symbolic(
+    expr_str: str,
+    env: dict[str, Any],
+    *,
+    implicit_solve_var: str = "",
+) -> tuple[str, str, Any]:
+    """Run SymPy symbolic operations: 'expr -> simplify', 'eq -> solve, x, substitute, a == b', etc.
+
+    Returns (display_str, latex_str, optional_numeric_value).
+    """
     if "->" in expr_str:
         lhs, rhs = expr_str.split("->", 1)
     else:
         lhs, rhs = expr_str, "simplify"
 
-    lhs = lhs.strip().replace("^", "**")
+    lhs = lhs.strip()
     cmd_raw = rhs.strip() or "simplify"
-    cmd_parts = [p.strip() for p in cmd_raw.split(",")]
-    op = cmd_parts[0].lower()
+    tokens = [p.strip() for p in cmd_raw.split(",") if p.strip()]
 
-    # Build symbolic locals for undefined symbols
-    sym_expr = sp.sympify(lhs)
-    if op in ("", "simplify"):
-        res = sp.simplify(sym_expr)
-    elif op == "expand":
-        res = sp.expand(sym_expr)
-    elif op == "factor":
-        res = sp.factor(sym_expr)
-    elif op == "solve":
-        var = sp.Symbol(cmd_parts[1]) if len(cmd_parts) > 1 else sorted(sym_expr.free_symbols, key=str)[0]
-        res = sp.solve(sym_expr, var)
-    elif op == "diff":
-        var = sp.Symbol(cmd_parts[1]) if len(cmd_parts) > 1 else sorted(sym_expr.free_symbols, key=str)[0]
-        order = int(cmd_parts[2]) if len(cmd_parts) > 2 else 1
-        res = sp.diff(sym_expr, var, order)
-    elif op == "integrate":
-        var = sp.Symbol(cmd_parts[1]) if len(cmd_parts) > 1 else sorted(sym_expr.free_symbols, key=str)[0]
-        res = sp.integrate(sym_expr, var)
-    elif op == "series":
-        var = sp.Symbol(cmd_parts[1]) if len(cmd_parts) > 1 else sorted(sym_expr.free_symbols, key=str)[0]
-        order = int(cmd_parts[2]) if len(cmd_parts) > 2 else 6
-        res = sp.series(sym_expr, var, 0, order).removeO()
+    # Parse chained modifiers: e.g. ['solve', 'c1θ', 'substitute', 'α1 == 10 * deg']
+    _KEYWORDS = {
+        "simplify", "expand", "factor", "solve", "diff", "integrate",
+        "series", "substitute", "float", "laplace", "invlaplace", "collect", "explicit",
+    }
+    ops: list[tuple[str, list[str]]] = []
+    cur_op = ""
+    cur_args: list[str] = []
+    for tok in tokens:
+        low = tok.lower()
+        if low in _KEYWORDS:
+            if cur_op:
+                ops.append((cur_op, cur_args))
+            cur_op = low
+            cur_args = []
+        else:
+            if not cur_op:
+                cur_op = "simplify"
+            cur_args.append(tok)
+    if cur_op:
+        ops.append((cur_op, cur_args))
+    if not ops:
+        ops = [("simplify", [])]
+
+    # Build SymPy expression or equation system
+    is_system = False
+    if lhs.startswith("matrix(") and lhs.endswith(")") and "==" in lhs:
+        # Extract individual equations from matrix([[eq1], [eq2]])
+        inner = lhs[len("matrix(") : -1].strip()
+        eq_strs = re.findall(r"\[([^\[\]]+==[^\[\]]+)\]", inner)
+        if eq_strs:
+            sym_obj: Any = [_sympy_parse_piece(es) for es in eq_strs]
+            is_system = True
+        else:
+            sym_obj = _sympy_parse_piece(lhs)
     else:
-        res = sp.simplify(sym_expr)
+        sym_obj = _sympy_parse_piece(lhs)
 
-    return str(res), sp.latex(res)
+    # Separate substitute steps so they run BEFORE solve/numeric evaluation
+    subs_map: dict[sp.Symbol, sp.Basic] = {}
+    other_ops: list[tuple[str, list[str]]] = []
+    for op_name, op_args in ops:
+        if op_name == "substitute":
+            for arg in op_args:
+                if "==" in arg:
+                    k_s, v_s = arg.split("==", 1)
+                    subs_map[sp.Symbol(k_s.strip())] = _sympy_parse_piece(v_s.strip())
+                elif "=" in arg:
+                    k_s, v_s = arg.split("=", 1)
+                    subs_map[sp.Symbol(k_s.strip())] = _sympy_parse_piece(v_s.strip())
+        else:
+            other_ops.append((op_name, op_args))
+
+    # Apply explicit substitute rules first
+    if subs_map:
+        if is_system:
+            sym_obj = [eq.subs(subs_map) for eq in sym_obj]
+        else:
+            sym_obj = sym_obj.subs(subs_map)
+
+    # Identify target solve variables (never substitute numeric env values for them!)
+    solve_vars: set[str] = set()
+    for op_name, op_args in other_ops:
+        if op_name == "solve":
+            solve_vars.update(a.strip() for a in op_args if a.strip())
+    if not solve_vars and isinstance(sym_obj, sp.Equality) and implicit_solve_var:
+        solve_vars.add(implicit_solve_var)
+        other_ops.append(("solve", [implicit_solve_var]))
+
+    # Build numeric substitution dict from worksheet `env` (base SI magnitudes)
+    env_subs: dict[sp.Symbol, Any] = {}
+    free_syms = (
+        set().union(*(e.free_symbols for e in sym_obj)) if is_system else set(sym_obj.free_symbols)
+    )
+    for sym in free_syms:
+        sname = str(sym)
+        if sname in solve_vars:
+            continue
+        if sname in env:
+            val = env[sname]
+            if isinstance(val, pint.Quantity) and not isinstance(val.magnitude, np.ndarray):
+                try:
+                    env_subs[sym] = sp.Float(float(val.to_base_units().magnitude))
+                except Exception:
+                    pass
+            elif isinstance(val, (int, float, np.number)) and not isinstance(val, bool):
+                env_subs[sym] = sp.Float(float(val))
+
+    res: Any = sym_obj
+    if not other_ops:
+        other_ops = [("simplify", [])]
+
+    float_prec: int | None = None
+    for op_name, op_args in other_ops:
+        if op_name == "float":
+            float_prec = int(op_args[0]) if op_args and op_args[0].isdigit() else 6
+            continue
+        if op_name == "explicit":
+            continue
+        if op_name == "solve":
+            if is_system:
+                target_syms = [sp.Symbol(a) for a in op_args] if op_args else sorted(free_syms - set(env_subs.keys()), key=str)
+                eqs_sub = [eq.subs(env_subs) for eq in res] if env_subs else res
+                sol = sp.solve(eqs_sub, target_syms, dict=True)
+                res = sol[0] if isinstance(sol, list) and sol else sol
+            else:
+                var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
+                eq_sub = res.subs(env_subs) if env_subs else res
+                sol = sp.solve(eq_sub, var)
+                res = sol
+        elif op_name == "simplify":
+            res = sp.simplify(res.subs(env_subs) if env_subs and not is_system else res)
+        elif op_name == "expand":
+            res = sp.expand(res)
+        elif op_name == "factor":
+            res = sp.factor(res)
+        elif op_name == "collect":
+            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            res = sp.collect(res, var)
+        elif op_name == "diff":
+            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            order = int(op_args[1]) if len(op_args) > 1 else 1
+            res = sp.diff(res, var, order)
+        elif op_name == "integrate":
+            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            res = sp.integrate(res, var)
+        elif op_name == "series":
+            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            order = int(op_args[1]) if len(op_args) > 1 else 6
+            res = sp.series(res, var, 0, order).removeO()
+        elif op_name == "laplace":
+            t_sym = sp.Symbol(op_args[0]) if op_args else sp.Symbol("t")
+            s_sym = sp.Symbol(op_args[1]) if len(op_args) > 1 else sp.Symbol("s")
+            res = sp.laplace_transform(res, t_sym, s_sym, noconds=True)
+        elif op_name == "invlaplace":
+            s_sym = sp.Symbol(op_args[0]) if op_args else sp.Symbol("s")
+            t_sym = sp.Symbol(op_args[1]) if len(op_args) > 1 else sp.Symbol("t")
+            res = sp.inverse_laplace_transform(res, s_sym, t_sym)
+        else:
+            res = sp.simplify(res)
+
+    if env_subs and isinstance(res, sp.Basic) and not isinstance(res, sp.Equality) and (res.free_symbols & set(env_subs.keys())):
+        res = res.subs(env_subs)
+
+    # Extract clean numeric value when symbolic result collapses to number(s)
+    num_val: Any = None
+    if isinstance(res, sp.Basic) and not res.free_symbols:
+        try:
+            c = complex(res.evalf(float_prec or 15))
+            num_val = float(c.real) if abs(c.imag) < 1e-10 else c
+        except Exception:
+            pass
+    elif isinstance(res, list) and res:
+        # Pick the first real numeric solution when solving equations
+        num_sols: list[float] = []
+        for item in res:
+            if isinstance(item, sp.Basic) and not item.free_symbols:
+                try:
+                    c = complex(item.evalf(float_prec or 15))
+                    if abs(c.imag) < 1e-9:
+                        num_sols.append(float(c.real))
+                except Exception:
+                    pass
+        if num_sols:
+            num_val = num_sols[0]
+    elif isinstance(res, dict) and res:
+        vals_num = []
+        for v in res.values():
+            if isinstance(v, sp.Basic) and not v.free_symbols:
+                try:
+                    c = complex(v.evalf(float_prec or 15))
+                    vals_num.append(float(c.real) if abs(c.imag) < 1e-9 else c)
+                except Exception:
+                    pass
+        if vals_num:
+            num_val = vals_num if len(vals_num) > 1 else vals_num[0]
+
+    if float_prec is not None and isinstance(res, sp.Basic):
+        res = res.evalf(float_prec)
+
+    return str(res), sp.latex(res), num_val
 
 
 def _format_scalar(mag: float, precision: int) -> str:
@@ -983,6 +1349,7 @@ def _format_value(
     env: dict[str, Any] | None = None,
     *,
     si_base_default: bool = False,
+    unit_system: str = "si",
 ) -> tuple[Any, str, str, str]:
     """Return (json_value, display_value, unit_short, result_latex)."""
     if isinstance(val, pint.Quantity):
@@ -999,7 +1366,7 @@ def _format_value(
                     return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
             except Exception:
                 pass
-        q = simplify_quantity(val, target_unit, si_base_default=si_base_default)
+        q = simplify_quantity(val, target_unit, si_base_default=si_base_default, unit_system=unit_system)
         u_short = format_unit_short(q.units)
         u_tex = unit_to_latex(q.units)
         mag = q.magnitude
@@ -1181,6 +1548,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     precision = ws.page_settings.precision or 4
     origin = int(ws.page_settings.origin or 0)
     si_base_default = (ws.metadata or {}).get("source_format") == "mcdx"
+    unit_system = str((ws.metadata or {}).get("unit_system") or "si").lower()
     env = _make_base_env(origin=origin)
     defined_vars: set[str] = set()
     range_vars: set[str] = set()
@@ -1247,13 +1615,95 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 continue
 
             try:
-                # Symbolic region (`->`)
+                # Symbolic region (`->`, including `lhs := expr -> solve/substitute/float`)
                 if region.operator == "symbolic" or "->" in raw:
-                    sym_str, sym_tex = _eval_symbolic(raw, env)
+                    lhs_assign = ""
+                    sym_input = raw
+                    if ":=" in raw and raw.index(":=") < raw.index("->"):
+                        lhs_part, sym_input = raw.split(":=", 1)
+                        lhs_assign = unicodedata.normalize("NFKC", lhs_part.strip())
+
+                    # Fast numeric path for `expr -> [substitute, k == val,] float, N` when RHS evaluates directly in Python env
+                    num_direct = None
+                    if "->" in sym_input and "==" not in sym_input.split("->", 1)[0]:
+                        body_s, mod_s = sym_input.split("->", 1)
+                        mod_low = mod_s.strip().lower()
+                        if not mod_low or "float" in mod_low or mod_low.startswith("substitute") or mod_low.startswith("explicit"):
+                            try:
+                                eval_env = dict(env)
+                                eval_vars = set(defined_vars)
+                                for tok in [t.strip() for t in mod_s.split(",") if t.strip()]:
+                                    if "==" in tok:
+                                        sk, sv = tok.split("==", 1)
+                                        sk_n = unicodedata.normalize("NFKC", sk.strip())
+                                        eval_env[sk_n] = _eval_ast_expr(
+                                            preprocess_expression(sv.strip(), eval_vars), eval_env, eval_vars
+                                        )
+                                        eval_vars.add(sk_n)
+                                num_direct = _eval_ast_expr(
+                                    preprocess_expression(body_s.strip(), eval_vars), eval_env, eval_vars
+                                )
+                            except Exception:
+                                num_direct = None
+
+                    if num_direct is not None:
+                        val_store = num_direct
+                        if lhs_assign:
+                            idx_sym = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]$", lhs_assign)
+                            if idx_sym:
+                                a_name = idx_sym.group(1)
+                                pos = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_sym.group(2), defined_vars), env, defined_vars))))) - origin
+                                existing = env.get(a_name)
+                                cur_list = list(existing.ravel()) if isinstance(existing, np.ndarray) else []
+                                while len(cur_list) <= pos:
+                                    cur_list.append(0.0)
+                                cur_list[pos] = float(val_store.magnitude) if isinstance(val_store, pint.Quantity) else val_store
+                                env[a_name] = np.array(cur_list, dtype=float if all(isinstance(x, (int, float)) for x in cur_list) else object)
+                                defined_vars.add(a_name)
+                            else:
+                                env[lhs_assign] = val_store
+                                defined_vars.add(lhs_assign)
+                        jval, disp, u_short, res_tex = _format_value(
+                            val_store, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                        )
+                        region.result = EvalResult(
+                            ok=True,
+                            value=jval,
+                            display_value=disp,
+                            unit=u_short,
+                            symbolic_latex=res_tex,
+                            latex=region.latex or expr_to_latex(raw),
+                        )
+                        continue
+
+                    sym_str, sym_tex, sym_num = _eval_symbolic(
+                        sym_input,
+                        env,
+                        implicit_solve_var=lhs_assign if (lhs_assign and "[" not in lhs_assign and "(" not in lhs_assign) else "",
+                    )
+                    out_val: Any = sym_str
+                    out_disp = sym_str
+                    out_unit = ""
+                    if sym_num is not None:
+                        stored_v: Any = sym_num
+                        # Convert dimensionless radian solution to deg if unitOverride requests angle unit
+                        if isinstance(sym_num, (int, float)) and region.result_unit.strip() in ("deg", "°"):
+                            stored_v = get_ureg().Quantity(float(sym_num), "rad")
+                            jval, disp, u_short, _ = _format_value(
+                                stored_v, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                            )
+                            out_val, out_disp, out_unit = jval, disp, u_short
+                        else:
+                            out_val = sym_num
+                            out_disp = _format_scalar(float(sym_num), precision) if isinstance(sym_num, (int, float)) else str(sym_num)
+                        if lhs_assign and "[" not in lhs_assign and "(" not in lhs_assign:
+                            env[lhs_assign] = stored_v
+                            defined_vars.add(lhs_assign)
                     region.result = EvalResult(
                         ok=True,
-                        value=sym_str,
-                        display_value=sym_str,
+                        value=out_val,
+                        display_value=out_disp,
+                        unit=out_unit,
                         symbolic_latex=sym_tex,
                         latex=region.latex or expr_to_latex(raw),
                     )
@@ -1329,7 +1779,16 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 rhs_tree_i = ast.parse(pre_rhs_i, mode="eval")
                                 use_fast_rhs = not any(k in pre_rhs_i for k in ("summation(", "mproduct(", "integrate(", "diff("))
                                 le = dict(env)
-                                dv_i = defined_vars | {ivar}
+                                dv_i = defined_vars | {ivar, arr_name}
+                                # Maintain a live array view inside `le[arr_name]` so recurrent assignments
+                                # like `y[i + 1] := 2 * y[i]` immediately see previously computed elements.
+                                live_arr: list[Any] = []
+                                if buf:
+                                    live_arr = [buf.get(k, 0.0) for k in range(max(buf.keys()) + 1)]
+                                    le[arr_name] = np.array(
+                                        [float(x.magnitude) if isinstance(x, pint.Quantity) else x for x in live_arr],
+                                        dtype=object if any(isinstance(x, (str, np.ndarray, list, pint.Quantity)) for x in live_arr) else float,
+                                    )
                                 for iv in rng:
                                     le[ivar] = int(round(float(iv)))
                                     pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
@@ -1347,6 +1806,11 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                     elif isinstance(val_i, (np.ndarray, list)):
                                         has_nested = True
                                     buf[pos] = val_i
+                                    if pos >= 0:
+                                        while len(live_arr) <= pos:
+                                            live_arr.append(0.0)
+                                        live_arr[pos] = val_i
+                                        le[arr_name] = live_arr
                                     range_vals_list.append(val_i)
                                 max_pos = max(buf.keys()) if buf else -1
                                 num_cast = complex if has_complex else float
@@ -1371,7 +1835,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                     else:
                                         disp_target = np.array([num_cast(v.magnitude if isinstance(v, pint.Quantity) else v) for v in range_vals_list], dtype=np_dtype)
                                 jval, disp, u_short, res_tex = _format_value(
-                                    disp_target, region.result_unit, precision, env, si_base_default=si_base_default
+                                    disp_target, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                                 )
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
@@ -1390,31 +1854,90 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
                         elif len(idx_exprs) == 2:
-                            iv1, iv2 = idx_exprs
-                            r1, r2 = env.get(iv1), env.get(iv2)
-                            if isinstance(r1, (np.ndarray, list, tuple)) and isinstance(r2, (np.ndarray, list, tuple)):
-                                mat_rows = []
-                                common_u = None
+                            ie1, ie2 = idx_exprs
+                            # Detect range variables inside index expressions (e.g. `j[M - m - 2, i]`)
+                            def _find_rvar(iexpr: str) -> str | None:
+                                if iexpr in env and isinstance(env[iexpr], (np.ndarray, list, tuple)):
+                                    return iexpr
+                                for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", iexpr):
+                                    if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
+                                        return tok
+                                return None
+
+                            iv1 = _find_rvar(ie1)
+                            iv2 = _find_rvar(ie2)
+                            r1 = env[iv1] if iv1 else [None]
+                            r2 = env[iv2] if iv2 else [None]
+                            if iv1 is not None or iv2 is not None:
+                                existing = env.get(arr_name)
+                                common_u = existing.units if isinstance(existing, pint.Quantity) else None
+                                existing_arr = existing.magnitude if isinstance(existing, pint.Quantity) else existing
+                                grid_buf: dict[tuple[int, int], Any] = {}
+                                max_r, max_c = -1, -1
+                                if isinstance(existing_arr, np.ndarray) and existing_arr.ndim == 2:
+                                    for er in range(existing_arr.shape[0]):
+                                        for ec in range(existing_arr.shape[1]):
+                                            val_e = existing_arr[er, ec]
+                                            grid_buf[(er, ec)] = get_ureg().Quantity(float(val_e), common_u) if common_u is not None else val_e
+                                    max_r = existing_arr.shape[0] - 1
+                                    max_c = existing_arr.shape[1] - 1
+
+                                dv_2 = defined_vars | {arr_name} | ({iv1} if iv1 else set()) | ({iv2} if iv2 else set())
+                                pre_ie1 = preprocess_expression(ie1, dv_2)
+                                pre_ie2 = preprocess_expression(ie2, dv_2)
+                                pre_rhs_2 = preprocess_expression(rhs, dv_2)
+                                t_ie1 = ast.parse(pre_ie1, mode="eval")
+                                t_ie2 = ast.parse(pre_ie2, mode="eval")
+                                t_rhs2 = ast.parse(pre_rhs_2, mode="eval")
+                                use_fast2 = not any(k in pre_rhs_2 for k in ("summation(", "mproduct(", "integrate(", "diff("))
+
+                                # Pre-size live 2D array to cover all computed coordinates
+                                coords_r: list[tuple[Any, int]] = []
+                                le_tmp = dict(env)
                                 for v1 in r1:
-                                    row_vals = []
-                                    for v2 in r2:
-                                        le = dict(env)
-                                        le[iv1] = int(round(float(v1)))
-                                        le[iv2] = int(round(float(v2)))
-                                        val_ij = _eval_ast_expr(preprocess_expression(rhs, defined_vars | {iv1, iv2}), le, defined_vars | {iv1, iv2})
+                                    if iv1:
+                                        le_tmp[iv1] = int(round(float(v1)))
+                                    p1 = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(t_ie1, le_tmp, dv_2))))) - orig
+                                    coords_r.append((v1, p1))
+                                    if p1 > max_r:
+                                        max_r = p1
+                                coords_c: list[tuple[Any, int]] = []
+                                for v2 in r2:
+                                    if iv2:
+                                        le_tmp[iv2] = int(round(float(v2)))
+                                    p2 = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(t_ie2, le_tmp, dv_2))))) - orig
+                                    coords_c.append((v2, p2))
+                                    if p2 > max_c:
+                                        max_c = p2
+
+                                live_mat = np.zeros((max(1, max_r + 1), max(1, max_c + 1)), dtype=float)
+                                for (er, ec), ev_val in grid_buf.items():
+                                    live_mat[er, ec] = float(ev_val.to(common_u).magnitude) if (common_u is not None and isinstance(ev_val, pint.Quantity)) else float(ev_val)
+
+                                le2 = dict(env)
+                                le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
+                                for v1, p1 in coords_r:
+                                    if iv1:
+                                        le2[iv1] = int(round(float(v1)))
+                                    for v2, p2 in coords_c:
+                                        if iv2:
+                                            le2[iv2] = int(round(float(v2)))
+                                        val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
                                         if isinstance(val_ij, pint.Quantity):
                                             if common_u is None:
                                                 common_u = val_ij.units
-                                            row_vals.append(float(val_ij.to(common_u).magnitude))
+                                                le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
+                                            num_ij = float(val_ij.to(common_u).magnitude)
                                         else:
-                                            row_vals.append(float(val_ij))
-                                    mat_rows.append(row_vals)
-                                out_mat: Any = np.array(mat_rows, dtype=float)
-                                if common_u is not None:
-                                    out_mat = get_ureg().Quantity(out_mat, common_u)
+                                            num_ij = float(val_ij)
+                                        if p1 >= 0 and p2 >= 0:
+                                            live_mat[p1, p2] = num_ij
+                                out_mat: Any = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
                                 env[arr_name] = out_mat
                                 defined_vars.add(arr_name)
-                                jval, disp, u_short, res_tex = _format_value(out_mat, region.result_unit, precision, env)
+                                jval, disp, u_short, res_tex = _format_value(
+                                    out_mat, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                                )
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
 
@@ -1458,7 +1981,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     else:
                         range_vars.discard(lhs)
                     jval, disp, u_short, res_tex = _format_value(
-                        val, region.result_unit, precision, env, si_base_default=si_base_default
+                        val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                     )
                     sub_tex = (
                         _build_substitution_latex(rhs, env, defined_vars - {lhs}, precision)
@@ -1478,12 +2001,12 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 # Pure evaluation region (`expr =` or bare `expr`)
                 eval_expr_raw = raw[:-1].strip() if raw.endswith("=") and not raw.endswith("==") else raw
                 pre = preprocess_expression(eval_expr_raw, defined_vars)
-                # Mathcad range-variable auto-iteration on evaluation (e.g. `Asl[i] =`, `1 - k[i] =`)
+                # Mathcad range-variable auto-iteration on evaluation (e.g. `Asl[i] =`, `j[0, i] =`, `1 - k[i] =`)
                 eval_tokens = set(re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", pre))
                 used_rvar = None
-                if pre.strip() not in range_vars:
+                if pre.strip() not in range_vars and not any(k in pre for k in ("summation(", "mproduct(")):
                     for rv in eval_tokens & range_vars:
-                        if f"[{rv}" in pre or f"({rv}" in pre:
+                        if re.search(rf"[\[(,\s]{re.escape(rv)}\b", pre):
                             used_rvar = rv
                             break
                 if used_rvar is not None and isinstance(env.get(used_rvar), (np.ndarray, list, tuple)):
@@ -1502,7 +2025,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 else:
                     val = _eval_ast_expr(pre, env, defined_vars)
                 jval, disp, u_short, res_tex = _format_value(
-                    val, region.result_unit, precision, env, si_base_default=si_base_default
+                    val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                 )
                 sub_tex = (
                     _build_substitution_latex(eval_expr_raw, env, defined_vars, precision)
@@ -1546,7 +2069,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                             s_env, _sum = execute_solve_block(reg_obj, _loc_eval, loc_e, precision=precision)
                             vals = [s_env[t] for t in (reg_obj.targets or list(s_env.keys())) if t in s_env]
-                            return vals[0] if len(vals) == 1 else np.array(vals)
+                            return vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
                         return _sb_fn
 
                     env[region.solve_func_name] = _make_solve_fn(sb_reg, sb_base_env, sb_params)

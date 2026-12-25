@@ -541,6 +541,14 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return {"spline": pp, "x_unit": _unit_of(xs), "y_unit": _unit_of(ys)}
 
     def interp(vs: Any, vx: Any, vy: Any, xq: Any) -> Any:
+        if isinstance(vs, np.ndarray) and vs.ndim == 1 and len(vs) >= 4 and vs[0] == 3.0 and vs[1] == 3.0:
+            # Polynomial regression descriptor produced by regress(vx, vy, k)
+            deg_k = int(round(float(vs[2])))
+            coeffs_asc = vs[3 : 3 + deg_k + 1]
+            xv = float(_mag(xq))
+            val = float(sum(float(c) * (xv ** p) for p, c in enumerate(coeffs_asc)))
+            yu = _unit_of(vy)
+            return ureg.Quantity(val, yu) if yu is not None else val
         if isinstance(vs, dict) and vs.get("kind") == "loess":
             xs = vs["x"]
             ys = vs["y"]
@@ -897,6 +905,73 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def permut_fn(n: Any, k: Any) -> int:
         return math.perm(int(round(float(_strip_dimless(n)))), int(round(float(_strip_dimless(k)))))
 
+    def qr_fn(M: Any, mode: Any = None) -> Any:
+        """Mathcad qr(M): returns [Q | R] for 1-arg call or [Q, R] pair when 2-arg mode is passed."""
+        arr = np.asarray(_mag(M), dtype=float)
+        Q_mat, R_mat = np.linalg.qr(arr)
+        if mode is not None:
+            out = np.empty(2, dtype=object)
+            out[0] = Q_mat
+            out[1] = R_mat
+            return out
+        return np.hstack([Q_mat, R_mat])
+
+    def _opt_direct(fn: Callable[..., Any], *guesses: Any, maximize: bool = False) -> Any:
+        """Direct Mathcad Minimize(f, x1, ...) / Maximize(f, x1, ...) outside Solve Block."""
+        sign = -1.0 if maximize else 1.0
+        g_units = [_unit_of(g) for g in guesses]
+        x0 = np.array([float(_mag(g)) for g in guesses], dtype=float)
+
+        def _obj(xv: np.ndarray) -> float:
+            call_args = [
+                ureg.Quantity(float(xv[i]), g_units[i]) if g_units[i] is not None else float(xv[i])
+                for i in range(len(xv))
+            ]
+            val = fn(*call_args)
+            if isinstance(val, pint.Quantity):
+                return sign * float(val.to_base_units().magnitude)
+            return sign * float(val)
+
+        res = sp_opt.minimize(_obj, x0, method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-8, "maxiter": 2000})
+        if not res.success or not np.all(np.isfinite(res.x)):
+            res = sp_opt.minimize(_obj, x0, method="BFGS")
+        xs = res.x
+        if len(guesses) == 1:
+            return ureg.Quantity(float(xs[0]), g_units[0]) if g_units[0] is not None else float(xs[0])
+        if all(u == g_units[0] for u in g_units) and g_units[0] is not None:
+            return ureg.Quantity(np.array(xs, dtype=float), g_units[0])
+        return np.array(xs, dtype=float)
+
+    def regress_fn(vx: Any, vy: Any, deg: Any) -> np.ndarray:
+        """Mathcad regress(vx, vy, k): polynomial least-squares regression descriptor for interp()."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        k = int(round(float(_strip_dimless(deg))))
+        coeffs_desc = np.polyfit(xs, ys, k)
+        coeffs_asc = coeffs_desc[::-1]
+        # Mathcad regress header [3, 3, degree, c0, c1, ..., ck]
+        return np.concatenate([np.array([3.0, 3.0, float(k)], dtype=float), coeffs_asc])
+
+    def create_mesh_fn(fn: Callable[..., Any], u0: Any = -5.0, u1: Any = 5.0, v0: Any = -5.0, v1: Any = 5.0, nu: Any = 20, nv: Any = 20) -> Any:
+        """Mathcad CreateMesh(f, u0, u1, v0, v1, nu, nv): evaluate scalar surface z = f(u, v) on grid."""
+        u_arr = np.linspace(float(_mag(u0)), float(_mag(u1)), max(2, int(round(float(_strip_dimless(nu)))) + 1))
+        v_arr = np.linspace(float(_mag(v0)), float(_mag(v1)), max(2, int(round(float(_strip_dimless(nv)))) + 1))
+        X, Y = np.meshgrid(u_arr, v_arr, indexing="ij")
+        Z = np.zeros_like(X)
+        for i in range(X.shape[0]):
+            for j in range(X.shape[1]):
+                val = fn(float(X[i, j]), float(Y[i, j]))
+                Z[i, j] = float(_mag(val))
+        out = np.empty(3, dtype=object)
+        out[0], out[1], out[2] = X, Y, Z
+        return out
+
+    def minimize_fn(fn: Callable[..., Any], *guesses: Any) -> Any:
+        return _opt_direct(fn, *guesses, maximize=False)
+
+    def maximize_fn(fn: Callable[..., Any], *guesses: Any) -> Any:
+        return _opt_direct(fn, *guesses, maximize=True)
+
     return {
         "ORIGIN": origin,
         "mrange": mrange,
@@ -1048,6 +1123,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "intercept": intercept,
         "line": line,
         "polyfit": polyfit,
+        "regress": regress_fn,
+        "CreateMesh": create_mesh_fn,
         "median": median,
         "var": var_pop,
         "Var": var_sample,
@@ -1059,9 +1136,19 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "qnorm": qnorm,
         "rnorm": rnorm,
         "fft": fft_fn,
+        "FFT": fft_fn,
         "ifft": ifft_fn,
+        "IFFT": ifft_fn,
         "cfft": cfft,
+        "CFFT": cfft,
         "icfft": icfft,
+        "ICFFT": icfft,
+        "qr": qr_fn,
+        "QR": qr_fn,
+        "Minimize": minimize_fn,
+        "minimize": minimize_fn,
+        "Maximize": maximize_fn,
+        "maximize": maximize_fn,
         "factorial": factorial,
         # Physical constants (Mathcad Prime built-ins)
         "c_0": ureg.Quantity(299792458.0, "m / s"),
