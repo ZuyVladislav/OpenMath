@@ -6,6 +6,7 @@ export type FunctionCategoryId =
   | "eurocode"
   | "materials"
   | "fem"
+  | "electrical"
   | "uncertainty"
   | "control"
   | "solvers"
@@ -26,6 +27,7 @@ const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
   eurocode: "fn.catEurocode",
   materials: "fn.catMaterials",
   fem: "fn.catFem",
+  electrical: "fn.catElectrical",
   uncertainty: "fn.catUncertainty",
   control: "fn.catControl",
   solvers: "fn.catSolvers",
@@ -206,6 +208,38 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Теплофизика сухого воздуха −40..400 °C (rho, mu, nu, cp, k, Pr)",
     descriptionEn: "Dry air thermophysical properties −40..400 °C (rho, mu, nu, cp, k, Pr)",
   },
+  {
+    name: "vessel_shell_thickness",
+    category: "gost",
+    signature: "vessel_shell_thickness(P, D, sigma_adm, phi_w, c)",
+    snippet: "s_sh := vessel_shell_thickness(1.6 MPa, 1200 mm, 140 MPa, 0.9, 2 mm)",
+    descriptionRu: "Толщина обечайки сосуда под давлением (ГОСТ 34233.2 / ASME VIII)",
+    descriptionEn: "Pressure vessel cylindrical shell thickness (GOST 34233.2 / ASME VIII)",
+  },
+  {
+    name: "sp22_soil_resistance",
+    category: "eurocode",
+    signature: "sp22_soil_resistance(b, d, gamma_II, gamma_p, phi_II, c_II)",
+    snippet: "R_soil := sp22_soil_resistance(2 m, 1.8 m, 19 kN/m^3, 18 kN/m^3, 24, 15 kPa)",
+    descriptionRu: "Расчётное сопротивление грунта основания R по СП 22.13330 (кПа)",
+    descriptionEn: "Foundation soil bearing resistance R per SP 22.13330 (kPa)",
+  },
+  {
+    name: "vib_natural_freq",
+    category: "materials",
+    signature: "vib_natural_freq(k, m)",
+    snippet: "f_0 := vib_natural_freq(40 kN/m, 25 kg)",
+    descriptionRu: "Собственная частота колебаний системы (Гц)",
+    descriptionEn: "Natural frequency of single-DOF spring-mass oscillator (Hz)",
+  },
+  {
+    name: "spl_db",
+    category: "materials",
+    signature: "spl_db(p)",
+    snippet: "L_p := spl_db(0.2 Pa)",
+    descriptionRu: "Уровень звукового давления SPL в дБ относительно 20 мкПа",
+    descriptionEn: "Sound pressure level (SPL) in dB relative to 20 µPa",
+  },
 
   // МКЭ и сечения
   {
@@ -239,6 +273,72 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "B_fem := fem_beam_1d(6 m, 206 GPa, 2550 cm^4, supports, loads, 20)",
     descriptionRu: "1D балка Эйлера–Бернулли МКЭ: таблица [x, w, theta, M, Q]",
     descriptionEn: "1D Euler-Bernoulli beam FEM solver: [x, w, theta, M, Q]",
+  },
+  {
+    name: "fem_frame_2d",
+    category: "fem",
+    signature: "fem_frame_2d(nodes, elements, supports, loads)",
+    snippet: "res_fr := fem_frame_2d(nodes, elements, supports, loads)",
+    descriptionRu: "2D МКЭ-рама (3 DOF/узел: ux, uy, θz): перемещения, N, Q, M и реакции",
+    descriptionEn: "2D frame FEM solver (3 DOF/node: ux, uy, rz): displacements, N, Q, M",
+  },
+  {
+    name: "fem_beam_modes",
+    category: "fem",
+    signature: "fem_beam_modes(L, E, I, rho, A, supports, n_modes)",
+    snippet: "f_modes := fem_beam_modes(6 m, 206 GPa, 2550 cm^4, 7850 kg/m^3, 27 cm^2, supports, 3)",
+    descriptionRu: "Собственные частоты балки (модальный анализ МКЭ, Гц)",
+    descriptionEn: "Beam natural frequencies via consistent mass FEM modal analysis (Hz)",
+  },
+  {
+    name: "fem_beam_buckling",
+    category: "fem",
+    signature: "fem_beam_buckling(L, E, I, supports)",
+    snippet: "P_cr := fem_beam_buckling(6 m, 206 GPa, 2550 cm^4, supports)",
+    descriptionRu: "Критическая сила потери устойчивости Эйлера (МКЭ, кН)",
+    descriptionEn: "Linear Euler buckling critical load P_cr via geometric stiffness FEM (kN)",
+  },
+
+  // Электротехника / ПУЭ
+  {
+    name: "elec_3ph_current",
+    category: "electrical",
+    signature: "elec_3ph_current(P, U_line, cos_phi)",
+    snippet: "I_load := elec_3ph_current(15 kW, 400 V, 0.85)",
+    descriptionRu: "Ток трёхфазной нагрузки по активной мощности и cos φ (А)",
+    descriptionEn: "Three-phase load current from active power and power factor (A)",
+  },
+  {
+    name: "elec_voltage_drop_pct",
+    category: "electrical",
+    signature: 'elec_voltage_drop_pct(I, L, S_mm2, "Cu", 3, 400 V)',
+    snippet: 'dU_pct := elec_voltage_drop_pct(25 A, 80 m, 6 mm^2, "Cu", 3, 400 V)',
+    descriptionRu: "Потери напряжения в кабельной линии в процентах (ПУЭ)",
+    descriptionEn: "Cable voltage drop percentage for 1-phase / 3-phase line (PUE)",
+  },
+  {
+    name: "gost_cable_pick",
+    category: "electrical",
+    signature: 'gost_cable_pick(I_load, "Cu", "air")',
+    snippet: 'S_cab := gost_cable_pick(32 A, "Cu", "air")',
+    descriptionRu: "Подбор стандартного сечения кабеля по ПУЭ / ГОСТ 31996 (мм²)",
+    descriptionEn: "Select standard cable cross-section per PUE / GOST 31996 (mm²)",
+  },
+  {
+    name: "rlc_impedance",
+    category: "electrical",
+    signature: "rlc_impedance(R, L, C, f)",
+    snippet: "Z_rlc := rlc_impedance(10 ohm, 20 mH, 100 uF, 50 Hz)",
+    descriptionRu: "Модуль полного сопротивления последовательной RLC-цепи (Ом)",
+    descriptionEn: "Series RLC circuit impedance magnitude (ohm)",
+  },
+  {
+    name: "rlc_resonance",
+    category: "electrical",
+    signature: "rlc_resonance(L, C)",
+    snippet: "f_res := rlc_resonance(20 mH, 100 uF)",
+    descriptionRu: "Резонансная частота LC-контура (Гц)",
+    descriptionEn: "Resonant frequency of LC circuit (Hz)",
   },
   {
     name: "section_rect",
@@ -375,6 +475,62 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionEn: "Adaptive numerical ODE solver (RK45 / BDF)",
   },
   {
+    name: "dsolve_ode",
+    category: "solvers",
+    signature: 'dsolve_ode("y\'\' + 4*y = 0", "y", "x")',
+    snippet: 'y_sym := dsolve_ode("y\'\' + 4*y = 0", "y", "x")',
+    descriptionRu: "Символьное решение ОДУ 1–2 порядка (SymPy dsolve)",
+    descriptionEn: "Symbolic 1st/2nd-order ODE solver (SymPy dsolve)",
+  },
+  {
+    name: "jacobian",
+    category: "solvers",
+    signature: 'jacobian(["x^2+y", "x*y"], ["x", "y"])',
+    snippet: 'J_mat := jacobian(["x^2 + y", "x * y"], ["x", "y"])',
+    descriptionRu: "Матрица Якоби (символьно или численно в точке)",
+    descriptionEn: "Symbolic / numeric Jacobian matrix",
+  },
+  {
+    name: "hessian",
+    category: "solvers",
+    signature: 'hessian("x^3 + x*y^2", ["x", "y"])',
+    snippet: 'H_mat := hessian("x^3 + x*y^2", ["x", "y"])',
+    descriptionRu: "Матрица Гессе вторых частных производных",
+    descriptionEn: "Symbolic / numeric Hessian matrix",
+  },
+  {
+    name: "taylor_series",
+    category: "solvers",
+    signature: 'taylor_series("sin(x)", "x", 0, 5)',
+    snippet: 'T_ser := taylor_series("sin(x)", "x", 0, 5)',
+    descriptionRu: "Разложение функции в ряд Тейлора вокруг точки x0",
+    descriptionEn: "Taylor series expansion around x0",
+  },
+  {
+    name: "fourier_coeffs",
+    category: "solvers",
+    signature: "fourier_coeffs(fn, T, n_harm)",
+    snippet: "F_c := fourier_coeffs(f_sig, 2*pi, 5)",
+    descriptionRu: "Коэффициенты ряда Фурье [k, a_k, b_k, amp_k] на периоде T",
+    descriptionEn: "Fourier series coefficients [k, a_k, b_k, amp_k] over period T",
+  },
+  {
+    name: "linprog_solve",
+    category: "solvers",
+    signature: "linprog_solve(c, A_ub, b_ub)",
+    snippet: "lp_res := linprog_solve(c_vec, A_ub, b_ub)",
+    descriptionRu: "Линейное программирование (SciPy HiGHS: раскрой, сметы, транспорт)",
+    descriptionEn: "Linear programming optimizer via SciPy HiGHS",
+  },
+  {
+    name: "curve_fit_stats",
+    category: "solvers",
+    signature: "curve_fit_stats(fn, vx, vy, p0)",
+    snippet: "cf := curve_fit_stats(model_fn, vx, vy, vector(1, 0.5))",
+    descriptionRu: "Нелинейная регрессия curve_fit с ошибками параметров и R²",
+    descriptionEn: "Nonlinear least-squares curve_fit returning [params, std_err, R²]",
+  },
+  {
     name: "root",
     category: "solvers",
     signature: "root(f(x), x, a, b)",
@@ -472,6 +628,7 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
     "eurocode",
     "materials",
     "fem",
+    "electrical",
     "uncertainty",
     "control",
     "solvers",

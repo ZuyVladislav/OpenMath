@@ -25,6 +25,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "ctrl.print": { ru: "Печать (Ctrl+P)", en: "Print (Ctrl+P)" },
   "ctrl.splitPdf": { ru: "PDF Split", en: "PDF Split" },
   "ctrl.diff": { ru: "Сравнить (Diff)", en: "Compare (Diff)" },
+  "ctrl.tornado": { ru: "Торнадо / Риск", en: "Tornado / Risk" },
   "ctrl.signoff": { ru: "Утвердить (SHA-256)", en: "Sign-off (SHA-256)" },
   "ctrl.variables": { ru: "Переменные", en: "Variables" },
   "ctrl.lint": { ru: "Проверить лист (Lint)", en: "Lint Sheet" },
@@ -191,7 +192,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "fn.catControl": { ru: "ТАУ и ЦОС", en: "Control & DSP" },
   "fn.catFem": { ru: "МКЭ и сечения", en: "FEM & Sections" },
   "fn.catUncertainty": { ru: "Монте-Карло и риски", en: "Monte Carlo & Risk" },
-  "fn.catSolvers": { ru: "ОДУ / УРЧП / Решатели", en: "ODE / PDE / Solvers" },
+  "fn.catElectrical": { ru: "Электротехника / ПУЭ", en: "Electrical / PUE" },
+  "fn.catSolvers": { ru: "ОДУ / УРЧП / Символьно / ЛП", en: "ODE / PDE / Symbolic / LP" },
   "fn.catData": { ru: "Аппроксимация / Excel", en: "Fitting / Excel" },
 
   // 3D STL Viewer & Commercial CAD Tables
@@ -226,6 +228,31 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "newSheet.fieldOrg": { ru: "Организация", en: "Organization" },
   "newSheet.fieldCode": { ru: "Шифр ГОСТ", en: "Document Code" },
   "newSheet.createBtn": { ru: "Создать лист", en: "Create Sheet" },
+
+  // Sensitivity & Tolerance Explorer Modal
+  "sens.title": {
+    ru: "Анализ чувствительности и допусков (Торнадо / Риск)",
+    en: "Sensitivity & Tolerance Explorer (Tornado / Risk)",
+  },
+  "sens.targetOut": { ru: "Целевой выход (OUT)", en: "Target Output (OUT)" },
+  "sens.deltaPct": { ru: "Допуск ±%", en: "Tolerance ±%" },
+  "sens.limit": { ru: "Предел (опц.)", en: "Limit (opt.)" },
+  "sens.runBtn": { ru: "Рассчитать Торнадо", en: "Run Tornado" },
+  "sens.insertPlot": { ru: "+ Вставить график Торнадо на лист", en: "+ Insert Tornado Plot on Sheet" },
+  "sens.base": { ru: "Номинал", en: "Nominal" },
+  "sens.worstCase": { ru: "Диапазон (Worst-case)", en: "Worst-case range" },
+  "sens.inLimit": { ru: "В допуске", en: "Within limit" },
+  "sens.overLimit": { ru: "Превышение предела!", en: "Exceeds limit!" },
+  "sens.noInputs": {
+    ru: "На листе не найдено числовых входных параметров для анализа.",
+    en: "No numeric input parameters found on this sheet.",
+  },
+
+  // Bottom page navigator bar
+  "nav.page": { ru: "Стр.", en: "Page" },
+  "nav.of": { ru: "из", en: "of" },
+  "nav.prev": { ru: "Предыдущая страница", en: "Previous page" },
+  "nav.next": { ru: "Следующая страница", en: "Next page" },
 
   // Search / Errors / Lint / Variables
   "search.placeholder": {
