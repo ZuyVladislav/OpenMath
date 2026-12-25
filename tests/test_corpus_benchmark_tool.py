@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import json
 import pathlib
+import sys
 import zipfile
+
+_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from tools.corpus_benchmark import (
     CATEGORIES,
