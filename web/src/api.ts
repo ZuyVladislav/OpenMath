@@ -737,6 +737,25 @@ export async function importXlsxFile(file: File): Promise<Worksheet> {
   return handleJson<Worksheet>(res);
 }
 
+export async function downloadGalleryHtml(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/gallery/html`);
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      "Галерея расчётов (/api/gallery/html) доступна после обновления сервера (CLI: openmath gallery examples -o gallery.html)"
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "OpenMath Gallery.html";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<OptimizeResult> {
   const res = await fetch(`${API_BASE}/api/optimize`, {
     method: "POST",
