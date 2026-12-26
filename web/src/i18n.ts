@@ -50,6 +50,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.depGraph": { ru: "☍ Граф связей", en: "☍ Dep Graph" },
   "math.batchWizard": { ru: "⊞ Варианты", en: "⊞ Variants" },
   "math.calculator": { ru: "🖩 Калькулятор", en: "🖩 Calculator" },
+  "math.handbook": { ru: "📖 Справочник", en: "📖 Handbook" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -103,6 +104,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "diff.title": { ru: "Сравнение ревизий расчёта (Semantic Diff)", en: "Worksheet Revision Diff" },
   "diff.pickFile": { ru: "Загрузить базовый (.omath.json / .mcdx)", en: "Load Baseline (.omath.json / .mcdx)" },
   "diff.pickExample": { ru: "Сравнить с примером...", en: "Compare against example..." },
+  "diff.pickTab": { ru: "Сравнить с вкладкой...", en: "Compare with open tab..." },
   "diff.showUnchanged": { ru: "Показать без изменений", en: "Show unchanged" },
   "diff.dlHtml": { ru: "↓ HTML Diff", en: "↓ HTML Diff" },
   "diff.dlMd": { ru: "↓ Markdown Diff", en: "↓ Markdown Diff" },
@@ -533,6 +535,17 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "tabs.duplicate": { ru: "Дублировать вкладку", en: "Duplicate tab" },
   "tabs.close": { ru: "Закрыть вкладку", en: "Close tab" },
   "tabs.untitled": { ru: "Новый расчёт", en: "Untitled Sheet" },
+  "tabs.compareTabs": { ru: "⇄ Сравнить вкладки", en: "⇄ Compare Tabs" },
+
+  // Engineering Function Handbook Modal (W32)
+  "handbook.title": { ru: "Инженерный справочник функций OpenMath", en: "OpenMath Engineering Function Handbook" },
+  "handbook.total": { ru: "Всего функций", en: "Total functions" },
+  "handbook.shown": { ru: "Показано", en: "Shown" },
+  "handbook.searchPlaceholder": {
+    ru: "Поиск по имени, формуле, ГОСТ/СП, МКЭ, ОДУ, композитам...",
+    en: "Search by name, signature, GOST/SP, FEM, ODE, composites...",
+  },
+  "handbook.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

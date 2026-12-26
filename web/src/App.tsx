@@ -29,6 +29,7 @@ import { DependencyGraphModal } from "./components/DependencyGraphModal";
 import { DiffModal } from "./components/DiffModal";
 import { DoctorModal } from "./components/DoctorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
+import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { NewSheetModal } from "./components/NewSheetModal";
@@ -278,6 +279,11 @@ export const App: React.FC = () => {
   const [doctorAutoVerify, setDoctorAutoVerify] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
+  const [showHandbook, setShowHandbook] = useState(false);
+  const [diffTabBaseline, setDiffTabBaseline] = useState<{
+    worksheet: Worksheet;
+    label: string;
+  } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -1108,6 +1114,7 @@ export const App: React.FC = () => {
         if (showDiff) {
           setShowDiff(false);
           setDiffUsesSnapshot(false);
+          setDiffTabBaseline(null);
           return;
         }
         if (showDoctor) {
@@ -1121,6 +1128,10 @@ export const App: React.FC = () => {
         }
         if (showCalculator) {
           setShowCalculator(false);
+          return;
+        }
+        if (showHandbook) {
+          setShowHandbook(false);
           return;
         }
         if (showBatch) {
@@ -1250,6 +1261,7 @@ export const App: React.FC = () => {
     showDoctor,
     showAudit,
     showCalculator,
+    showHandbook,
     showBatch,
   ]);
 
@@ -1565,7 +1577,9 @@ export const App: React.FC = () => {
     ];
     for (const ex of examples) {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
-      if (/(beam|rc_beam|sp63|sp14|seismic|enir|eurocode|fem_|truss|von_mises|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин)/.test(key)) {
+      if (/(heatsink|thermal_2d|радиатор)/.test(key)) {
+        groups[2].items.push(ex);
+      } else if (/(beam|rc_beam|sp63|sp14|seismic|enir|eurocode|fem_|truss|von_mises|cfrp|composite|wing_spar|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин|композит|углепласт)/.test(key)) {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(key)) {
         groups[1].items.push(ex);
@@ -1861,6 +1875,29 @@ export const App: React.FC = () => {
     [sheetTabs, activeSheetTabId, worksheet.title, past.length, t]
   );
 
+  const otherOpenTabs = useMemo(
+    () =>
+      sheetTabs
+        .filter((tab) => tab.id !== activeSheetTabId)
+        .map((tab) => ({
+          id: tab.id,
+          title: tab.worksheet.title || t("tabs.untitled"),
+          worksheet: tab.worksheet,
+        })),
+    [sheetTabs, activeSheetTabId, t]
+  );
+
+  const handleCompareOpenTabs = useCallback(() => {
+    if (otherOpenTabs.length === 0) return;
+    const base = otherOpenTabs[0];
+    setDiffUsesSnapshot(false);
+    setDiffTabBaseline({
+      worksheet: base.worksheet,
+      label: `Вкладка: ${base.title}`,
+    });
+    setShowDiff(true);
+  }, [otherOpenTabs]);
+
   const commandActions = useMemo<CommandActionItem[]>(
     () => [
       {
@@ -1876,6 +1913,23 @@ export const App: React.FC = () => {
         labelEn: "New Calculation Tab (Multi-Tab)",
         keywords: "new tab sheet workspace новая вкладка мультитаб",
         run: handleNewSheetTab,
+      },
+      {
+        id: "compare_tabs",
+        labelRu: "Сравнить две открытые вкладки (Semantic Diff)",
+        labelEn: "Compare Two Open Tabs (Semantic Diff)",
+        keywords: "compare tabs diff multi-tab сравнить вкладки ревизии",
+        run: () => {
+          if (otherOpenTabs.length > 0) handleCompareOpenTabs();
+          else setShowDiff(true);
+        },
+      },
+      {
+        id: "handbook_modal",
+        labelRu: "Инженерный справочник функций (ГОСТ / СП / МКЭ / ОДУ)...",
+        labelEn: "Engineering Function Handbook...",
+        keywords: "handbook functions reference gost fem ode справочник функции каталог",
+        run: () => setShowHandbook(true),
       },
       {
         id: "import_xlsx",
@@ -2146,7 +2200,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs]
   );
 
   return (
@@ -2653,6 +2707,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowCalculator(true)}
               >
                 {t("math.calculator")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Полноразмерный инженерный справочник всех функций с поиском и вставкой"
+                onClick={() => setShowHandbook(true)}
+              >
+                {t("math.handbook")}
               </button>
               <button
                 type="button"
@@ -3405,6 +3467,7 @@ export const App: React.FC = () => {
           onNewTab={handleNewSheetTab}
           onDuplicateTab={handleDuplicateSheetTab}
           onCloseTab={handleCloseSheetTab}
+          onCompareTabs={handleCompareOpenTabs}
         />
       )}
 
@@ -3567,18 +3630,31 @@ export const App: React.FC = () => {
         <DiffModal
           worksheet={worksheet}
           examples={examples}
+          openTabs={otherOpenTabs}
           initialBaseline={
-            diffUsesSnapshot && snapshotBaseline
-              ? {
-                  worksheet: snapshotBaseline.worksheet,
-                  label: `Снимок Вариант А (${snapshotBaseline.savedAt})`,
-                }
-              : null
+            diffTabBaseline
+              ? diffTabBaseline
+              : diffUsesSnapshot && snapshotBaseline
+                ? {
+                    worksheet: snapshotBaseline.worksheet,
+                    label: `Снимок Вариант А (${snapshotBaseline.savedAt})`,
+                  }
+                : null
           }
           onClose={() => {
             setShowDiff(false);
             setDiffUsesSnapshot(false);
+            setDiffTabBaseline(null);
           }}
+        />
+      )}
+      {showHandbook && (
+        <HandbookModal
+          onInsertFunction={(fn) => {
+            handlePickCatalogFunction(fn);
+            showToast(`Вставлена функция: ${fn.name}`);
+          }}
+          onClose={() => setShowHandbook(false)}
         />
       )}
       {showDoctor && (
