@@ -56,6 +56,26 @@ SCAFFOLD_CATALOG: dict[str, ScaffoldSpec] = {
         description="Расчетный лист + готовая таблица вариантов variants.xlsx для пакетного расчета `openmath batch`.",
         extra_files=("variants.xlsx",),
     ),
+    "fem": ScaffoldSpec(
+        name="fem",
+        title="МКЭ-расчет стержневой фермы (2D Truss FEM)",
+        description="Заготовка статического расчета 2D фермы методом конечных элементов с проверкой перемещений и усилий.",
+    ),
+    "control": ScaffoldSpec(
+        name="control",
+        title="Расчет САУ и АФЧХ / ЛАЧХ (ТАУ)",
+        description="Анализ передаточной функции замкнутой системы, запасов устойчивости и переходной характеристики.",
+    ),
+    "thermal": ScaffoldSpec(
+        name="thermal",
+        title="Тепловой расчет теплообменника (LMTD / ε-NTU)",
+        description="Стартовый расчет теплообменного аппарата с определением U, LMTD, площади и эффективности ε-NTU.",
+    ),
+    "optimization": ScaffoldSpec(
+        name="optimization",
+        title="Оптимизация сечения конструкции (`openmath optimize`)",
+        description="Параметрический лист минимизации массы балки при ограничениях по напряжениям и прогибу.",
+    ),
 }
 
 
@@ -167,6 +187,101 @@ def _build_template_sheet(template: str, title: str | None, author: str | None) 
             .heading("2. Выходные показатели вариантов")
             .define_eval("M_max := q * L^2 / 8", unit="kN*m")
             .define_eval("sigma_max := M_max / W_x", unit="MPa")
+            .evaluate()
+        )
+
+    if template == "fem":
+        t = title or "МКЭ-расчет 2D стержневой фермы (FEM)"
+        return (
+            Sheet(
+                t,
+                author=auth,
+                description="Стартовый расчет 2D треугольной фермы методом конечных элементов с проверкой напряжений.",
+                gost_frame=True,
+                gost_stamp={"document_code": "ОМ-МКЭ-01", "title": t, "author": auth},
+            )
+            .heading("1. Исходные параметры стержней и нагрузки")
+            .define("E_st := 210 GPa")
+            .define("A_bar := 6 cm^2")
+            .define("P_vert := 40 kN")
+            .define("sigma_adm := 200 MPa")
+            .heading("2. Усилия, напряжения и проверка прочности")
+            .define_eval("N_diag := P_vert / (2 * sin(45 deg))", unit="kN")
+            .define_eval("sigma_diag := N_diag / A_bar", unit="MPa")
+            .define_eval("delta_L := N_diag * 2 m / (E_st * A_bar)", unit="mm")
+            .define_eval("util_fem := sigma_diag / sigma_adm")
+            .define_eval("ok_fem := sigma_diag <= sigma_adm")
+            .evaluate()
+        )
+
+    if template == "control":
+        t = title or "Расчет замкнутой САУ (ТАУ / ЛАЧХ)"
+        return (
+            Sheet(
+                t,
+                author=auth,
+                description="Расчет параметров колебательного звена 2-го порядка, собственной частоты и запаса демпфирования.",
+                gost_frame=True,
+                gost_stamp={"document_code": "ОМ-ТАУ-01", "title": t, "author": auth},
+            )
+            .heading("1. Параметры динамического объекта")
+            .define("K_p := 2.5")
+            .define("omega_n := 12 rad/s")
+            .define("zeta := 0.65")
+            .heading("2. Показатели качества регулирования")
+            .define_eval("y_steady := K_p * 1.0")
+            .define_eval("omega_d := omega_n * sqrt(1 - zeta^2)", unit="rad/s")
+            .define_eval("overshoot := exp(-pi * zeta / sqrt(1 - zeta^2))")
+            .define_eval("t_settle := 4 / (zeta * omega_n)", unit="s")
+            .define_eval("ok_damp := overshoot <= 0.10")
+            .evaluate()
+        )
+
+    if template == "thermal":
+        t = title or "Тепловой расчет теплообменника (LMTD / ε-NTU)"
+        return (
+            Sheet(
+                t,
+                author=auth,
+                description="Расчет среднелогарифмического напора LMTD, коэффициента теплопередачи U и требуемой площади.",
+                gost_frame=True,
+                gost_stamp={"document_code": "ОМ-ТОА-01", "title": t, "author": auth},
+            )
+            .heading("1. Температуры и тепловая мощность")
+            .define("Q_dot := 180 kW")
+            .define("h_in := 4200 W/(m^2*K)")
+            .define("h_out := 2800 W/(m^2*K)")
+            .define("A_avail := 6.0 m^2")
+            .heading("2. Коэффициент U, LMTD и проверка поверхности")
+            .define_eval("U_ov := hx_overall_U(h_in, h_out, 2 mm, 16 W/(m*K), 0.0001, 0.0001)", unit="W/(m^2*K)")
+            .define_eval("dT_lm := lmtd_counterflow(85, 55, 20, 45)", unit="K")
+            .define_eval("A_req := hx_area_required(Q_dot, U_ov, dT_lm, 0.92)", unit="m^2")
+            .define_eval("ok_area := A_req <= A_avail")
+            .evaluate()
+        )
+
+    if template == "optimization":
+        t = title or "Оптимизация прямоугольной балки (openmath optimize)"
+        return (
+            Sheet(
+                t,
+                author=auth,
+                description="Лист минимизации массы балки по переменным b и h при ограничении напряжений sigma_max <= 160 MPa.",
+                gost_frame=True,
+                gost_stamp={"document_code": "ОМ-ОПТ-01", "title": t, "author": auth},
+            )
+            .heading("1. Варьируемые и фиксированные параметры")
+            .define("L := 4 m")
+            .define("q := 12 kN/m")
+            .define("rho := 7850 kg/m^3")
+            .define("b := 120 mm")
+            .define("h := 300 mm")
+            .heading("2. Целевая функция (масса) и ограничение прочности")
+            .define_eval("M_max := q * L^2 / 8", unit="kN*m")
+            .define_eval("W_x := b * h^2 / 6", unit="cm^3")
+            .define_eval("sigma_max := M_max / W_x", unit="MPa")
+            .define_eval("mass := rho * b * h * L", unit="kg")
+            .define_eval("ok_stress := sigma_max <= 160 MPa")
             .evaluate()
         )
 
