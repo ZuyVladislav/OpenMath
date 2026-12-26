@@ -26,7 +26,7 @@ export interface FunctionEntry {
   regionKind?: "math" | "solve";
 }
 
-const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
+export const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
   gost: "fn.catGost",
   eurocode: "fn.catEurocode",
   materials: "fn.catMaterials",
@@ -41,6 +41,22 @@ const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
   solvers: "fn.catSolvers",
   data: "fn.catData",
 };
+
+export const FUNCTION_CATEGORIES: Array<"all" | FunctionCategoryId> = [
+  "all",
+  "gost",
+  "eurocode",
+  "materials",
+  "fem",
+  "electrical",
+  "stats",
+  "emGeo",
+  "processEnergy",
+  "uncertainty",
+  "control",
+  "solvers",
+  "data",
+];
 
 export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
   // ГОСТ / Детали машин
@@ -504,6 +520,30 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Время реверберации помещения T60 по формуле Сэбина СП 51 (с)",
     descriptionEn: "Room reverberation time T60 via Sabine formula (s)",
   },
+  {
+    name: "clt_laminate_analysis",
+    category: "materials",
+    signature: "clt_laminate_analysis(E1, E2, G12, nu12, ply_angles_deg, ply_thickness, Nx, Ny, Nxy)",
+    snippet: "lam := clt_laminate_analysis(140 GPa, 10 GPa, 5 GPa, 0.3, vector(0, 45, -45, 90, 90, -45, 45, 0), 0.125 mm, 100 kN/m, 0, 0)",
+    descriptionRu: "Классическая теория слоистых композитов (CLT): матрицы A/B/D, Ex/Ey, запас Цая–Хилла",
+    descriptionEn: "Classical Laminate Theory (CLT): A/B/D stiffness, Ex/Ey effective moduli & Tsai-Hill safety",
+  },
+  {
+    name: "heat_pump_cop",
+    category: "materials",
+    signature: "heat_pump_cop(T_evap, T_cond, eta_carnot, Q_heat)",
+    snippet: "hp := heat_pump_cop(-5, 45, 0.52, 12 kW)",
+    descriptionRu: "Тепловой насос / холодильный цикл: COP Карно и реальный, мощность компрессора, EER",
+    descriptionEn: "Heat pump / refrigeration cycle: Carnot & real COP, compressor power, EER",
+  },
+  {
+    name: "valve_kv_cv",
+    category: "materials",
+    signature: "valve_kv_cv(Q_vol, dP, rho)",
+    snippet: "kv := valve_kv_cv(12 m^3/hr, 0.5 bar, 1000 kg/m^3)",
+    descriptionRu: "Пропускная способность регулирующего клапана Kv (м³/ч) и Cv (GPM)",
+    descriptionEn: "Control valve flow coefficient Kv (m³/h) and Cv (GPM)",
+  },
 
   // МКЭ и сечения
   {
@@ -593,6 +633,38 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "sigma_vm_max := fem_plate_max_vm(sol_2d)",
     descriptionRu: "Максимальное эквивалентное напряжение по Мизесу в 2D пластине (МПа)",
     descriptionEn: "Peak equivalent von Mises stress in 2D plane-stress FEM plate (MPa)",
+  },
+  {
+    name: "fem_thermal_2d",
+    category: "fem",
+    signature: "fem_thermal_2d(nodes, elements, k_thermal, thickness, bc_temp, q_gen, bc_conv)",
+    snippet: "th_2d := fem_thermal_2d(mesh_2d, 200 W/(m*K), 5 mm, bc_temp, 0, bc_conv)",
+    descriptionRu: "2D МКЭ стационарной теплопроводности (Дирихле, конвекция Робина, тепловыделение)",
+    descriptionEn: "2D steady-state thermal FEM solver (Dirichlet, Robin convection & heat generation)",
+  },
+  {
+    name: "fem_thermal_t_max",
+    category: "fem",
+    signature: "fem_thermal_t_max(th_2d)",
+    snippet: "T_max := fem_thermal_t_max(th_2d)",
+    descriptionRu: "Максимальная температура в 2D тепловом МКЭ-поле (°C)",
+    descriptionEn: "Maximum nodal temperature from 2D thermal FEM solution (°C)",
+  },
+  {
+    name: "fem_thermal_t_min",
+    category: "fem",
+    signature: "fem_thermal_t_min(th_2d)",
+    snippet: "T_min := fem_thermal_t_min(th_2d)",
+    descriptionRu: "Минимальная температура в 2D тепловом МКЭ-поле (°C)",
+    descriptionEn: "Minimum nodal temperature from 2D thermal FEM solution (°C)",
+  },
+  {
+    name: "fem_thermal_flux_max",
+    category: "fem",
+    signature: "fem_thermal_flux_max(th_2d)",
+    snippet: "q_flux_max := fem_thermal_flux_max(th_2d)",
+    descriptionRu: "Максимальная плотность теплового потока в 2D тепловом МКЭ-поле (Вт/м²)",
+    descriptionEn: "Maximum heat flux magnitude in 2D thermal FEM solution (W/m²)",
   },
 
   // Статистика, PCA и датчики (W24)
@@ -1216,6 +1288,38 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Спектральная плотность мощности методом Уэлча [f, PSD]",
     descriptionEn: "Power spectral density estimate via Welch method [f, PSD]",
   },
+  {
+    name: "step_metrics",
+    category: "control",
+    signature: "step_metrics(t_vec, y_vec, settling_tol)",
+    snippet: "sm := step_metrics(t_vec, y_vec, 0.02)",
+    descriptionRu: "Показатели переходного процесса по выборке (время нарастания, перерегулирование, ts)",
+    descriptionEn: "Time-domain step response metrics (rise time, settling time, overshoot %, peak)",
+  },
+  {
+    name: "hilbert_envelope",
+    category: "control",
+    signature: "hilbert_envelope(x_sig)",
+    snippet: "env_x := hilbert_envelope(x_sig)",
+    descriptionRu: "Огибающая Гильберта вибросигнала для диагностики подшипников и модуляций",
+    descriptionEn: "Hilbert analytic signal envelope for bearing & vibration diagnostics",
+  },
+  {
+    name: "xcorr_lag",
+    category: "control",
+    signature: "xcorr_lag(x_sig, y_sig, fs)",
+    snippet: "lag_xy := xcorr_lag(x_sig, y_sig, 1000 Hz)",
+    descriptionRu: "Нормированная кросс-корреляция и точный временной сдвиг двух сигналов",
+    descriptionEn: "Normalized cross-correlation with parabolic sub-sample lag estimation",
+  },
+  {
+    name: "stft_peak_track",
+    category: "control",
+    signature: "stft_peak_track(x_sig, fs, nperseg)",
+    snippet: "f_trk := stft_peak_track(x_sig, 1000 Hz, 64)",
+    descriptionRu: "Кратковременное преобразование Фурье STFT: трекинг доминирующей частоты во времени",
+    descriptionEn: "Short-Time Fourier Transform (STFT) dominant frequency tracking over time",
+  },
 
   // ОДУ / УРЧП / Решатели
   {
@@ -1241,6 +1345,38 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "y_ode := Odesolve(t, 5, 1)",
     descriptionRu: "Численное решение ОДУ (RK45 / BDF)",
     descriptionEn: "Adaptive numerical ODE solver (RK45 / BDF)",
+  },
+  {
+    name: "ode_solve_ivp",
+    category: "solvers",
+    signature: 'ode_solve_ivp(rhs, y0, t_start, t_end, "Radau", 100)',
+    snippet: 'Y_ivp := ode_solve_ivp(ode_rhs, vector(1, 0), 0, 10, "Radau", 100)',
+    descriptionRu: "Решатель систем жёстких и нежёстких ОДУ (RK45/Radau/BDF/LSODA -> матрица [t, y...])",
+    descriptionEn: "Stiff/non-stiff ODE system IVP solver (RK45/Radau/BDF/LSODA)",
+  },
+  {
+    name: "milp_solve",
+    category: "solvers",
+    signature: "milp_solve(c, A_ub, b_ub, bounds, integrality)",
+    snippet: "x_int := milp_solve(c_vec, A_ub, b_ub, bounds, integrality)",
+    descriptionRu: "Смешанно-целочисленное линейное программирование MILP (SciPy HiGHS)",
+    descriptionEn: "Mixed-integer linear programming (MILP) optimizer via SciPy HiGHS",
+  },
+  {
+    name: "pchip_interp",
+    category: "solvers",
+    signature: "pchip_interp(vx, vy, xq)",
+    snippet: "y_pchip := pchip_interp(vx, vy, 2.5)",
+    descriptionRu: "Монотонная кубическая эрмитова интерполяция PCHIP без выбросов для таблиц ГОСТ",
+    descriptionEn: "Shape-preserving monotone cubic Hermite interpolation (PCHIP, Pint-aware)",
+  },
+  {
+    name: "num_derivative",
+    category: "solvers",
+    signature: "num_derivative(vx, vy, order)",
+    snippet: "dydx := num_derivative(vx, vy, 1)",
+    descriptionRu: "Численная производная табличной функции dy/dx с сохранением Pint-единиц",
+    descriptionEn: "Numerical table derivative dy/dx via np.gradient with Pint unit division",
   },
   {
     name: "dsolve_ode",

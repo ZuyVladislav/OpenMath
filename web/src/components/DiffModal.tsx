@@ -11,6 +11,7 @@ import type { ExampleMeta, Worksheet, WorksheetDiffReport } from "../types";
 interface DiffModalProps {
   worksheet: Worksheet;
   examples: ExampleMeta[];
+  openTabs?: Array<{ id: string; title: string; worksheet: Worksheet }>;
   initialBaseline?: { worksheet: Worksheet; label: string } | null;
   onClose: () => void;
 }
@@ -18,6 +19,7 @@ interface DiffModalProps {
 export const DiffModal: React.FC<DiffModalProps> = ({
   worksheet,
   examples,
+  openTabs = [],
   initialBaseline = null,
   onClose,
 }) => {
@@ -167,6 +169,31 @@ export const DiffModal: React.FC<DiffModalProps> = ({
               </option>
             ))}
           </select>
+          {openTabs.length > 0 && (
+            <select
+              className="om-select"
+              defaultValue=""
+              aria-label="Сравнить с открытой вкладкой"
+              onChange={(e) => {
+                const tabId = e.target.value;
+                const found = openTabs.find((tb) => tb.id === tabId);
+                if (found) {
+                  setOldLabel(`Вкладка: ${found.title}`);
+                  setOldSheet(found.worksheet);
+                }
+                e.target.value = "";
+              }}
+            >
+              <option value="" disabled>
+                {t("diff.pickTab")}
+              </option>
+              {openTabs.map((tb) => (
+                <option key={tb.id} value={tb.id}>
+                  {tb.title}
+                </option>
+              ))}
+            </select>
+          )}
           <label className="om-check-label">
             <input
               type="checkbox"
