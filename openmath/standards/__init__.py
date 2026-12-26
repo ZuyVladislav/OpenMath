@@ -99,6 +99,11 @@ from openmath.standards.piping_hvac import (
     pump_npsh_available,
     pump_shaft_power,
 )
+from openmath.standards.power_systems import (
+    power_factor_correction,
+    short_circuit_3ph,
+    transformer_losses_efficiency,
+)
 from openmath.standards.pressure_vessels import (
     vessel_head_thickness,
     vessel_mawp,
@@ -399,6 +404,13 @@ def make_standards_builtins() -> dict[str, Any]:
         "шлицы_смятие": spline_gost1139_bearing,
         "hydraulic_cylinder_calc": hydraulic_cylinder_calc,
         "гидроцилиндр": hydraulic_cylinder_calc,
+        # Electrical power systems (PFC, IEC 60909 3ph short-circuit, power transformers)
+        "power_factor_correction": power_factor_correction,
+        "компенсация_реакт": power_factor_correction,
+        "short_circuit_3ph": short_circuit_3ph,
+        "ток_кз_3ф": short_circuit_3ph,
+        "transformer_losses_efficiency": transformer_losses_efficiency,
+        "трансформатор_кпд": transformer_losses_efficiency,
     }
 
 
@@ -461,6 +473,7 @@ __all__ = [
     "pipe_insulation_surface_temp",
     "pipe_thermal_expansion",
     "pipe_wall_thickness",
+    "power_factor_correction",
     "pump_npsh_available",
     "pump_shaft_power",
     "pv_array_output",
@@ -478,6 +491,7 @@ __all__ = [
     "section_tbeam",
     "shaft_critical_rpm",
     "shaft_equivalent_diameter",
+    "short_circuit_3ph",
     "sound_attenuation_distance",
     "sound_insulation_mass_law",
     "sp14_beta",
@@ -505,6 +519,7 @@ __all__ = [
     "steam_sat_enthalpy",
     "steam_sat_pressure",
     "steam_sat_temp",
+    "transformer_losses_efficiency",
     "tsiolkovsky_dv",
     "vessel_head_thickness",
     "vessel_mawp",
