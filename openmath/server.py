@@ -34,6 +34,7 @@ from openmath.exporters.python_exporter import worksheet_to_python
 from openmath.exporters.xlsx_exporter import worksheet_to_xlsx_bytes
 from openmath.importers.matlab_reader import parse_matlab_script
 from openmath.importers.smath_reader import parse_smath_xml
+from openmath.importers.xlsx_reader import parse_xlsx_bytes
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
@@ -400,6 +401,16 @@ def create_app() -> FastAPI:
             return evaluate_worksheet(ws)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse MATLAB .m script: {exc}") from exc
+
+    @app.post("/api/import/xlsx", response_model=Worksheet)
+    async def api_import_xlsx(file: UploadFile = File(...)) -> Worksheet:
+        data = await file.read()
+        try:
+            stem = pathlib.Path(file.filename or "workbook.xlsx").stem
+            ws = parse_xlsx_bytes(data, title=stem)
+            return evaluate_worksheet(ws)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse Excel .xlsx file: {exc}") from exc
 
     @app.post("/api/inspect/mcdx")
     async def api_inspect_mcdx(file: UploadFile = File(...)) -> dict[str, Any]:

@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.2.0`
-- **Domains covered:** **30**
-- **Canonical engineering functions:** **161** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **31**
+- **Canonical engineering functions:** **165** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -38,6 +38,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 28. Инженерная статистика, проверка гипотез, PCA и сглаживание датчиков (8)
 29. Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002 (11)
 30. Робототехника, ЧПУ (ШВП) и сервоприводы (5)
+31. Турбомашины, компрессоры, насосы и цикл Брайтона (4)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -349,6 +350,15 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `robot_fk_2r(L1: 'Any', L2: 'Any', th1: 'Any', th2: 'Any', prop: 'str' = 'xy') -> 'list[float] \| pint.Quantity'` | `робот_пк_2r` | Compute forward kinematics of a planar 2R robot arm (lengths in mm/m or bare float, angles in deg or Pint). |
 | `robot_ik_2r(L1: 'Any', L2: 'Any', x: 'Any', y: 'Any', elbow: 'str' = 'down', prop: 'str' = 'angles') -> 'list[float] \| pint.Quantity'` | `робот_ок_2r` | Compute analytical inverse kinematics `[th1_deg, th2_deg]` for a planar 2R robot arm. |
 | `servo_motion_profile(J_total: 'Any', omega_max_rpm: 'Any', t_accel: 'Any', T_load: 'Any' = 0.0, prop: 'str' = 'T_peak') -> 'pint.Quantity'` | `серво_разгон` | Compute trapezoidal servo motor acceleration dynamics (`alpha`, `T_accel`, `T_peak`, `P_peak`). |
+
+## 31. Турбомашины, компрессоры, насосы и цикл Брайтона
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `affinity_laws_pump(Q1: 'Any', H1: 'Any', P1: 'Any', n1: 'Any', n2: 'Any', D1: 'Any' = 1.0, D2: 'Any' = 1.0, prop: 'str' = 'Q2') -> 'pint.Quantity \| float'` | `подобие_насоса` | Scale pump/fan flow Q2, head H2, and shaft power P2 via turbomachinery affinity laws. |
+| `brayton_cycle_efficiency(pressure_ratio: 'Any', k: 'Any' = 1.4, T1: 'Any' = 288.0, T3: 'Any' = 1400.0, eta_c: 'Any' = 0.85, eta_t: 'Any' = 0.88, cp: 'Any' = 1005.0, prop: 'str' = 'eta_real') -> 'pint.Quantity \| float'` | `цикл_брайтона` | Compute ideal and real Brayton gas-turbine cycle efficiency, net work, and back-work ratio. |
+| `compressor_isentropic(P1: 'Any', P2: 'Any', T1: 'Any', k: 'Any' = 1.4, eta_is: 'Any' = 0.82, m_dot: 'Any' = 1.0, cp: 'Any' = 1005.0, prop: 'str' = 'T2') -> 'pint.Quantity \| float'` | `компрессор_сжатие` | Compute real gas compressor discharge temperature, specific work, shaft power, and pressure ratio. |
+| `pump_specific_speed(n_rpm: 'Any', Q: 'Any', H: 'Any', prop: 'str' = 'n_s') -> 'float \| str'` | `быстроходность_насоса` | Compute European/GOST pump specific speed n_s = 3.65 * n * sqrt(Q) / H^(3/4) and impeller class. |
 
 ## Regenerating
 

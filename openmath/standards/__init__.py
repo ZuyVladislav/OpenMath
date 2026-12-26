@@ -151,6 +151,12 @@ from openmath.standards.steam_aero import (
 )
 from openmath.standards.thermophysics import air_prop, water_prop
 from openmath.standards.timber_sp64 import sp64_timber
+from openmath.standards.turbomachinery import (
+    affinity_laws_pump,
+    brayton_cycle_efficiency,
+    compressor_isentropic,
+    pump_specific_speed,
+)
 from openmath.standards.vibration import (
     db_sum,
     spl_db,
@@ -429,16 +435,28 @@ def make_standards_builtins() -> dict[str, Any]:
         "швп_расчет": ballscrew_calc,
         "servo_motion_profile": servo_motion_profile,
         "серво_разгон": servo_motion_profile,
+        # Turbomachinery, compressors, pump affinity laws & Brayton gas-turbine cycle
+        "compressor_isentropic": compressor_isentropic,
+        "компрессор_сжатие": compressor_isentropic,
+        "affinity_laws_pump": affinity_laws_pump,
+        "подобие_насоса": affinity_laws_pump,
+        "pump_specific_speed": pump_specific_speed,
+        "быстроходность_насоса": pump_specific_speed,
+        "brayton_cycle_efficiency": brayton_cycle_efficiency,
+        "цикл_брайтона": brayton_cycle_efficiency,
     }
 
 
 __all__ = [
     "aero_lift_drag",
+    "affinity_laws_pump",
     "air_prop",
     "arrhenius_rate",
     "ballscrew_calc",
     "bearing_life_l10h",
     "belt_v_drive",
+    "brayton_cycle_efficiency",
+    "compressor_isentropic",
     "corrosion_allowance",
     "db_sum",
     "dh_transform",
@@ -496,6 +514,7 @@ __all__ = [
     "power_factor_correction",
     "pump_npsh_available",
     "pump_shaft_power",
+    "pump_specific_speed",
     "pv_array_output",
     "quaternion_mul",
     "rankine_ka",
