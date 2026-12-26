@@ -4732,3 +4732,28 @@ body,
   color: #ffffff !important;
   border-color: #3b82f6 !important;
 }
+
+/* A4 Layout Overlap Detector & Auto-Fixer (W40) */
+.om-overlap-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid #b91c1c;
+  color: var(--text-main);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.om-overlap-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.om-region-overlap {
+  outline: 2px dashed #b91c1c !important;
+  outline-offset: 2px;
+}

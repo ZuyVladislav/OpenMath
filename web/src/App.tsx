@@ -328,6 +328,9 @@ export const App: React.FC = () => {
   const [splitPdf, setSplitPdf] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
   const [lockLayout, setLockLayout] = useState(false);
+  const [a4OverlapInfo, setA4OverlapInfo] = useState<{ count: number; regionIds: string[] } | null>(
+    null
+  );
   const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
   const [darkTheme, setDarkTheme] = useState<boolean>(() => {
     try {
@@ -1062,6 +1065,117 @@ export const App: React.FC = () => {
     },
     [handleUpdateRegion]
   );
+
+  const measureDomA4Overlaps = useCallback(() => {
+    const pxPerMm = (96 / 25.4) * Math.max(0.25, zoom);
+    const heightsMmById = new Map<string, number>();
+    const overlappingIds = new Set<string>();
+    let pairCount = 0;
+    const tol = 2;
+    const pageEls = Array.from(document.querySelectorAll<HTMLElement>(".om-page[data-page-num]"));
+    for (const pageEl of pageEls) {
+      const cards = Array.from(
+        pageEl.querySelectorAll<HTMLElement>(".om-region[data-region-id]:not(.om-region-area)")
+      );
+      const boxes = cards
+        .map((el) => {
+          const id = el.dataset.regionId || "";
+          const rect = el.getBoundingClientRect();
+          if (id && rect.height > 0) {
+            heightsMmById.set(id, rect.height / pxPerMm);
+          }
+          return { id, rect };
+        })
+        .filter((b) => b.id && b.rect.width > 1 && b.rect.height > 1);
+      for (let i = 0; i < boxes.length; i++) {
+        const a = boxes[i].rect;
+        for (let j = i + 1; j < boxes.length; j++) {
+          const b = boxes[j].rect;
+          if (
+            a.left + tol < b.right &&
+            b.left + tol < a.right &&
+            a.top + tol < b.bottom &&
+            b.top + tol < a.bottom
+          ) {
+            pairCount += 1;
+            overlappingIds.add(boxes[i].id);
+            overlappingIds.add(boxes[j].id);
+          }
+        }
+      }
+    }
+    return {
+      count: pairCount,
+      regionIds: Array.from(overlappingIds),
+      heightsMmById,
+    };
+  }, [zoom]);
+
+  const handleCheckA4Layout = useCallback(() => {
+    const { count, regionIds } = measureDomA4Overlaps();
+    if (count === 0) {
+      setA4OverlapInfo(null);
+      setStatus(t("a4.cleanToast"));
+      showToast(t("a4.cleanToast"));
+    } else {
+      setA4OverlapInfo({ count, regionIds });
+      const msg = `${t("a4.foundPrefix")} ${count}`;
+      setStatus(msg);
+      showToast(msg);
+    }
+  }, [measureDomA4Overlaps, t, showToast]);
+
+  const handleFixA4Overlaps = useCallback(() => {
+    const { heightsMmById } = measureDomA4Overlaps();
+    const psCur = worksheet.page_settings;
+    const step = psCur.grid_step_mm || 5;
+    const pageH = psCur.orientation === "landscape" ? 210 : 297;
+    const topStart = Math.max(15, psCur.margin_top_mm || 15);
+    const bottomLimit = pageH - (psCur.gost_frame ? 28 : Math.max(15, psCur.margin_bottom_mm || 15));
+
+    const updatedMap = new Map<string, Region>();
+    for (const r of worksheet.regions) updatedMap.set(r.id, { ...r });
+
+    const pages = Array.from(new Set(worksheet.regions.map((r) => r.page || 1))).sort((a, b) => a - b);
+    let maxPageAfter = Math.max(minPages, ...pages, 1);
+
+    for (const pNum of pages) {
+      const items = worksheet.regions
+        .filter((r) => (r.page || 1) === pNum && r.kind !== "area")
+        .sort((a, b) => a.y - b.y || a.x - b.x);
+      for (let i = 0; i < items.length; i++) {
+        const upper = updatedMap.get(items[i].id)!;
+        const hUpper = Math.max(estimateRegionHeightMm(upper), heightsMmById.get(upper.id) ?? 0) + 3;
+        const upperBottom = upper.y + hUpper;
+        for (let j = i + 1; j < items.length; j++) {
+          const lower = updatedMap.get(items[j].id)!;
+          if ((lower.page || 1) !== (upper.page || 1)) continue;
+          const horizOverlap =
+            upper.x < lower.x + lower.width - 2 && upper.x + upper.width - 2 > lower.x;
+          if (horizOverlap && lower.y < upperBottom) {
+            const hLower = Math.max(estimateRegionHeightMm(lower), heightsMmById.get(lower.id) ?? 0);
+            const nextY = Math.ceil(upperBottom / step) * step;
+            if (nextY + hLower > bottomLimit) {
+              const targetPage = (upper.page || 1) + 1;
+              maxPageAfter = Math.max(maxPageAfter, targetPage);
+              updatedMap.set(lower.id, { ...lower, page: targetPage, y: topStart });
+            } else {
+              updatedMap.set(lower.id, { ...lower, y: nextY });
+            }
+          }
+        }
+      }
+    }
+
+    if (maxPageAfter > minPages) setMinPages(maxPageAfter);
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: prev.regions.map((r) => updatedMap.get(r.id) ?? r),
+    }));
+    setA4OverlapInfo(null);
+    setStatus(t("a4.fixedToast"));
+    showToast(t("a4.fixedToast"));
+  }, [measureDomA4Overlaps, worksheet, minPages, commitWorksheet, t, showToast]);
 
   const searchMatchIds = useMemo(() => searchMatches.map((r) => r.id), [searchMatches]);
 
@@ -2464,6 +2578,13 @@ export const App: React.FC = () => {
         run: () => setShowSignoff(true),
       },
       {
+        id: "check_a4_layout",
+        labelRu: "Проверить вёрстку A4 на наложения блоков (📐 Проверить A4)",
+        labelEn: "Check A4 Layout for Block Overlaps & Auto-Fix",
+        keywords: "check a4 layout overlap fix проверить вёрстку наложения раздвинуть",
+        run: handleCheckA4Layout,
+      },
+      {
         id: "lock_layout",
         labelRu: "Закрепить / разблокировать макет листа (🔒 Lock Layout)",
         labelEn: "Toggle Lock Sheet Layout (Protect A4 Positions)",
@@ -2514,7 +2635,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout]
   );
 
   return (
@@ -3467,6 +3588,14 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                className={`om-tool ${a4OverlapInfo ? "om-tool-active" : ""}`}
+                title="Проверить реальные границы всех карточек на листах A4 и раздвинуть наложения в 1 клик"
+                onClick={handleCheckA4Layout}
+              >
+                {t("doc.checkA4")}
+              </button>
+              <button
+                type="button"
                 className={`om-tool ${ps.gost_frame ? "om-tool-active" : ""}`}
                 onClick={() => updatePageSettings({ gost_frame: !ps.gost_frame })}
               >
@@ -3746,6 +3875,35 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {a4OverlapInfo && a4OverlapInfo.count > 0 && (
+        <div
+          className="om-overlap-banner"
+          role="region"
+          aria-label="Наложения блоков A4"
+          data-testid="a4-overlap-banner"
+        >
+          <span>
+            <strong>{t("a4.foundPrefix")}</strong> {a4OverlapInfo.count}
+          </span>
+          <div className="om-overlap-banner-actions">
+            <button
+              type="button"
+              className="om-mini-btn om-btn-primary"
+              onClick={handleFixA4Overlaps}
+            >
+              {t("a4.fixBtn")}
+            </button>
+            <button
+              type="button"
+              className="om-mini-btn"
+              onClick={() => setA4OverlapInfo(null)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {showLintPanel && lintReport && (
         <div className="om-lint-drawer" role="region" aria-label="Результаты проверки листа (Lint)">
           <div className="om-error-drawer-head">
@@ -3895,6 +4053,7 @@ export const App: React.FC = () => {
           minPages={minPages}
           showRulers={showRulers && !reportMode}
           lockLayout={lockLayout}
+          overlapIds={a4OverlapInfo?.regionIds ?? []}
           sliderRegionIds={reportMode ? undefined : sliderRegionIds}
           onToggleSlider={reportMode ? undefined : handleToggleSlider}
           onOpenContextMenu={reportMode ? undefined : setContextMenu}
