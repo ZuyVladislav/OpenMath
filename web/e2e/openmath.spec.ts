@@ -1548,4 +1548,59 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W24: OptimizeModal (/api/optimize + convergence SVG + Apply Optimum), MATLAB (.m) export, and updated F1 Hotkeys", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open OptimizeModal -> run real optimization on beam -> verify convergence curve & apply optimum
+    await page.getByRole("button", { name: "⚡ Оптимизация" }).click();
+    const optDialog = page.getByRole("dialog", { name: "Оптимизация параметров расчётного листа" });
+    await expect(optDialog).toBeVisible();
+    await optDialog.getByRole("button", { name: "Запустить оптимизацию" }).click();
+    const optRes = optDialog.getByTestId("optimize-results");
+    await expect(optRes).toBeVisible({ timeout: 20_000 });
+    await expect(optRes.locator('[data-opt-curve="1"]')).toBeVisible();
+    await expect(optRes).toContainText("PASS");
+    await optDialog.getByRole("button", { name: "Применить оптимум к листу" }).click();
+    await expect(optDialog).toHaveCount(0);
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 2. Verify real MATLAB / Octave (.m) export via /api/export/matlab and .m file accept
+    const mDlPromise = page.waitForEvent("download");
+    await page
+      .getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)")
+      .selectOption("matlab");
+    const mDl = await mDlPromise;
+    expect(mDl.suggestedFilename().toLowerCase()).toMatch(/\.m$/);
+    const acceptAttr = await page.locator('input[type="file"][accept*=".mcdx"]').getAttribute("accept");
+    expect(acceptAttr).toContain(".m");
+
+    // 3. Verify updated F1 HotkeysModal includes Ctrl+K and Arrow nudge shortcuts + aria-modal="true"
+    await page.keyboard.press("F1");
+    const hkDialog = page.getByRole("dialog", { name: "Шпаргалка горячих клавиш" });
+    await expect(hkDialog).toBeVisible();
+    await expect(hkDialog).toHaveAttribute("aria-modal", "true");
+    await expect(hkDialog).toContainText("Ctrl + K");
+    await expect(hkDialog).toContainText("Shift+Стрелки");
+    await page.keyboard.press("Escape");
+    await expect(hkDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
