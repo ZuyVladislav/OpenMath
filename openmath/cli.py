@@ -20,14 +20,21 @@ from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.html_exporter import export_html
 from openmath.exporters.latex_exporter import export_latex
 from openmath.exporters.markdown_exporter import export_markdown
+from openmath.exporters.matlab_exporter import export_matlab
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.exporters.python_exporter import export_python
 from openmath.exporters.xlsx_exporter import export_xlsx
+from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
 from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
+from openmath.optimize_sheet import (
+    OptimizeConstraintSpec,
+    optimize_worksheet,
+    parse_cli_var_spec,
+)
 from openmath.plugins import (
     format_plugins_table,
     list_plugins,
@@ -71,17 +78,17 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--validate", action="store_true", help="Run XSD/OPC validation")
 
     # export
-    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.tex/.md/.html/.py/.omath.json")
+    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.tex/.md/.html/.py/.m/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
-    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .json)")
+    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, .json)")
 
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx, .omath.json, SMath .sm, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, or .scad",
+        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, or .scad",
     )
-    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, or Jupyter .ipynb")
-    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .scad)")
+    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, MATLAB .m, or Jupyter .ipynb")
+    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
     p_conv.add_argument(
@@ -224,6 +231,40 @@ def main(argv: list[str] | None = None) -> int:
     p_units.add_argument("--catalog", action="store_true", help="Print categorized engineering units catalog")
     p_units.add_argument("--json", dest="as_json", action="store_true", help="Output result as JSON")
 
+    # optimize (universal worksheet parameter optimization)
+    p_opt = sub.add_parser(
+        "optimize",
+        help="Optimize numeric input parameters of a calculation sheet subject to inequality constraints",
+    )
+    p_opt.add_argument("input", help="Path to .omath.json or .mcdx calculation sheet")
+    p_opt.add_argument(
+        "--var",
+        dest="vars",
+        action="append",
+        required=True,
+        help="Decision variable bounds 'name=low:high[:unit]' (repeatable, e.g. --var h=100:400 --var b=50:200)",
+    )
+    obj_grp = p_opt.add_mutually_exclusive_group(required=True)
+    obj_grp.add_argument("--minimize", dest="minimize_obj", default="", help="Output variable name to minimize")
+    obj_grp.add_argument("--maximize", dest="maximize_obj", default="", help="Output variable name to maximize")
+    p_opt.add_argument(
+        "--constraint",
+        dest="constraints",
+        action="append",
+        default=[],
+        help="Inequality constraint over outputs/variables (repeatable, e.g. --constraint 'util_M <= 0.95')",
+    )
+    p_opt.add_argument(
+        "--method",
+        default="auto",
+        choices=("auto", "slsqp", "nelder-mead", "differential_evolution"),
+        help="Optimization solver method (default: auto)",
+    )
+    p_opt.add_argument("--max-iter", dest="max_iter", type=int, default=80, help="Maximum solver iterations (default: 80)")
+    p_opt.add_argument("--seed", type=int, default=42, help="Random seed for global fallback (default: 42)")
+    p_opt.add_argument("-o", "--output", help="Optional path to save optimized .omath.json sheet")
+    p_opt.add_argument("--json", dest="as_json", action="store_true", help="Print full optimization result as JSON")
+
     # cad
     register_cad_subparser(sub)
 
@@ -274,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
             export_html(ws, out)
         elif suf == ".py":
             export_python(ws, out)
+        elif suf == ".m":
+            export_matlab(ws, out, auto_evaluate=False)
         elif suf == ".json":
             out.write_text(ws.to_json(indent=2), encoding="utf-8")
         else:
@@ -289,6 +332,8 @@ def main(argv: list[str] | None = None) -> int:
             ws_raw = import_jupyter_notebook(in_path)
         elif in_suf == ".sm":
             ws_raw = read_smath(in_path)
+        elif in_suf == ".m":
+            ws_raw = read_matlab(in_path)
         else:
             ws_raw = load_template(args.input)
         if args.lint:
@@ -316,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
             export_html(ws, out)
         elif suf == ".py":
             export_python(ws, out)
+        elif suf == ".m":
+            export_matlab(ws, out, auto_evaluate=False)
         elif suf == ".json":
             out.write_text(ws.to_json(indent=2), encoding="utf-8")
         elif suf == ".scad":
@@ -490,6 +537,52 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"{res['input_expr']} = {res['display_value']} {res['unit']} ({res['dimensionality']})")
         return 0
+
+    if args.command == "optimize":
+        try:
+            var_specs = [parse_cli_var_spec(v) for v in args.vars]
+            con_specs = [OptimizeConstraintSpec(expr=c) for c in (args.constraints or [])]
+            sense = "minimize" if args.minimize_obj else "maximize"
+            obj_name = args.minimize_obj or args.maximize_obj
+            res = optimize_worksheet(
+                args.input,
+                objective=obj_name,
+                variables=var_specs,
+                sense=sense,
+                constraints=con_specs,
+                method=args.method,
+                max_iter=int(args.max_iter),
+                seed=int(args.seed),
+            )
+        except ValueError as exc:
+            print(f"Optimization error: {exc}", file=sys.stderr)
+            return 2
+        if args.output and res.optimized_worksheet is not None:
+            out_p = pathlib.Path(args.output)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(res.optimized_worksheet.to_json(indent=2), encoding="utf-8", newline="\n")
+        if args.as_json:
+            payload = res.model_dump(exclude={"optimized_worksheet"})
+            if args.output:
+                payload["output_path"] = str(pathlib.Path(args.output).resolve())
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            status = "FEASIBLE" if res.feasible else "INFEASIBLE"
+            u_obj = f" {res.objective_unit}" if res.objective_unit else ""
+            print(
+                f"[{status}] {res.sense} {res.objective_name}: "
+                f"{res.initial_objective} -> {res.optimal_objective}{u_obj} "
+                f"({res.improvement_pct}% | {res.evaluations} evals)"
+            )
+            for vn, vv in res.optimal_vars.items():
+                vu = f" {res.var_units.get(vn, '')}" if res.var_units.get(vn) else ""
+                print(f"  {vn} = {vv}{vu}")
+            for cr in res.constraints:
+                flag = "OK" if cr.satisfied else "FAIL"
+                print(f"  constraint [{flag}] {cr.expr} (lhs={cr.lhs_value}, rhs={cr.rhs_value}, margin={cr.margin})")
+            if args.output:
+                print(f"Saved optimized sheet: {pathlib.Path(args.output).resolve()}")
+        return 0 if res.ok else 1
 
     if args.command == "cad":
         return handle_cad_command(args)
