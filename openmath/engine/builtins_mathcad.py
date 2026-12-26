@@ -438,6 +438,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def eigenvals(M: Any) -> np.ndarray:
         vals = np.linalg.eigvals(np.asarray(_mag(M), dtype=float))
+        order = np.argsort(-np.abs(vals))
+        vals = vals[order]
         if np.all(np.abs(np.imag(vals)) < 1e-10):
             return np.real(vals)
         return vals
