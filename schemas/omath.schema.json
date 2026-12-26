@@ -434,7 +434,8 @@
             "polar",
             "histogram",
             "truss2d",
-            "tornado"
+            "tornado",
+            "mesh2d"
           ],
           "title": "Plot Type",
           "type": "string"
