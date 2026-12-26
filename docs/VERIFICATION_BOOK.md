@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 26 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 28 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.3.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **26/26 PASSED** (max relative error `0.0006%`, total runtime `296.0 ms`)
+- **Result:** **28/28 PASSED** (max relative error `0.0006%`, total runtime `342.1 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -34,6 +34,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-24 | Электротранспорт / АКБ | Энергоемкость тяговой АКБ-сборки 14S4P (3.6 В, 5 Ач) | `E = Ns * V_cell * Np * Ah_cell / 1000 = 1.008 kWh` | kWh | 1.0080 | 1.0080 | 0.0000% | 0.01% | **PASS** |
 | VB-25 | Технология машиностроения (ЧПУ) | Мощность привода шпинделя при фрезеровании стали (kc=1800 МПа) | `P_cut = (ap * ae * fz * z * n * kc) / (60e6 * eta)` | kW | 1.0743 | 1.0743 | 0.0004% | 0.01% | **PASS** |
 | VB-26 | Листовая штамповка (DIN 6935) | Припуск на гиб листа 90° (t=2 мм, R=3 мм, K=0.40) | `BA = (pi/2) * (R + K * t) = 1.9 * pi mm` | mm | 5.9690 | 5.9690 | 0.0001% | 0.01% | **PASS** |
+| VB-27 | Гидравлика (Жуковский) | Прямой гидроудар в стальном трубопроводе (v=2 м/с, c=1200 м/с) | `Joukowsky: dP = rho * c * v = 2.400 MPa` | MPa | 2.4000 | 2.4000 | 0.0000% | 0.01% | **PASS** |
+| VB-28 | Геотехника (Рэнкин) | Коэффициент активного давления грунта при phi=30° (Ka = 1/3) | `Rankine: Ka = (1 - sin(30°)) / (1 + sin(30°)) = 1/3` | - | 0.3333 | 0.3333 | 0.0001% | 0.01% | **PASS** |
 
 ## Reproducing
 

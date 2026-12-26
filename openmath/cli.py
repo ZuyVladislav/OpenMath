@@ -14,7 +14,7 @@ from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.checks import extract_design_checks, format_design_checks_text
 from openmath.config import init_project_config
-from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets, format_diff_text
+from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_worksheets, format_diff_text
 from openmath.doctor import format_doctor_text, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
@@ -175,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     p_diff.add_argument("--json", dest="as_json", action="store_true", help="Output diff report as JSON")
     p_diff.add_argument("--html", dest="html_out", help="Write monochrome HTML diff report to file")
     p_diff.add_argument("--md", dest="md_out", help="Write Markdown diff report to file")
+    p_diff.add_argument("--pdf", dest="pdf_out", help="Write monochrome business PDF diff report (ReportLab) to file")
     p_diff.add_argument("--changed-only", action="store_true", help="Include only changed/added/removed regions")
 
     # sign
@@ -542,6 +543,8 @@ def main(argv: list[str] | None = None) -> int:
             mp = pathlib.Path(args.md_out)
             mp.parent.mkdir(parents=True, exist_ok=True)
             mp.write_text(diff_to_markdown(rep), encoding="utf-8", newline="\n")
+        if args.pdf_out:
+            diff_to_pdf(rep, args.pdf_out)
         if args.as_json:
             print(rep.model_dump_json(indent=2))
         else:

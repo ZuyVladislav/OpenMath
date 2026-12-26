@@ -7,6 +7,7 @@ semantic status changes, and renders JSON, Markdown, and monochrome business HTM
 
 from __future__ import annotations
 
+import hashlib
 import html
 import math
 import pathlib
@@ -62,6 +63,8 @@ class WorksheetDiffReport(BaseModel):
     new_title: str = ""
     old_source: str = ""
     new_source: str = ""
+    old_sha256: str = ""
+    new_sha256: str = ""
     total_items: int = 0
     changed_count: int = 0
     summary: dict[str, int] = Field(default_factory=dict)
@@ -324,11 +327,15 @@ def diff_worksheets(
         )
 
     changed_count = sum(v for k, v in counts.items() if k != "unchanged")
+    old_sha = hashlib.sha256(ws_old.to_json(indent=None).encode("utf-8")).hexdigest()
+    new_sha = hashlib.sha256(ws_new.to_json(indent=None).encode("utf-8")).hexdigest()
     return WorksheetDiffReport(
         old_title=ws_old.title,
         new_title=ws_new.title,
         old_source=src_old,
         new_source=src_new,
+        old_sha256=old_sha,
+        new_sha256=new_sha,
         total_items=sum(counts.values()),
         changed_count=changed_count,
         summary=counts,
@@ -462,3 +469,144 @@ def diff_to_html(report: WorksheetDiffReport) -> str:
         "  </table>\n"
         "</main>\n</body>\n</html>\n"
     )
+
+
+def _trunc(text: str, max_len: int) -> str:
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= max_len else (s[: max_len - 1] + "…")
+
+
+def diff_to_pdf(report: WorksheetDiffReport, out_path: str | pathlib.Path) -> pathlib.Path:
+    """Render WorksheetDiffReport as a strict monochrome landscape A4 business PDF via ReportLab."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas
+
+    from openmath.exporters import pdf_exporter
+
+    pdf_exporter._register_unicode_fonts()
+    f_reg = pdf_exporter._FONT_REGULAR
+    f_bold = pdf_exporter._FONT_BOLD
+    f_mono = pdf_exporter._FONT_MONO
+
+    dst = pathlib.Path(out_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    page_w, page_h = landscape(A4)
+    margin_x = 14 * mm
+    margin_top = 14 * mm
+    margin_bottom = 14 * mm
+    usable_w = page_w - 2 * margin_x
+
+    # Column widths summing to usable_w (~269 mm)
+    col_specs = [
+        ("Переменная", 32 * mm, f_mono),
+        ("Статус", 26 * mm, f_reg),
+        ("Было (формула)", 56 * mm, f_mono),
+        ("Стало (формула)", 56 * mm, f_mono),
+        ("Было (знач.)", 32 * mm, f_reg),
+        ("Стало (знач.)", 32 * mm, f_reg),
+        ("Δ / Δ%", usable_w - (32 + 26 + 56 + 56 + 32 + 32) * mm, f_reg),
+    ]
+
+    c = canvas.Canvas(str(dst), pagesize=landscape(A4))
+    c.setTitle(f"Протокол сравнения ревизий — {report.new_title or report.new_source}")
+    c.setAuthor("OpenMath")
+    c.setStrokeColor(colors.black)
+    c.setFillColor(colors.black)
+
+    page_num = 1
+
+    def _draw_header(y_start: float, first_page: bool) -> float:
+        y = y_start
+        c.setFont(f_bold, 12.5)
+        c.drawString(margin_x, y, "ПРОТОКОЛ СРАВНЕНИЯ РЕВИЗИЙ ИНЖЕНЕРНОГО РАСЧЕТА")
+        c.setFont(f_reg, 8.5)
+        c.drawRightString(page_w - margin_x, y, f"Стр. {page_num}")
+        y -= 4.5 * mm
+        c.setLineWidth(0.8)
+        c.line(margin_x, y, page_w - margin_x, y)
+        y -= 5.0 * mm
+
+        if first_page:
+            c.setFont(f_reg, 8.8)
+            old_lbl = _trunc(report.old_source or report.old_title or "-", 80)
+            new_lbl = _trunc(report.new_source or report.new_title or "-", 80)
+            c.drawString(margin_x, y, f"Ревизия А (базовая): {old_lbl}")
+            if report.old_sha256:
+                c.setFont(f_mono, 7.6)
+                c.drawRightString(page_w - margin_x, y, f"SHA-256: {report.old_sha256[:16]}")
+            y -= 4.5 * mm
+            c.setFont(f_reg, 8.8)
+            c.drawString(margin_x, y, f"Ревизия Б (новая):   {new_lbl}")
+            if report.new_sha256:
+                c.setFont(f_mono, 7.6)
+                c.drawRightString(page_w - margin_x, y, f"SHA-256: {report.new_sha256[:16]}")
+            y -= 5.0 * mm
+            c.setFont(f_bold, 8.8)
+            c.drawString(
+                margin_x,
+                y,
+                f"Всего позиций: {report.total_items}  |  Изменено: {report.changed_count}  |  "
+                f"Сводка: {', '.join(f'{k}={v}' for k, v in report.summary.items() if v)}",
+            )
+            y -= 5.5 * mm
+
+        # Table header row (strict monochrome: white fill, black border, bold text)
+        row_h = 7.2 * mm
+        c.setLineWidth(0.6)
+        c.rect(margin_x, y - row_h, usable_w, row_h, stroke=1, fill=0)
+        cx = margin_x
+        c.setFont(f_bold, 8.2)
+        for col_title, col_w, _ in col_specs:
+            if cx > margin_x:
+                c.line(cx, y, cx, y - row_h)
+            c.drawString(cx + 1.8 * mm, y - row_h + 2.2 * mm, col_title)
+            cx += col_w
+        return y - row_h
+
+    y_cur = _draw_header(page_h - margin_top, first_page=True)
+    row_h = 6.6 * mm
+    c.setLineWidth(0.4)
+
+    rows_to_draw = report.items
+    if not rows_to_draw:
+        c.setFont(f_reg, 9.0)
+        c.drawString(margin_x + 2 * mm, y_cur - 6 * mm, "Изменений между ревизиями не обнаружено.")
+    else:
+        for it in rows_to_draw:
+            if y_cur - row_h < margin_bottom:
+                c.showPage()
+                page_num += 1
+                c.setStrokeColor(colors.black)
+                c.setFillColor(colors.black)
+                y_cur = _draw_header(page_h - margin_top, first_page=False)
+                c.setLineWidth(0.4)
+
+            old_v = _fmt_val_unit(it.old_display, it.old_unit, it.old_error)
+            new_v = _fmt_val_unit(it.new_display, it.new_unit, it.new_error)
+            vals = [
+                _trunc(it.label, 22),
+                _trunc(it.status, 18),
+                _trunc(it.old_expression, 36),
+                _trunc(it.new_expression, 36),
+                _trunc(old_v, 22),
+                _trunc(new_v, 22),
+                _trunc(_fmt_delta(it), 24),
+            ]
+            c.rect(margin_x, y_cur - row_h, usable_w, row_h, stroke=1, fill=0)
+            cx = margin_x
+            is_chg = it.status != "unchanged"
+            for idx_c, ((_, col_w, base_font), cell_text) in enumerate(zip(col_specs, vals)):
+                if cx > margin_x:
+                    c.line(cx, y_cur, cx, y_cur - row_h)
+                font_use = f_bold if (is_chg and idx_c in (0, 1, 6)) else base_font
+                f_sz = 7.4 if font_use == f_mono else 7.8
+                c.setFont(font_use, f_sz)
+                c.drawString(cx + 1.5 * mm, y_cur - row_h + 2.0 * mm, cell_text)
+                cx += col_w
+            y_cur -= row_h
+
+    c.save()
+    return dst
