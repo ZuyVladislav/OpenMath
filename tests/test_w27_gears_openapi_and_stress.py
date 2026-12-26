@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 import pathlib
+import sys
 
 import pytest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from openmath.checks import extract_design_checks
 from openmath.engine.evaluator import evaluate_worksheet
@@ -20,8 +25,6 @@ from openmath.standards.gears_belts import (
     motor_air_pick,
 )
 from tools.stress_benchmark import run_all_benchmarks
-
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def test_gost21354_spur_gear_geometry_and_stresses():
