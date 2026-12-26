@@ -6,7 +6,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   // Top bar
   "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
-  "top.import": { ru: "Импорт .mcdx/.ipynb/.sm/.m", en: "Import .mcdx/.ipynb/.sm/.m" },
+  "top.import": { ru: "Импорт .mcdx/.ipynb/.sm/.m/.xlsx", en: "Import .mcdx/.ipynb/.sm/.m/.xlsx" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
@@ -239,8 +239,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Clean A4 calculation sheet with 5 mm grid and a single starter formula.",
   },
   "newSheet.openFile": {
-    ru: "Открыть файл (.mcdx / .omath.json / .ipynb)",
-    en: "Open File (.mcdx / .omath.json / .ipynb)",
+    ru: "Открыть файл (.mcdx / .omath.json / .ipynb / .xlsx)",
+    en: "Open File (.mcdx / .omath.json / .ipynb / .xlsx)",
   },
   "newSheet.fieldTitle": { ru: "Название расчёта", en: "Calculation Title" },
   "newSheet.fieldAuthor": { ru: "Автор", en: "Author" },
@@ -525,9 +525,14 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "OpenMath Keyboard Shortcuts (Mathcad Prime Compatible)",
   },
   "dnd.title": {
-    ru: "Отпустите файл .mcdx, .omath.json, .ipynb, .sm или .m",
-    en: "Drop .mcdx, .omath.json, .ipynb, .sm, or .m file here",
+    ru: "Отпустите файл .mcdx, .omath.json, .ipynb, .sm, .m или .xlsx",
+    en: "Drop .mcdx, .omath.json, .ipynb, .sm, .m, or .xlsx file here",
   },
+  // Multi-tab workspace (W31)
+  "tabs.newTab": { ru: "Новая вкладка расчёта", en: "New calculation tab" },
+  "tabs.duplicate": { ru: "Дублировать вкладку", en: "Duplicate tab" },
+  "tabs.close": { ru: "Закрыть вкладку", en: "Close tab" },
+  "tabs.untitled": { ru: "Новый расчёт", en: "Untitled Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

@@ -8,6 +8,7 @@ import {
   importMatlabFile,
   importMcdxFile,
   importSmathFile,
+  importXlsxFile,
   lintWorksheetApi,
   listExamples,
   loadExample,
@@ -38,6 +39,7 @@ import { PortfolioModal } from "./components/PortfolioModal";
 import { ReportSettingsModal } from "./components/ReportSettingsModal";
 import { SearchReplaceBar } from "./components/SearchReplaceBar";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
+import { SheetTabsBar } from "./components/SheetTabsBar";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
@@ -46,6 +48,17 @@ import { I18nContext, loadSavedLang, saveLang, translate, type Lang } from "./i1
 import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
 
 type RibbonTab = "math" | "matrices" | "plots" | "document";
+
+interface SheetTabState {
+  id: string;
+  worksheet: Worksheet;
+  past: Worksheet[];
+  future: Worksheet[];
+  zoom: number;
+  minPages: number;
+  currentPage: number;
+  dirty: boolean;
+}
 
 function estimateRegionHeightMm(r: Region): number {
   if (r.kind === "area") return 14;
@@ -224,6 +237,20 @@ export const App: React.FC = () => {
   const [worksheet, setWorksheet] = useState<Worksheet>(FALLBACK_WORKSHEET);
   const [past, setPast] = useState<Worksheet[]>([]);
   const [future, setFuture] = useState<Worksheet[]>([]);
+  const [sheetTabs, setSheetTabs] = useState<SheetTabState[]>(() => [
+    {
+      id: "tab_1",
+      worksheet: FALLBACK_WORKSHEET,
+      past: [],
+      future: [],
+      zoom: 1.0,
+      minPages: 1,
+      currentPage: 1,
+      dirty: false,
+    },
+  ]);
+  const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
+  const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
@@ -336,6 +363,17 @@ export const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const evalTimerRef = useRef<number | null>(null);
   const evalAbortRef = useRef<AbortController | null>(null);
+
+  const cancelPendingEval = useCallback(() => {
+    if (evalTimerRef.current) {
+      window.clearTimeout(evalTimerRef.current);
+      evalTimerRef.current = null;
+    }
+    if (evalAbortRef.current) {
+      evalAbortRef.current.abort();
+      evalAbortRef.current = null;
+    }
+  }, []);
 
   const triggerEvaluate = useCallback((ws: Worksheet) => {
     if (evalTimerRef.current) {
@@ -619,7 +657,12 @@ export const App: React.FC = () => {
       if (!Array.isArray(items) || items.length === 0) return;
       const minX = Math.min(...items.map((r) => r.x));
       const minY = Math.min(...items.map((r) => r.y));
-      const basePage = cursor?.page ?? items[0].page ?? 1;
+      const maxExistingPage = Math.max(
+        minPages,
+        1,
+        ...worksheet.regions.map((r) => r.page || 1)
+      );
+      const basePage = cursor?.page ?? Math.min(items[0].page ?? 1, maxExistingPage);
       const dx = cursor ? cursor.x - minX : 10;
       const dy = cursor ? cursor.y - minY : 15;
       const clones = items.map((r, idx) => ({
@@ -640,7 +683,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore invalid clipboard JSON
     }
-  }, [cursor, commitWorksheet]);
+  }, [cursor, minPages, worksheet.regions, commitWorksheet]);
 
   const handleAlignSelected = useCallback(
     (axis: "left" | "top") => {
@@ -1220,6 +1263,7 @@ export const App: React.FC = () => {
 
   const openWorksheetFile = useCallback(
     async (file: File) => {
+      cancelPendingEval();
       setStatus(`Импорт ${file.name}...`);
       try {
         const lower = file.name.toLowerCase();
@@ -1251,6 +1295,13 @@ export const App: React.FC = () => {
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован MATLAB ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".xlsx")) {
+          const ws = await importXlsxFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован Excel ${file.name} (${ws.regions.length} блоков)`);
         } else {
           const txt = await file.text();
           const parsed = JSON.parse(txt) as Worksheet;
@@ -1623,15 +1674,17 @@ export const App: React.FC = () => {
   const handleLoadExampleById = useCallback(
     async (exampleId: string) => {
       if (!exampleId) return;
+      cancelPendingEval();
       setStatus("Загрузка примера...");
       const ws = await loadExample(exampleId);
+      cancelPendingEval();
       setPast((h) => [...h.slice(-49), worksheet]);
       setWorksheet(ws);
       setSelectedIds([]);
       setCurrentPage(1);
       setStatus("Готов");
     },
-    [worksheet]
+    [worksheet, cancelPendingEval]
   );
 
   const handleTakeSnapshot = useCallback(() => {
@@ -1647,6 +1700,167 @@ export const App: React.FC = () => {
     setShowDiff(true);
   }, [snapshotBaseline]);
 
+  const snapshotCurrentTab = useCallback(
+    (tabs: SheetTabState[]): SheetTabState[] =>
+      tabs.map((tab) =>
+        tab.id === activeSheetTabId
+          ? {
+              ...tab,
+              worksheet,
+              past,
+              future,
+              zoom,
+              minPages,
+              currentPage,
+              dirty: past.length > 0,
+            }
+          : tab
+      ),
+    [activeSheetTabId, worksheet, past, future, zoom, minPages, currentPage]
+  );
+
+  const handleSelectSheetTab = useCallback(
+    (targetId: string) => {
+      if (targetId === activeSheetTabId) return;
+      cancelPendingEval();
+      const updated = snapshotCurrentTab(sheetTabs);
+      const target = updated.find((tab) => tab.id === targetId);
+      if (!target) return;
+      setSheetTabs(updated);
+      setActiveSheetTabId(targetId);
+      setWorksheet(target.worksheet);
+      setPast(target.past);
+      setFuture(target.future);
+      setZoom(target.zoom);
+      setMinPages(target.minPages);
+      setCurrentPage(target.currentPage);
+      setSelectedIds([]);
+      setCursor(null);
+      setStatus("Готов");
+    },
+    [activeSheetTabId, cancelPendingEval, snapshotCurrentTab, sheetTabs]
+  );
+
+  const handleNewSheetTab = useCallback(() => {
+    cancelPendingEval();
+    const num = tabSeqRef.current++;
+    const newId = `tab_${num}`;
+    const starter = makeBlankRegion("math", 25, 1);
+    starter.result = {
+      ok: true,
+      value: 10,
+      display_value: "10",
+      unit: "mm",
+      latex: "10\\,\\mathrm{mm}",
+      substitution_latex: "",
+      symbolic_latex: "",
+    };
+    const newWs: Worksheet = {
+      ...FALLBACK_WORKSHEET,
+      title: `Новый расчёт #${num}`,
+      page_settings: {
+        ...FALLBACK_WORKSHEET.page_settings,
+        gost_stamp: { ...FALLBACK_WORKSHEET.page_settings.gost_stamp },
+      },
+      regions: [starter],
+      metadata: {},
+    };
+    const newTab: SheetTabState = {
+      id: newId,
+      worksheet: newWs,
+      past: [],
+      future: [],
+      zoom: 1.0,
+      minPages: 1,
+      currentPage: 1,
+      dirty: false,
+    };
+    const updated = [...snapshotCurrentTab(sheetTabs), newTab];
+    setSheetTabs(updated);
+    setActiveSheetTabId(newId);
+    setWorksheet(newWs);
+    setPast([]);
+    setFuture([]);
+    setZoom(1.0);
+    setMinPages(1);
+    setCurrentPage(1);
+    setSelectedIds([]);
+    setCursor(null);
+    setStatus("Готов");
+  }, [cancelPendingEval, snapshotCurrentTab, sheetTabs]);
+
+  const handleDuplicateSheetTab = useCallback(
+    (srcId: string) => {
+      cancelPendingEval();
+      const updated = snapshotCurrentTab(sheetTabs);
+      const src = updated.find((tab) => tab.id === srcId);
+      if (!src) return;
+      const num = tabSeqRef.current++;
+      const newId = `tab_${num}`;
+      const clonedWs = JSON.parse(JSON.stringify(src.worksheet)) as Worksheet;
+      clonedWs.title = `${clonedWs.title || "Расчёт"} (копия)`;
+      const newTab: SheetTabState = {
+        id: newId,
+        worksheet: clonedWs,
+        past: [],
+        future: [],
+        zoom: src.zoom,
+        minPages: src.minPages,
+        currentPage: src.currentPage,
+        dirty: false,
+      };
+      setSheetTabs([...updated, newTab]);
+      setActiveSheetTabId(newId);
+      setWorksheet(clonedWs);
+      setPast([]);
+      setFuture([]);
+      setZoom(newTab.zoom);
+      setMinPages(newTab.minPages);
+      setCurrentPage(newTab.currentPage);
+      setSelectedIds([]);
+      setCursor(null);
+      setStatus(`Вкладка продублирована`);
+    },
+    [cancelPendingEval, snapshotCurrentTab, sheetTabs]
+  );
+
+  const handleCloseSheetTab = useCallback(
+    (closeId: string) => {
+      if (sheetTabs.length <= 1) return;
+      const updated = snapshotCurrentTab(sheetTabs);
+      const idx = updated.findIndex((tab) => tab.id === closeId);
+      if (idx < 0) return;
+      const remaining = updated.filter((tab) => tab.id !== closeId);
+      if (closeId !== activeSheetTabId) {
+        setSheetTabs(remaining);
+        return;
+      }
+      cancelPendingEval();
+      const nextTab = remaining[Math.max(0, idx - 1)];
+      setSheetTabs(remaining);
+      setActiveSheetTabId(nextTab.id);
+      setWorksheet(nextTab.worksheet);
+      setPast(nextTab.past);
+      setFuture(nextTab.future);
+      setZoom(nextTab.zoom);
+      setMinPages(nextTab.minPages);
+      setCurrentPage(nextTab.currentPage);
+      setSelectedIds([]);
+      setCursor(null);
+    },
+    [sheetTabs, snapshotCurrentTab, activeSheetTabId, cancelPendingEval]
+  );
+
+  const sheetTabMetas = useMemo(
+    () =>
+      sheetTabs.map((tab) =>
+        tab.id === activeSheetTabId
+          ? { id: tab.id, title: worksheet.title || t("tabs.untitled"), dirty: past.length > 0 }
+          : { id: tab.id, title: tab.worksheet.title || t("tabs.untitled"), dirty: tab.dirty }
+      ),
+    [sheetTabs, activeSheetTabId, worksheet.title, past.length, t]
+  );
+
   const commandActions = useMemo<CommandActionItem[]>(
     () => [
       {
@@ -1655,6 +1869,20 @@ export const App: React.FC = () => {
         labelEn: "New Sheet Wizard (GOST Templates)",
         keywords: "new sheet template wizard новый шаблон",
         run: () => setShowNewSheet(true),
+      },
+      {
+        id: "new_tab",
+        labelRu: "Новая вкладка расчёта (Multi-Tab)",
+        labelEn: "New Calculation Tab (Multi-Tab)",
+        keywords: "new tab sheet workspace новая вкладка мультитаб",
+        run: handleNewSheetTab,
+      },
+      {
+        id: "import_xlsx",
+        labelRu: "Импорт расчёта из Excel (.xlsx) / .mcdx / .sm / .m...",
+        labelEn: "Import Calculation from Excel (.xlsx) / .mcdx / .sm / .m...",
+        keywords: "import excel xlsx mcdx smath matlab импорт эксель",
+        run: () => fileInputRef.current?.click(),
       },
       {
         id: "unit_converter",
@@ -1918,7 +2146,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab]
   );
 
   return (
@@ -1968,11 +2196,14 @@ export const App: React.FC = () => {
               aria-label="Инженерные примеры"
               onChange={async (e) => {
                 if (!e.target.value) return;
+                cancelPendingEval();
                 setStatus("Загрузка примера...");
                 const ws = await loadExample(e.target.value);
+                cancelPendingEval();
                 setPast((h) => [...h.slice(-49), worksheet]);
                 setWorksheet(ws);
                 setSelectedIds([]);
+                setCurrentPage(1);
                 setStatus("Готов");
               }}
             >
@@ -1993,7 +2224,7 @@ export const App: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m"
+              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m,.xlsx"
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
@@ -3166,6 +3397,17 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {!reportMode && (
+        <SheetTabsBar
+          tabs={sheetTabMetas}
+          activeTabId={activeSheetTabId}
+          onSelectTab={handleSelectSheetTab}
+          onNewTab={handleNewSheetTab}
+          onDuplicateTab={handleDuplicateSheetTab}
+          onCloseTab={handleCloseSheetTab}
+        />
+      )}
+
       <div className="om-workspace">
         {!reportMode && (
           <UnitsPalette
@@ -3381,6 +3623,7 @@ export const App: React.FC = () => {
       {showNewSheet && (
         <NewSheetModal
           onCreated={(ws, tplName) => {
+            cancelPendingEval();
             setPast((h) => [...h.slice(-49), worksheet]);
             setFuture([]);
             setWorksheet(ws);
