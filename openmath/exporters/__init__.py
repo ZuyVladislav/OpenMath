@@ -1,6 +1,7 @@
 """Engineering report exporters: vector PDF, Word DOCX (OMML), LaTeX, Markdown, and standalone HTML."""
 
 from openmath.exporters.docx_exporter import export_docx
+from openmath.exporters.gallery_exporter import build_gallery_html
 from openmath.exporters.html_exporter import export_html, worksheet_to_html
 from openmath.exporters.latex_exporter import export_latex, worksheet_to_latex
 from openmath.exporters.markdown_exporter import export_markdown, worksheet_to_markdown
@@ -8,6 +9,7 @@ from openmath.exporters.omml import latex_to_omml, latex_to_omml_para
 from openmath.exporters.pdf_exporter import export_pdf
 
 __all__ = [
+    "build_gallery_html",
     "export_pdf",
     "export_docx",
     "export_latex",

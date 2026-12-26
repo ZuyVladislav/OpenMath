@@ -20,6 +20,7 @@ from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
 from openmath.exporters.bom_exporter import export_bom, extract_bom
 from openmath.exporters.docx_exporter import export_docx
+from openmath.exporters.gallery_exporter import build_gallery_html
 from openmath.exporters.html_exporter import export_html
 from openmath.exporters.latex_exporter import export_latex
 from openmath.exporters.markdown_exporter import export_markdown
@@ -320,6 +321,13 @@ def main(argv: list[str] | None = None) -> int:
     p_opt.add_argument("--seed", type=int, default=42, help="Random seed for global fallback (default: 42)")
     p_opt.add_argument("-o", "--output", help="Optional path to save optimized .omath.json sheet")
     p_opt.add_argument("--json", dest="as_json", action="store_true", help="Print full optimization result as JSON")
+
+    # gallery
+    p_gal = sub.add_parser("gallery", help="Generate standalone offline HTML catalog/portal for a folder of worksheets")
+    p_gal.add_argument("source_dir", nargs="?", help="Directory with *.omath.json files (default: examples/)")
+    p_gal.add_argument("-o", "--output", required=True, help="Output standalone HTML file path")
+    p_gal.add_argument("--title", default="OpenMath Engineering Calculations Gallery", help="Gallery portal title")
+    p_gal.add_argument("--json", dest="as_json", action="store_true", help="Print gallery summary as JSON")
 
     # cad
     register_cad_subparser(sub)
@@ -706,6 +714,22 @@ def main(argv: list[str] | None = None) -> int:
             if args.output:
                 print(f"Saved optimized sheet: {pathlib.Path(args.output).resolve()}")
         return 0 if res.ok else 1
+
+    if args.command == "gallery":
+        src_dir = pathlib.Path(args.source_dir) if args.source_dir else (pathlib.Path(__file__).resolve().parent.parent / "examples")
+        try:
+            info = build_gallery_html(src_dir, args.output, title=args.title)
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"Generated gallery ({info['total_sheets']} sheets, Grade A {info['grade_a_pct']}%, "
+                f"{info['plots_count']} plots): {info['output_path']}"
+            )
+        return 0
 
     if args.command == "cad":
         return handle_cad_command(args)
