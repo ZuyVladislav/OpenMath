@@ -19,6 +19,7 @@ import {
 } from "./api";
 import { AuditModal } from "./components/AuditModal";
 import { BatchVariantsModal } from "./components/BatchVariantsModal";
+import { BeamWizardModal } from "./components/BeamWizardModal";
 import { CadSyncModal } from "./components/CadSyncModal";
 import { CalculatorFormModal } from "./components/CalculatorFormModal";
 import { ChecksDrawer } from "./components/ChecksDrawer";
@@ -301,6 +302,7 @@ export const App: React.FC = () => {
   const [showFitsCalc, setShowFitsCalc] = useState(false);
   const [showMohrCircle, setShowMohrCircle] = useState(false);
   const [showSectionCalc, setShowSectionCalc] = useState(false);
+  const [showBeamWizard, setShowBeamWizard] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1393,6 +1395,10 @@ export const App: React.FC = () => {
           setShowSectionCalc(false);
           return;
         }
+        if (showBeamWizard) {
+          setShowBeamWizard(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1537,6 +1543,7 @@ export const App: React.FC = () => {
     showFitsCalc,
     showMohrCircle,
     showSectionCalc,
+    showBeamWizard,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -2413,6 +2420,13 @@ export const App: React.FC = () => {
         labelEn: "Cross-Section Properties Calculator (I-Beam / Channel / Pipe / RHS)...",
         keywords: "section ibeam channel pipe box rhs ix wx сечение двутавр швеллер труба гсп момент инерции",
         run: () => setShowSectionCalc(true),
+      },
+      {
+        id: "beam_wizard",
+        labelRu: "Калькулятор балки и эпюр Q / M / w (⏥ Балка)...",
+        labelEn: "Beam Calculator & Q / M / w Diagrams Wizard...",
+        keywords: "beam q m w bending moment shear deflection cantilever балка эпюра момент прогиб консоль",
+        run: () => setShowBeamWizard(true),
       },
       {
         id: "import_csv",
@@ -3326,6 +3340,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowSectionCalc(true)}
               >
                 {t("math.sectionCalc")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный калькулятор балки с живыми эпюрами Q(x), M(x), w(x)"
+                onClick={() => setShowBeamWizard(true)}
+              >
+                {t("math.beamWizard")}
               </button>
               <button
                 type="button"
@@ -4453,6 +4475,15 @@ export const App: React.FC = () => {
             showToast("Характеристика сечения вставлена на лист");
           }}
           onClose={() => setShowSectionCalc(false)}
+        />
+      )}
+      {showBeamWizard && (
+        <BeamWizardModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула изгибающего момента балки вставлена на лист");
+          }}
+          onClose={() => setShowBeamWizard(false)}
         />
       )}
       {showSheetTests && (
