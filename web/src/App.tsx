@@ -14,7 +14,7 @@ import {
   type ExportFormat,
 } from "./api";
 import { AuditModal } from "./components/AuditModal";
-import { BatchModal } from "./components/BatchModal";
+import { BatchVariantsModal } from "./components/BatchVariantsModal";
 import { CadSyncModal } from "./components/CadSyncModal";
 import { ChecksDrawer } from "./components/ChecksDrawer";
 import { CommandPalette, type CommandActionItem } from "./components/CommandPalette";
@@ -248,6 +248,15 @@ export const App: React.FC = () => {
   const [showDepGraph, setShowDepGraph] = useState(false);
   const [showDoctor, setShowDoctor] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 2600);
+  }, []);
   const [snapshotBaseline, setSnapshotBaseline] = useState<{
     worksheet: Worksheet;
     savedAt: string;
@@ -1063,6 +1072,10 @@ export const App: React.FC = () => {
           setShowAudit(false);
           return;
         }
+        if (showBatch) {
+          setShowBatch(false);
+          return;
+        }
         if (showHotkeys) {
           setShowHotkeys(false);
           return;
@@ -1185,6 +1198,7 @@ export const App: React.FC = () => {
     showDiff,
     showDoctor,
     showAudit,
+    showBatch,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -1389,14 +1403,48 @@ export const App: React.FC = () => {
     [commitWorksheet]
   );
 
-  const handleCopyLatex = useCallback((region: Region) => {
-    const tex = region.latex || region.expression || "";
-    if (!tex) return;
+  const copyTextReliable = useCallback((text: string) => {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      void navigator.clipboard.writeText(tex).catch(() => {});
+      void navigator.clipboard.writeText(text).catch(() => {});
+      return;
     }
-    setStatus("LaTeX скопирован");
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch {
+      // ignore clipboard restriction in headless context
+    }
   }, []);
+
+  const handleCopyLatex = useCallback(
+    (region: Region) => {
+      const tex = region.latex || region.expression || "";
+      if (!tex) return;
+      copyTextReliable(tex);
+      setStatus("Скопировано как LaTeX");
+      showToast(`Скопировано как LaTeX: ${tex.slice(0, 48)}`);
+    },
+    [copyTextReliable, showToast]
+  );
+
+  const handleCopyValue = useCallback(
+    (region: Region) => {
+      const valText = region.result?.display_value
+        ? `${region.result.display_value}${region.result.unit ? ` ${region.result.unit}` : ""}`
+        : region.expression || "";
+      if (!valText) return;
+      copyTextReliable(valText);
+      setStatus(`Скопировано значение: ${valText}`);
+      showToast(`Скопировано значение: ${valText.slice(0, 48)}`);
+    },
+    [copyTextReliable, showToast]
+  );
 
   const handleToggleSubstitution = useCallback(
     (region: Region) => {
@@ -1461,7 +1509,7 @@ export const App: React.FC = () => {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|вал|зубч|редуктор|фланц|подшип|сосуд|устал)/.test(key)) {
         groups[1].items.push(ex);
-      } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|гидрав|тепло|теплообмен)/.test(key)) {
+      } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|aerospace|isa_|orbital|гидрав|тепло|теплообмен|аэро|орбит|атмосфер)/.test(key)) {
         groups[2].items.push(ex);
       } else if (/(elec|cable|pue|rlc|pv_wind|microgrid|электр|кабел|пуэ|солнеч|ветро|микросет)/.test(key)) {
         groups[3].items.push(ex);
@@ -2329,6 +2377,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowDepGraph(true)}
               >
                 {t("math.depGraph")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Мастер пакетного расчёта вариантов (серия, таблица, CSV и ZIP)"
+                onClick={() => setShowBatch(true)}
+              >
+                {t("math.batchWizard")}
               </button>
               <button
                 type="button"
@@ -3202,7 +3258,18 @@ export const App: React.FC = () => {
       )}
 
       {showBatch && (
-        <BatchModal worksheet={worksheet} onClose={() => setShowBatch(false)} />
+        <BatchVariantsModal
+          worksheet={worksheet}
+          onApplyVariant={(updatedWs, variantName) => {
+            setPast((h) => [...h.slice(-49), worksheet]);
+            setFuture([]);
+            setWorksheet(updatedWs);
+            triggerEvaluate(updatedWs);
+            setStatus(`Применён вариант: ${variantName}`);
+            showToast(`Применён вариант: ${variantName}`);
+          }}
+          onClose={() => setShowBatch(false)}
+        />
       )}
       {showCad && (
         <CadSyncModal
@@ -3335,9 +3402,15 @@ export const App: React.FC = () => {
           onDuplicate={handleDuplicateRegion}
           onDelete={handleDeleteRegion}
           onCopyLatex={handleCopyLatex}
+          onCopyValue={handleCopyValue}
           onToggleSubstitution={handleToggleSubstitution}
           onToggleSlider={handleToggleSlider}
         />
+      )}
+      {toastMessage && (
+        <div className="om-toast" role="status" aria-live="polite" data-testid="om-toast">
+          {toastMessage}
+        </div>
       )}
     </div>
     </I18nContext.Provider>
