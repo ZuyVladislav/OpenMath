@@ -1,0 +1,357 @@
+{
+  "schema_version": "1.0",
+  "title": "2D тепловой МКЭ-расчет алюминиевого радиатора (конвекция Робина и тепловыделение)",
+  "author": "Инженер-теплотехник",
+  "description": "Стационарный 2D МКЭ-расчет температурного поля основания алюминиевого радиатора (Al 6063) с контактом силового IGBT-модуля, внутренним тепловыделением и принудительной воздушной конвекцией (граничное условие Робина). Включает генерацию регулярной треугольной CST-сетки fem_rect_mesh, решение fem_thermal_2d, проверку предельной температуры и теплового потока, а также визуализацию температурного поля (plot_type: mesh2d).",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "width_mm": 210.0,
+    "height_mm": 297.0,
+    "margin_top_mm": 18.0,
+    "margin_bottom_mm": 18.0,
+    "margin_left_mm": 20.0,
+    "margin_right_mm": 10.0,
+    "show_grid": true,
+    "grid_step_mm": 5.0,
+    "gost_frame": false,
+    "gost_stamp": {
+      "document_code": "ОМ-ТМ-27",
+      "title": "2D тепловой МКЭ-расчет алюминиевого радиатора",
+      "organization": "КБ Теплофизики и РЭА",
+      "author": "Инженер-теплотехник",
+      "checker": "Гл. специалист",
+      "sheet_number": 1,
+      "sheets_total": 2
+    },
+    "precision": 4,
+    "origin": 0,
+    "header_text": "2D тепловой МКЭ-расчет алюминиевого радиатора силовой электроники",
+    "footer_text": "КБ Теплофизики и РЭА · Тепловой расчет",
+    "header_date": "2026",
+    "show_page_numbers": true
+  },
+  "regions": [
+    {
+      "id": "r_h1",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 14.0,
+      "width": 170.0,
+      "text": "1. Исходные данные основания алюминиевого радиатора (сплав Al 6063)",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_L",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 28.0,
+      "width": 78.0,
+      "expression": "L := 120 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_H",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 28.0,
+      "width": 82.0,
+      "expression": "H := 40 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_t",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 42.0,
+      "width": 78.0,
+      "expression": "t_pl := 10 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_k",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 42.0,
+      "width": 82.0,
+      "expression": "k_al := 200 W / (m * K)",
+      "operator": "define"
+    },
+    {
+      "id": "r_qgen",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 56.0,
+      "width": 78.0,
+      "expression": "q_gen := 6.5 * 10^5 W / m^3",
+      "operator": "define"
+    },
+    {
+      "id": "r_hconv",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 56.0,
+      "width": 82.0,
+      "expression": "h_conv := 140 W / (m^2 * K)",
+      "operator": "define"
+    },
+    {
+      "id": "r_Thot",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 70.0,
+      "width": 78.0,
+      "expression": "T_hot := 85",
+      "operator": "define"
+    },
+    {
+      "id": "r_Tamb",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 70.0,
+      "width": 82.0,
+      "expression": "T_amb := 25",
+      "operator": "define"
+    },
+    {
+      "id": "r_Tadm",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 84.0,
+      "width": 78.0,
+      "expression": "T_adm := 105 degC",
+      "operator": "define"
+    },
+    {
+      "id": "r_qadm",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 84.0,
+      "width": 82.0,
+      "expression": "q_adm := 80000 W / m^2",
+      "operator": "define"
+    },
+    {
+      "id": "r_h2",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 102.0,
+      "width": 170.0,
+      "text": "2. Генерация треугольной CST-сетки и решение 2D стационарной задачи теплопроводности",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_nx",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 116.0,
+      "width": 78.0,
+      "expression": "n_x := 15",
+      "operator": "define"
+    },
+    {
+      "id": "r_ny",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 116.0,
+      "width": 82.0,
+      "expression": "n_y := 5",
+      "operator": "define"
+    },
+    {
+      "id": "r_mesh",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 130.0,
+      "width": 170.0,
+      "expression": "mesh := fem_rect_mesh(L, H, n_x, n_y)",
+      "operator": "define"
+    },
+    {
+      "id": "r_nodes",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 144.0,
+      "width": 78.0,
+      "expression": "nodes := fem_mesh_nodes(mesh)",
+      "operator": "define"
+    },
+    {
+      "id": "r_elems",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 144.0,
+      "width": 82.0,
+      "expression": "elems := fem_mesh_elements(mesh)",
+      "operator": "define"
+    },
+    {
+      "id": "r_bct",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 158.0,
+      "width": 78.0,
+      "expression": "bc_t := [[\"left\", T_hot]]",
+      "operator": "define"
+    },
+    {
+      "id": "r_bcc",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 158.0,
+      "width": 82.0,
+      "expression": "bc_c := [[\"right\", h_conv, T_amb], [\"top\", h_conv, T_amb]]",
+      "operator": "define"
+    },
+    {
+      "id": "r_sol",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 172.0,
+      "width": 170.0,
+      "expression": "tres := fem_thermal_2d(nodes, elems, k_al, t_pl, bc_t, q_gen, bc_c)",
+      "operator": "define"
+    },
+    {
+      "id": "r_h3",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 190.0,
+      "width": 170.0,
+      "text": "3. Анализ температурного поля и тепловые проверки допустимого перегрева",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_tmax",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 204.0,
+      "width": 78.0,
+      "expression": "T_max := fem_thermal_t_max(tres)",
+      "operator": "define_eval",
+      "result_unit": "degC",
+      "show_substitution": false
+    },
+    {
+      "id": "r_tmin",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 204.0,
+      "width": 82.0,
+      "expression": "T_min := fem_thermal_t_min(tres)",
+      "operator": "define_eval",
+      "result_unit": "degC",
+      "show_substitution": false
+    },
+    {
+      "id": "r_qmax",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 228.0,
+      "width": 78.0,
+      "expression": "q_max := fem_thermal_flux_max(tres)",
+      "operator": "define_eval",
+      "result_unit": "W / m^2",
+      "show_substitution": false
+    },
+    {
+      "id": "r_etaq",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 228.0,
+      "width": 82.0,
+      "expression": "eta_q := q_max / q_adm",
+      "operator": "define_eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk_t",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 250.0,
+      "width": 78.0,
+      "expression": "T_max <= T_adm",
+      "operator": "eval"
+    },
+    {
+      "id": "r_chk_q",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 250.0,
+      "width": 82.0,
+      "expression": "q_max <= q_adm",
+      "operator": "eval"
+    },
+    {
+      "id": "r_p2_h1",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 16.0,
+      "width": 170.0,
+      "text": "4. Тепловая карта основания радиатора (2D МКЭ, T [°C])",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_p2_desc",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 30.0,
+      "width": 170.0,
+      "text": "На тепловой карте представлено распределение стационарной температуры по 150 треугольным конечным элементам (96 узлов) при контакте с источником 85 °C слева, объемном тепловыделении и конвективном охлаждении на верхней и правой гранях.",
+      "text_style": "body"
+    },
+    {
+      "id": "r_mesh_plot",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 56.0,
+      "width": 170.0,
+      "height": 115.0,
+      "plot_type": "mesh2d",
+      "plot_title": "Температурное поле алюминиевого радиатора T [°C]",
+      "plot_exprs": [
+        "tres"
+      ]
+    },
+    {
+      "id": "r_p2_out",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 184.0,
+      "width": 170.0,
+      "text": "Вывод: максимальная температура основания радиатора не превышает допустимый порог 105 °C, плотность теплового потока находится в допустимых пределах. Принудительный воздушный обдув верхней и правой граней обеспечивает стабильный теплоотвод с запасом.",
+      "text_style": "body"
+    }
+  ]
+}
