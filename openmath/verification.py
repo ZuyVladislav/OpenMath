@@ -428,6 +428,35 @@ def run_verification_benchmarks() -> VerificationBookReport:
             ),
             "res",
         ),
+        # 27. Joukowsky direct water hammer (v=2 m/s, c=1200 m/s, rho=1000 kg/m^3 -> 2.400 MPa)
+        (
+            "VB-27",
+            "Гидравлика (Жуковский)",
+            "Прямой гидроудар в стальном трубопроводе (v=2 м/с, c=1200 м/с)",
+            "Joukowsky: dP = rho * c * v = 2.400 MPa",
+            "MPa",
+            2.4,
+            0.01,
+            Sheet("VB27").define_eval(
+                "res := water_hammer_joukowsky(2 m/s, 1200 m/s, 1000 kg/m^3, 100 m, 0.1 s, 'dP_max')",
+                unit="MPa",
+            ),
+            "res",
+        ),
+        # 28. Rankine active earth pressure coefficient (phi=30 deg -> Ka = 1/3)
+        (
+            "VB-28",
+            "Геотехника (Рэнкин)",
+            "Коэффициент активного давления грунта при phi=30° (Ka = 1/3)",
+            "Rankine: Ka = (1 - sin(30°)) / (1 + sin(30°)) = 1/3",
+            "-",
+            1.0 / 3.0,
+            0.01,
+            Sheet("VB28").define_eval(
+                "res := retaining_wall_rankine(4 m, 18 kN/m^3, 30 deg, 2.8 m, 240 kN/m, 0.45, 0, 'K_a')"
+            ),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

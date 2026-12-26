@@ -14,6 +14,12 @@ from openmath.standards.building_mep import (
     manning_open_channel,
     sprinkler_flow_calc,
 )
+from openmath.standards.civil_infra import (
+    retaining_wall_rankine,
+    road_curve_superelevation,
+    road_stopping_distance,
+    water_hammer_joukowsky,
+)
 from openmath.standards.composites_hvac_pro import (
     clt_laminate_analysis,
     heat_pump_cop,
@@ -504,6 +510,15 @@ def make_standards_builtins() -> dict[str, Any]:
         "чпу_точение": cnc_turning_params,
         "sheet_metal_bending": sheet_metal_bending,
         "гибка_листа": sheet_metal_bending,
+        # Civil infrastructure: Rankine retaining walls, road curves (SP 34) & Joukowsky water hammer
+        "retaining_wall_rankine": retaining_wall_rankine,
+        "подпорная_стена": retaining_wall_rankine,
+        "road_curve_superelevation": road_curve_superelevation,
+        "вираж_дороги": road_curve_superelevation,
+        "road_stopping_distance": road_stopping_distance,
+        "остановочный_путь": road_stopping_distance,
+        "water_hammer_joukowsky": water_hammer_joukowsky,
+        "гидроудар_жуковский": water_hammer_joukowsky,
     }
 
 
@@ -588,8 +603,11 @@ __all__ = [
     "quaternion_mul",
     "rankine_ka",
     "rankine_kp",
+    "retaining_wall_rankine",
     "rlc_impedance",
     "rlc_resonance",
+    "road_curve_superelevation",
+    "road_stopping_distance",
     "robot_fk_2r",
     "robot_ik_2r",
     "rot_matrix_3d",
@@ -643,6 +661,7 @@ __all__ = [
     "vessel_shell_thickness",
     "vib_natural_freq",
     "vib_transmissibility",
+    "water_hammer_joukowsky",
     "water_prop",
     "weld_fillet_capacity",
     "weld_fillet_leg",
