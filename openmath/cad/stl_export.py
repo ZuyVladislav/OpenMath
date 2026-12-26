@@ -22,7 +22,7 @@ from openmath.cad.base import CadBridgeError, convert_parameter_for_cad
 from openmath.cad.sync import extract_worksheet_cad_parameters
 from openmath.models import Worksheet
 
-STL_PART_KINDS: tuple[str, ...] = ("shaft", "ibeam", "flange", "plate")
+STL_PART_KINDS: tuple[str, ...] = ("shaft", "ibeam", "flange", "plate", "spur_gear", "pressure_vessel")
 
 Vec3 = tuple[float, float, float]
 Tri3 = tuple[Vec3, Vec3, Vec3]
@@ -561,6 +561,98 @@ def _build_plate_mesh(dims: dict[str, float], segments: int) -> list[Tri3]:
     return tris
 
 
+def _build_spur_gear_mesh(dims: dict[str, float]) -> list[Tri3]:
+    """Build a watertight 3D spur gear with involute-approximated teeth and central bore."""
+    m = float(dims["m"])
+    z = max(6, round(float(dims["z"])))
+    b_w = float(dims["b_w"])
+    d_bore = float(dims["d_bore"])
+
+    if m <= 0 or b_w <= 0 or d_bore <= 0:
+        raise CadBridgeError("Spur gear dimensions (m, b_w, d_bore) must be strictly positive.")
+
+    r_root = 0.5 * m * max(2.0, z - 2.5)
+    r_tip = 0.5 * m * (z + 2.0)
+    r_bore = 0.5 * d_bore
+
+    if r_bore >= r_root - 0.5:
+        raise CadBridgeError(
+            f"Spur gear bore radius ({r_bore:.2f} mm) must be smaller than root radius ({r_root:.2f} mm)."
+        )
+
+    # 4 perimeter vertices per tooth -> 1-to-1 radial pairing with bore vertices (0 T-junctions, 100% watertight)
+    step = 2.0 * math.pi / z
+    # Symmetric tooth profile fractions within [0, step): root -> tip_start -> tip_end -> root_end
+    tooth_pattern = (
+        (0.14, r_root),
+        (0.32, r_tip),
+        (0.68, r_tip),
+        (0.86, r_root),
+    )
+
+    outer_xy: list[tuple[float, float]] = []
+    inner_xy: list[tuple[float, float]] = []
+    for k in range(z):
+        base_ang = k * step
+        for frac, rad in tooth_pattern:
+            ang = base_ang + frac * step
+            ca, sa = math.cos(ang), math.sin(ang)
+            outer_xy.append((rad * ca, rad * sa))
+            inner_xy.append((r_bore * ca, r_bore * sa))
+
+    n_pts = len(outer_xy)
+    bo = [(x, y, 0.0) for x, y in outer_xy]
+    to = [(x, y, b_w) for x, y in outer_xy]
+    bi = [(x, y, 0.0) for x, y in inner_xy]
+    ti = [(x, y, b_w) for x, y in inner_xy]
+
+    tris: list[Tri3] = []
+    for i in range(n_pts):
+        j = (i + 1) % n_pts
+        # Top face (+Z)
+        tris.append((ti[i], to[i], to[j]))
+        tris.append((ti[i], to[j], ti[j]))
+        # Bottom face (-Z)
+        tris.append((bi[i], bo[j], bo[i]))
+        tris.append((bi[i], bi[j], bo[j]))
+        # Outer tooth contour (outward)
+        tris.append((bo[i], bo[j], to[j]))
+        tris.append((bo[i], to[j], to[i]))
+        # Inner bore wall (inward toward Z-axis)
+        tris.append((bi[i], ti[j], bi[j]))
+        tris.append((bi[i], ti[i], ti[j]))
+    return tris
+
+
+def _build_pressure_vessel_mesh(dims: dict[str, float], segments: int) -> list[Tri3]:
+    """Build a watertight 3D horizontal/vertical cylindrical pressure vessel with 2:1 elliptical heads (GOST 6533)."""
+    d_in = float(dims["D_in"])
+    l_cyl = float(dims["L_cyl"])
+    s_wall = float(dims["s_wall"])
+
+    if d_in <= 0 or l_cyl <= 0 or s_wall <= 0:
+        raise CadBridgeError("Pressure vessel dimensions (D_in, L_cyl, s_wall) must be strictly positive.")
+
+    r_out = 0.5 * d_in + s_wall
+    h_head = 0.25 * d_in + s_wall  # Standard 2:1 ellipsoidal head (GOST 6533 / ASME VIII)
+    z_bot = -0.5 * l_cyl
+    z_top = 0.5 * l_cyl
+    n_head = max(8, int(segments) // 3)
+
+    profile: list[tuple[float, float]] = [(0.0, z_bot - h_head)]
+    # Bottom elliptical head from pole (-pi/2) to equator (0)
+    for k in range(1, n_head + 1):
+        th = -0.5 * math.pi + (0.5 * math.pi) * (k / n_head)
+        profile.append((r_out * math.cos(th), z_bot + h_head * math.sin(th)))
+    # Top elliptical head from equator (0) to pole (+pi/2)
+    for k in range(0, n_head):
+        th = (0.5 * math.pi) * (k / n_head)
+        profile.append((r_out * math.cos(th), z_top + h_head * math.sin(th)))
+    profile.append((0.0, z_top + h_head))
+
+    return _revolve_closed_profile(profile, segments=segments)
+
+
 def serialize_stl_ascii(triangles: list[Tri3], solid_name: str = "openmath_part") -> bytes:
     """Serialize triangles to standard ASCII STL with computed outward unit normals."""
     safe_name = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in (solid_name or "openmath_part"))
@@ -602,6 +694,8 @@ _PART_DEFAULTS: dict[str, dict[str, float]] = {
     "ibeam": {"h_beam": 200.0, "b_flange": 100.0, "s_web": 5.2, "t_flange": 8.4, "L_span": 1000.0},
     "flange": {"D_outer": 220.0, "d_bore": 108.0, "D_bolt": 180.0, "d_hole": 18.0, "t_flange": 20.0, "n_bolts": 8.0},
     "plate": {"L_plate": 240.0, "B_plate": 160.0, "t_plate": 12.0, "d_hole": 18.0, "pitch_x": 140.0, "pitch_y": 90.0},
+    "spur_gear": {"m": 4.0, "z": 24.0, "b_w": 30.0, "d_bore": 28.0},
+    "pressure_vessel": {"D_in": 1000.0, "L_cyl": 2000.0, "s_wall": 14.0},
 }
 
 _PARAM_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -633,6 +727,17 @@ _PARAM_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
         "d_hole": ("d_hole",),
         "pitch_x": ("pitch_x", "px"),
         "pitch_y": ("pitch_y", "py"),
+    },
+    "spur_gear": {
+        "m": ("m", "m_n", "module"),
+        "z": ("z", "z_1", "z_2", "z_teeth"),
+        "b_w": ("b_w", "b_gear", "b"),
+        "d_bore": ("d_bore", "d_shaft", "d_hub"),
+    },
+    "pressure_vessel": {
+        "D_in": ("D_in", "D_i", "D_vessel", "D"),
+        "L_cyl": ("L_cyl", "L_vessel", "L"),
+        "s_wall": ("s_wall", "s_shell", "s_calc", "s"),
     },
 }
 
@@ -700,6 +805,10 @@ def build_gost_part_stl(
         tris = _build_ibeam_mesh(dims)
     elif k == "flange":
         tris = _build_flange_mesh(dims, segments=segments)
+    elif k == "spur_gear":
+        tris = _build_spur_gear_mesh(dims)
+    elif k == "pressure_vessel":
+        tris = _build_pressure_vessel_mesh(dims, segments=segments)
     else:
         tris = _build_plate_mesh(dims, segments=segments)
 
