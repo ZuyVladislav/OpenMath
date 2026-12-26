@@ -229,7 +229,8 @@ export type ExportFormat =
   | "markdown"
   | "html"
   | "python"
-  | "matlab";
+  | "matlab"
+  | "bom";
 
 const EXPORT_EXT: Record<ExportFormat, string> = {
   mcdx: "mcdx",
@@ -241,6 +242,7 @@ const EXPORT_EXT: Record<ExportFormat, string> = {
   html: "html",
   python: "py",
   matlab: "m",
+  bom: "xlsx",
 };
 
 export async function downloadExport(ws: Worksheet, format: ExportFormat): Promise<void> {

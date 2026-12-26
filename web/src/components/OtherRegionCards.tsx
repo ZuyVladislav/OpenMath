@@ -113,17 +113,18 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
     });
   };
 
-  // Excel clipboard paste (TSV / multi-row paste)
+  // Excel / CSV clipboard paste (TSV or multi-line CSV paste with auto-expanding grid)
   const handleCellPaste = (e: React.ClipboardEvent<HTMLInputElement>, startR: number, startC: number) => {
     const text = e.clipboardData.getData("text/plain");
-    if (!text || (!text.includes("\t") && !text.includes("\n"))) return;
+    if (!text || (!text.includes("\t") && !text.includes("\n") && !text.includes(";"))) return;
     e.preventDefault();
-    const pastedRows = text
+    const lines = text
       .replace(/\r/g, "")
       .split("\n")
-      .filter((line) => line.length > 0)
-      .map((line) => line.split("\t"));
-    if (pastedRows.length === 0) return;
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) return;
+    const delim = text.includes("\t") ? "\t" : text.includes(";") ? ";" : ",";
+    const pastedRows = lines.map((line) => line.split(delim));
 
     const neededRows = Math.max(region.rows.length, startR + pastedRows.length);
     const neededCols = Math.max(colCount, startC + Math.max(...pastedRows.map((r) => r.length)));
@@ -138,6 +139,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
       });
     });
     onChange({ ...region, headers: nextHeaders, column_units: nextUnits, rows: nextRows });
+    setImportNote(`Вставлено из буфера: ${pastedRows.length}×${Math.max(...pastedRows.map((r) => r.length))}`);
   };
 
   const runTableImport = async (file: File) => {
@@ -239,32 +241,44 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           >
             Автоширина
           </button>
-          {selected && (
-            <>
-              <button type="button" className="om-mini-btn" onClick={addRow}>
-                + Стр
-              </button>
-              <button
-                type="button"
-                className="om-mini-btn"
-                disabled={region.rows.length <= 1}
-                onClick={removeLastRow}
-              >
-                − Стр
-              </button>
-              <button type="button" className="om-mini-btn" onClick={addCol}>
-                + Стлб
-              </button>
-              <button
-                type="button"
-                className="om-mini-btn"
-                disabled={colCount <= 1}
-                onClick={removeLastCol}
-              >
-                − Стлб
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            className="om-mini-btn"
+            aria-label="Добавить строку"
+            title="Добавить строку в конец таблицы"
+            onClick={addRow}
+          >
+            + Строка
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            aria-label="Удалить строку"
+            title="Удалить последнюю строку"
+            disabled={region.rows.length <= 1}
+            onClick={removeLastRow}
+          >
+            − Строка
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            aria-label="Добавить столбец"
+            title="Добавить столбец справа"
+            onClick={addCol}
+          >
+            + Столбец
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            aria-label="Удалить столбец"
+            title="Удалить последний столбец"
+            disabled={colCount <= 1}
+            onClick={removeLastCol}
+          >
+            − Столбец
+          </button>
         </div>
       </div>
       <table className="om-eng-table">

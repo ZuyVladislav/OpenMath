@@ -3527,3 +3527,91 @@ body,
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+/* Dependency Graph Modal (W26) */
+.om-depgraph-modal {
+  width: min(920px, 95vw);
+  max-height: 90vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-depgraph-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.om-depgraph-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.om-dep-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1.5px solid #111827;
+  background: #ffffff;
+}
+
+.om-dep-dot-in {
+  border-style: dashed;
+}
+
+.om-dep-dot-mid {
+  border-color: #1d4ed8;
+}
+
+.om-dep-dot-out {
+  border-color: #b91c1c;
+}
+
+.om-depgraph-canvas {
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: #ffffff;
+  overflow: auto;
+  max-height: 54vh;
+  padding: 6px;
+}
+
+.om-depgraph-inspector {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.om-depgraph-insp-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.om-depgraph-insp-info code {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.om-depgraph-chains {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
