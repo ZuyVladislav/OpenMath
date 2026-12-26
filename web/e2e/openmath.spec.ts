@@ -2983,4 +2983,80 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W42: Interactive MohrCircleModal (120/40/30 -> 130/30/50 + SVG + insert), DXF flange_drawing/beam_elevation, and 256-function Handbook", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open MohrCircleModal -> input 120 / 40 / 30 -> verify sigma_1 = 130, sigma_2 = 30, tau_max = 50 & SVG -> insert on sheet
+    await page.getByRole("button", { name: "◯ Круг Мора" }).click();
+    const mohrDialog = page.getByRole("dialog", { name: "Круг Мора (2D напряжённое состояние)" });
+    await expect(mohrDialog).toBeVisible();
+    await mohrDialog.getByLabel("σ_x (МПа)").fill("120");
+    await mohrDialog.getByLabel("σ_y (МПа)").fill("40");
+    await mohrDialog.getByLabel("τ_xy (МПа)").fill("30");
+
+    await expect(mohrDialog.getByTestId("mohr-svg")).toBeVisible();
+    const resTable = mohrDialog.getByTestId("mohr-results");
+    await expect(resTable).toContainText("130.00");
+    await expect(resTable).toContainText("30.00");
+    await expect(resTable).toContainText("50.00");
+
+    await mohrDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(mohrDialog).toHaveCount(0);
+    await expect(page.locator(".om-res-tex", { hasText: /130/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify flange_drawing & beam_elevation options in CadSyncModal 2D DXF selector
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await expect(cadDialog).toBeVisible();
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+    const dxfSel = cadDialog.getByLabel("Профиль 2D DXF");
+    await expect(dxfSel).toBeVisible({ timeout: 10_000 });
+    await expect(dxfSel.locator('option[value="flange_drawing"]')).toContainText("flange_drawing");
+    await expect(dxfSel.locator('option[value="beam_elevation"]')).toContainText("beam_elevation");
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+    await expect(cadDialog).toHaveCount(0);
+
+    // 3. Verify 256 functions & W35 entries in HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:25[6-9]|2[6-9]\d|[3-9]\d\d)/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "principal_stresses_3d",
+      "mohr_circle_2d",
+      "polygon_section_props",
+      "spline_arc_length",
+      "convex_hull_area",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

@@ -43,6 +43,7 @@ import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { MathSymbolsPalette, type SymbolInsertItem } from "./components/MathSymbolsPalette";
 import { MatrixEditorModal } from "./components/MatrixEditorModal";
+import { MohrCircleModal } from "./components/MohrCircleModal";
 import { NewSheetModal } from "./components/NewSheetModal";
 import { OptimizeModal } from "./components/OptimizeModal";
 import { OutlineDrawer } from "./components/OutlineDrawer";
@@ -296,6 +297,7 @@ export const App: React.FC = () => {
   const [showMatrixEditor, setShowMatrixEditor] = useState(false);
   const [showSymbolsPalette, setShowSymbolsPalette] = useState(false);
   const [showFitsCalc, setShowFitsCalc] = useState(false);
+  const [showMohrCircle, setShowMohrCircle] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1380,6 +1382,10 @@ export const App: React.FC = () => {
           setShowFitsCalc(false);
           return;
         }
+        if (showMohrCircle) {
+          setShowMohrCircle(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1522,6 +1528,7 @@ export const App: React.FC = () => {
     showMatrixEditor,
     showSymbolsPalette,
     showFitsCalc,
+    showMohrCircle,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -2375,6 +2382,13 @@ export const App: React.FC = () => {
         labelEn: "ISO 286 / GOST 25346 Limits & Fits Calculator...",
         keywords: "iso286 gost 25346 fits tolerance h7 g6 посадки допуски зазор натяг",
         run: () => setShowFitsCalc(true),
+      },
+      {
+        id: "mohr_circle",
+        labelRu: "Круг Мора (2D напряжённое состояние, σ₁/σ₂/τ_max/Мизес)...",
+        labelEn: "Mohr's Circle (2D Plane Stress, σ₁/σ₂/τ_max/von Mises)...",
+        keywords: "mohr circle stress tensor principal von mises круг мора напряжения мизес",
+        run: () => setShowMohrCircle(true),
       },
       {
         id: "examples_gallery",
@@ -3265,6 +3279,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowFitsCalc(true)}
               >
                 {t("math.fitsCalc")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный Круг Мора 2D (главные напряжения σ₁/σ₂, τ_max, Мизес)"
+                onClick={() => setShowMohrCircle(true)}
+              >
+                {t("math.mohrCircle")}
               </button>
               <button
                 type="button"
@@ -4373,6 +4395,15 @@ export const App: React.FC = () => {
             showToast("Формула посадки ГОСТ 25346 вставлена на лист");
           }}
           onClose={() => setShowFitsCalc(false)}
+        />
+      )}
+      {showMohrCircle && (
+        <MohrCircleModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула Круга Мора вставлена на лист");
+          }}
+          onClose={() => setShowMohrCircle(false)}
         />
       )}
       {showSheetTests && (
