@@ -618,6 +618,27 @@ def _om_prog_setrow(arr: Any, row_idx: Any, val: Any, origin: int = 0) -> Any:
     return get_ureg().Quantity(out, out_u) if out_u is not None else out
 
 
+def _om_prog_sqrt(x: Any) -> Any:
+    """Pint- and object-array-aware square root inside Mathcad program blocks."""
+    ureg = get_ureg()
+    if isinstance(x, pint.Quantity):
+        mag = x.magnitude
+        if isinstance(mag, np.ndarray):
+            arr = np.asarray(mag)
+            res = np.sqrt(arr.astype(complex) if np.any(arr < 0) else arr.astype(float))
+            return ureg.Quantity(res, x.units ** 0.5)
+        v = complex(mag) if (isinstance(mag, (int, float, np.number)) and float(mag) < 0) else mag
+        return ureg.Quantity(np.sqrt(v), x.units ** 0.5)
+    if isinstance(x, np.ndarray) and x.dtype == object:
+        out = np.empty(x.shape, dtype=object)
+        for idx in np.ndindex(x.shape):
+            out[idx] = _om_prog_sqrt(x[idx])
+        return out
+    if isinstance(x, (list, tuple)):
+        return [_om_prog_sqrt(el) for el in x]
+    return np.sqrt(x)
+
+
 class _MathcadProgramRewriter(ast.NodeTransformer):
     """Rewrite Mathcad program AST for auto-growing array assignment, ORIGIN indexing, and implicit returns."""
 
@@ -640,9 +661,10 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         return stmts
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
-        # First scan all subscripted / matcol / matrow targets and detect whether each
-        # local array is read as an input BEFORE being written
+        # First scan all assigned targets (subscripted arrays, matcol/matrow, and plain locals)
+        # and detect whether each is read BEFORE being written (e.g. `Si ← Si(U)` shadowing an outer function).
         local_arrs: set[str] = set()
+        local_plain: set[str] = set()
         read_before_write: set[str] = set()
         for sub in ast.walk(node):
             if isinstance(sub, ast.Assign):
@@ -656,6 +678,8 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                         and sub.value.func.id in ("__om_setcol__", "__om_setrow__")
                     ):
                         local_arrs.add(tgt.id)
+                    elif isinstance(tgt, ast.Name):
+                        local_plain.add(tgt.id)
                 # Exclude the self-argument of __om_setcol__(M, ...) from read_before_write
                 if (
                     isinstance(sub.value, ast.Call)
@@ -676,7 +700,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         assert isinstance(node, ast.FunctionDef)
         node.body = self._rewrite_body_return(node.body)
 
-        # Pre-initialize any local arrays that might not exist in enclosing scope
+        # Pre-initialize local arrays and any plain locals that shadow an outer name while reading it
         arg_names = {a.arg for a in node.args.args}
         init_stmts: list[ast.stmt] = [
             ast.Assign(
@@ -702,6 +726,17 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 ast.Assign(
                     targets=[ast.Name(id=aname, ctx=ast.Store())],
                     value=init_val,
+                )
+            )
+        for sname in sorted((local_plain & read_before_write) - local_arrs - arg_names):
+            init_stmts.append(
+                ast.Assign(
+                    targets=[ast.Name(id=sname, ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id="__om_init_arr__", ctx=ast.Load()),
+                        args=[ast.Constant(value=sname)],
+                        keywords=[],
+                    ),
                 )
             )
         node.body = init_stmts + node.body
@@ -1009,7 +1044,7 @@ def execute_program_block(
         "np": np,
         "pi": math.pi,
         "e": math.e,
-        "sqrt": np.sqrt,
+        "sqrt": _om_prog_sqrt,
         "sin": np.sin,
         "cos": np.cos,
         "tan": np.tan,
@@ -1041,7 +1076,7 @@ def execute_program_block(
         "mm", "cm", "m", "km", "kg", "g", "tonne", "metric_ton", "s", "ms", "min", "hour",
         "N", "kN", "MN", "Pa", "kPa", "MPa", "GPa",
         "W", "kW", "MW", "J", "kJ", "deg", "rad", "rpm", "Hz", "V", "A", "ohm",
-        "inch", "ft", "psi", "ksi", "kip", "lbf", "lb", "tf",
+        "inch", "ft", "psi", "ksi", "kip", "lbf", "lb", "tf", "mol", "mole", "debye",
     ):
         try:
             ns[u_sym] = ureg.Quantity(1.0, parse_unit(u_sym))

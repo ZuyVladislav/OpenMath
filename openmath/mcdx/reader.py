@@ -99,8 +99,37 @@ def _normalize_unit_label(raw: str) -> str:
     return s
 
 
+_COLLIDING_SUB_IDS: set[str] = set()
+
+
+def _extract_id_raw_parts(el: etree._Element) -> tuple[str, str, bool]:
+    """Return (concatenated_name, subscript_marked_name, has_subscript) for an <ml:id> element."""
+    plain_parts: list[str] = []
+    marked_parts: list[str] = []
+    has_sub = False
+
+    def _walk(node: etree._Element, in_sub: bool = False) -> None:
+        nonlocal has_sub
+        if node.text:
+            plain_parts.append(node.text)
+            marked_parts.append(f"__sub_{node.text}" if in_sub else node.text)
+        for ch in node:
+            ctag = localname(ch.tag).lower()
+            child_is_sub = in_sub or ("sub" in ctag)
+            if "sub" in ctag:
+                has_sub = True
+            _walk(ch, child_is_sub)
+            if ch.tail:
+                plain_parts.append(ch.tail)
+                marked_parts.append(f"__sub_{ch.tail}" if in_sub else ch.tail)
+
+    _walk(el, False)
+    return "".join(plain_parts).strip(), "".join(marked_parts).strip(), has_sub
+
+
 def _extract_id_text(el: etree._Element) -> str:
     """Extract identifier name from <ml:id>, preserving Mathcad subscript, UNIT, and CONSTANT label semantics."""
+    plain_raw, marked_raw, has_sub = _extract_id_raw_parts(el)
     parts: list[str] = []
     if el.text:
         parts.append(el.text)
@@ -131,7 +160,10 @@ def _extract_id_text(el: etree._Element) -> str:
         return "inf"
     if name == "%":
         return "%"
-    return _sanitize_var_name(name)
+    sanitized = _sanitize_var_name(name)
+    if has_sub and sanitized in _COLLIDING_SUB_IDS and marked_raw != plain_raw:
+        return _sanitize_var_name(marked_raw)
+    return sanitized
 
 
 def _parse_ml_node(el: etree._Element | None) -> str:
@@ -725,6 +757,8 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
             sub_lines.append(f"{spad}return {_parse_ml_node(ch[0])}")
         elif tag == "if" and len(ch) >= 2:
             tags_in = [localname(c.tag) for c in ch]
+            tags_in_low = [t.lower() for t in tags_in]
+            has_trailing_else = ("else" in tags_in_low) or ("otherwise" in tags_in_low)
             if "test" in tags_in or "then" in tags_in:
                 for c in ch:
                     ct = localname(c.tag)
@@ -736,8 +770,11 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
                         _emit_body(c, cur_indent + 4)
                         sub_lines.extend(lines[before:])
                         del lines[before:]
-                    elif ct in ("elseIf", "alsoIf"):
-                        kw = "elif" if ct == "elseIf" else "if"
+                    elif ct.lower() in ("elseif", "alsoif"):
+                        # When an <ml:if> chain ends with <ml:else>/<ml:otherwise>, <ml:alsoif>
+                        # acts as part of the same guarded chain so the final else only triggers
+                        # if none of the preceding branches matched.
+                        kw = "elif" if (ct.lower() == "elseif" or has_trailing_else) else "if"
                         ec_s = ""
                         then_els = []
                         for sc in c:
@@ -770,14 +807,14 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
                 del lines[before:]
                 for extra in ch[2:]:
                     etag = localname(extra.tag)
-                    if etag in ("else", "otherwise"):
+                    if etag.lower() in ("else", "otherwise"):
                         sub_lines.append(f"{spad}else")
                         before = len(lines)
                         _emit_body(extra, cur_indent + 4)
                         sub_lines.extend(lines[before:])
                         del lines[before:]
-                    elif etag in ("elseIf", "alsoIf") and len(extra) >= 2:
-                        kw = "elif" if etag == "elseIf" else "if"
+                    elif etag.lower() in ("elseif", "alsoif") and len(extra) >= 2:
+                        kw = "elif" if etag.lower() == "elseif" else "if"
                         sub_lines.append(f"{spad}{kw} {_parse_ml_node(extra[0])}")
                         before = len(lines)
                         _emit_body(extra[1], cur_indent + 4)
@@ -901,6 +938,16 @@ def _read_header_footer_text(zf: zipfile.ZipFile, part_name: str, rels_name: str
 
 def read_mcdx(path: str | pathlib.Path) -> Worksheet:
     """Import a PTC Mathcad Prime `.mcdx` file into an OpenMath `Worksheet`."""
+    global _COLLIDING_SUB_IDS
+    prev_colliding = _COLLIDING_SUB_IDS
+    _COLLIDING_SUB_IDS = set()
+    try:
+        return _read_mcdx_impl(path)
+    finally:
+        _COLLIDING_SUB_IDS = prev_colliding
+
+
+def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
     p = pathlib.Path(path).resolve()
     with zipfile.ZipFile(p, "r") as zf:
         rels = _parse_rels(zf, "mathcad/_rels/worksheet.xml.rels")
@@ -954,6 +1001,24 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
 
         regions: list[Region] = []
         ws_root = etree.fromstring(zf.read("mathcad/worksheet.xml"))
+        # Detect Mathcad identifier collisions where both plain `M0` and subscripted `M<Subscript>0`
+        # appear in the same worksheet (distinct variables in Mathcad Prime).
+        plain_ids: set[str] = set()
+        sub_ids: set[str] = set()
+        for id_el in ws_root.xpath(".//*[local-name()='id']"):
+            lbl_u = (id_el.get("labels") or "").upper()
+            if lbl_u in ("UNIT", "CONSTANT"):
+                continue
+            p_raw, m_raw, h_sub = _extract_id_raw_parts(id_el)
+            if not p_raw:
+                continue
+            s_name = _sanitize_var_name(p_raw)
+            if h_sub and m_raw != p_raw:
+                sub_ids.add(s_name)
+            else:
+                plain_ids.add(s_name)
+        global _COLLIDING_SUB_IDS
+        _COLLIDING_SUB_IDS = plain_ids & sub_ids
         regs_containers = ws_root.xpath("./*[local-name()='regions']")
         region_els = _iter_regions(regs_containers[0]) if regs_containers else []
 

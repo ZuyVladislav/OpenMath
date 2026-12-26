@@ -81,7 +81,14 @@ def _sqrt_fn(x):
     if isinstance(x, pint.Quantity):
         return x ** 0.5
     if isinstance(x, np.ndarray):
+        if x.dtype == object:
+            out = np.empty(x.shape, dtype=object)
+            for idx in np.ndindex(x.shape):
+                out[idx] = _sqrt_fn(x[idx])
+            return out
         return np.sqrt(x)
+    if isinstance(x, (list, tuple)):
+        return [_sqrt_fn(el) for el in x]
     if isinstance(x, complex):
         import cmath
         return cmath.sqrt(x)
@@ -497,7 +504,43 @@ def _transpose_fn(m):
     return np.transpose(np.asarray(m))
 
 
-def _stack_fn(*args):
+def _stack_or_augment(args: tuple[Any, ...], axis: int) -> Any:
+    """Pint-aware Mathcad stack (axis=0) / augment (axis=1).
+
+    Preserves physical units when all arguments share compatible dimensionality
+    (treating bare scalar/array zeros as zero in the target unit, matching Mathcad Prime).
+    """
+    ureg = get_ureg()
+    first_q = next((a for a in args if isinstance(a, pint.Quantity)), None)
+    if first_q is not None:
+        u0 = first_q.units
+        compat_arrs: list[np.ndarray] = []
+        all_compat = True
+        for a in args:
+            if isinstance(a, pint.Quantity):
+                try:
+                    v = np.asarray(a.to(u0).magnitude, dtype=float)
+                except Exception:
+                    all_compat = False
+                    break
+            else:
+                v_raw = np.asarray(a)
+                if v_raw.dtype != object and np.all(v_raw == 0):
+                    v = np.zeros_like(v_raw, dtype=float)
+                elif u0 == ureg.dimensionless:
+                    v = np.asarray(v_raw, dtype=float)
+                else:
+                    all_compat = False
+                    break
+            if v.ndim == 0:
+                v = v.reshape(1, 1)
+            elif v.ndim == 1:
+                v = v.reshape(-1, 1)
+            compat_arrs.append(v)
+        if all_compat and compat_arrs:
+            stacked = np.vstack(compat_arrs) if axis == 0 else np.hstack(compat_arrs)
+            return ureg.Quantity(stacked, u0)
+
     arrs = []
     for a in args:
         v = np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a)
@@ -506,19 +549,15 @@ def _stack_fn(*args):
         elif v.ndim == 1:
             v = v.reshape(-1, 1)
         arrs.append(v)
-    return np.vstack(arrs)
+    return np.vstack(arrs) if axis == 0 else np.hstack(arrs)
+
+
+def _stack_fn(*args):
+    return _stack_or_augment(args, axis=0)
 
 
 def _augment_fn(*args):
-    arrs = []
-    for a in args:
-        v = np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a)
-        if v.ndim == 0:
-            v = v.reshape(1, 1)
-        elif v.ndim == 1:
-            v = v.reshape(-1, 1)
-        arrs.append(v)
-    return np.hstack(arrs)
+    return _stack_or_augment(args, axis=1)
 
 
 def _flatten_1d_with_unit(arr: Any) -> tuple[np.ndarray, Any]:
@@ -1619,7 +1658,19 @@ def _format_value(
             return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
         def _to_nested(x: Any) -> Any:
             if isinstance(x, pint.Quantity):
-                return _to_nested(x.magnitude)
+                try:
+                    xq = simplify_quantity(
+                        x, target_unit, si_base_default=si_base_default, unit_system=unit_system
+                    )
+                    return _to_nested(xq.magnitude)
+                except Exception:
+                    if si_base_default:
+                        try:
+                            xq = simplify_quantity(x, "", si_base_default=True, unit_system=unit_system)
+                            return _to_nested(xq.magnitude)
+                        except Exception:
+                            pass
+                    return _to_nested(x.magnitude)
             if isinstance(x, np.ndarray):
                 return [_to_nested(el) for el in x.tolist()]
             if isinstance(x, list):
@@ -1628,12 +1679,18 @@ def _format_value(
                 return x.item()
             return x
         arr_list = _to_nested(val)
-        return arr_list, str(arr_list), "", str(arr_list)
+        return arr_list, str(arr_list), target_unit if target_unit else "", str(arr_list)
 
     if isinstance(val, (list, tuple)):
         def _to_json_nested(x: Any) -> Any:
             if isinstance(x, pint.Quantity):
-                return _to_json_nested(x.magnitude)
+                try:
+                    xq = simplify_quantity(
+                        x, target_unit, si_base_default=si_base_default, unit_system=unit_system
+                    )
+                    return _to_json_nested(xq.magnitude)
+                except Exception:
+                    return _to_json_nested(x.magnitude)
             if isinstance(x, np.ndarray):
                 return [_to_json_nested(el) for el in x.tolist()]
             if isinstance(x, (list, tuple)):
@@ -1642,7 +1699,7 @@ def _format_value(
                 return x.item()
             return x
         clean_list = _to_json_nested(val)
-        return clean_list, str(clean_list), "", str(clean_list)
+        return clean_list, str(clean_list), target_unit if target_unit else "", str(clean_list)
 
     if isinstance(val, bool):
         s = "true" if val else "false"
