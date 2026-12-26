@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 28 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 30 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.3.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **28/28 PASSED** (max relative error `0.0006%`, total runtime `425.8 ms`)
+- **Result:** **30/30 PASSED** (max relative error `0.0006%`, total runtime `422.6 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -36,6 +36,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-26 | Листовая штамповка (DIN 6935) | Припуск на гиб листа 90° (t=2 мм, R=3 мм, K=0.40) | `BA = (pi/2) * (R + K * t) = 1.9 * pi mm` | mm | 5.9690 | 5.9690 | 0.0001% | 0.01% | **PASS** |
 | VB-27 | Гидравлика (Жуковский) | Прямой гидроудар в стальном трубопроводе (v=2 м/с, c=1200 м/с) | `Joukowsky: dP = rho * c * v = 2.400 MPa` | MPa | 2.4000 | 2.4000 | 0.0000% | 0.01% | **PASS** |
 | VB-28 | Геотехника (Рэнкин) | Коэффициент активного давления грунта при phi=30° (Ka = 1/3) | `Rankine: Ka = (1 - sin(30°)) / (1 + sin(30°)) = 1/3` | - | 0.3333 | 0.3333 | 0.0001% | 0.01% | **PASS** |
+| VB-29 | Теория корабля (Остойчивость) | Метацентрическая высота прямоугольного понтона (BM=1.5м, KB=1.0м, KG=1.5м) | `GM = KB + I_wp / V_disp - KG = 1.000 m` | m | 1.0000 | 1.0000 | 0.0000% | 0.01% | **PASS** |
+| VB-30 | Лучистый теплообмен (Стефан-Больцман) | Ослабление лучистого потока 1 тепловым экраном (Q1 / Q0 = 0.5) | `Incropera & DeWitt: Q_N / Q_0 = 1 / (N + 1) = 0.5000` | - | 0.5000 | 0.5000 | 0.0000% | 0.01% | **PASS** |
 
 ## Reproducing
 

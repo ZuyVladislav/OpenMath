@@ -52,6 +52,8 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.standards.fits_and_batteries": (35, "Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок"),
     "openmath.standards.manufacturing_cnc": (36, "Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка)"),
     "openmath.standards.civil_infra": (37, "Инфраструктура, подпорные стены Рэнкина, дороги СП 34 и гидроудар Жуковского"),
+    "openmath.standards.marine_cryo_shield": (38, "Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами"),
+    "openmath.standards.oil_gas_geo": (39, "Нефтегаз (API 5C3, газопроводы Веймута) и свайные фундаменты СП 24.13330"),
 }
 
 

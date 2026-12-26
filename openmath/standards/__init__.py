@@ -121,7 +121,17 @@ from openmath.standards.manufacturing_cnc import (
     cnc_turning_params,
     sheet_metal_bending,
 )
+from openmath.standards.marine_cryo_shield import (
+    cryo_boiloff_rate,
+    radiation_heat_transfer,
+    vessel_stability_gm,
+)
 from openmath.standards.materials import material_prop
+from openmath.standards.oil_gas_geo import (
+    casing_burst_collapse,
+    gas_pipeline_weymouth,
+    sp24_driven_pile_capacity,
+)
 from openmath.standards.piping_hvac import (
     pipe_heat_loss_per_m,
     pipe_insulation_surface_temp,
@@ -519,6 +529,20 @@ def make_standards_builtins() -> dict[str, Any]:
         "остановочный_путь": road_stopping_distance,
         "water_hammer_joukowsky": water_hammer_joukowsky,
         "гидроудар_жуковский": water_hammer_joukowsky,
+        # Marine vessel stability, cryogenic LNG boil-off & thermal radiation shields
+        "vessel_stability_gm": vessel_stability_gm,
+        "остойчивость_судна": vessel_stability_gm,
+        "cryo_boiloff_rate": cryo_boiloff_rate,
+        "крио_испаряемость": cryo_boiloff_rate,
+        "radiation_heat_transfer": radiation_heat_transfer,
+        "лучистый_теплообмен": radiation_heat_transfer,
+        # Oil & gas tubulars (API 5C3), Weymouth pipelines & SP 24 driven piles
+        "casing_burst_collapse": casing_burst_collapse,
+        "обсадная_труба": casing_burst_collapse,
+        "gas_pipeline_weymouth": gas_pipeline_weymouth,
+        "газопровод_веймут": gas_pipeline_weymouth,
+        "sp24_driven_pile_capacity": sp24_driven_pile_capacity,
+        "сп24_свая": sp24_driven_pile_capacity,
     }
 
 
@@ -532,12 +556,14 @@ __all__ = [
     "bearing_life_l10h",
     "belt_v_drive",
     "brayton_cycle_efficiency",
+    "casing_burst_collapse",
     "clt_laminate_analysis",
     "cnc_milling_params",
     "cnc_turning_params",
     "column_baseplate_check",
     "compressor_isentropic",
     "corrosion_allowance",
+    "cryo_boiloff_rate",
     "db_sum",
     "dh_transform",
     "duct_dynamic_pressure",
@@ -559,6 +585,7 @@ __all__ = [
     "eurocode_steel",
     "fan_power",
     "footing_edge_pressure",
+    "gas_pipeline_weymouth",
     "gear_bending_stress",
     "gear_contact_stress",
     "gear_spur_geometry",
@@ -601,6 +628,7 @@ __all__ = [
     "pump_specific_speed",
     "pv_array_output",
     "quaternion_mul",
+    "radiation_heat_transfer",
     "rankine_ka",
     "rankine_kp",
     "retaining_wall_rankine",
@@ -636,6 +664,7 @@ __all__ = [
     "sp20_wind_load",
     "sp22_m_factors",
     "sp22_soil_resistance",
+    "sp24_driven_pile_capacity",
     "sp63_beam_rebar_area",
     "sp63_concrete",
     "sp63_cracking_moment",
@@ -659,6 +688,7 @@ __all__ = [
     "vessel_head_thickness",
     "vessel_mawp",
     "vessel_shell_thickness",
+    "vessel_stability_gm",
     "vib_natural_freq",
     "vib_transmissibility",
     "water_hammer_joukowsky",

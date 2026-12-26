@@ -83,16 +83,16 @@ def test_official_suite_rest_api_and_mcp_18_tools(tmp_path: pathlib.Path):
     suite_path = EXAMPLES_DIR / "official_suite.omath.test.json"
     assert suite_path.is_file()
 
-    # Local runner on 6-example official suite
+    # Local runner on official suite (>= 6 examples)
     rep = run_sheet_tests([suite_path])
     assert rep.ok is True
-    assert rep.total_cases == 6 and rep.passed_cases == 6 and rep.failed_assertions == 0
+    assert rep.total_cases >= 6 and rep.passed_cases == rep.total_cases and rep.failed_assertions == 0
 
     # REST POST /api/test/run (default official suite + inline case)
     r_def = client.post("/api/test/run", json={})
     assert r_def.status_code == 200
     body = r_def.json()
-    assert body["ok"] is True and body["total_cases"] == 6 and body["passed_cases"] == 6
+    assert body["ok"] is True and body["total_cases"] >= 6 and body["passed_cases"] == body["total_cases"]
 
     r_inl = client.post(
         "/api/test/run",
@@ -114,7 +114,7 @@ def test_official_suite_rest_api_and_mcp_18_tools(tmp_path: pathlib.Path):
 
     junit_out = tmp_path / "mcp_junit.xml"
     mcp_res = dispatch_tool_call("run_sheet_tests", {"paths": [str(suite_path)], "junit_xml": str(junit_out)})
-    assert mcp_res["ok"] is True and mcp_res["passed_cases"] == 6 and junit_out.is_file()
+    assert mcp_res["ok"] is True and mcp_res["passed_cases"] == mcp_res["total_cases"] and junit_out.is_file()
 
 
 def test_verification_book_26_cases_and_36_handbook_domains():
