@@ -2532,4 +2532,87 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W36: Sheet Regression Test Runner (.omath.test.json), truss3d plot type, 212-function Handbook (CNC & BVP/Lyapunov), and Fit A4 Width zoom", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Sheet Regression Test Runner from Document & GOST tab -> generate -> Run -> PASS -> Download .omath.test.json
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await page.getByRole("button", { name: "✓ Тесты" }).click();
+    const testDialog = page.getByRole("dialog", { name: "Инженерные автотесты расчёта" });
+    await expect(testDialog).toBeVisible();
+    await expect(testDialog).toHaveAttribute("aria-modal", "true");
+
+    await testDialog.getByRole("button", { name: "+ Из текущих результатов" }).click();
+    await testDialog.getByRole("button", { name: "▶ Запустить тесты" }).click();
+    const resPanel = testDialog.getByTestId("sheet-test-results");
+    await expect(resPanel).toBeVisible({ timeout: 10_000 });
+    await expect(resPanel).toContainText("PASS");
+    await expect(resPanel).toContainText("M_max");
+
+    const specDlPromise = page.waitForEvent("download");
+    await testDialog.getByRole("button", { name: "↓ .omath.test.json" }).click();
+    const specDl = await specDlPromise;
+    expect(specDl.suggestedFilename().toLowerCase()).toMatch(/\.omath\.test\.json$/);
+    await page.keyboard.press("Escape");
+    await expect(testDialog).toHaveCount(0);
+
+    // 2. Verify truss3d plot type option in PlotRegionCard
+    await page.getByRole("button", { name: "Графики" }).click();
+    await page.getByRole("button", { name: "+ 2D График XY" }).click();
+    await expect(page.locator('select option[value="truss3d"]').first()).toHaveText(
+      "3D ферма (изометрия)"
+    );
+
+    // 3. Verify quick Fit A4 Width / 100% zoom toggle in bottom statusbar
+    const fitBtn = page.getByRole("button", { name: "Переключить зум По ширине A4 / 100%" });
+    await expect(fitBtn).toHaveText("По ширине A4");
+    await fitBtn.click();
+    await expect(fitBtn).toHaveText("100%");
+    await fitBtn.click();
+    await expect(fitBtn).toHaveText("По ширине A4");
+
+    // 4. Verify 212 functions & W30/W41 entries in HandbookModal
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*21[2-9]|Всего функций:\s*2[2-9]\d/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "cnc_milling_params",
+      "cnc_turning_params",
+      "sheet_metal_bending",
+      "bvp_solve_2nd",
+      "nonlinear_system_solve",
+      "matrix_sqrt",
+      "matrix_log",
+      "lyapunov_solve",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
