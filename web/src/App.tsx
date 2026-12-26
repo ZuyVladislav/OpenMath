@@ -29,6 +29,12 @@ import {
 import { DependencyGraphModal } from "./components/DependencyGraphModal";
 import { DiffModal } from "./components/DiffModal";
 import { DoctorModal } from "./components/DoctorModal";
+import {
+  EXAMPLE_GROUP_I18N,
+  EXAMPLE_GROUP_ORDER,
+  ExamplesGalleryModal,
+  classifyExampleGroup,
+} from "./components/ExamplesGalleryModal";
 import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HandbookModal } from "./components/HandbookModal";
@@ -291,6 +297,7 @@ export const App: React.FC = () => {
   const [showFitsCalc, setShowFitsCalc] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
+  const [showExamplesGallery, setShowExamplesGallery] = useState(false);
   const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
@@ -1760,30 +1767,15 @@ export const App: React.FC = () => {
 
   const ps = worksheet.page_settings;
   const groupedExamples = useMemo(() => {
-    const groups: Array<{ id: string; label: string; items: ExampleMeta[] }> = [
-      { id: "structural", label: t("exGroup.structural"), items: [] },
-      { id: "mechanical", label: t("exGroup.mechanical"), items: [] },
-      { id: "thermalFluid", label: t("exGroup.thermalFluid"), items: [] },
-      { id: "electrical", label: t("exGroup.electrical"), items: [] },
-      { id: "controlPlots", label: t("exGroup.controlPlots"), items: [] },
-    ];
-    for (const ex of examples) {
-      const key = `${ex.id} ${ex.title}`.toLowerCase();
-      if (/(heatsink|thermal_2d|радиатор)/.test(key)) {
-        groups[2].items.push(ex);
-      } else if (/(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|truss|tripod|von_mises|cfrp|composite|wing_spar|retaining_wall|water_hammer|балк|сопромат|землян|ферм|мачт|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит|подпорн|гидроудар)/.test(key)) {
-        groups[0].items.push(ex);
-      } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(key)) {
-        groups[1].items.push(ex);
-      } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|aerospace|isa_|orbital|гидрав|тепло|теплообмен|аэро|орбит|атмосфер)/.test(key)) {
-        groups[2].items.push(ex);
-      } else if (/(elec|cable|pue|rlc|pv_wind|microgrid|battery|ev_battery|электр|кабел|пуэ|солнеч|ветро|микросет|акб|батаре)/.test(key)) {
-        groups[3].items.push(ex);
-      } else {
-        groups[4].items.push(ex);
-      }
+    const map = new Map<string, { id: string; label: string; items: ExampleMeta[] }>();
+    for (const gid of EXAMPLE_GROUP_ORDER) {
+      map.set(gid, { id: gid, label: t(EXAMPLE_GROUP_I18N[gid]), items: [] });
     }
-    return groups.filter((g) => g.items.length > 0);
+    for (const ex of examples) {
+      const gid = classifyExampleGroup(ex);
+      map.get(gid)!.items.push(ex);
+    }
+    return EXAMPLE_GROUP_ORDER.map((gid) => map.get(gid)!).filter((g) => g.items.length > 0);
   }, [examples, t]);
   const totalVarsCount = useMemo(
     () => extractWorksheetVariables(worksheet.regions).length,
@@ -1891,6 +1883,67 @@ export const App: React.FC = () => {
       setStatus("Готов");
     },
     [worksheet, cancelPendingEval]
+  );
+
+  const handleOpenExampleInNewTab = useCallback(
+    async (exampleId: string) => {
+      if (!exampleId) return;
+      cancelPendingEval();
+      setStatus("Загрузка примера...");
+      const ws = await loadExample(exampleId);
+      cancelPendingEval();
+      const num = tabSeqRef.current++;
+      const newId = `tab_${num}`;
+      const newTab: SheetTabState = {
+        id: newId,
+        worksheet: ws,
+        past: [],
+        future: [],
+        zoom: 1.0,
+        minPages: 1,
+        currentPage: 1,
+        dirty: false,
+      };
+      setSheetTabs((prev) => {
+        const snap = prev.map((tab) =>
+          tab.id === activeSheetTabId
+            ? {
+                ...tab,
+                worksheet,
+                past,
+                future,
+                zoom,
+                minPages,
+                currentPage,
+                dirty: past.length > 0,
+              }
+            : tab
+        );
+        return [...snap, newTab];
+      });
+      setActiveSheetTabId(newId);
+      setWorksheet(ws);
+      setPast([]);
+      setFuture([]);
+      setZoom(1.0);
+      setMinPages(1);
+      setCurrentPage(1);
+      setSelectedIds([]);
+      setCursor(null);
+      setStatus("Готов");
+      showToast(`Открыто в новой вкладке: ${ws.title}`);
+    },
+    [
+      cancelPendingEval,
+      activeSheetTabId,
+      worksheet,
+      past,
+      future,
+      zoom,
+      minPages,
+      currentPage,
+      showToast,
+    ]
   );
 
   const handleTakeSnapshot = useCallback(() => {
@@ -2150,6 +2203,13 @@ export const App: React.FC = () => {
         labelEn: "ISO 286 / GOST 25346 Limits & Fits Calculator...",
         keywords: "iso286 gost 25346 fits tolerance h7 g6 посадки допуски зазор натяг",
         run: () => setShowFitsCalc(true),
+      },
+      {
+        id: "examples_gallery",
+        labelRu: "Галерея инженерных примеров (поиск и отрасли)...",
+        labelEn: "Engineering Examples Gallery (Search & Domains)...",
+        keywords: "examples gallery catalog templates примеры галерея каталог отрасли",
+        run: () => setShowExamplesGallery(true),
       },
       {
         id: "gallery_html",
@@ -2508,6 +2568,15 @@ export const App: React.FC = () => {
                 </optgroup>
               ))}
             </select>
+            <button
+              type="button"
+              className="om-btn"
+              title="Открыть интерактивную галерею официальных примеров с поиском и фильтрами по отраслям"
+              aria-label="Галерея инженерных примеров"
+              onClick={() => setShowExamplesGallery(true)}
+            >
+              {t("top.examplesGallery")}
+            </button>
 
             <input
               ref={fileInputRef}
@@ -4001,6 +4070,14 @@ export const App: React.FC = () => {
           )}
           onInsertUnit={handleInsertQuickUnit}
           onClose={() => setShowQuickUnits(false)}
+        />
+      )}
+      {showExamplesGallery && (
+        <ExamplesGalleryModal
+          examples={examples}
+          onOpenCurrent={handleLoadExampleById}
+          onOpenNewTab={handleOpenExampleInNewTab}
+          onClose={() => setShowExamplesGallery(false)}
         />
       )}
       {showFitsCalc && (

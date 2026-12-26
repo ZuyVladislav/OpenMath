@@ -6,6 +6,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   // Top bar
   "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
+  "top.examplesGallery": { ru: "📚 Каталог", en: "📚 Gallery" },
   "top.import": { ru: "Импорт .mcdx/.ipynb/.sm/.m/.xlsx", en: "Import .mcdx/.ipynb/.sm/.m/.xlsx" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
@@ -110,6 +111,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "diff.pickExample": { ru: "Сравнить с примером...", en: "Compare against example..." },
   "diff.pickTab": { ru: "Сравнить с вкладкой...", en: "Compare with open tab..." },
   "diff.showUnchanged": { ru: "Показать без изменений", en: "Show unchanged" },
+  "diff.dlPdf": { ru: "↓ Протокол (PDF)", en: "↓ Report (PDF)" },
   "diff.dlHtml": { ru: "↓ HTML Diff", en: "↓ HTML Diff" },
   "diff.dlMd": { ru: "↓ Markdown Diff", en: "↓ Markdown Diff" },
   "diff.empty": {
@@ -590,6 +592,18 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "qunits.title": { ru: "Быстрая вставка единиц измерения", en: "Quick Engineering Units Picker" },
   "qunits.modeFormula": { ru: "В формулу (* unit)", en: "Into Formula (* unit)" },
   "qunits.modeOutput": { ru: "В единицу вывода (→ unit)", en: "Output Unit (→ unit)" },
+
+  // Interactive Examples Gallery Modal (W38)
+  "gallery.title": { ru: "Галерея инженерных примеров OpenMath", en: "OpenMath Engineering Examples Gallery" },
+  "gallery.shown": { ru: "Показано", en: "Shown" },
+  "gallery.all": { ru: "Все", en: "All" },
+  "gallery.searchPlaceholder": {
+    ru: "Поиск примера по названию, ГОСТ/СП, МКЭ, теплообмену, гидравлике...",
+    en: "Search example by title, GOST/SP, FEM, thermal, hydraulics, control...",
+  },
+  "gallery.empty": { ru: "Примеры по запросу не найдены", en: "No matching examples found" },
+  "gallery.open": { ru: "Открыть", en: "Open" },
+  "gallery.openNewTab": { ru: "+ В новой вкладке", en: "+ New Tab" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

@@ -2684,4 +2684,76 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W38: Interactive ExamplesGalleryModal (+ New Tab), DiffModal PDF protocol button, and 230-function Handbook (W32/W43)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open ExamplesGalleryModal via "📚 Каталог" button -> filter & search -> "+ В новой вкладке"
+    await page.getByRole("button", { name: "Галерея инженерных примеров" }).click();
+    const galDialog = page.getByRole("dialog", { name: "Галерея инженерных примеров OpenMath" });
+    await expect(galDialog).toBeVisible();
+    await expect(galDialog.locator(".om-gallery-card").first()).toBeVisible();
+
+    await galDialog.getByRole("tab", { name: /Сопромат/i }).click();
+    await galDialog.locator(".om-fn-search-input").fill("bridge");
+    const bridgeCard = galDialog.locator('.om-gallery-card[data-example-id="fem_truss_2d_bridge"]');
+    await expect(bridgeCard).toBeVisible();
+    await bridgeCard.getByRole("button", { name: "+ В новой вкладке" }).click();
+
+    await expect(galDialog).toHaveCount(0);
+    await expect(page.locator(".om-sheet-tab")).toHaveCount(2);
+    await expect(page.locator(".om-title-input")).toHaveValue(/фермы/i, { timeout: 10_000 });
+
+    // 2. Open DiffModal via "⇄ Сравнить вкладки" -> verify "↓ Протокол (PDF)" button is visible & enabled
+    await page.getByRole("button", { name: "⇄ Сравнить вкладки" }).click();
+    const diffDialog = page.getByRole("dialog", { name: "Сравнение ревизий расчёта" });
+    await expect(diffDialog).toBeVisible();
+    const pdfBtn = diffDialog.getByRole("button", { name: "↓ Протокол (PDF)" });
+    await expect(pdfBtn).toBeVisible();
+    await expect(pdfBtn).toBeEnabled({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await expect(diffDialog).toHaveCount(0);
+
+    // 3. Verify 230 functions & W32/W43 entries in HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*23\d/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "fem_truss_modal_2d",
+      "fem_modal_first_freq",
+      "kriging_fit",
+      "kriging_predict",
+      "bayesian_next_point",
+      "vessel_stability_gm",
+      "cryo_boiloff_rate",
+      "radiation_heat_transfer",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
