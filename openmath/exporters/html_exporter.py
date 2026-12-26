@@ -199,7 +199,56 @@ def _render_table_html(region: Region) -> str:
     return "".join(parts)
 
 
-def worksheet_to_html(worksheet: Worksheet, *, auto_evaluate: bool = True) -> str:
+def _render_integrity_stamp_html(ws: Worksheet) -> str:
+    """Render a strict monochrome SHA-256 verification stamp with pure vector SVG barcode."""
+    from openmath.signoff import build_integrity_stamp_summary, sha256_barcode_bits
+
+    info = build_integrity_stamp_summary(ws)
+    digest = info["combined_sha256"]
+    bits = sha256_barcode_bits(digest, max_bytes=14)
+    bar_w = 1.6
+    svg_w = round(len(bits) * bar_w + 8.0, 2)
+    svg_h = 34
+    rects = "".join(
+        f'<rect x="{4.0 + i * bar_w:.2f}" y="2" width="{bar_w:.2f}" height="28" fill="#111"/>'
+        for i, bit in enumerate(bits)
+        if bit
+    )
+    barcode_svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{svg_w}" height="{svg_h}" '
+        f'viewBox="0 0 {svg_w} {svg_h}" role="img" aria-label="SHA-256 barcode">'
+        f'<rect x="0" y="0" width="{svg_w}" height="{svg_h}" fill="#fff"/>{rects}</svg>'
+    )
+    chk_txt = (
+        f"{'PASS' if info['checks_ok'] else 'FAIL'} ({info['checks_passed']}/{info['checks_total']})"
+        if info["checks_total"] > 0
+        else "нет проверок"
+    )
+    author_line = f" | Автор: {html.escape(info['author'])}" if info["author"] else ""
+    return (
+        '<section class="om-integrity-stamp" style="margin-top:20px;border:1px solid #111;padding:10px 12px;'
+        'background:#fff;color:#111;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px;">'
+        '<div>'
+        '<div style="font-weight:700;letter-spacing:0.3px;margin-bottom:4px;">'
+        'ШТАМП ПОДЛИННОСТИ И ВЕРИФИКАЦИИ РАСЧЁТА (SHA-256)</div>'
+        f'<div style="font-family:monospace;font-size:10px;">SHA-256: {html.escape(digest)}</div>'
+        f'<div>Проверки (Design Checks): <strong>{html.escape(chk_txt)}</strong> | '
+        f'Аудит качества: <strong>Grade {html.escape(str(info["audit_grade"]))} ({info["audit_score"]}/100)</strong></div>'
+        f'<div>Сформировано: {html.escape(info["signed_at_utc"])}{author_line}</div>'
+        '</div>'
+        f'<div style="flex-shrink:0;text-align:right;">{barcode_svg}'
+        f'<div style="font-family:monospace;font-size:9px;margin-top:2px;">{html.escape(digest[:16].upper())}</div>'
+        '</div>'
+        '</section>'
+    )
+
+
+def worksheet_to_html(
+    worksheet: Worksheet,
+    *,
+    auto_evaluate: bool = True,
+    signed: bool = False,
+) -> str:
     """Render an OpenMath Worksheet as a 100% standalone offline HTML5 + MathML + SVG report."""
     ws = evaluate_worksheet(worksheet) if auto_evaluate else worksheet
     title = ws.title or "OpenMath Engineering Report"
@@ -302,6 +351,9 @@ def worksheet_to_html(worksheet: Worksheet, *, auto_evaluate: bool = True) -> st
             "</tbody></table>"
         )
 
+    if signed:
+        body_parts.append(_render_integrity_stamp_html(ws))
+
     body_parts.append("</main>")
 
     return (
@@ -324,10 +376,11 @@ def export_html(
     out_path: str | pathlib.Path,
     *,
     auto_evaluate: bool = True,
+    signed: bool = False,
 ) -> pathlib.Path:
     """Export an OpenMath Worksheet to a standalone offline `.html` file."""
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    html_text = worksheet_to_html(worksheet, auto_evaluate=auto_evaluate)
+    html_text = worksheet_to_html(worksheet, auto_evaluate=auto_evaluate, signed=signed)
     dst.write_text(html_text, encoding="utf-8", newline="\n")
     return dst

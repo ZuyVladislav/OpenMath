@@ -498,10 +498,10 @@ class Sheet:
         dst.write_text(text, encoding="utf-8", newline="\n")
         return dst
 
-    def to_pdf(self, path: str | pathlib.Path) -> pathlib.Path:
-        """Export evaluated worksheet to monochrome vector A4/GOST PDF."""
+    def to_pdf(self, path: str | pathlib.Path, *, signed: bool = False) -> pathlib.Path:
+        """Export evaluated worksheet to monochrome vector A4/GOST PDF (with optional SHA-256 stamp)."""
         self._ensure_evaluated()
-        return export_pdf(self._ws, path)
+        return export_pdf(self._ws, path, signed=signed)
 
     def to_docx(self, path: str | pathlib.Path) -> pathlib.Path:
         """Export evaluated worksheet to Word `.docx` with native OMML formulas."""
@@ -518,12 +518,12 @@ class Sheet:
         self._ensure_evaluated()
         return write_mcdx(self._ws, path)
 
-    def to_html(self, path: str | pathlib.Path | None = None) -> str | pathlib.Path:
-        """Export evaluated worksheet to standalone offline HTML string or file."""
+    def to_html(self, path: str | pathlib.Path | None = None, *, signed: bool = False) -> str | pathlib.Path:
+        """Export evaluated worksheet to standalone offline HTML string or file (with optional SHA-256 stamp)."""
         self._ensure_evaluated()
         if path is None:
-            return worksheet_to_html(self._ws, auto_evaluate=False)
-        return export_html(self._ws, path, auto_evaluate=False)
+            return worksheet_to_html(self._ws, auto_evaluate=False, signed=signed)
+        return export_html(self._ws, path, auto_evaluate=False, signed=signed)
 
     def to_latex(
         self,
