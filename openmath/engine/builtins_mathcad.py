@@ -21,6 +21,7 @@ from scipy import optimize as sp_opt
 from scipy import stats as sp_stats
 
 from openmath.engine.bvp_and_nonlinear import make_bvp_and_nonlinear_builtins
+from openmath.engine.contact_fracture_pro import make_contact_fracture_pro_builtins
 from openmath.engine.control_dsp import make_control_dsp_builtins
 from openmath.engine.doe_rsm import make_doe_rsm_builtins
 from openmath.engine.engineering_econ import make_engineering_econ_builtins
@@ -43,6 +44,7 @@ from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.engine.numerical_pro import make_numerical_pro_builtins
 from openmath.engine.ode_signals_pro import make_ode_signals_pro_builtins
 from openmath.engine.optimization import make_optimization_builtins
+from openmath.engine.pde_1d_solvers import make_pde_1d_solvers_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
 from openmath.engine.plasticity_shells import make_plasticity_shells_builtins
 from openmath.engine.state_space_kalman import make_state_space_kalman_builtins
@@ -1594,6 +1596,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_dynamics_newmark_builtins(),
         **make_geometry_tensors_builtins(),
         **make_plasticity_shells_builtins(),
+        **make_contact_fracture_pro_builtins(),
+        **make_pde_1d_solvers_builtins(),
         **make_ode_signals_pro_builtins(),
         **make_bvp_and_nonlinear_builtins(),
         **make_doe_rsm_builtins(),
