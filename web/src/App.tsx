@@ -32,6 +32,7 @@ import { FunctionCatalogDropdown, type FunctionEntry } from "./components/Functi
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
+import { MatrixEditorModal } from "./components/MatrixEditorModal";
 import { NewSheetModal } from "./components/NewSheetModal";
 import { OptimizeModal } from "./components/OptimizeModal";
 import { OutlineDrawer } from "./components/OutlineDrawer";
@@ -280,6 +281,7 @@ export const App: React.FC = () => {
   const [showAudit, setShowAudit] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
   const [showHandbook, setShowHandbook] = useState(false);
+  const [showMatrixEditor, setShowMatrixEditor] = useState(false);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
     label: string;
@@ -732,6 +734,25 @@ export const App: React.FC = () => {
     setStatus(`Выровнено по Y: ${picked.length} блоков`);
   }, [selectedIds, worksheet.regions, commitWorksheet]);
 
+  const handleSnapSelectedToGrid = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const step = Math.max(1, worksheet.page_settings.grid_step_mm || 5);
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: prev.regions.map((r) =>
+        selSet.has(r.id)
+          ? {
+              ...r,
+              x: Math.max(5, Math.min(195, Math.round(r.x / step) * step)),
+              y: Math.max(5, Math.min(280, Math.round(r.y / step) * step)),
+            }
+          : r
+      ),
+    }));
+    setStatus(`Привязано к сетке (${step} мм): ${selectedIds.length} блоков`);
+  }, [selectedIds, worksheet.page_settings.grid_step_mm, commitWorksheet]);
+
   const handleNudgeSelected = useCallback(
     (dxMm: number, dyMm: number) => {
       if (selectedIds.length === 0) return;
@@ -1134,6 +1155,10 @@ export const App: React.FC = () => {
           setShowHandbook(false);
           return;
         }
+        if (showMatrixEditor) {
+          setShowMatrixEditor(false);
+          return;
+        }
         if (showBatch) {
           setShowBatch(false);
           return;
@@ -1262,6 +1287,7 @@ export const App: React.FC = () => {
     showAudit,
     showCalculator,
     showHandbook,
+    showMatrixEditor,
     showBatch,
   ]);
 
@@ -1579,7 +1605,7 @@ export const App: React.FC = () => {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
       if (/(heatsink|thermal_2d|радиатор)/.test(key)) {
         groups[2].items.push(ex);
-      } else if (/(beam|rc_beam|sp63|sp14|seismic|enir|eurocode|fem_|truss|von_mises|cfrp|composite|wing_spar|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин|композит|углепласт)/.test(key)) {
+      } else if (/(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|truss|von_mises|cfrp|composite|wing_spar|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит)/.test(key)) {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(key)) {
         groups[1].items.push(ex);
@@ -1930,6 +1956,13 @@ export const App: React.FC = () => {
         labelEn: "Engineering Function Handbook...",
         keywords: "handbook functions reference gost fem ode справочник функции каталог",
         run: () => setShowHandbook(true),
+      },
+      {
+        id: "insert_matrix",
+        labelRu: "Вставить матрицу / вектор (визуальный конструктор M × N)...",
+        labelEn: "Insert Matrix / Vector (Visual Builder M × N)...",
+        keywords: "matrix vector insert grid tsv матрица вектор вставить конструктор",
+        run: () => setShowMatrixEditor(true),
       },
       {
         id: "import_xlsx",
@@ -2718,6 +2751,14 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                className="om-tool"
+                title="Визуальный конструктор матриц и векторов M × N (с пресетами и Excel TSV)"
+                onClick={() => setShowMatrixEditor(true)}
+              >
+                {t("math.matrixEditor")}
+              </button>
+              <button
+                type="button"
                 className={`om-tool ${snapshotBaseline ? "om-tool-active" : ""}`}
                 title={
                   snapshotBaseline
@@ -3082,34 +3123,6 @@ export const App: React.FC = () => {
               >
                 {t("doc.autoPaginate")}
               </button>
-              {selectedIds.length >= 2 && (
-                <>
-                  <button
-                    type="button"
-                    className="om-tool"
-                    onClick={() => handleAlignSelected("left")}
-                  >
-                    ⇤ Выровнять слева ({selectedIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    className="om-tool"
-                    onClick={() => handleAlignSelected("top")}
-                  >
-                    ⇡ Выровнять сверху
-                  </button>
-                  {selectedIds.length >= 3 && (
-                    <button
-                      type="button"
-                      className="om-tool"
-                      title="Равномерно распределить выбранные блоки по вертикали (Y)"
-                      onClick={handleDistributeSelectedY}
-                    >
-                      {t("doc.distributeY")}
-                    </button>
-                  )}
-                </>
-              )}
               <button
                 type="button"
                 className={`om-tool ${ps.gost_frame ? "om-tool-active" : ""}`}
@@ -3471,6 +3484,49 @@ export const App: React.FC = () => {
         />
       )}
 
+      {!reportMode && selectedIds.length >= 2 && (
+        <div
+          className="om-align-toolbar"
+          role="toolbar"
+          aria-label="Выравнивание выделенных блоков"
+        >
+          <span className="om-align-count">
+            {t("align.selected")}: <strong>{selectedIds.length}</strong>
+          </span>
+          <button
+            type="button"
+            className="om-mini-btn"
+            onClick={() => handleAlignSelected("left")}
+          >
+            {t("align.left")}
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            onClick={() => handleAlignSelected("top")}
+          >
+            {t("align.top")}
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            disabled={selectedIds.length < 3}
+            title="Равномерно распределить выбранные блоки по вертикали (Y)"
+            onClick={handleDistributeSelectedY}
+          >
+            {t("doc.distributeY")}
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            title="Привязать координаты выбранных блоков к шагу сетки"
+            onClick={handleSnapSelectedToGrid}
+          >
+            {t("align.snapGrid")}
+          </button>
+        </div>
+      )}
+
       <div className="om-workspace">
         {!reportMode && (
           <UnitsPalette
@@ -3655,6 +3711,15 @@ export const App: React.FC = () => {
             showToast(`Вставлена функция: ${fn.name}`);
           }}
           onClose={() => setShowHandbook(false)}
+        />
+      )}
+      {showMatrixEditor && (
+        <MatrixEditorModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Матрица вставлена на лист");
+          }}
+          onClose={() => setShowMatrixEditor(false)}
         />
       )}
       {showDoctor && (
