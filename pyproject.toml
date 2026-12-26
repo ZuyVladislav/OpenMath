@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openmath-studio"
-version = "1.2.0"
+version = "1.3.0"
 description = "Open Source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx), with physical units, 2D WYSIWYG canvas, PDF/DOCX (OMML) export, and batch variant generation."
 readme = "README.md"
 license = "Apache-2.0"
