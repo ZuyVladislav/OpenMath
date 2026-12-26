@@ -2293,7 +2293,7 @@ def evaluate_plot_region(
         }
         return [], svg, grid_payload
 
-    # --- 3D FEM Space Truss plot (isometric undeformed + scaled deformed colored by N [kN]) ---
+    # --- 3D FEM Space Truss / Space Frame plot (isometric undeformed + scaled deformed colored by N [kN]) ---
     if ptype == "truss3d":
         exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
         res_obj_3d: dict[str, Any] | None = None
@@ -2302,12 +2302,12 @@ def evaluate_plot_region(
                 val = eval_expr(ex, env)
             except Exception:
                 continue
-            if isinstance(val, dict) and val.get("kind") == "fem_truss_3d":
+            if isinstance(val, dict) and val.get("kind") in ("fem_truss_3d", "fem_frame_3d"):
                 res_obj_3d = val
                 break
         if res_obj_3d is None:
             for v in env.values():
-                if isinstance(v, dict) and v.get("kind") == "fem_truss_3d":
+                if isinstance(v, dict) and v.get("kind") in ("fem_truss_3d", "fem_frame_3d"):
                     res_obj_3d = v
                     break
 
