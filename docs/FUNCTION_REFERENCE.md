@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **36**
-- **Canonical engineering functions:** **180** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **37**
+- **Canonical engineering functions:** **184** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -44,6 +44,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 34. Инженерные сети зданий (освещение СП 52, спринклеры СП 485, каналы Маннинга) (3)
 35. Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок (2)
 36. Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка) (3)
+37. Инфраструктура, подпорные стены Рэнкина, дороги СП 34 и гидроудар Жуковского (4)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -404,6 +405,15 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `cnc_milling_params(D_tool: 'Any', z_teeth: 'Any', Vc: 'Any', fz: 'Any', ap: 'Any', ae: 'Any', kc: 'Any' = 1800.0, eta: 'Any' = 0.8, prop: 'str' = 'P_cut') -> 'pint.Quantity \| float'` | `чпу_фрезерование` | Compute CNC milling spindle speed, feed rate, MRR, cutting force, spindle power, and torque. |
 | `cnc_turning_params(D_part: 'Any', Vc: 'Any', f_rev: 'Any', ap: 'Any', kc: 'Any' = 1800.0, eta: 'Any' = 0.8, r_nose: 'Any' = 0.8, prop: 'str' = 'P_cut') -> 'pint.Quantity \| float'` | `чпу_точение` | Compute CNC turning spindle speed, MRR, tangential force, drive power, and theoretical Ra roughness. |
 | `sheet_metal_bending(thickness: 'Any', bend_radius: 'Any', angle_deg: 'Any', bend_length: 'Any', Rm: 'Any' = 400.0, V_die: 'Any' = 0.0, K_factor: 'Any' = 0.4, prop: 'str' = 'F_bend') -> 'pint.Quantity \| float'` | `гибка_листа` | Compute sheet-metal bend allowance (BA), bend deduction (BD), V-die width, and air-bending force. |
+
+## 37. Инфраструктура, подпорные стены Рэнкина, дороги СП 34 и гидроудар Жуковского
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `retaining_wall_rankine(H_wall: 'Any', gamma_soil: 'Any', phi_deg: 'Any', B_base: 'Any', W_wall: 'Any', mu_base: 'Any' = 0.45, q_surcharge: 'Any' = 0.0, prop: 'str' = 'FOS_sliding') -> 'pint.Quantity \| float \| bool'` | `подпорная_стена` | Evaluate active earth pressure and sliding/overturning safety factors of a retaining wall (Rankine theory). |
+| `road_curve_superelevation(V_kmh: 'Any', R_curve: 'Any', f_lat: 'Any' = 0.15, i_max: 'Any' = 0.06, prop: 'str' = 'i_req') -> 'pint.Quantity \| float \| bool'` | `вираж_дороги` | Compute required highway horizontal curve superelevation and minimum radius per SP 34.13330 / AASHTO. |
+| `road_stopping_distance(V_kmh: 'Any', grade_pct: 'Any' = 0.0, mu_tire: 'Any' = 0.4, t_react: 'Any' = 1.5) -> 'pint.Quantity'` | `остановочный_путь` | Compute highway stopping sight distance (reaction + braking distance) per SP 34.13330 / AASHTO. |
+| `water_hammer_joukowsky(v_flow: 'Any', c_wave: 'Any' = 1200.0, rho: 'Any' = 1000.0, L_pipe: 'Any' = 100.0, t_close: 'Any' = 0.1, prop: 'str' = 'dP_max') -> 'pint.Quantity \| bool'` | `гидроудар_жуковский` | Compute direct or indirect Joukowsky water hammer surge pressure and wave reflection phase. |
 
 ## Regenerating
 
