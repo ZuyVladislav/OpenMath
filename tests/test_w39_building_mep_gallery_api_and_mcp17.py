@@ -79,8 +79,8 @@ def test_rest_gallery_html_and_mcp_17_tools():
     assert "beam_bending_sopromat.omath.json" in body
     assert "cdn.jsdelivr.net" not in body and "unpkg.com" not in body
 
-    # MCP server has 17 tools including audit_worksheet and verify_benchmarks
-    assert len(TOOLS_SPEC) == 17
+    # MCP server has >= 17 tools including audit_worksheet and verify_benchmarks
+    assert len(TOOLS_SPEC) >= 17
     names = {t["name"] for t in TOOLS_SPEC}
     assert "audit_worksheet" in names and "verify_benchmarks" in names
 

@@ -115,25 +115,31 @@ def _extract_var_result(ws: Any, var_name: str, target_unit: str | None = None) 
 def _run_single_case(spec_path: pathlib.Path, case: dict[str, Any]) -> SheetTestCaseResult:
     t0 = time.perf_counter()
     name = str(case.get("name") or spec_path.stem)
+    inline_ws = case.get("worksheet")
     raw_sheet = str(case.get("sheet") or "").strip()
-    if not raw_sheet:
+    if inline_ws is None and not raw_sheet:
         return SheetTestCaseResult(
             name=name,
             spec_file=str(spec_path),
             sheet_path="",
             passed=False,
             elapsed_ms=0.0,
-            error="Missing required 'sheet' path in test specification.",
+            error="Missing required 'sheet' path or inline 'worksheet' in test specification.",
         )
 
-    sheet_p = pathlib.Path(raw_sheet)
-    if not sheet_p.is_absolute():
+    sheet_p = pathlib.Path(raw_sheet) if raw_sheet else pathlib.Path(f"{name}.omath.json")
+    if inline_ws is None and not sheet_p.is_absolute():
         candidate = spec_path.parent / sheet_p
         sheet_p = candidate if candidate.exists() else sheet_p
 
     assertions: list[AssertionResult] = []
     try:
-        ws = load_template(sheet_p)
+        if inline_ws is not None:
+            from openmath.models import Worksheet
+
+            ws = Worksheet.model_validate(inline_ws)
+        else:
+            ws = load_template(sheet_p)
         _apply_input_overrides(ws, case.get("inputs") or {})
         ws = evaluate_worksheet(ws)
 
@@ -264,6 +270,32 @@ def discover_test_specs(paths: list[str | pathlib.Path]) -> list[pathlib.Path]:
             seen.add(rf)
             uniq.append(f)
     return uniq
+
+
+def run_inline_sheet_tests(
+    cases: list[dict[str, Any]],
+    *,
+    base_dir: str | pathlib.Path | None = None,
+) -> SheetTestSuiteReport:
+    """Execute inline engineering test case definitions (used by REST API and MCP tools)."""
+    t0 = time.perf_counter()
+    anchor = (pathlib.Path(base_dir) if base_dir else pathlib.Path.cwd()) / "inline.omath.test.json"
+    case_results = [_run_single_case(anchor, c) for c in cases]
+    total_cases = len(case_results)
+    passed_cases = sum(1 for c in case_results if c.passed)
+    failed_cases = total_cases - passed_cases
+    total_asserts = sum(len(c.assertions) for c in case_results)
+    failed_asserts = sum(sum(1 for a in c.assertions if not a.passed) for c in case_results)
+    return SheetTestSuiteReport(
+        ok=(total_cases > 0 and failed_cases == 0),
+        total_cases=total_cases,
+        passed_cases=passed_cases,
+        failed_cases=failed_cases,
+        total_assertions=total_asserts,
+        failed_assertions=failed_asserts,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        cases=case_results,
+    )
 
 
 def run_sheet_tests(paths: list[str | pathlib.Path]) -> SheetTestSuiteReport:

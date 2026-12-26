@@ -405,6 +405,32 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {},
         },
     },
+    {
+        "name": "run_sheet_tests",
+        "description": (
+            "Run declarative `.omath.test.json` engineering regression tests (or inline test cases) "
+            "with Pint unit assertions, design checks, audit grade thresholds, and optional JUnit XML export."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Paths to `.omath.test.json` files or directories.",
+                },
+                "cases": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Optional inline test case definitions (with `sheet` or `worksheet` and `assertions`).",
+                },
+                "junit_xml": {
+                    "type": "string",
+                    "description": "Optional output path to export JUnit XML report.",
+                },
+            },
+        },
+    },
 ]
 
 
@@ -773,6 +799,26 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from openmath.verification import run_verification_benchmarks
 
         return run_verification_benchmarks().model_dump()
+
+    if name == "run_sheet_tests":
+        from openmath.sheet_tester import run_inline_sheet_tests, run_sheet_tests, write_junit_xml
+
+        cases = args.get("cases") or []
+        paths = args.get("paths") or []
+        if cases:
+            rep = run_inline_sheet_tests(cases)
+        elif paths:
+            rep = run_sheet_tests(paths)
+        else:
+            default_suite = pathlib.Path(__file__).resolve().parent.parent / "examples" / "official_suite.omath.test.json"
+            if not default_suite.is_file():
+                raise ValueError("Provide 'paths' or 'cases' for run_sheet_tests.")
+            rep = run_sheet_tests([default_suite])
+        payload = rep.model_dump()
+        if args.get("junit_xml"):
+            out_j = write_junit_xml(rep, args["junit_xml"])
+            payload["junit_xml_path"] = str(out_j.resolve())
+        return payload
 
     raise KeyError(f"Unknown tool: {name}")
 

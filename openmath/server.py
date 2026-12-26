@@ -45,6 +45,7 @@ from openmath.optimize_sheet import OptimizeRequest, OptimizeResult, optimize_wo
 from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaffold_templates
 from openmath.sdk import import_jupyter_notebook
+from openmath.sheet_tester import SheetTestSuiteReport, run_inline_sheet_tests, run_sheet_tests
 from openmath.signoff import sign_worksheet, verify_worksheet
 from openmath.unit_converter import convert_unit_expression, get_units_catalog
 from openmath.verification import VerificationBookReport, run_verification_benchmarks
@@ -63,6 +64,11 @@ class BatchRequest(BaseModel):
     variants: list[dict[str, Any]] = Field(default_factory=list)
     outputs: list[str] | None = None
     formats: list[str] = Field(default_factory=lambda: ["omath", "mcdx", "pdf", "docx"])
+
+
+class SheetTestRunRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+    cases: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class DiffRequest(BaseModel):
@@ -584,6 +590,20 @@ def create_app() -> FastAPI:
             media_type="text/html; charset=utf-8",
             headers={"Content-Disposition": 'inline; filename="OpenMath Gallery.html"'},
         )
+
+    @app.post("/api/test/run", response_model=SheetTestSuiteReport)
+    def api_test_run(req: SheetTestRunRequest) -> SheetTestSuiteReport:
+        if req.cases:
+            return run_inline_sheet_tests(req.cases, base_dir=EXAMPLES_DIR)
+        if req.paths:
+            try:
+                return run_sheet_tests(req.paths)
+            except (FileNotFoundError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        default_suite = EXAMPLES_DIR / "official_suite.omath.test.json"
+        if default_suite.is_file():
+            return run_sheet_tests([default_suite])
+        raise HTTPException(status_code=400, detail="Provide 'cases' or 'paths' to run engineering regression tests.")
 
     app.include_router(cad_router)
 
