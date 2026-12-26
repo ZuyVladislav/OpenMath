@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { BatchModal } from "./components/BatchModal";
 import { CadSyncModal } from "./components/CadSyncModal";
+import { ChecksDrawer } from "./components/ChecksDrawer";
 import {
   ContextMenu,
   type ContextInsertKind,
@@ -232,6 +233,8 @@ export const App: React.FC = () => {
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
   const [reportMode, setReportMode] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
+  const [showChecks, setShowChecks] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [splitPdf, setSplitPdf] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
   const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
@@ -356,6 +359,39 @@ export const App: React.FC = () => {
       return f.slice(1);
     });
   }, [triggerEvaluate]);
+
+  const historyTimeline = useMemo(() => {
+    const all = [...past, worksheet, ...future];
+    const currentIdx = past.length;
+    const startIdx = Math.max(0, all.length - 15);
+    return {
+      all,
+      currentIdx,
+      entries: all.slice(startIdx).map((ws, offset) => ({
+        index: startIdx + offset,
+        ws,
+        isCurrent: startIdx + offset === currentIdx,
+      })),
+    };
+  }, [past, worksheet, future]);
+
+  const jumpToHistoryIndex = useCallback(
+    (targetIdx: number) => {
+      const all = [...past, worksheet, ...future];
+      if (targetIdx < 0 || targetIdx >= all.length || targetIdx === past.length) {
+        setShowHistory(false);
+        return;
+      }
+      const picked = all[targetIdx];
+      setPast(all.slice(0, targetIdx));
+      setWorksheet(picked);
+      setFuture(all.slice(targetIdx + 1));
+      triggerEvaluate(picked);
+      setShowHistory(false);
+      setStatus(`Откат к ревизии #${targetIdx + 1}`);
+    },
+    [past, worksheet, future, triggerEvaluate]
+  );
 
   // Autosave dirty session to localStorage for crash recovery (1s debounce)
   useEffect(() => {
@@ -583,6 +619,47 @@ export const App: React.FC = () => {
     [selectedIds, worksheet.regions, commitWorksheet]
   );
 
+  const handleDistributeSelectedY = useCallback(() => {
+    if (selectedIds.length < 3) return;
+    const selSet = new Set(selectedIds);
+    const picked = worksheet.regions
+      .filter((r) => selSet.has(r.id))
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+    if (picked.length < 3) return;
+    const minY = picked[0].y;
+    const maxY = picked[picked.length - 1].y;
+    const step = (maxY - minY) / (picked.length - 1);
+    const yById = new Map<string, number>();
+    picked.forEach((r, idx) => {
+      yById.set(r.id, Math.round(minY + step * idx));
+    });
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: prev.regions.map((r) => (yById.has(r.id) ? { ...r, y: yById.get(r.id)! } : r)),
+    }));
+    setStatus(`Выровнено по Y: ${picked.length} блоков`);
+  }, [selectedIds, worksheet.regions, commitWorksheet]);
+
+  const handleNudgeSelected = useCallback(
+    (dxMm: number, dyMm: number) => {
+      if (selectedIds.length === 0) return;
+      const selSet = new Set(selectedIds);
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: prev.regions.map((r) =>
+          selSet.has(r.id)
+            ? {
+                ...r,
+                x: Math.max(5, Math.min(195, Math.round(r.x + dxMm))),
+                y: Math.max(5, Math.min(280, Math.round(r.y + dyMm))),
+              }
+            : r
+        ),
+      }));
+    },
+    [selectedIds, commitWorksheet]
+  );
+
   const handleAutoPaginate = useCallback(() => {
     commitWorksheet((prev) => ({
       ...prev,
@@ -770,7 +847,9 @@ export const App: React.FC = () => {
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.tagName === "MATH-FIELD");
+          target.tagName === "SELECT" ||
+          target.tagName === "MATH-FIELD" ||
+          target.isContentEditable);
       const ctrl = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -807,6 +886,10 @@ export const App: React.FC = () => {
         }
         if (showErrorsPanel) {
           setShowErrorsPanel(false);
+          return;
+        }
+        if (showHistory) {
+          setShowHistory(false);
           return;
         }
         setSelectedIds([]);
@@ -862,6 +945,21 @@ export const App: React.FC = () => {
         } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
           e.preventDefault();
           handleDeleteSelected();
+        } else if (
+          !ctrl &&
+          !e.altKey &&
+          selectedIds.length > 0 &&
+          (e.key === "ArrowUp" ||
+            e.key === "ArrowDown" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight")
+        ) {
+          e.preventDefault();
+          const stepMm = e.shiftKey ? 1 : worksheet.page_settings.grid_step_mm || 5;
+          if (e.key === "ArrowUp") handleNudgeSelected(0, -stepMm);
+          else if (e.key === "ArrowDown") handleNudgeSelected(0, stepMm);
+          else if (e.key === "ArrowLeft") handleNudgeSelected(-stepMm, 0);
+          else if (e.key === "ArrowRight") handleNudgeSelected(stepMm, 0);
         } else if (!ctrl && !e.altKey && cursor) {
           if (e.key === '"') {
             e.preventDefault();
@@ -882,6 +980,7 @@ export const App: React.FC = () => {
     handleCopySelected,
     handlePasteBlocks,
     handleDeleteSelected,
+    handleNudgeSelected,
     handleCreateAt,
     addRegion,
     triggerEvaluate,
@@ -892,6 +991,7 @@ export const App: React.FC = () => {
     searchOpen,
     showErrorsPanel,
     showHotkeys,
+    showHistory,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -1424,12 +1524,32 @@ export const App: React.FC = () => {
               onClick={() => {
                 setSplitPdf((v) => {
                   const next = !v;
-                  if (next) setShowVariables(false);
+                  if (next) {
+                    setShowVariables(false);
+                    setShowChecks(false);
+                  }
                   return next;
                 });
               }}
             >
               {t("ctrl.splitPdf")}
+            </button>
+            <button
+              type="button"
+              className={`om-tool ${showChecks ? "om-tool-active" : ""}`}
+              title="Автоматическая сводка нормативных проверок листа (PASS / FAIL, К_исп %, запас)"
+              onClick={() => {
+                setShowChecks((v) => {
+                  const next = !v;
+                  if (next) {
+                    setShowVariables(false);
+                    setSplitPdf(false);
+                  }
+                  return next;
+                });
+              }}
+            >
+              {t("ctrl.checks")}
             </button>
             <button
               type="button"
@@ -1464,7 +1584,10 @@ export const App: React.FC = () => {
               onClick={() => {
                 setShowVariables((v) => {
                   const next = !v;
-                  if (next) setSplitPdf(false);
+                  if (next) {
+                    setSplitPdf(false);
+                    setShowChecks(false);
+                  }
                   return next;
                 });
               }}
@@ -1525,6 +1648,58 @@ export const App: React.FC = () => {
             >
               ↷
             </button>
+            <div className="om-history-wrap">
+              <button
+                type="button"
+                className={`om-tool ${showHistory ? "om-tool-active" : ""}`}
+                aria-label="История правок"
+                aria-expanded={showHistory}
+                title="История правок (последние 15 состояний Undo/Redo)"
+                onClick={() => setShowHistory((v) => !v)}
+              >
+                ⏱
+              </button>
+              {showHistory && (
+                <div className="om-history-popover" role="dialog" aria-label="История правок">
+                  <div className="om-history-head">
+                    <strong>{t("hist.title")}</strong>
+                    <button
+                      type="button"
+                      className="om-mini-btn"
+                      onClick={() => setShowHistory(false)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  {historyTimeline.all.length <= 1 ? (
+                    <div className="om-fn-empty">{t("hist.empty")}</div>
+                  ) : (
+                    <div className="om-history-list">
+                      {[...historyTimeline.entries].reverse().map((item) => (
+                        <button
+                          key={item.index}
+                          type="button"
+                          className={`om-history-item ${
+                            item.isCurrent ? "om-history-item-current" : ""
+                          }`}
+                          onClick={() => jumpToHistoryIndex(item.index)}
+                        >
+                          <span>
+                            {item.isCurrent ? "● " : ""}
+                            {t("hist.step")} #{item.index + 1}
+                            {item.isCurrent ? ` (${t("hist.current")})` : ""}
+                          </span>
+                          <span className="om-history-meta">
+                            {item.ws.regions.length}{" "}
+                            {lang === "en" ? "blk" : "бл."}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <span className="om-status">{displayStatus}</span>
           </div>
         </div>
@@ -1930,6 +2105,16 @@ export const App: React.FC = () => {
                   >
                     ⇡ Выровнять сверху
                   </button>
+                  {selectedIds.length >= 3 && (
+                    <button
+                      type="button"
+                      className="om-tool"
+                      title="Равномерно распределить выбранные блоки по вертикали (Y)"
+                      onClick={handleDistributeSelectedY}
+                    >
+                      {t("doc.distributeY")}
+                    </button>
+                  )}
                 </>
               )}
               <button
@@ -2339,6 +2524,14 @@ export const App: React.FC = () => {
             precision={ps.precision || 4}
             onSelectRegion={focusAndScrollToRegion}
             onClose={() => setShowVariables(false)}
+          />
+        )}
+        {showChecks && !reportMode && (
+          <ChecksDrawer
+            worksheet={worksheet}
+            selectedId={selectedId}
+            onSelectRegion={focusAndScrollToRegion}
+            onClose={() => setShowChecks(false)}
           />
         )}
         {splitPdf && !reportMode && (

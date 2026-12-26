@@ -26,6 +26,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "ctrl.splitPdf": { ru: "PDF Split", en: "PDF Split" },
   "ctrl.diff": { ru: "Сравнить (Diff)", en: "Compare (Diff)" },
   "ctrl.tornado": { ru: "Торнадо / Риск", en: "Tornado / Risk" },
+  "ctrl.checks": { ru: "Проверки", en: "Checks" },
   "ctrl.signoff": { ru: "Утвердить (SHA-256)", en: "Sign-off (SHA-256)" },
   "ctrl.variables": { ru: "Переменные", en: "Variables" },
   "ctrl.lint": { ru: "Проверить лист (Lint)", en: "Lint Sheet" },
@@ -117,6 +118,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "doc.rulers": { ru: "Линейки мм", en: "mm Rulers" },
   "doc.autoReflow": { ru: "Авто-сдвиг", en: "Auto-Reflow" },
   "doc.autoPaginate": { ru: "Авторазбивка A4", en: "Auto-Paginate A4" },
+  "doc.distributeY": { ru: "↕ Распределить по Y", en: "↕ Distribute Y" },
   "doc.gostFrame": { ru: "ГОСТ-рамка", en: "GOST Frame" },
   "doc.titlePage": { ru: "Титульный лист ГОСТ", en: "GOST Title Page" },
   "doc.portrait": { ru: "A4 Книжная", en: "A4 Portrait" },
@@ -286,6 +288,30 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "vars.colRole": { ru: "Роль", en: "Role" },
   "vars.colValue": { ru: "Значение", en: "Value" },
   "vars.colPage": { ru: "Стр.", en: "Pg." },
+
+  // Design Checks Drawer (W20)
+  "checks.title": { ru: "Нормативные проверки", en: "Design Checks" },
+  "checks.refresh": { ru: "↻ Обновить", en: "↻ Refresh" },
+  "checks.empty": {
+    ru: "Нормативные проверки (≤, ≥, if_cond, k_safety, util_*) на листе не найдены",
+    en: "No normative checks (≤, ≥, if_cond, k_safety, util_*) found on sheet",
+  },
+  "checks.colLabel": { ru: "Проверка", en: "Check" },
+  "checks.colStatus": { ru: "Статус", en: "Status" },
+  "checks.colUtil": { ru: "К_исп", en: "Util." },
+  "checks.colMargin": { ru: "Запас", en: "Margin" },
+  "checks.all": { ru: "Все", en: "All" },
+  "checks.maxUtil": { ru: "Макс. загрузка", en: "Max util." },
+  "checks.fallbackHint": {
+    ru: "Локальный разбор (сервер без /api/checks)",
+    en: "Client fallback (server without /api/checks)",
+  },
+
+  // Edit History popover (W20)
+  "hist.title": { ru: "История правок", en: "Edit History" },
+  "hist.current": { ru: "Текущее состояние", en: "Current state" },
+  "hist.empty": { ru: "История правок пока пуста", en: "No edit history yet" },
+  "hist.step": { ru: "Ревизия", en: "Revision" },
 
   // Split PDF Preview
   "splitPdf.title": { ru: "Предпросмотр PDF A4", en: "Live PDF A4 Preview" },
