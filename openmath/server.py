@@ -27,6 +27,7 @@ from openmath.exporters.bom_exporter import bom_to_csv, bom_to_xlsx_bytes, extra
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.gallery_exporter import render_gallery_html_string
 from openmath.exporters.html_exporter import worksheet_to_html
+from openmath.exporters.ipynb_exporter import worksheet_to_ipynb
 from openmath.exporters.latex_exporter import worksheet_to_latex
 from openmath.exporters.markdown_exporter import worksheet_to_markdown
 from openmath.exporters.matlab_exporter import worksheet_to_matlab
@@ -553,6 +554,15 @@ def create_app() -> FastAPI:
             content=py_src.encode("utf-8"),
             media_type="text/x-python; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="openmath_calc.py"'},
+        )
+
+    @app.post("/api/export/ipynb")
+    def api_export_ipynb(worksheet: Worksheet) -> Response:
+        nb_src = worksheet_to_ipynb(worksheet, auto_evaluate=True)
+        return Response(
+            content=nb_src.encode("utf-8"),
+            media_type="application/x-ipynb+json; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Notebook.ipynb"'},
         )
 
     @app.post("/api/export/matlab")

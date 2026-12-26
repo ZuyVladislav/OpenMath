@@ -973,9 +973,10 @@ def _append_gost_title_page(body: etree._Element, worksheet: Worksheet) -> None:
             ["Проверил", checker_txt, ""],
         ],
     )
+    _add_blank_line(body)
 
     year_txt = (ps.header_date or "").strip() or str(datetime.datetime.now().year)
-    yp = _make_p(body, jc="center", space_before=480, space_after=0)
+    yp = _make_p(body, jc="center", space_before=360, space_after=0)
     _add_run(yp, year_txt, size_pt=12.0)
 
     # Explicit page break after title page
@@ -985,7 +986,196 @@ def _append_gost_title_page(body: etree._Element, worksheet: Worksheet) -> None:
     br.set(f"{_W}type", "page")
 
 
-def export_docx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
+_GOST_CHECK_KIND_LABELS: dict[str, str] = {
+    "inequality": "Неравенство",
+    "verdict": "Условие",
+    "utilization": "Коэф. использования",
+    "safety_factor": "Коэф. запаса",
+}
+
+
+def _append_gost_checks_summary(body: etree._Element, worksheet: Worksheet, tbl_counter: int) -> int:
+    """Append a strict monochrome GOST Design Checks summary table when checks exist (0 shading)."""
+    # Lazy import avoids circular dependency: batch -> docx_exporter -> checks -> batch
+    from openmath.checks import extract_design_checks
+
+    report = extract_design_checks(worksheet, auto_evaluate=False)
+    if report.total_checks <= 0:
+        return tbl_counter
+
+    sec_p = _make_p(body, jc="left", space_before=180, space_after=80, keep_next=True)
+    _add_run(sec_p, "Ведомость проверок расчёта (ГОСТ)", bold=True, size_pt=12.0)
+
+    tbl_counter += 1
+    cap = _make_p(body, jc="left", space_before=80, space_after=60, keep_next=True)
+    _add_run(cap, f"Таблица {tbl_counter} — Ведомость проверок расчёта (ГОСТ)", bold=True, size_pt=11.5)
+
+    rows: list[list[str]] = []
+    for chk in report.checks:
+        kind_lbl = _GOST_CHECK_KIND_LABELS.get(chk.kind, chk.kind)
+        val_txt = chk.display_value or str(chk.value)
+        if chk.unit:
+            val_txt = f"{val_txt} {chk.unit}"
+        metric_parts: list[str] = []
+        if chk.utilization_pct is not None:
+            metric_parts.append(f"{chk.utilization_pct:.1f}%")
+        if chk.margin is not None:
+            metric_parts.append(f"запас {chk.margin:+.3g}")
+        metric_txt = " / ".join(metric_parts) if metric_parts else "-"
+        status_txt = "Выполнено (PASS)" if chk.status == "PASS" else "Нарушено (FAIL)"
+        rows.append([chk.label, kind_lbl, val_txt, metric_txt, status_txt])
+
+    _add_table(
+        body,
+        headers=["Проверка", "Тип", "Значение", "Коэф. исп. / Запас", "Статус"],
+        rows=rows,
+    )
+    _add_blank_line(body)
+
+    summary_parts = [
+        f"Итого проверок: {report.total_checks}",
+        f"выполнено: {report.passed}",
+        f"нарушено: {report.failed}",
+    ]
+    if report.max_utilization_pct is not None:
+        summary_parts.append(f"макс. коэффициент использования: {report.max_utilization_pct:.1f}%")
+    verdict_txt = "РАСЧЁТ ВЫПОЛНЕН (PASS)" if report.ok else "ТРЕБУЕТСЯ ДОРАБОТКА (FAIL)"
+    sp = _make_p(body, jc="both", space_before=0, space_after=120, first_line=708)
+    _add_run(sp, f"{', '.join(summary_parts)}. Итог: {verdict_txt}.", size_pt=11.5)
+    return tbl_counter
+
+
+def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
+    """Audit generated `.docx` OOXML integrity, Word 365 compatibility, OMML equations, and styling hygiene."""
+    p = pathlib.Path(docx_path).resolve()
+    errors: list[str] = []
+    xml_parts = 0
+    omath_count = 0
+    shading_count = 0
+    table_count = 0
+    tbl_header_count = 0
+    cant_split_count = 0
+    tables_with_blank_after = 0
+    figures_with_blank_after = 0
+    figure_count = 0
+    metadata: dict[str, str] = {}
+
+    def _is_blank_para(el: etree._Element | None) -> bool:
+        if el is None or el.tag != f"{_W}p":
+            return False
+        if el.findall(f".//{{{W_NS}}}drawing") or el.findall(f".//{{{M_NS}}}oMath"):
+            return False
+        text = "".join(t.text or "" for t in el.findall(f".//{{{W_NS}}}t")).strip()
+        return text == ""
+
+    with zipfile.ZipFile(p, "r") as zf:
+        names = set(zf.namelist())
+        required = {
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "word/document.xml",
+            "word/_rels/document.xml.rels",
+            "word/styles.xml",
+            "word/settings.xml",
+            "word/fontTable.xml",
+            "docProps/core.xml",
+            "docProps/app.xml",
+        }
+        missing = sorted(required - names)
+        if missing:
+            errors.append(f"Missing required OOXML parts: {missing}")
+
+        for name in sorted(names):
+            if not (name.endswith(".xml") or name.endswith(".rels")):
+                continue
+            xml_parts += 1
+            raw = zf.read(name)
+            try:
+                root = etree.fromstring(raw)
+            except Exception as exc:
+                errors.append(f"Invalid XML in {name}: {exc}")
+                continue
+
+            # Word 365 compatibility check: every prefix listed in mc:Ignorable must be declared in nsmap
+            ign = root.get(f"{{{MC_NS}}}Ignorable")
+            if ign:
+                declared = {k for k in root.nsmap.keys() if k}
+                undeclared = [pref for pref in ign.split() if pref not in declared]
+                if undeclared:
+                    errors.append(f"{name}: undeclared mc:Ignorable prefixes {undeclared}")
+
+            if name == "word/document.xml":
+                omath_count = len(root.findall(f".//{{{M_NS}}}oMath"))
+                shading_count = len(root.findall(f".//{{{W_NS}}}shd"))
+                body = root.find(f"{{{W_NS}}}body")
+                if body is None:
+                    errors.append("word/document.xml missing <w:body>")
+                else:
+                    children = list(body)
+                    for idx, child in enumerate(children):
+                        nxt = children[idx + 1] if idx + 1 < len(children) else None
+                        if child.tag == f"{_W}tbl":
+                            table_count += 1
+                            if child.findall(f".//{{{W_NS}}}tblHeader"):
+                                tbl_header_count += 1
+                            cant_split_count += len(child.findall(f".//{{{W_NS}}}cantSplit"))
+                            if _is_blank_para(nxt):
+                                tables_with_blank_after += 1
+                            else:
+                                errors.append(f"Table #{table_count} is not followed by a blank separator paragraph")
+                        elif child.tag == f"{_W}p" and child.findall(f".//{{{W_NS}}}drawing"):
+                            figure_count += 1
+                            # Next paragraph is caption; paragraph after caption must be blank
+                            after_cap = children[idx + 2] if idx + 2 < len(children) else None
+                            if _is_blank_para(after_cap):
+                                figures_with_blank_after += 1
+                            else:
+                                errors.append(f"Figure #{figure_count} caption is not followed by a blank separator paragraph")
+
+            elif name == "docProps/core.xml":
+                for tag_name, ns in (
+                    ("title", DC_NS),
+                    ("creator", DC_NS),
+                    ("description", DC_NS),
+                    ("lastModifiedBy", CP_NS),
+                ):
+                    el = root.find(f"{{{ns}}}{tag_name}")
+                    metadata[tag_name] = (el.text or "") if el is not None else ""
+
+            elif name == "docProps/app.xml":
+                for tag_name in ("Application", "AppVersion"):
+                    el = root.find(f"{{{EP_NS}}}{tag_name}")
+                    metadata[tag_name] = (el.text or "") if el is not None else ""
+
+    # Check metadata hygiene (zero third-party generator footprints)
+    meta_blob = " ".join(metadata.values()).lower()
+    for forbidden in ("python-docx", "2013-12-23", "macintosh word", "libreoffice"):
+        if forbidden in meta_blob:
+            errors.append(f"Forbidden metadata footprint detected: {forbidden!r}")
+
+    return {
+        "ok": len(errors) == 0,
+        "word365_compatible": len(errors) == 0,
+        "xml_parts": xml_parts,
+        "omath_count": omath_count,
+        "shading_count": shading_count,
+        "table_count": table_count,
+        "tbl_header_count": tbl_header_count,
+        "cant_split_count": cant_split_count,
+        "tables_with_blank_after": tables_with_blank_after,
+        "figure_count": figure_count,
+        "figures_with_blank_after": figures_with_blank_after,
+        "metadata": metadata,
+        "errors": errors,
+    }
+
+
+def export_docx(
+    worksheet: Worksheet,
+    out_path: str | pathlib.Path,
+    *,
+    include_checks_summary: bool = True,
+) -> pathlib.Path:
     """Export an evaluated OpenMath `Worksheet` into a clean Word 2024 `.docx` with native OMML formulas."""
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1116,6 +1306,9 @@ def export_docx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.P
                 cap_txt = f"Рисунок {fig_counter} — {region.plot_title}" if region.plot_title else f"Рисунок {fig_counter}"
                 _add_run(cap, cap_txt, size_pt=11.0)
                 _add_blank_line(body)
+
+    if include_checks_summary:
+        tbl_counter = _append_gost_checks_summary(body, worksheet, tbl_counter)
 
     # Section properties (A4 + explicit cols space=720 for Word 365 compatibility)
     ps = worksheet.page_settings
