@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from openmath.standards.concrete_sp63 import (
+    sp63_beam_rebar_area,
+    sp63_concrete,
+    sp63_cracking_moment,
+    sp63_pick_rebar,
+    sp63_rebar,
+)
 from openmath.standards.electrical import (
     elec_3ph_current,
     elec_voltage_drop,
@@ -20,6 +27,7 @@ from openmath.standards.eurocode3 import (
     eurocode_pick_ipe,
     eurocode_steel,
 )
+from openmath.standards.flanges_gost33259 import gost_flange, gost_flange_bolt_torque
 from openmath.standards.geotechnics import (
     footing_edge_pressure,
     rankine_ka,
@@ -33,6 +41,12 @@ from openmath.standards.hvac_ducts import (
     duct_pressure_drop,
     duct_velocity,
     fan_power,
+)
+from openmath.standards.loads_sp20 import (
+    sp20_city_loads,
+    sp20_snow_load,
+    sp20_wind_k,
+    sp20_wind_load,
 )
 from openmath.standards.machine_elements import (
     bearing_life_l10h,
@@ -198,6 +212,31 @@ def make_standards_builtins() -> dict[str, Any]:
         "воздуховод_потери": duct_pressure_drop,
         "fan_power": fan_power,
         "вентилятор_мощность": fan_power,
+        # Climatic loads (SP 20.13330)
+        "sp20_wind_k": sp20_wind_k,
+        "сп20_ветер_k": sp20_wind_k,
+        "sp20_snow_load": sp20_snow_load,
+        "сп20_снег": sp20_snow_load,
+        "sp20_wind_load": sp20_wind_load,
+        "сп20_ветер": sp20_wind_load,
+        "sp20_city_loads": sp20_city_loads,
+        "сп20_город": sp20_city_loads,
+        # Reinforced concrete (SP 63.13330)
+        "sp63_concrete": sp63_concrete,
+        "сп63_бетон": sp63_concrete,
+        "sp63_rebar": sp63_rebar,
+        "сп63_арматура": sp63_rebar,
+        "sp63_beam_rebar_area": sp63_beam_rebar_area,
+        "сп63_балка_As": sp63_beam_rebar_area,
+        "sp63_cracking_moment": sp63_cracking_moment,
+        "сп63_момент_трещин": sp63_cracking_moment,
+        "sp63_pick_rebar": sp63_pick_rebar,
+        "сп63_подбор_арматуры": sp63_pick_rebar,
+        # Pipeline steel flanges (GOST 33259-2015)
+        "gost_flange": gost_flange,
+        "фланец_гост": gost_flange,
+        "gost_flange_bolt_torque": gost_flange_bolt_torque,
+        "фланец_момент": gost_flange_bolt_torque,
     }
 
 
@@ -222,6 +261,8 @@ __all__ = [
     "gost_bearing",
     "gost_cable_ampacity",
     "gost_cable_pick",
+    "gost_flange",
+    "gost_flange_bolt_torque",
     "gost_key",
     "gost_thread",
     "make_standards_builtins",
@@ -241,8 +282,17 @@ __all__ = [
     "section_circle",
     "section_rect",
     "section_tbeam",
+    "sp20_city_loads",
+    "sp20_snow_load",
+    "sp20_wind_k",
+    "sp20_wind_load",
     "sp22_m_factors",
     "sp22_soil_resistance",
+    "sp63_beam_rebar_area",
+    "sp63_concrete",
+    "sp63_cracking_moment",
+    "sp63_pick_rebar",
+    "sp63_rebar",
     "sp64_timber",
     "spl_db",
     "spring_natural_freq",
