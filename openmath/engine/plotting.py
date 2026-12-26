@@ -1428,18 +1428,27 @@ def build_mesh2d_svg(
     title: str = "",
     width: int = 560,
     height: int = 330,
+    *,
+    field_mode: str = "von_mises",
+    t_min_c: float | None = None,
+    t_max_c: float | None = None,
+    flux_max_wm2: float | None = None,
 ) -> str:
-    """Render a 2D FEM CST continuum mesh colored by von Mises stress (MPa) with colorbar."""
+    """Render a 2D FEM CST continuum mesh colored by von Mises stress (MPa) or temperature (°C)."""
     if len(nodes) < 3 or not elements:
         return build_plot_svg([], title=title, x_label="x [m]", y_label="y [m]", width=width, height=height)
 
-    def_nodes = [
-        [
-            nodes[i][0] + ((ux_mm[i] * 1e-3) * scale if i < len(ux_mm) else 0.0),
-            nodes[i][1] + ((uy_mm[i] * 1e-3) * scale if i < len(uy_mm) else 0.0),
+    is_thermal = field_mode == "temperature"
+    if is_thermal:
+        def_nodes = [[p[0], p[1]] for p in nodes]
+    else:
+        def_nodes = [
+            [
+                nodes[i][0] + ((ux_mm[i] * 1e-3) * scale if i < len(ux_mm) else 0.0),
+                nodes[i][1] + ((uy_mm[i] * 1e-3) * scale if i < len(uy_mm) else 0.0),
+            ]
+            for i in range(len(nodes))
         ]
-        for i in range(len(nodes))
-    ]
     all_x = [p[0] for p in nodes] + [p[0] for p in def_nodes]
     all_y = [p[1] for p in nodes] + [p[1] for p in def_nodes]
     xmin, xmax = min(all_x), max(all_x)
@@ -1469,15 +1478,22 @@ def build_mesh2d_svg(
         return cy_px - (ym - cy_m) * px_per_m
 
     finite_vm = [v for v in von_mises_mpa if math.isfinite(v)]
-    vmin = min(finite_vm) if finite_vm else 0.0
-    vmax = max(finite_vm) if finite_vm else max(vm_max_mpa, 1.0)
-    if vmax - vmin < 1e-6:
-        vmin = max(0.0, vmax * 0.9)
-        if vmax <= 1e-6:
-            vmax = 1.0
+    if is_thermal:
+        vmin = float(t_min_c) if t_min_c is not None else (min(finite_vm) if finite_vm else 0.0)
+        vmax = float(t_max_c) if t_max_c is not None else (max(finite_vm) if finite_vm else 100.0)
+        if vmax - vmin < 1e-6:
+            vmin -= 0.5
+            vmax += 0.5
+    else:
+        vmin = min(finite_vm) if finite_vm else 0.0
+        vmax = max(finite_vm) if finite_vm else max(vm_max_mpa, 1.0)
+        if vmax - vmin < 1e-6:
+            vmin = max(0.0, vmax * 0.9)
+            if vmax <= 1e-6:
+                vmax = 1.0
 
     lines: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}" data-mesh2d-field="{html.escape(field_mode)}">',
         f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
     ]
 
@@ -1490,27 +1506,38 @@ def build_mesh2d_svg(
         )
         ty_cur += title_fs + 3.5
 
-    sub_txt = (
-        f"max σ_vm = {_fmt_tick(vm_max_mpa)} MPa · "
-        f"max |u| = {_fmt_tick(u_max_mm)} mm · масштаб ×{_fmt_tick(scale)}"
-    )
+    if is_thermal:
+        tmax_show = float(t_max_c) if t_max_c is not None else vmax
+        tmin_show = float(t_min_c) if t_min_c is not None else vmin
+        qmax_show = float(flux_max_wm2) if flux_max_wm2 is not None else 0.0
+        sub_txt = (
+            f"T_max = {_fmt_tick(tmax_show)} °C · "
+            f"T_min = {_fmt_tick(tmin_show)} °C · "
+            f"q_max = {_fmt_tick(qmax_show)} W/m²"
+        )
+    else:
+        sub_txt = (
+            f"max σ_vm = {_fmt_tick(vm_max_mpa)} MPa · "
+            f"max |u| = {_fmt_tick(u_max_mm)} mm · масштаб ×{_fmt_tick(scale)}"
+        )
     lines.append(
         f'<text x="{width / 2:.1f}" y="{title_h + 14:.1f}" text-anchor="middle" '
         f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" fill="#444444">{html.escape(sub_txt)}</text>'
     )
 
-    # 1) Undeformed bounding contour (dashed gray)
-    ox_min = min(p[0] for p in nodes)
-    ox_max = max(p[0] for p in nodes)
-    oy_min = min(p[1] for p in nodes)
-    oy_max = max(p[1] for p in nodes)
-    lines.append(
-        f'<rect x="{sx(ox_min):.2f}" y="{sy(oy_max):.2f}" '
-        f'width="{max(1.0, sx(ox_max) - sx(ox_min)):.2f}" height="{max(1.0, sy(oy_min) - sy(oy_max)):.2f}" '
-        f'fill="none" stroke="#9CA3AF" stroke-width="1.0" stroke-dasharray="4,3" data-mesh2d-orig="1"/>'
-    )
+    # 1) Undeformed bounding contour (dashed gray) for structural mode
+    if not is_thermal:
+        ox_min = min(p[0] for p in nodes)
+        ox_max = max(p[0] for p in nodes)
+        oy_min = min(p[1] for p in nodes)
+        oy_max = max(p[1] for p in nodes)
+        lines.append(
+            f'<rect x="{sx(ox_min):.2f}" y="{sy(oy_max):.2f}" '
+            f'width="{max(1.0, sx(ox_max) - sx(ox_min)):.2f}" height="{max(1.0, sy(oy_min) - sy(oy_max)):.2f}" '
+            f'fill="none" stroke="#9CA3AF" stroke-width="1.0" stroke-dasharray="4,3" data-mesh2d-orig="1"/>'
+        )
 
-    # 2) Deformed CST triangles filled by von Mises stress
+    # 2) CST triangles filled by von Mises stress or temperature
     for e_idx, conn in enumerate(elements):
         if len(conn) < 3:
             continue
@@ -1529,7 +1556,7 @@ def build_mesh2d_svg(
             f'stroke="#1F2937" stroke-width="0.45" data-mesh2d-elem="{e_idx}"/>'
         )
 
-    # 3) Vertical colorbar for sigma_vm [MPa]
+    # 3) Vertical colorbar
     cb_x = width - pad_r + 22.0
     cb_y = pad_t + 12.0
     cb_w = 14.0
@@ -1545,9 +1572,10 @@ def build_mesh2d_svg(
     lines.append(
         f'<rect x="{cb_x:.1f}" y="{cb_y:.1f}" width="{cb_w:.1f}" height="{cb_h:.1f}" fill="none" stroke="#111111" stroke-width="0.8"/>'
     )
+    cb_label = "T [°C]" if is_thermal else "σ_vm [MPa]"
     lines.append(
         f'<text x="{cb_x + cb_w / 2:.1f}" y="{cb_y - 6:.1f}" text-anchor="middle" '
-        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#111111">σ_vm [MPa]</text>'
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#111111">{html.escape(cb_label)}</text>'
     )
     for frac, y_pos in ((1.0, cb_y + 4.0), (0.5, cb_y + cb_h / 2.0 + 3.0), (0.0, cb_y + cb_h)):
         val_t = vmin + frac * (vmax - vmin)
@@ -1906,7 +1934,7 @@ def evaluate_plot_region(
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
 
-    # --- 2D FEM Continuum Mesh plot (von Mises stress colormap + deformed CST mesh) ---
+    # --- 2D FEM Continuum Mesh plot (von Mises stress OR steady-state temperature field) ---
     if ptype == "mesh2d":
         exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
         res_obj: dict[str, Any] | None = None
@@ -1915,14 +1943,54 @@ def evaluate_plot_region(
                 val = eval_expr(ex, env)
             except Exception:
                 continue
-            if isinstance(val, dict) and "nodes" in val and "elements" in val and "von_mises" in val:
+            if isinstance(val, dict) and "nodes" in val and "elements" in val and (
+                "von_mises" in val or "temperature" in val
+            ):
                 res_obj = val
                 break
         if res_obj is None:
             for v in env.values():
-                if isinstance(v, dict) and v.get("kind") == "fem_plane_stress":
+                if isinstance(v, dict) and v.get("kind") in ("fem_plane_stress", "fem_thermal_2d"):
                     res_obj = v
                     break
+
+        if res_obj is not None and (res_obj.get("kind") == "fem_thermal_2d" or ("temperature" in res_obj and "von_mises" not in res_obj)):
+            nodes_m = [[float(p[0]), float(p[1])] for p in res_obj.get("nodes", [])]
+            elems_idx = [[int(e[0]), int(e[1]), int(e[2])] for e in res_obj.get("elements", [])]
+            node_t = [float(v) for v in res_obj.get("temperature", [])]
+            elem_t = [float(v) for v in res_obj.get("elem_temp", [])]
+            if not elem_t and node_t:
+                for conn in elems_idx:
+                    vals_c = [node_t[i] for i in conn if 0 <= i < len(node_t)]
+                    elem_t.append(sum(vals_c) / len(vals_c) if vals_c else 0.0)
+            t_min_v = float(res_obj.get("t_min", min(node_t, default=0.0)))
+            t_max_v = float(res_obj.get("t_max", max(node_t, default=0.0)))
+            q_max_v = float(res_obj.get("flux_max", max((float(q) for q in res_obj.get("flux_mag", [])), default=0.0)))
+            svg = build_mesh2d_svg(
+                nodes_m,
+                elems_idx,
+                [0.0] * len(nodes_m),
+                [0.0] * len(nodes_m),
+                elem_t,
+                scale=0.0,
+                u_max_mm=0.0,
+                vm_max_mpa=t_max_v,
+                title=region.plot_title or "2D МКЭ: температурное поле T [°C]",
+                field_mode="temperature",
+                t_min_c=t_min_v,
+                t_max_c=t_max_v,
+                flux_max_wm2=q_max_v,
+            )
+            grid_payload = {
+                "type": "mesh2d",
+                "field": "temperature",
+                "n_nodes": len(nodes_m),
+                "n_elems": len(elems_idx),
+                "t_min_c": round(t_min_v, 3),
+                "t_max_c": round(t_max_v, 3),
+                "flux_max_wm2": round(q_max_v, 3),
+            }
+            return [], svg, grid_payload
 
         if res_obj is not None:
             nodes_m = [[float(p[0]), float(p[1])] for p in res_obj.get("nodes", [])]
