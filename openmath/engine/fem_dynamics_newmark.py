@@ -291,10 +291,65 @@ def newmark_beta_mdof(
     }
 
 
+def rayleigh_C(res: Any) -> np.ndarray:
+    """Extract damping matrix C from `rayleigh_damping` result."""
+    if not isinstance(res, dict) or "C" not in res:
+        raise TypeError("rayleigh_C expects a result dict from rayleigh_damping(...).")
+    return np.asarray(res["C"], dtype=float)
+
+
+def newmark_u_max(res: Any) -> pint.Quantity:
+    """Extract peak displacement `u_max` from Newmark SDOF/MDOF result (`mm`)."""
+    from openmath.units import get_ureg
+
+    if not isinstance(res, dict) or "u_max" not in res:
+        raise TypeError("newmark_u_max expects a result dict from newmark_beta_sdof/mdof.")
+    return get_ureg().Quantity(float(res["u_max"]) * 1000.0, "mm")
+
+
+def newmark_time_vec(res: Any) -> np.ndarray:
+    """Extract time vector `t` [s] from Newmark SDOF/MDOF result."""
+    if not isinstance(res, dict) or "t" not in res:
+        raise TypeError("newmark_time_vec expects a result dict from newmark_beta_sdof/mdof.")
+    return np.asarray(res["t"], dtype=float)
+
+
+def newmark_dof_disp(res: Any, dof_idx: Any = 0) -> np.ndarray:
+    """Extract displacement time-history [mm] for a single DOF from Newmark SDOF/MDOF result."""
+    if not isinstance(res, dict):
+        raise TypeError("newmark_dof_disp expects a result dict from newmark_beta_sdof/mdof.")
+    if "u" in res:
+        return np.asarray(res["u"], dtype=float) * 1000.0
+    if "u_hist" in res:
+        idx = int(round(_as_float(dof_idx)))
+        mat = np.asarray(res["u_hist"], dtype=float)
+        return mat[:, idx] * 1000.0
+    raise TypeError("Expected Newmark result dict with 'u' or 'u_hist'.")
+
+
+def newmark_max_drift(res: Any, story_height: Any) -> float:
+    """Compute peak inter-story drift ratio max(|u_i - u_{i-1}|) / H_story from MDOF result."""
+    if not isinstance(res, dict) or "u_hist" not in res:
+        raise TypeError("newmark_max_drift expects a result dict from newmark_beta_mdof.")
+    h_m = _as_si(story_height, "m")
+    if h_m <= 0.0:
+        raise ValueError("story_height must be strictly positive.")
+    mat = np.asarray(res["u_hist"], dtype=float)
+    drifts = [float(np.max(np.abs(mat[:, 0]))) / h_m]
+    for i in range(1, mat.shape[1]):
+        drifts.append(float(np.max(np.abs(mat[:, i] - mat[:, i - 1]))) / h_m)
+    return float(max(drifts))
+
+
 def make_fem_dynamics_newmark_builtins() -> dict[str, Any]:
     """Return Rayleigh damping and Newmark-beta structural dynamics built-ins."""
     return {
         "rayleigh_damping": rayleigh_damping,
+        "rayleigh_C": rayleigh_C,
         "newmark_beta_sdof": newmark_beta_sdof,
         "newmark_beta_mdof": newmark_beta_mdof,
+        "newmark_u_max": newmark_u_max,
+        "newmark_time_vec": newmark_time_vec,
+        "newmark_dof_disp": newmark_dof_disp,
+        "newmark_max_drift": newmark_max_drift,
     }
