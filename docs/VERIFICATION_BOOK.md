@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 22 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 24 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.3.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **22/22 PASSED** (max relative error `0.0006%`, total runtime `270.4 ms`)
+- **Result:** **24/24 PASSED** (max relative error `0.0006%`, total runtime `217.5 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -30,6 +30,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-20 | Композиты (CLT) | Квазиизотропия углепластика [0/45/-45/90]_s (Ex_eff / Ey_eff) | `CLT quasi-isotropic symmetry: Ex_eff / Ey_eff = 1.0` | - | 1.0000 | 1.0000 | 0.0000% | 0.01% | **PASS** |
 | VB-21 | Стальные конструкции (СП 16) | Коэффициент устойчивости phi(lambda_bar=2.0, кривая b) | `SP 16.13330 Sec. 7.1.3 / Table D.1: 0.826` | - | 0.8261 | 0.8261 | 0.0001% | 0.05% | **PASS** |
 | VB-22 | Гидравлика каналов (Маннинг) | Расход в прямоугольном бетонном канале (b=2м, y=1м, S=0.001) | `Q = A * (1/n) * R_h^(2/3) * sqrt(S)` | m^3/s | 3.0648 | 3.0648 | 0.0002% | 0.05% | **PASS** |
+| VB-23 | Допуски (ГОСТ 25346 / ISO 286) | Наибольший зазор посадки Ø50 H7/g6 (ES=+25, ei=-25 мкм) | `ISO 286-2 / GOST 25346: S_max = ES - ei = 50 um` | um | 50.0000 | 50.0000 | 0.0000% | 0.01% | **PASS** |
+| VB-24 | Электротранспорт / АКБ | Энергоемкость тяговой АКБ-сборки 14S4P (3.6 В, 5 Ач) | `E = Ns * V_cell * Np * Ah_cell / 1000 = 1.008 kWh` | kWh | 1.0080 | 1.0080 | 0.0000% | 0.01% | **PASS** |
 
 ## Reproducing
 

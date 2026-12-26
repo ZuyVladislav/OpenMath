@@ -58,6 +58,10 @@ from openmath.standards.eurocode3 import (
     eurocode_pick_ipe,
     eurocode_steel,
 )
+from openmath.standards.fits_and_batteries import (
+    battery_pack_design,
+    iso286_fit,
+)
 from openmath.standards.flanges_gost33259 import gost_flange, gost_flange_bolt_torque
 from openmath.standards.gears_belts import (
     belt_v_drive,
@@ -483,6 +487,11 @@ def make_standards_builtins() -> dict[str, Any]:
         "спринклер_расход": sprinkler_flow_calc,
         "manning_open_channel": manning_open_channel,
         "канал_маннинг": manning_open_channel,
+        # ISO 286 / GOST 25346 fits & traction battery pack design
+        "iso286_fit": iso286_fit,
+        "посадка_исо286": iso286_fit,
+        "battery_pack_design": battery_pack_design,
+        "акб_сборка": battery_pack_design,
     }
 
 
@@ -492,6 +501,7 @@ __all__ = [
     "air_prop",
     "arrhenius_rate",
     "ballscrew_calc",
+    "battery_pack_design",
     "bearing_life_l10h",
     "belt_v_drive",
     "brayton_cycle_efficiency",
@@ -538,6 +548,7 @@ __all__ = [
     "hx_overall_U",
     "hydraulic_cylinder_calc",
     "isa_atmosphere",
+    "iso286_fit",
     "lighting_lumen_method",
     "lmtd_counterflow",
     "lmtd_parallel",

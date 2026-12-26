@@ -374,6 +374,30 @@ def run_verification_benchmarks() -> VerificationBookReport:
             Sheet("VB22").define_eval("res := manning_open_channel(2 m, 1 m, 0.001, 0.013, 0, 'Q')", unit="m^3/s"),
             "res",
         ),
+        # 23. ISO 286 / GOST 25346 Ø50 H7/g6 maximum clearance S_max
+        (
+            "VB-23",
+            "Допуски (ГОСТ 25346 / ISO 286)",
+            "Наибольший зазор посадки Ø50 H7/g6 (ES=+25, ei=-25 мкм)",
+            "ISO 286-2 / GOST 25346: S_max = ES - ei = 50 um",
+            "um",
+            50.0,
+            0.01,
+            Sheet("VB23").define_eval("res := iso286_fit(50 mm, 'H7', 'g6', 'S_max')", unit="um"),
+            "res",
+        ),
+        # 24. Traction battery pack 14S4P stored energy (3.6 V, 5.0 Ah cells)
+        (
+            "VB-24",
+            "Электротранспорт / АКБ",
+            "Энергоемкость тяговой АКБ-сборки 14S4P (3.6 В, 5 Ач)",
+            "E = Ns * V_cell * Np * Ah_cell / 1000 = 1.008 kWh",
+            "kWh",
+            14.0 * 3.6 * 4.0 * 5.0 / 1000.0,
+            0.01,
+            Sheet("VB24").define_eval("res := battery_pack_design(3.6 V, 5.0, 14, 4, 1.0, 68 g, 18 mohm, 'E_kWh')", unit="kWh"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []
