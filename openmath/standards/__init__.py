@@ -110,6 +110,11 @@ from openmath.standards.machines_hydraulics import (
     shaft_equivalent_diameter,
     spline_gost1139_bearing,
 )
+from openmath.standards.manufacturing_cnc import (
+    cnc_milling_params,
+    cnc_turning_params,
+    sheet_metal_bending,
+)
 from openmath.standards.materials import material_prop
 from openmath.standards.piping_hvac import (
     pipe_heat_loss_per_m,
@@ -492,6 +497,13 @@ def make_standards_builtins() -> dict[str, Any]:
         "посадка_исо286": iso286_fit,
         "battery_pack_design": battery_pack_design,
         "акб_сборка": battery_pack_design,
+        # Manufacturing engineering: CNC milling, turning & sheet-metal bending
+        "cnc_milling_params": cnc_milling_params,
+        "чпу_фрезерование": cnc_milling_params,
+        "cnc_turning_params": cnc_turning_params,
+        "чпу_точение": cnc_turning_params,
+        "sheet_metal_bending": sheet_metal_bending,
+        "гибка_листа": sheet_metal_bending,
     }
 
 
@@ -506,6 +518,8 @@ __all__ = [
     "belt_v_drive",
     "brayton_cycle_efficiency",
     "clt_laminate_analysis",
+    "cnc_milling_params",
+    "cnc_turning_params",
     "column_baseplate_check",
     "compressor_isentropic",
     "corrosion_allowance",
@@ -588,6 +602,7 @@ __all__ = [
     "servo_motion_profile",
     "shaft_critical_rpm",
     "shaft_equivalent_diameter",
+    "sheet_metal_bending",
     "short_circuit_3ph",
     "sound_attenuation_distance",
     "sound_insulation_mass_law",
