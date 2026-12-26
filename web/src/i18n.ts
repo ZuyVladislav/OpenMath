@@ -42,6 +42,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.addArea": { ru: "+ Область (Area)", en: "+ Area" },
   "math.gostSelect": { ru: "+ ГОСТ-сортамент...", en: "+ GOST Catalog..." },
   "math.fnCatalog": { ru: "ƒx Функции ГОСТ / СП / ОДУ ▾", en: "ƒx GOST / SP / ODE Functions ▾" },
+  "math.unitsConverter": { ru: "⇄ Единицы", en: "⇄ Units" },
+  "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
 
@@ -195,6 +197,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "fn.catFem": { ru: "МКЭ и сечения", en: "FEM & Sections" },
   "fn.catUncertainty": { ru: "Монте-Карло и риски", en: "Monte Carlo & Risk" },
   "fn.catElectrical": { ru: "Электротехника / ПУЭ", en: "Electrical / PUE" },
+  "fn.catHvac": { ru: "ОВиК, трубы и тепло", en: "HVAC, Piping & Thermal" },
   "fn.catSolvers": { ru: "ОДУ / УРЧП / Символьно / ЛП", en: "ODE / PDE / Symbolic / LP" },
   "fn.catData": { ru: "Аппроксимация / Excel", en: "Fitting / Excel" },
 
@@ -312,6 +315,25 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "hist.current": { ru: "Текущее состояние", en: "Current state" },
   "hist.empty": { ru: "История правок пока пуста", en: "No edit history yet" },
   "hist.step": { ru: "Ревизия", en: "Revision" },
+
+  // Command Palette Ctrl+K (W21)
+  "cmd.placeholder": {
+    ru: "Поиск команды, примера или функции ГОСТ/СП/МКЭ (↑↓ Enter Esc)...",
+    en: "Search command, example, or engineering function (↑↓ Enter Esc)...",
+  },
+  "cmd.empty": { ru: "Ничего не найдено", en: "No matching commands" },
+  "cmd.groupAction": { ru: "Действие", en: "Action" },
+  "cmd.groupExample": { ru: "Пример", en: "Example" },
+  "cmd.groupFunc": { ru: "Функция", en: "Function" },
+
+  // Unit Converter Modal (W21)
+  "units.title": { ru: "Конвертер инженерных единиц (СИ / ГОСТ / USCS)", en: "Engineering Unit Converter (SI / GOST / USCS)" },
+  "units.exprLabel": { ru: "Исходное значение", en: "Input quantity" },
+  "units.toLabel": { ru: "В единицы", en: "Target unit" },
+  "units.convertBtn": { ru: "Перевести", en: "Convert" },
+  "units.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+  "units.presets": { ru: "Быстрые пресеты:", en: "Quick presets:" },
+  "units.catalogTitle": { ru: "Справочник единиц (клик — выбрать целевую):", en: "Units catalog (click to set target):" },
 
   // Split PDF Preview
   "splitPdf.title": { ru: "Предпросмотр PDF A4", en: "Live PDF A4 Preview" },

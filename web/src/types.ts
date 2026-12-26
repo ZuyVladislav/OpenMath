@@ -397,3 +397,21 @@ export interface DesignChecksReport {
   max_utilization_pct?: number | null;
   checks: DesignCheckItem[];
 }
+
+export interface UnitConvertResult {
+  ok: boolean;
+  input_expr: string;
+  input_value: number;
+  input_unit: string;
+  target_unit: string;
+  value: number;
+  display_value: string;
+  unit: string;
+  latex: string;
+  dimensionality: string;
+}
+
+export interface UnitCatalogCategory {
+  category: string;
+  units: string[];
+}

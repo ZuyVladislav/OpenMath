@@ -14,6 +14,8 @@ import type {
   LintReport,
   ScaffoldTemplateInfo,
   SignWorksheetResponse,
+  UnitCatalogCategory,
+  UnitConvertResult,
   VerifyReport,
   Worksheet,
   WorksheetDiffReport,
@@ -599,4 +601,34 @@ export async function fetchDesignChecks(
   } catch {
     return { report: buildFallbackDesignChecks(worksheet), fallback: true };
   }
+}
+
+const FALLBACK_UNITS_CATALOG: UnitCatalogCategory[] = [
+  { category: "Давление и напряжение / Pressure & Stress", units: ["Pa", "kPa", "MPa", "GPa", "bar", "kgf/cm^2", "psi", "ksi"] },
+  { category: "Момент и энергия / Torque & Energy", units: ["N*m", "kN*m", "J", "kJ", "MJ", "kWh"] },
+  { category: "Расход и скорость / Flow & Velocity", units: ["m/s", "km/h", "m^3/h", "m^3/s", "L/s", "L/min"] },
+  { category: "Мощность / Power", units: ["W", "kW", "MW", "hp"] },
+  { category: "Температура / Temperature", units: ["K", "degC", "degF"] },
+];
+
+export async function fetchUnitsCatalog(): Promise<UnitCatalogCategory[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/units/catalog`);
+    if (!res.ok) return FALLBACK_UNITS_CATALOG;
+    const data = (await res.json()) as { catalog?: UnitCatalogCategory[] };
+    return Array.isArray(data.catalog) && data.catalog.length > 0
+      ? data.catalog
+      : FALLBACK_UNITS_CATALOG;
+  } catch {
+    return FALLBACK_UNITS_CATALOG;
+  }
+}
+
+export async function convertUnitsApi(expr: string, to: string): Promise<UnitConvertResult> {
+  const res = await fetch(`${API_BASE}/api/units/convert`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expr, to }),
+  });
+  return handleJson<UnitConvertResult>(res);
 }
