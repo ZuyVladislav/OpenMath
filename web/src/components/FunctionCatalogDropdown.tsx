@@ -309,6 +309,14 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionEn: "Pipeline water hammer pressure surge via Joukowsky formula (direct/indirect, MPa)",
   },
   {
+    name: "sp24_driven_pile_capacity",
+    category: "gost",
+    signature: 'sp24_driven_pile_capacity(side_or_d, L_embed, R_tip, f_side, gamma_c, gamma_cr, gamma_cf, "square", "N_allow")',
+    snippet: 'N_pile := sp24_driven_pile_capacity(0.35 m, 8 m, 4500 kPa, 35 kPa, 1.0, 1.0, 1.0, "square", "N_allow")',
+    descriptionRu: "Несущая способность и допускаемая нагрузка забивной сваи по СП 24.13330 (кН)",
+    descriptionEn: "Driven pile bearing capacity & allowable load per SP 24.13330 (kN)",
+  },
+  {
     name: "gost_flange_bolt_torque",
     category: "gost",
     signature: 'gost_flange_bolt_torque(100, 16, "11")',
@@ -664,6 +672,38 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Гидравлический расчёт открытого канала по формуле Маннинга–Шези (v, Q, Fr)",
     descriptionEn: "Open-channel uniform flow hydraulics via Manning-Chezy formula (v, Q, Fr)",
   },
+  {
+    name: "slm_energy_density",
+    category: "materials",
+    signature: 'slm_energy_density(P_laser, v_scan, hatch, layer, "E_v")',
+    snippet: 'E_v := slm_energy_density(250 W, 800, 0.1, 0.04, "E_v")',
+    descriptionRu: "Объёмная плотность энергии SLM-лазера E_v (Дж/мм³), производительность и режим плавления",
+    descriptionEn: "SLM additive manufacturing volumetric energy density E_v (J/mm³) & build rate",
+  },
+  {
+    name: "fdm_print_estimate",
+    category: "materials",
+    signature: 'fdm_print_estimate(volume_cm3, infill_pct, rho, flow_mm3_s, cost_per_kg, "mass_g")',
+    snippet: 'm_fdm := fdm_print_estimate(120, 25, 1.24, 10, 25, "mass_g")',
+    descriptionRu: "Оценка 3D-печати FDM: масса филамента (г), время печати (ч) и себестоимость",
+    descriptionEn: "FDM 3D printing estimate: filament mass (g), print time (h) & material cost",
+  },
+  {
+    name: "steel_carbon_equivalent",
+    category: "materials",
+    signature: 'steel_carbon_equivalent(C, Mn, Cr, Mo, V, Ni, Cu, "CEV")',
+    snippet: 'cev := steel_carbon_equivalent(0.18, 1.35, 0.2, 0.05, 0.02, 0.15, 0.1, "CEV")',
+    descriptionRu: "Углеродный эквивалент стали CEV / Pcm (IIW / EN 1011-2), свариваемость и температура подогрева",
+    descriptionEn: "Steel carbon equivalent CEV / Pcm (IIW / EN 1011-2), weldability & preheat temperature",
+  },
+  {
+    name: "hardness_to_uts",
+    category: "materials",
+    signature: 'hardness_to_uts(value, "HB", "Rm")',
+    snippet: 'Rm_est := hardness_to_uts(220, "HB", "Rm")',
+    descriptionRu: "Перевод твёрдости (HB / HV / HRC) в предел прочности стали Rm по ASTM E140 / ГОСТ 22761 (МПа)",
+    descriptionEn: "Convert steel hardness (HB / HV / HRC) to ultimate tensile strength Rm (ASTM E140, MPa)",
+  },
 
   // МКЭ и сечения
   {
@@ -834,6 +874,46 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Первая (основная) собственная частота колебаний 2D фермы (Гц)",
     descriptionEn: "Fundamental (first) natural vibration frequency of a 2D truss (Hz)",
   },
+  {
+    name: "fem_truss_buckling_2d",
+    category: "fem",
+    signature: "fem_truss_buckling_2d(nodes, members, E, A, supports, loads, n_modes)",
+    snippet: "bkl := fem_truss_buckling_2d(nodes, members, 206 GPa, 10 cm^2, supports, loads, 3)",
+    descriptionRu: "Линейный анализ устойчивости 2D фермы МКЭ (критические коэффициенты запаса и формы потери устойчивости)",
+    descriptionEn: "2D truss linear FEM buckling analysis returning critical load factors & buckling modes",
+  },
+  {
+    name: "fem_buckling_factor",
+    category: "fem",
+    signature: "fem_buckling_factor(nodes, members, E, A, supports, loads)",
+    snippet: "lam_cr := fem_buckling_factor(nodes, members, 206 GPa, 10 cm^2, supports, loads)",
+    descriptionRu: "Минимальный критический коэффициент запаса устойчивости 2D фермы МКЭ",
+    descriptionEn: "First (minimum) critical buckling load factor for a 2D truss structure",
+  },
+  {
+    name: "rayleigh_damping",
+    category: "fem",
+    signature: "rayleigh_damping(M, K, f1, f2, zeta1, zeta2)",
+    snippet: "dmp := rayleigh_damping(M_mat, K_mat, 2.0 Hz, 10.0 Hz, 0.05, 0.05)",
+    descriptionRu: "Пропорциональное демпфирование Рэлея (коэффициенты α, β и матрица C = αM + βK)",
+    descriptionEn: "Rayleigh proportional damping coefficients alpha, beta & matrix C = alpha*M + beta*K",
+  },
+  {
+    name: "newmark_beta_sdof",
+    category: "fem",
+    signature: "newmark_beta_sdof(m, c, k, force_vec, dt, u0, v0)",
+    snippet: "dyn1 := newmark_beta_sdof(100 kg, 50, 40000, F_vec, 0.005 s, 0, 0)",
+    descriptionRu: "Прямое интегрирование динамики SDOF методом Ньюмарка-β (отклик u(t), v(t), a(t), u_max)",
+    descriptionEn: "Direct time integration of SDOF structural dynamics via Newmark-beta method",
+  },
+  {
+    name: "newmark_beta_mdof",
+    category: "fem",
+    signature: "newmark_beta_mdof(M, C, K, F_mat, dt, u0, v0)",
+    snippet: "dynN := newmark_beta_mdof(M_mat, C_mat, K_mat, F_mat, 0.005 s)",
+    descriptionRu: "Прямая динамика многомассовой системы MDOF методом Ньюмарка-β (история перемещений по степеням свободы)",
+    descriptionEn: "Direct time integration of MDOF structural dynamics via Newmark-beta method",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
@@ -899,6 +979,14 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "y_clean := savgol_smooth(y_raw, 7, 2)",
     descriptionRu: "Фильтр сглаживания Савицкого–Голея для шумных показаний датчиков",
     descriptionEn: "Savitzky-Golay polynomial smoothing filter for noisy sensor signals",
+  },
+  {
+    name: "holt_forecast",
+    category: "stats",
+    signature: "holt_forecast(y, alpha, beta, horizon)",
+    snippet: "fc := holt_forecast(y_hist, 0.3, 0.1, 5)",
+    descriptionRu: "Двойное экспоненциальное сглаживание Хольта с трендом (прогноз износа/нагрузок, MAE)",
+    descriptionEn: "Holt double exponential smoothing with linear trend for time-series forecasting",
   },
 
   // ВЧ / ЭМ / Оптика / Геодезия и 3D-кинематика (W30)
@@ -1143,6 +1231,22 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: 'Q_rad := radiation_heat_transfer(300 K, 111 K, 40 m^2, 0.08, 0.08, 2, "Q_rad")',
     descriptionRu: "Лучистый теплообмен Стефана–Больцмана между поверхностями с учётом радиационных экранов",
     descriptionEn: "Stefan-Boltzmann grey-body radiation heat transfer with N thermal radiation shields",
+  },
+  {
+    name: "casing_burst_collapse",
+    category: "processEnergy",
+    signature: 'casing_burst_collapse(D_out, wall, Sy, SF_burst, "P_burst")',
+    snippet: 'P_br := casing_burst_collapse(168.3 mm, 8.94 mm, 552 MPa, 1.1, "P_burst")',
+    descriptionRu: "Обсадная колонна API 5C3 / ГОСТ 632: давление разрыва, смятия и допускаемое давление (МПа)",
+    descriptionEn: "Oil & gas casing burst & elastic collapse pressure per API 5C3 / GOST 632 (MPa)",
+  },
+  {
+    name: "gas_pipeline_weymouth",
+    category: "processEnergy",
+    signature: 'gas_pipeline_weymouth(P1, P2, D_in, L_pipe, T_gas, Z_comp, SG_gas, "Q_std_m3_h")',
+    snippet: 'Q_gas := gas_pipeline_weymouth(5.5 MPa, 4.0 MPa, 0.5 m, 25000 m, 288 K, 0.90, 0.60, "Q_std_m3_h")',
+    descriptionRu: "Пропускная способность магистрального газопровода по формуле Веймута (нм³/ч, скорость)",
+    descriptionEn: "High-pressure gas pipeline flow capacity via Weymouth equation (std m³/h & velocity)",
   },
 
   // Электротехника / ПУЭ
@@ -1623,6 +1727,22 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "H_z := freqz_response(b_coef, a_coef, 1000 Hz, 128)",
     descriptionRu: "АЧХ и ФЧХ цифрового IIR/FIR фильтра (частоты, дБ, фаза в градусах)",
     descriptionEn: "Digital IIR/FIR filter frequency response (freqs, magnitude dB, phase deg)",
+  },
+  {
+    name: "kalman_filter_nd",
+    category: "control",
+    signature: "kalman_filter_nd(F, H, Q, R, z_seq, x0, P0)",
+    snippet: "kf_nd := kalman_filter_nd(F_mat, H_mat, Q_mat, R_mat, z_seq, x0, P0)",
+    descriptionRu: "Многомерный линейный фильтр Калмана (ND, стабилизированная форма Джозефа для трекинга)",
+    descriptionEn: "Multi-dimensional linear Kalman filter (Joseph stabilized covariance form)",
+  },
+  {
+    name: "ricker_cwt",
+    category: "control",
+    signature: "ricker_cwt(x, widths)",
+    snippet: "wt := ricker_cwt(sig_x, vector(2, 4, 8, 16))",
+    descriptionRu: "Непрерывное вейвлет-преобразование (вейвлет Рикера, поиск пикового масштаба и импульсов)",
+    descriptionEn: "Continuous wavelet transform using L2-normalized Ricker (Mexican-hat) wavelet",
   },
 
   // ОДУ / УРЧП / Решатели

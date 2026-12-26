@@ -499,8 +499,148 @@ export async function downloadCadOpenScad(
   return fname;
 }
 
+export type CadStlKind =
+  | "shaft"
+  | "ibeam"
+  | "flange"
+  | "plate"
+  | "spur_gear"
+  | "pressure_vessel";
+
+function buildClientFallbackStl(
+  kind: "spur_gear" | "pressure_vessel",
+  worksheet: Worksheet
+): CadStlPreviewResponse {
+  const numMap = new Map<string, number>();
+  for (const r of worksheet.regions) {
+    if (r.kind !== "math") continue;
+    const lhs = (r.alias || r.expression.split(":=")[0] || "").trim().toLowerCase();
+    const v = typeof r.result?.value === "number" && Number.isFinite(r.result.value) ? r.result.value : NaN;
+    if (lhs && Number.isFinite(v) && v > 0) numMap.set(lhs, v);
+  }
+
+  const lines: string[] = [`solid openmath_${kind}`];
+  let triCount = 0;
+  const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    lines.push(
+      `facet normal ${nx.toFixed(5)} ${ny.toFixed(5)} ${nz.toFixed(5)}`,
+      "  outer loop",
+      `    vertex ${a[0].toFixed(3)} ${a[1].toFixed(3)} ${a[2].toFixed(3)}`,
+      `    vertex ${b[0].toFixed(3)} ${b[1].toFixed(3)} ${b[2].toFixed(3)}`,
+      `    vertex ${c[0].toFixed(3)} ${c[1].toFixed(3)} ${c[2].toFixed(3)}`,
+      "  endloop",
+      "endfacet"
+    );
+    triCount += 1;
+  };
+
+  let volMm3 = 0;
+  if (kind === "spur_gear") {
+    const m = Math.max(1, Math.min(20, numMap.get("m") ?? numMap.get("module") ?? 3));
+    const z = Math.max(8, Math.min(48, Math.round(numMap.get("z") ?? numMap.get("z1") ?? 18)));
+    const b = Math.max(6, Math.min(120, numMap.get("b_w") ?? numMap.get("b") ?? 24));
+    const rPitch = (m * z) / 2;
+    const rOuter = rPitch + m;
+    const rRoot = Math.max(m * 1.5, rPitch - 1.25 * m);
+    const rBore = Math.max(3, Math.min(rRoot * 0.65, (numMap.get("d_bore") ?? numMap.get("d") ?? rRoot * 0.8) / 2));
+    const stepsPerTooth = 4;
+    const nPts = z * stepsPerTooth;
+    const outerPts: Array<[number, number]> = [];
+    const innerPts: Array<[number, number]> = [];
+    for (let i = 0; i < nPts; i++) {
+      const ang = (2 * Math.PI * i) / nPts;
+      const ph = i % stepsPerTooth;
+      const rad = ph === 1 || ph === 2 ? rOuter : rRoot;
+      outerPts.push([rad * Math.cos(ang), rad * Math.sin(ang)]);
+      innerPts.push([rBore * Math.cos(ang), rBore * Math.sin(ang)]);
+    }
+    const z0 = -b / 2;
+    const z1 = b / 2;
+    for (let i = 0; i < nPts; i++) {
+      const j = (i + 1) % nPts;
+      const [ox0, oy0] = outerPts[i];
+      const [ox1, oy1] = outerPts[j];
+      const [ix0, iy0] = innerPts[i];
+      const [ix1, iy1] = innerPts[j];
+      // Outer rim
+      pushTri([ox0, oy0, z0], [ox1, oy1, z0], [ox1, oy1, z1]);
+      pushTri([ox0, oy0, z0], [ox1, oy1, z1], [ox0, oy0, z1]);
+      // Inner bore
+      pushTri([ix0, iy0, z0], [ix1, iy1, z1], [ix1, iy1, z0]);
+      pushTri([ix0, iy0, z0], [ix0, iy0, z1], [ix1, iy1, z1]);
+      // Top annulus
+      pushTri([ix0, iy0, z1], [ox0, oy0, z1], [ox1, oy1, z1]);
+      pushTri([ix0, iy0, z1], [ox1, oy1, z1], [ix1, iy1, z1]);
+      // Bottom annulus
+      pushTri([ix0, iy0, z0], [ox1, oy1, z0], [ox0, oy0, z0]);
+      pushTri([ix0, iy0, z0], [ix1, iy1, z0], [ox1, oy1, z0]);
+    }
+    volMm3 = Math.PI * (rPitch * rPitch - rBore * rBore) * b;
+  } else {
+    // pressure_vessel: cylinder + 2:1 elliptical heads
+    const dIn = Math.max(80, Math.min(3000, numMap.get("d_in") ?? numMap.get("d") ?? 400));
+    const lCyl = Math.max(100, Math.min(6000, numMap.get("l_cyl") ?? numMap.get("l") ?? 800));
+    const sWall = Math.max(4, Math.min(80, numMap.get("s_wall") ?? numMap.get("s") ?? 12));
+    const rOut = dIn / 2 + sWall;
+    const hHead = rOut * 0.5;
+    const segs = 24;
+    const rings: Array<{ z: number; r: number }> = [];
+    const capSteps = 5;
+    for (let k = 0; k <= capSteps; k++) {
+      const t = (Math.PI / 2) * (k / capSteps);
+      rings.push({ z: -lCyl / 2 - hHead * Math.cos(t), r: rOut * Math.sin(t) });
+    }
+    for (let k = 0; k <= capSteps; k++) {
+      const t = (Math.PI / 2) * (k / capSteps);
+      rings.push({ z: lCyl / 2 + hHead * Math.sin(t), r: rOut * Math.cos(t) });
+    }
+    for (let ri = 0; ri < rings.length - 1; ri++) {
+      const r0 = rings[ri];
+      const r1 = rings[ri + 1];
+      for (let s = 0; s < segs; s++) {
+        const a0 = (2 * Math.PI * s) / segs;
+        const a1 = (2 * Math.PI * ((s + 1) % segs)) / segs;
+        const p00: [number, number, number] = [r0.r * Math.cos(a0), r0.r * Math.sin(a0), r0.z];
+        const p01: [number, number, number] = [r0.r * Math.cos(a1), r0.r * Math.sin(a1), r0.z];
+        const p10: [number, number, number] = [r1.r * Math.cos(a0), r1.r * Math.sin(a0), r1.z];
+        const p11: [number, number, number] = [r1.r * Math.cos(a1), r1.r * Math.sin(a1), r1.z];
+        if (r0.r > 1e-4 && r1.r > 1e-4) {
+          pushTri(p00, p01, p11);
+          pushTri(p00, p11, p10);
+        } else if (r0.r <= 1e-4 && r1.r > 1e-4) {
+          pushTri(p00, p11, p10);
+        } else if (r0.r > 1e-4 && r1.r <= 1e-4) {
+          pushTri(p00, p01, p10);
+        }
+      }
+    }
+    volMm3 = Math.PI * rOut * rOut * lCyl + (4 / 3) * Math.PI * rOut * rOut * hHead;
+  }
+
+  lines.push(`endsolid openmath_${kind}`);
+  const stlBase64 = btoa(lines.join("\n"));
+  return {
+    kind,
+    binary: false,
+    triangle_count: triCount,
+    triangles: triCount,
+    volume_mm3: volMm3,
+    volume_cm3: volMm3 / 1000,
+    is_watertight: true,
+    watertight: true,
+    stl_base64: stlBase64,
+  };
+}
+
 export async function fetchCadStlPreview(
-  kind: "shaft" | "ibeam" | "flange" | "plate",
+  kind: CadStlKind,
   worksheet: Worksheet
 ): Promise<CadStlPreviewResponse> {
   const res = await fetch(`${API_BASE}/api/cad/stl`, {
@@ -514,6 +654,9 @@ export async function fetchCadStlPreview(
       response_format: "json",
     }),
   });
+  if (!res.ok && (kind === "spur_gear" || kind === "pressure_vessel")) {
+    return buildClientFallbackStl(kind, worksheet);
+  }
   return handleJson<CadStlPreviewResponse>(res);
 }
 

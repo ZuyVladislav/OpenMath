@@ -11,6 +11,7 @@ import {
   generateCadTemplate,
   importCadToWorksheet,
   inspectCadFile,
+  type CadStlKind,
 } from "../api";
 import { useI18n } from "../i18n";
 import { StlPreview3D } from "./StlPreview3D";
@@ -84,6 +85,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [doctor, setDoctor] = useState<CadDoctorReport | null>(null);
   const [templates, setTemplates] = useState<CadTemplateInfo[]>([]);
   const [selectedTplKind, setSelectedTplKind] = useState<string>("flange");
+  const [stlShape, setStlShape] = useState<CadStlKind>("flange");
   const [dxfKind, setDxfKind] = useState<"ibeam" | "channel" | "angle" | "flange" | "pipe" | "box">("flange");
   const [tplLoading, setTplLoading] = useState<boolean>(false);
   const [tplMacro, setTplMacro] = useState<string | null>(null);
@@ -100,16 +102,12 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   });
   const [stepCmdCopied, setStepCmdCopied] = useState(false);
 
-  // Auto-load live 3D STL preview for the active GOST part using current worksheet dimensions
+  // Auto-load live 3D STL preview for the active primitive using current worksheet dimensions
   useEffect(() => {
     if (modalTab !== "templates") return;
-    if (!["shaft", "ibeam", "flange", "plate"].includes(selectedTplKind)) return;
     let active = true;
     setStlLoading(true);
-    fetchCadStlPreview(
-      selectedTplKind as "shaft" | "ibeam" | "flange" | "plate",
-      worksheet
-    )
+    fetchCadStlPreview(stlShape, worksheet)
       .then((res) => {
         if (active) setStlPreview(res);
       })
@@ -125,7 +123,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     return () => {
       active = false;
     };
-  }, [modalTab, selectedTplKind, worksheet]);
+  }, [modalTab, stlShape, worksheet]);
 
   useEffect(() => {
     if (modalTab !== "templates") return;
@@ -404,7 +402,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
 
   const handleDownloadStl = () => {
     if (!stlPreview?.stl_base64) return;
-    const outName = `OpenMath ${selectedTplKind}.stl`;
+    const outName = `OpenMath ${stlShape}.stl`;
     triggerBlobDownload(base64ToBlob(stlPreview.stl_base64, "model/stl"), outName);
     const triCnt = stlPreview.triangle_count ?? stlPreview.triangles ?? 0;
     setStatusMsg(`Скачана 3D-сетка STL (${triCnt} треуг.): ${outName}`);
@@ -672,6 +670,14 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                     }`}
                     onClick={() => {
                       setSelectedTplKind(tpl.kind);
+                      if (
+                        tpl.kind === "shaft" ||
+                        tpl.kind === "ibeam" ||
+                        tpl.kind === "flange" ||
+                        tpl.kind === "plate"
+                      ) {
+                        setStlShape(tpl.kind);
+                      }
                       if (tpl.kind === "flange" || tpl.kind === "ibeam") {
                         setDxfKind(tpl.kind);
                       }
@@ -691,9 +697,33 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
 
             {activeTemplate && (
               <>
+                <div className="om-stl-shape-bar">
+                  <label className="om-inline-field">
+                    {t("stl.shapeLabel")}:
+                    <select
+                      className="om-select"
+                      aria-label="3D STL форма примитива"
+                      value={stlShape}
+                      onChange={(e) => setStlShape(e.target.value as CadStlKind)}
+                    >
+                      <option value="flange">Фланец ГОСТ 33259 (flange)</option>
+                      <option value="shaft">Ступенчатый вал (shaft)</option>
+                      <option value="ibeam">Двутавр ГОСТ 8239 (ibeam)</option>
+                      <option value="plate">Пластина / косынка (plate)</option>
+                      <option value="spur_gear">Шестерня (spur_gear)</option>
+                      <option value="pressure_vessel">Сосуд давления (pressure_vessel)</option>
+                    </select>
+                  </label>
+                </div>
                 <StlPreview3D
                   stlBase64={stlPreview?.stl_base64 ?? null}
-                  partLabel={`${activeTemplate.title} (${activeTemplate.kind})`}
+                  partLabel={
+                    stlShape === "spur_gear"
+                      ? "Шестерня (spur_gear)"
+                      : stlShape === "pressure_vessel"
+                        ? "Сосуд давления (pressure_vessel)"
+                        : `${activeTemplate.title} (${stlShape})`
+                  }
                   loading={stlLoading}
                   watertight={stlPreview?.is_watertight ?? stlPreview?.watertight}
                   serverVolumeCm3={

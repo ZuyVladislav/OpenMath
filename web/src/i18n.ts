@@ -604,6 +604,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "gallery.empty": { ru: "Примеры по запросу не найдены", en: "No matching examples found" },
   "gallery.open": { ru: "Открыть", en: "Open" },
   "gallery.openNewTab": { ru: "+ В новой вкладке", en: "+ New Tab" },
+
+  // STL 3D shapes & Lock Layout (W39)
+  "stl.shapeLabel": { ru: "3D STL-примитив", en: "3D STL Primitive" },
+  "stl.dimsMm": { ru: "мм", en: "mm" },
+  "stl.dimsTriangles": { ru: "треугольников", en: "triangles" },
+  "doc.lockLayout": { ru: "🔒 Закрепить макет", en: "🔒 Lock Layout" },
+  "doc.layoutLocked": { ru: "🔒 Макет закреплён", en: "🔒 Layout Locked" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",
