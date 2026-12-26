@@ -848,6 +848,38 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Первая космическая (круговая орбитальная) скорость на высоте h над Землёй (м/с)",
     descriptionEn: "Circular Earth orbital velocity at altitude h (m/s)",
   },
+  {
+    name: "compressor_isentropic",
+    category: "processEnergy",
+    signature: "compressor_isentropic(P1, P2, T1, k, eta_is, m_dot, cp)",
+    snippet: "cmp := compressor_isentropic(101.3 kPa, 800 kPa, 288 K, 1.4, 0.82, 2.0, 1005)",
+    descriptionRu: "Изоэнтропный расчёт компрессора (T2, удельная работа, мощность на валу, степень сжатия)",
+    descriptionEn: "Isentropic compressor calculation (discharge T2, specific work, shaft power, ratio)",
+  },
+  {
+    name: "affinity_laws_pump",
+    category: "processEnergy",
+    signature: "affinity_laws_pump(Q1, H1, P1, n1, n2, D1, D2)",
+    snippet: "pmp := affinity_laws_pump(50, 32, 7.5, 1450, 2900, 1.0, 1.0)",
+    descriptionRu: "Законы подобия центробежных насосов и вентиляторов (пересчёт Q2, H2, P2)",
+    descriptionEn: "Centrifugal pump & fan affinity laws scaling (flow Q2, head H2, power P2)",
+  },
+  {
+    name: "pump_specific_speed",
+    category: "processEnergy",
+    signature: "pump_specific_speed(n_rpm, Q, H)",
+    snippet: "ns_p := pump_specific_speed(1450, 0.05, 32)",
+    descriptionRu: "Коэффициент быстроходности насоса n_s и определение типа рабочего колеса",
+    descriptionEn: "Pump specific speed n_s and impeller type classification",
+  },
+  {
+    name: "brayton_cycle_efficiency",
+    category: "processEnergy",
+    signature: "brayton_cycle_efficiency(pressure_ratio, k, T1, T3, eta_c, eta_t)",
+    snippet: "br := brayton_cycle_efficiency(12, 1.4, 288, 1400, 0.85, 0.88)",
+    descriptionRu: "КПД и полезная работа газотурбинного цикла Брайтона (идеальный и реальный)",
+    descriptionEn: "Ideal & real gas-turbine Brayton cycle efficiency, net work & back-work ratio",
+  },
 
   // Электротехника / ПУЭ
   {
