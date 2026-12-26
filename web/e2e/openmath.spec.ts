@@ -3510,4 +3510,75 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W50: QuickStartModal (✦ Обзор Hub — 4 sections, launch wizard & gallery, not auto-opened) and 0 ribbon overflow at 1280x800", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Must NOT auto-open on initial page load
+    const qsDialog = page.getByRole("dialog", { name: "Центр инструментов и быстрого старта" });
+    await expect(qsDialog).toHaveCount(0);
+
+    // 2. Verify 0 horizontal overflow on 1280x800 including the new "✦ Обзор" button
+    const overflow = await page.evaluate(() => {
+      const check = (sel: string) => {
+        const el = document.querySelector(sel) as HTMLElement | null;
+        return el ? el.scrollWidth - el.clientWidth : 0;
+      };
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ribbon: check(".om-ribbon"),
+        ribbonTop: check(".om-ribbon-top"),
+        ribbonBar: check(".om-ribbon-bar"),
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.ribbon).toBeLessThanOrEqual(1);
+    expect(overflow.ribbonTop).toBeLessThanOrEqual(1);
+    expect(overflow.ribbonBar).toBeLessThanOrEqual(1);
+
+    // 3. Open QuickStartModal -> verify 4-section grid -> launch BearingWizardModal directly from Hub
+    await page.getByRole("button", { name: "Центр инструментов и быстрого старта" }).click();
+    await expect(qsDialog).toBeVisible();
+    await expect(qsDialog.getByTestId("quickstart-grid")).toBeVisible();
+    await expect(qsDialog).toContainText("10 SVG-калькуляторов");
+    await qsDialog.getByRole("button", { name: "◎ Подшипник (ГОСТ 8338)" }).click();
+    await expect(qsDialog).toHaveCount(0);
+    const brgDialog = page.getByRole("dialog", {
+      name: "Калькулятор подшипников качения (ГОСТ 8338 / ISO 281)",
+    });
+    await expect(brgDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(brgDialog).toHaveCount(0);
+
+    // 4. Re-open Hub -> launch ExamplesGalleryModal directly from Hub
+    await page.getByRole("button", { name: "Центр инструментов и быстрого старта" }).click();
+    await expect(qsDialog).toBeVisible();
+    await qsDialog.getByRole("button", { name: /Галерея примеров/ }).click();
+    await expect(qsDialog).toHaveCount(0);
+    const galDialog = page.getByRole("dialog", { name: /Галерея инженерных примеров/i });
+    await expect(galDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(galDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
