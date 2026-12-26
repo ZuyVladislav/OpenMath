@@ -34,6 +34,7 @@ from openmath.handbook_gen import (
 )
 from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
+from openmath.importers.xlsx_reader import read_xlsx
 from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
@@ -98,9 +99,9 @@ def main(argv: list[str] | None = None) -> int:
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, or .scad",
+        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, or .scad",
     )
-    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, MATLAB .m, or Jupyter .ipynb")
+    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb")
     p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
@@ -389,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
             ws_raw = read_smath(in_path)
         elif in_suf == ".m":
             ws_raw = read_matlab(in_path)
+        elif in_suf == ".xlsx":
+            ws_raw = read_xlsx(in_path)
         else:
             ws_raw = load_template(args.input)
         if args.lint:

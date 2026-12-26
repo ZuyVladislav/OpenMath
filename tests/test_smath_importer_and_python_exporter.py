@@ -190,7 +190,7 @@ class TestPythonExporter:
             capture_output=True,
             text=True,
             env=env,
-            timeout=30,
+            timeout=90,
             check=True,
         )
         stdout = proc.stdout

@@ -906,6 +906,44 @@
         }
       }
     },
+    "/api/import/xlsx": {
+      "post": {
+        "summary": "Api Import Xlsx",
+        "operationId": "api_import_xlsx_api_import_xlsx_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_xlsx_api_import_xlsx_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inspect/mcdx": {
       "post": {
         "summary": "Api Inspect Mcdx",
@@ -2179,6 +2217,21 @@
           "file"
         ],
         "title": "Body_api_import_table_api_import_table_post"
+      },
+      "Body_api_import_xlsx_api_import_xlsx_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_xlsx_api_import_xlsx_post"
       },
       "Body_api_inspect_mcdx_api_inspect_mcdx_post": {
         "properties": {
