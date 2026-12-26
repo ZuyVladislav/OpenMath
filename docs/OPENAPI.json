@@ -1473,6 +1473,44 @@
         }
       }
     },
+    "/api/test/run": {
+      "post": {
+        "summary": "Api Test Run",
+        "operationId": "api_test_run_api_test_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetTestRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetTestSuiteReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cad/inspect": {
       "post": {
         "tags": [
@@ -1982,6 +2020,39 @@
   },
   "components": {
     "schemas": {
+      "AssertionResult": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "expected": {
+            "type": "string",
+            "title": "Expected",
+            "default": ""
+          },
+          "actual": {
+            "type": "string",
+            "title": "Actual",
+            "default": ""
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "passed"
+        ],
+        "title": "AssertionResult"
+      },
       "AuditFinding": {
         "properties": {
           "category": {
@@ -4469,6 +4540,128 @@
         },
         "type": "object",
         "title": "ScaffoldCreateRequest"
+      },
+      "SheetTestCaseResult": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "spec_file": {
+            "type": "string",
+            "title": "Spec File"
+          },
+          "sheet_path": {
+            "type": "string",
+            "title": "Sheet Path"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "elapsed_ms": {
+            "type": "number",
+            "title": "Elapsed Ms"
+          },
+          "assertions": {
+            "items": {
+              "$ref": "#/components/schemas/AssertionResult"
+            },
+            "type": "array",
+            "title": "Assertions"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "spec_file",
+          "sheet_path",
+          "passed",
+          "elapsed_ms"
+        ],
+        "title": "SheetTestCaseResult"
+      },
+      "SheetTestRunRequest": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paths"
+          },
+          "cases": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Cases"
+          }
+        },
+        "type": "object",
+        "title": "SheetTestRunRequest"
+      },
+      "SheetTestSuiteReport": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "total_cases": {
+            "type": "integer",
+            "title": "Total Cases"
+          },
+          "passed_cases": {
+            "type": "integer",
+            "title": "Passed Cases"
+          },
+          "failed_cases": {
+            "type": "integer",
+            "title": "Failed Cases"
+          },
+          "total_assertions": {
+            "type": "integer",
+            "title": "Total Assertions"
+          },
+          "failed_assertions": {
+            "type": "integer",
+            "title": "Failed Assertions"
+          },
+          "elapsed_ms": {
+            "type": "number",
+            "title": "Elapsed Ms"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/SheetTestCaseResult"
+            },
+            "type": "array",
+            "title": "Cases"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "total_cases",
+          "passed_cases",
+          "failed_cases",
+          "total_assertions",
+          "failed_assertions",
+          "elapsed_ms"
+        ],
+        "title": "SheetTestSuiteReport"
       },
       "SignRequest": {
         "properties": {

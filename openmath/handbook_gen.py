@@ -50,6 +50,7 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.standards.connections_sp16": (33, "Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330"),
     "openmath.standards.building_mep": (34, "Инженерные сети зданий (освещение СП 52, спринклеры СП 485, каналы Маннинга)"),
     "openmath.standards.fits_and_batteries": (35, "Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок"),
+    "openmath.standards.manufacturing_cnc": (36, "Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка)"),
 }
 
 
