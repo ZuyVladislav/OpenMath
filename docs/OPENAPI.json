@@ -980,6 +980,44 @@
         }
       }
     },
+    "/api/import/csv": {
+      "post": {
+        "summary": "Api Import Csv",
+        "operationId": "api_import_csv_api_import_csv_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_csv_api_import_csv_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inspect/mcdx": {
       "post": {
         "summary": "Api Inspect Mcdx",
@@ -2323,6 +2361,21 @@
           "file"
         ],
         "title": "Body_api_cad_inspect_api_cad_inspect_post"
+      },
+      "Body_api_import_csv_api_import_csv_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_csv_api_import_csv_post"
       },
       "Body_api_import_ipynb_api_import_ipynb_post": {
         "properties": {
