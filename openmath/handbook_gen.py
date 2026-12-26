@@ -44,6 +44,7 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.engine.fem_plate_2d": (27, "2D континуальный МКЭ (CST плоское НДС и фон Мизес)"),
     "openmath.engine.stats_advanced": (28, "Инженерная статистика, проверка гипотез, PCA и сглаживание датчиков"),
     "openmath.engine.engineering_econ": (29, "Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002"),
+    "openmath.standards.robotics_mechatronics": (30, "Робототехника, ЧПУ (ШВП) и сервоприводы"),
 }
 
 

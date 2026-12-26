@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.2.0`
-- **Domains covered:** **29**
-- **Canonical engineering functions:** **156** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **30**
+- **Canonical engineering functions:** **161** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -37,6 +37,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 27. 2D континуальный МКЭ (CST плоское НДС и фон Мизес) (6)
 28. Инженерная статистика, проверка гипотез, PCA и сглаживание датчиков (8)
 29. Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002 (11)
+30. Робототехника, ЧПУ (ШВП) и сервоприводы (5)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -338,6 +339,16 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `weibull_fit(failure_times: 'Any') -> 'list[float]'` | - | Fit 2-parameter Weibull `(beta, eta)` via Benard median-rank regression. |
 | `weibull_mttf(beta: 'Any', eta: 'Any') -> 'Any'` | - | Compute 2-parameter Weibull Mean Time To Failure `MTTF = eta * Gamma(1 + 1 / beta)`. |
 | `weibull_reliability(t: 'Any', beta: 'Any', eta: 'Any') -> 'float'` | - | Compute 2-parameter Weibull reliability `R(t) = exp(-(t / eta)^beta)` (Pint time-aware). |
+
+## 30. Робототехника, ЧПУ (ШВП) и сервоприводы
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `ballscrew_calc(F_axial: 'Any', lead: 'Any', d0: 'Any', n_rpm: 'Any', eta: 'Any' = 0.9, prop: 'str' = 'T_drive') -> 'pint.Quantity'` | `швп_расчет` | Compute CNC ballscrew drive torque, linear feed velocity, drive power, and helix lead angle. |
+| `dh_transform(a: 'Any', alpha_deg: 'Any', d: 'Any', theta_deg: 'Any') -> 'np.ndarray'` | `матрица_дх` | Compute standard 4x4 Denavit-Hartenberg homogeneous transformation matrix. |
+| `robot_fk_2r(L1: 'Any', L2: 'Any', th1: 'Any', th2: 'Any', prop: 'str' = 'xy') -> 'list[float] \| pint.Quantity'` | `робот_пк_2r` | Compute forward kinematics of a planar 2R robot arm (lengths in mm/m or bare float, angles in deg or Pint). |
+| `robot_ik_2r(L1: 'Any', L2: 'Any', x: 'Any', y: 'Any', elbow: 'str' = 'down', prop: 'str' = 'angles') -> 'list[float] \| pint.Quantity'` | `робот_ок_2r` | Compute analytical inverse kinematics `[th1_deg, th2_deg]` for a planar 2R robot arm. |
+| `servo_motion_profile(J_total: 'Any', omega_max_rpm: 'Any', t_accel: 'Any', T_load: 'Any' = 0.0, prop: 'str' = 'T_peak') -> 'pint.Quantity'` | `серво_разгон` | Compute trapezoidal servo motor acceleration dynamics (`alpha`, `T_accel`, `T_peak`, `P_peak`). |
 
 ## Regenerating
 

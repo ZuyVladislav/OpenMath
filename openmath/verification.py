@@ -275,6 +275,47 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define_eval("res := exp(-pi * zeta / sqrt(1 - zeta^2))"),
             "res",
         ),
+        # 16. IEC 60909 3-phase short-circuit current behind 1000 kVA transformer
+        (
+            "VB-16",
+            "Электроэнергетика (МЭК 60909)",
+            "Ток трехфазного КЗ за трансформатором 1000 кВА",
+            "c*U / (sqrt(3)*Z_tr)",
+            "kA",
+            (1.05 * 400.0) / (math.sqrt(3.0) * (0.06 * (400.0 ** 2) / 1e6)) / 1000.0,
+            0.05,
+            Sheet("VB16")
+            .define_eval("res := short_circuit_3ph(1000 kVA, 400 V, 6.0, 0, 0, 'I_k3')", unit="kA"),
+            "res",
+        ),
+        # 17. CNC ballscrew drive torque
+        (
+            "VB-17",
+            "ЧПУ / Мехатроника",
+            "Тяговый момент ШВП при осевой нагрузке 4.5 кН",
+            "F * lead / (2*pi*eta)",
+            "N*m",
+            (4500.0 * 0.010) / (2.0 * math.pi * 0.90),
+            0.05,
+            Sheet("VB17")
+            .define_eval("res := ballscrew_calc(4.5 kN, 10 mm, 32 mm, 1800 rpm, 0.90, 'T_drive')", unit="N*m"),
+            "res",
+        ),
+        # 18. 2R planar robot forward -> inverse kinematics round-trip
+        (
+            "VB-18",
+            "Робототехника (2R FK/IK)",
+            "Обратная кинематика 2R-манипулятора (угол th2)",
+            "IK(FK(300, 250, 30 deg, 45 deg)) -> 45 deg",
+            "deg",
+            45.0,
+            0.05,
+            Sheet("VB18")
+            .define_eval("px := robot_fk_2r(300 mm, 250 mm, 30 deg, 45 deg, 'x')", unit="mm")
+            .define_eval("py := robot_fk_2r(300 mm, 250 mm, 30 deg, 45 deg, 'y')", unit="mm")
+            .define_eval("res := robot_ik_2r(300 mm, 250 mm, px, py, 'down', 'th2')", unit="deg"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

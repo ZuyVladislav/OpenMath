@@ -4,7 +4,7 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 
 - **OpenMath version:** `1.2.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **15/15 PASSED** (max relative error `0.0003%`, total runtime `756.2 ms`)
+- **Result:** **18/18 PASSED** (max relative error `0.0006%`, total runtime `758.3 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -23,6 +23,9 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-13 | Надежность (ГОСТ 27.002) | Средняя наработка до отказа Вейбулла (MTTF) | `eta * Gamma(1 + 1/beta)` | hr | 8862.2693 | 8862.2693 | 0.0000% | 0.05% | **PASS** |
 | VB-14 | Космонавтика | Характеристическая скорость ракеты (Циолковский) | `Isp * g0 * ln(m0 / mf)` | m/s | 4350.3692 | 4350.3692 | 0.0000% | 0.05% | **PASS** |
 | VB-15 | ТАУ / Управление | Перерегулирование колебательного звена (zeta=0.5) | `exp(-pi*zeta / sqrt(1 - zeta^2))` | - | 0.1630 | 0.1630 | 0.0003% | 0.05% | **PASS** |
+| VB-16 | Электроэнергетика (МЭК 60909) | Ток трехфазного КЗ за трансформатором 1000 кВА | `c*U / (sqrt(3)*Z_tr)` | kA | 25.2591 | 25.2591 | 0.0001% | 0.05% | **PASS** |
+| VB-17 | ЧПУ / Мехатроника | Тяговый момент ШВП при осевой нагрузке 4.5 кН | `F * lead / (2*pi*eta)` | N*m | 7.9577 | 7.9577 | 0.0006% | 0.05% | **PASS** |
+| VB-18 | Робототехника (2R FK/IK) | Обратная кинематика 2R-манипулятора (угол th2) | `IK(FK(300, 250, 30 deg, 45 deg)) -> 45 deg` | deg | 45.0000 | 45.0000 | 0.0000% | 0.05% | **PASS** |
 
 ## Reproducing
 

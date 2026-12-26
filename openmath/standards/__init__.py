@@ -118,6 +118,13 @@ from openmath.standards.process_energy import (
     pv_array_output,
     wind_turbine_power,
 )
+from openmath.standards.robotics_mechatronics import (
+    ballscrew_calc,
+    dh_transform,
+    robot_fk_2r,
+    robot_ik_2r,
+    servo_motion_profile,
+)
 from openmath.standards.sections import (
     section_annulus,
     section_box,
@@ -411,6 +418,17 @@ def make_standards_builtins() -> dict[str, Any]:
         "ток_кз_3ф": short_circuit_3ph,
         "transformer_losses_efficiency": transformer_losses_efficiency,
         "трансформатор_кпд": transformer_losses_efficiency,
+        # Robotics kinematics, CNC ballscrews & servo motion profiles
+        "robot_fk_2r": robot_fk_2r,
+        "робот_пк_2r": robot_fk_2r,
+        "robot_ik_2r": robot_ik_2r,
+        "робот_ок_2r": robot_ik_2r,
+        "dh_transform": dh_transform,
+        "матрица_дх": dh_transform,
+        "ballscrew_calc": ballscrew_calc,
+        "швп_расчет": ballscrew_calc,
+        "servo_motion_profile": servo_motion_profile,
+        "серво_разгон": servo_motion_profile,
     }
 
 
@@ -418,10 +436,12 @@ __all__ = [
     "aero_lift_drag",
     "air_prop",
     "arrhenius_rate",
+    "ballscrew_calc",
     "bearing_life_l10h",
     "belt_v_drive",
     "corrosion_allowance",
     "db_sum",
+    "dh_transform",
     "duct_dynamic_pressure",
     "duct_equiv_diameter",
     "duct_pressure_drop",
@@ -482,6 +502,8 @@ __all__ = [
     "rankine_kp",
     "rlc_impedance",
     "rlc_resonance",
+    "robot_fk_2r",
+    "robot_ik_2r",
     "rot_matrix_3d",
     "sabine_reverb_time",
     "section_annulus",
@@ -489,6 +511,7 @@ __all__ = [
     "section_circle",
     "section_rect",
     "section_tbeam",
+    "servo_motion_profile",
     "shaft_critical_rpm",
     "shaft_equivalent_diameter",
     "short_circuit_3ph",
