@@ -56,6 +56,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.symbolsPalette": { ru: "Σ Символы", en: "Σ Symbols" },
   "math.quickUnits": { ru: "📏 Вставить ед.", en: "📏 Units" },
   "math.fitsCalc": { ru: "Ø Посадки", en: "Ø ISO Fits" },
+  "math.mohrCircle": { ru: "◯ Круг Мора", en: "◯ Mohr Circle" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -618,6 +619,10 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "a4.foundPrefix": { ru: "Найдены наложения блоков на A4:", en: "Block overlaps detected on A4:" },
   "a4.fixBtn": { ru: "Раздвинуть наложения", en: "Fix Overlaps" },
   "a4.fixedToast": { ru: "✓ Наложения устранены: 0 наложений", en: "✓ Overlaps resolved: 0 overlaps" },
+
+  // Mohr Circle 2D Modal (W42)
+  "mohr.title": { ru: "Круг Мора (2D напряжённое состояние)", en: "Mohr's Circle (2D Plane Stress)" },
+  "mohr.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

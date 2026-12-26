@@ -938,6 +938,46 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Прямая динамика многомассовой системы MDOF методом Ньюмарка-β (история перемещений по степеням свободы)",
     descriptionEn: "Direct time integration of MDOF structural dynamics via Newmark-beta method",
   },
+  {
+    name: "principal_stresses_3d",
+    category: "fem",
+    signature: "principal_stresses_3d(sxx, syy, szz, txy, tyz, tzx)",
+    snippet: "ps3 := principal_stresses_3d(120 MPa, 40 MPa, 0 MPa, 30 MPa, 0 MPa, 0 MPa)",
+    descriptionRu: "3D тензор напряжений: главные σ1 ≥ σ2 ≥ σ3, τ_max, Мизес, Треска и инварианты I1/J2",
+    descriptionEn: "3D stress tensor invariants: principal stresses s1>=s2>=s3, tau_max, von Mises & Tresca",
+  },
+  {
+    name: "mohr_circle_2d",
+    category: "fem",
+    signature: "mohr_circle_2d(sxx, syy, txy)",
+    snippet: "mc := mohr_circle_2d(120 MPa, 40 MPa, 30 MPa)",
+    descriptionRu: "Круг Мора 2D: центр C, радиус R, главные σ1/σ2, τ_max и угол главных площадок θ_p (°)",
+    descriptionEn: "2D Mohr stress circle: center, radius, principal stresses s1/s2, tau_max & angle theta_p",
+  },
+  {
+    name: "polygon_section_props",
+    category: "fem",
+    signature: "polygon_section_props(vertices_xy)",
+    snippet: "sec := polygon_section_props([[0, 0], [100, 0], [100, 20], [20, 20], [20, 120], [0, 120]])",
+    descriptionRu: "Точные геометрические характеристики произвольного многоугольного сечения (A, xc, yc, Ix, Iy, Wx, Wy)",
+    descriptionEn: "Exact cross-section properties of an arbitrary polygon via Green's theorem (A, I, W)",
+  },
+  {
+    name: "spline_arc_length",
+    category: "fem",
+    signature: "spline_arc_length(vx, vy)",
+    snippet: "L_arc := spline_arc_length(vector(0, 1, 2, 3), vector(0, 1, 0.5, 2))",
+    descriptionRu: "Длина дуги гладкой кубической сплайн-кривой по заданным точкам (vx, vy)",
+    descriptionEn: "Arc length of a smooth cubic spline passing through tabulated (vx, vy) points",
+  },
+  {
+    name: "convex_hull_area",
+    category: "fem",
+    signature: "convex_hull_area(points_xy)",
+    snippet: "A_hull := convex_hull_area([[0, 0], [4, 0], [4, 3], [2, 1], [0, 3]])",
+    descriptionRu: "Площадь и периметр выпуклой оболочки облака 2D-точек (scipy.spatial.ConvexHull)",
+    descriptionEn: "Area and perimeter of the 2D convex hull of a point cloud",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
