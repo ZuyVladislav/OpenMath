@@ -380,6 +380,31 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {},
         },
     },
+    {
+        "name": "audit_worksheet",
+        "description": (
+            "Run comprehensive engineering quality audit (0..100 score, A..F grade, lint issues, "
+            "design check status, documentation & GOST stamp readiness) on a worksheet."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .omath.json or .mcdx file."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+            },
+        },
+    },
+    {
+        "name": "verify_benchmarks",
+        "description": (
+            "Run the automated OpenMath Engineering Verification Book analytical benchmark suite "
+            "comparing live Pint calculations against classical closed-form solutions and GOST/SP standards."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
 ]
 
 
@@ -723,6 +748,31 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from openmath.doctor import run_doctor
 
         return run_doctor().model_dump()
+
+    if name == "audit_worksheet":
+        from openmath.audit_sheet import audit_worksheet as _audit_worksheet
+
+        ws_obj = args.get("worksheet")
+        src_aud: Worksheet | str
+        if ws_obj is not None:
+            src_aud = Worksheet.model_validate(ws_obj)
+        elif args.get("path"):
+            src_aud = str(args["path"])
+        else:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+        rep = _audit_worksheet(src_aud)
+        return {
+            "ok": True,
+            "passed": rep.ok,
+            "grade": rep.grade,
+            "score": rep.score,
+            "report": rep.model_dump(),
+        }
+
+    if name == "verify_benchmarks":
+        from openmath.verification import run_verification_benchmarks
+
+        return run_verification_benchmarks().model_dump()
 
     raise KeyError(f"Unknown tool: {name}")
 

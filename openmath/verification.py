@@ -350,6 +350,30 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define_eval("res := Ex / Ey"),
             "res",
         ),
+        # 21. SP 16.13330.2017 Table D.1 axial buckling factor phi(lambda_bar=2.0, curve='b')
+        (
+            "VB-21",
+            "Стальные конструкции (СП 16)",
+            "Коэффициент устойчивости phi(lambda_bar=2.0, кривая b)",
+            "SP 16.13330 Sec. 7.1.3 / Table D.1: 0.826",
+            "-",
+            0.5 * (15.2518 - math.sqrt(15.2518 ** 2 - 39.48 * 4.0)) / 4.0,
+            0.05,
+            Sheet("VB21").define_eval("res := sp16_buckling_phi(2.0, 'b')"),
+            "res",
+        ),
+        # 22. Manning open-channel uniform discharge (rectangular b=2m, y=1m, S=0.001, n=0.013)
+        (
+            "VB-22",
+            "Гидравлика каналов (Маннинг)",
+            "Расход в прямоугольном бетонном канале (b=2м, y=1м, S=0.001)",
+            "Q = A * (1/n) * R_h^(2/3) * sqrt(S)",
+            "m^3/s",
+            2.0 * (1.0 / 0.013) * (0.5 ** (2.0 / 3.0)) * math.sqrt(0.001),
+            0.05,
+            Sheet("VB22").define_eval("res := manning_open_channel(2 m, 1 m, 0.001, 0.013, 0, 'Q')", unit="m^3/s"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

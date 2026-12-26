@@ -9,6 +9,11 @@ from openmath.standards.acoustics_sp51 import (
     sound_attenuation_distance,
     sound_insulation_mass_law,
 )
+from openmath.standards.building_mep import (
+    lighting_lumen_method,
+    manning_open_channel,
+    sprinkler_flow_calc,
+)
 from openmath.standards.composites_hvac_pro import (
     clt_laminate_analysis,
     heat_pump_cop,
@@ -471,6 +476,13 @@ def make_standards_builtins() -> dict[str, Any]:
         "сп16_фи": sp16_buckling_phi,
         "sp16_column_stability": sp16_column_stability,
         "сп16_колонна": sp16_column_stability,
+        # Building MEP: lighting (SP 52), fire sprinklers (SP 485) & open-channel Manning flow
+        "lighting_lumen_method": lighting_lumen_method,
+        "освещение_люмен": lighting_lumen_method,
+        "sprinkler_flow_calc": sprinkler_flow_calc,
+        "спринклер_расход": sprinkler_flow_calc,
+        "manning_open_channel": manning_open_channel,
+        "канал_маннинг": manning_open_channel,
     }
 
 
@@ -526,10 +538,12 @@ __all__ = [
     "hx_overall_U",
     "hydraulic_cylinder_calc",
     "isa_atmosphere",
+    "lighting_lumen_method",
     "lmtd_counterflow",
     "lmtd_parallel",
     "mach_number",
     "make_standards_builtins",
+    "manning_open_channel",
     "material_prop",
     "motor_air_pick",
     "nusselt_pipe_turbulent",
@@ -590,6 +604,7 @@ __all__ = [
     "spring_shear_stress",
     "spring_stiffness",
     "spring_wahl_factor",
+    "sprinkler_flow_calc",
     "steam_sat_density",
     "steam_sat_enthalpy",
     "steam_sat_pressure",
