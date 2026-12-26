@@ -28,6 +28,13 @@ from openmath.standards.eurocode3 import (
     eurocode_steel,
 )
 from openmath.standards.flanges_gost33259 import gost_flange, gost_flange_bolt_torque
+from openmath.standards.gears_belts import (
+    belt_v_drive,
+    gear_bending_stress,
+    gear_contact_stress,
+    gear_spur_geometry,
+    motor_air_pick,
+)
 from openmath.standards.geotechnics import (
     footing_edge_pressure,
     rankine_ka,
@@ -237,12 +244,24 @@ def make_standards_builtins() -> dict[str, Any]:
         "фланец_гост": gost_flange,
         "gost_flange_bolt_torque": gost_flange_bolt_torque,
         "фланец_момент": gost_flange_bolt_torque,
+        # Mechanical drives: Spur gears (GOST 21354), V-belts (GOST 1284), AIR motors (GOST R 51689)
+        "gear_spur_geometry": gear_spur_geometry,
+        "передача_геометрия": gear_spur_geometry,
+        "gear_contact_stress": gear_contact_stress,
+        "передача_контакт": gear_contact_stress,
+        "gear_bending_stress": gear_bending_stress,
+        "передача_изгиб": gear_bending_stress,
+        "belt_v_drive": belt_v_drive,
+        "ремень_клин": belt_v_drive,
+        "motor_air_pick": motor_air_pick,
+        "двигатель_аир": motor_air_pick,
     }
 
 
 __all__ = [
     "air_prop",
     "bearing_life_l10h",
+    "belt_v_drive",
     "db_sum",
     "duct_dynamic_pressure",
     "duct_equiv_diameter",
@@ -258,6 +277,9 @@ __all__ = [
     "eurocode_steel",
     "fan_power",
     "footing_edge_pressure",
+    "gear_bending_stress",
+    "gear_contact_stress",
+    "gear_spur_geometry",
     "gost_bearing",
     "gost_cable_ampacity",
     "gost_cable_pick",
@@ -267,6 +289,7 @@ __all__ = [
     "gost_thread",
     "make_standards_builtins",
     "material_prop",
+    "motor_air_pick",
     "pipe_heat_loss_per_m",
     "pipe_insulation_surface_temp",
     "pipe_thermal_expansion",
