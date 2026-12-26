@@ -129,6 +129,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "doc.gostFrame": { ru: "ГОСТ-рамка", en: "GOST Frame" },
   "doc.titlePage": { ru: "Титульный лист ГОСТ", en: "GOST Title Page" },
   "doc.reportSettings": { ru: "⚙ Отчёт и ГОСТ...", en: "⚙ Report & GOST..." },
+  "doc.audit": { ru: "✓ Экспертиза", en: "✓ Quality Audit" },
   "doc.portrait": { ru: "A4 Книжная", en: "A4 Portrait" },
   "doc.landscape": { ru: "A4 Альбомная", en: "A4 Landscape" },
   "doc.precision": { ru: "Знаков:", en: "Digits:" },
@@ -205,6 +206,9 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "fn.catUncertainty": { ru: "Монте-Карло и риски", en: "Monte Carlo & Risk" },
   "fn.catElectrical": { ru: "Электротехника / ПУЭ", en: "Electrical / PUE" },
   "fn.catHvac": { ru: "ОВиК, трубы и тепло", en: "HVAC, Piping & Thermal" },
+  "fn.catStats": { ru: "Статистика, PCA и датчики", en: "Statistics, PCA & Signals" },
+  "fn.catEmGeo": { ru: "ВЧ / ЭМ / Оптика / Геодезия", en: "RF / EM / Optics / Geodesy" },
+  "fn.catProcessEnergy": { ru: "Химтех, ВИЭ, Пар и Аэро", en: "Process, Energy, Steam & Aero" },
   "fn.catSolvers": { ru: "ОДУ / УРЧП / Символьно / ЛП", en: "ODE / PDE / Symbolic / LP" },
   "fn.catData": { ru: "Аппроксимация / Excel", en: "Fitting / Excel" },
 
@@ -445,6 +449,20 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "cad.pickVars": {
     ru: "Параметры листа для экспорта в CAD",
     en: "Sheet parameters to export to CAD",
+  },
+
+  // Quality Audit Modal (W28)
+  "audit.title": { ru: "Комплексная экспертиза качества расчёта (Audit)", en: "Calculation Quality Audit" },
+  "audit.running": { ru: "Выполнение комплексной экспертизы...", en: "Running quality audit..." },
+  "audit.grade": { ru: "Оценка", en: "Grade" },
+  "audit.ready": { ru: "Готов к выпуску", en: "Release Ready" },
+  "audit.needsFix": { ru: "Требуются правки", en: "Needs Attention" },
+  "audit.findings": { ru: "Замечания экспертизы", en: "Audit Findings" },
+  "audit.noFindings": { ru: "Замечаний нет — расчёт прошёл все проверки чисто.", en: "No findings — sheet passed all checks cleanly." },
+  "audit.recommendations": { ru: "Рекомендации по улучшению отчёта", en: "Recommendations" },
+  "audit.fallbackHint": {
+    ru: "Клиентский аудит (lint + checks, без /api/audit)",
+    en: "Client-side audit (lint + checks, without /api/audit)",
   },
 
   // Split PDF Preview

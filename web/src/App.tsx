@@ -13,6 +13,7 @@ import {
   loadExample,
   type ExportFormat,
 } from "./api";
+import { AuditModal } from "./components/AuditModal";
 import { BatchModal } from "./components/BatchModal";
 import { CadSyncModal } from "./components/CadSyncModal";
 import { ChecksDrawer } from "./components/ChecksDrawer";
@@ -246,6 +247,7 @@ export const App: React.FC = () => {
   const [showOptimize, setShowOptimize] = useState(false);
   const [showDepGraph, setShowDepGraph] = useState(false);
   const [showDoctor, setShowDoctor] = useState(false);
+  const [showAudit, setShowAudit] = useState(false);
   const [snapshotBaseline, setSnapshotBaseline] = useState<{
     worksheet: Worksheet;
     savedAt: string;
@@ -1057,6 +1059,10 @@ export const App: React.FC = () => {
           setShowDoctor(false);
           return;
         }
+        if (showAudit) {
+          setShowAudit(false);
+          return;
+        }
         if (showHotkeys) {
           setShowHotkeys(false);
           return;
@@ -1178,6 +1184,7 @@ export const App: React.FC = () => {
     showUnitConverter,
     showDiff,
     showDoctor,
+    showAudit,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -1450,13 +1457,13 @@ export const App: React.FC = () => {
     ];
     for (const ex of examples) {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
-      if (/(beam|rc_beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм|ж\/б)/.test(key)) {
+      if (/(beam|rc_beam|sp63|sp14|seismic|enir|eurocode|fem_|truss|von_mises|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин)/.test(key)) {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|вал|зубч|редуктор|фланц|подшип|сосуд|устал)/.test(key)) {
         groups[1].items.push(ex);
       } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|гидрав|тепло|теплообмен)/.test(key)) {
         groups[2].items.push(ex);
-      } else if (/(elec|cable|pue|rlc|электр|кабел|пуэ)/.test(key)) {
+      } else if (/(elec|cable|pue|rlc|pv_wind|microgrid|электр|кабел|пуэ|солнеч|ветро|микросет)/.test(key)) {
         groups[3].items.push(ex);
       } else {
         groups[4].items.push(ex);
@@ -1649,6 +1656,13 @@ export const App: React.FC = () => {
         labelEn: "Run Engineering Sheet Linter",
         keywords: "lint check errors warnings линтер проверка",
         run: () => void handleRunLint(),
+      },
+      {
+        id: "quality_audit",
+        labelRu: "Экспертиза качества расчёта (Оценка A/B/C/D и 0–100)",
+        labelEn: "Calculation Quality Audit (Grade A/B/C/D & Score 0–100)",
+        keywords: "audit quality grade score экспертиза оценка аудит качество",
+        run: () => setShowAudit(true),
       },
       {
         id: "export_pdf",
@@ -2735,6 +2749,14 @@ export const App: React.FC = () => {
               >
                 {t("doc.reportSettings")}
               </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Комплексная экспертиза качества расчёта (Оценка A/B/C/D, замечания и рекомендации)"
+                onClick={() => setShowAudit(true)}
+              >
+                {t("doc.audit")}
+              </button>
               <select
                 className="om-select"
                 value={ps.orientation}
@@ -3214,6 +3236,13 @@ export const App: React.FC = () => {
         />
       )}
       {showDoctor && <DoctorModal onClose={() => setShowDoctor(false)} />}
+      {showAudit && (
+        <AuditModal
+          worksheet={worksheet}
+          onJumpToRegion={focusAndScrollToRegion}
+          onClose={() => setShowAudit(false)}
+        />
+      )}
       {showSignoff && (
         <SignoffModal
           worksheet={worksheet}

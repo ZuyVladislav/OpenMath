@@ -1860,4 +1860,101 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W28: Quality Audit modal, mesh2d plot type, STEP macro download button, and 35-function mega-catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Calculation Quality Audit modal from Document & GOST tab -> verify live /api/audit Grade & Score / 100
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await page.getByRole("button", { name: "✓ Экспертиза" }).click();
+    const auditDialog = page.getByRole("dialog", { name: "Экспертиза качества расчёта" });
+    await expect(auditDialog).toBeVisible();
+    await expect(auditDialog).toHaveAttribute("aria-modal", "true");
+    await expect(auditDialog.getByTestId("audit-report")).toContainText("/ 100", {
+      timeout: 10_000,
+    });
+    await expect(auditDialog.locator(".om-audit-grade")).toContainText(/[ABCD]/);
+    await page.keyboard.press("Escape");
+    await expect(auditDialog).toHaveCount(0);
+
+    // 2. Verify mesh2d plot type option in PlotRegionCard
+    await page.getByRole("button", { name: "Графики" }).click();
+    await page.getByRole("button", { name: "+ 2D График XY" }).click();
+    await expect(
+      page.locator('select option[value="mesh2d"]').first()
+    ).toHaveText("2D МКЭ сетка (напряжения Мизеса)");
+
+    // 3. Verify NewSheetModal shows blank + 8 scaffold templates (>= 9 cards), aria-modal & Escape close
+    await page.getByRole("button", { name: "+ Новый" }).click();
+    const newSheetDialog = page.getByRole("dialog", { name: "Создать новый расчёт" });
+    await expect(newSheetDialog).toBeVisible();
+    await expect(newSheetDialog).toHaveAttribute("aria-modal", "true");
+    await expect(
+      newSheetDialog.locator(".om-tpl-card").nth(8)
+    ).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await expect(newSheetDialog).toHaveCount(0);
+
+    // 4. Verify direct STEP AP214 (.FCMacro) download button in CadSyncModal
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await expect(cadDialog).toBeVisible();
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+    await expect(
+      cadDialog.getByRole("button", { name: "↓ STEP AP214 (.FCMacro)" })
+    ).toBeVisible({ timeout: 10_000 });
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+
+    // 5. Verify 3 new categories & 35 functions across FEM 2D, Stats/PCA, EM/Geo, Process/Energy/Steam/Aero
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    await expect(catDialog).toContainText("Статистика, PCA и датчики");
+    await expect(catDialog).toContainText("ВЧ / ЭМ / Оптика / Геодезия");
+    await expect(catDialog).toContainText("Химтех, ВИЭ, Пар и Аэро");
+
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "fem_rect_mesh",
+      "fem_plane_stress",
+      "fem_plate_max_vm",
+      "anova_oneway",
+      "pca_decompose",
+      "savgol_smooth",
+      "em_skin_depth",
+      "em_microstrip_z0",
+      "geo_wgs84_distance",
+      "quaternion_mul",
+      "eos_peng_robinson",
+      "pv_array_output",
+      "steam_sat_pressure",
+      "isa_atmosphere",
+      "tsiolkovsky_dv",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

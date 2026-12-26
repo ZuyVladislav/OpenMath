@@ -38,6 +38,17 @@ export const NewSheetModal: React.FC<NewSheetModalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
   const handleCreate = async () => {
     setBusy(true);
     setError(null);
@@ -63,6 +74,7 @@ export const NewSheetModal: React.FC<NewSheetModalProps> = ({
       <div
         className="om-modal om-new-sheet-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Создать новый расчёт"
         onMouseDown={(e) => e.stopPropagation()}
       >

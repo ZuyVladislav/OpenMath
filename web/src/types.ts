@@ -117,7 +117,7 @@ export interface Region {
   rows: Array<Array<string | number>>;
   column_units: string[];
 
-  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado";
+  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado" | "mesh2d";
   plot_title: string;
   plot_exprs: string[];
   plot_secondary_exprs?: string[];
@@ -490,5 +490,32 @@ export interface DoctorReport {
   engine_selftest_ok?: boolean;
   engine_selftest_ms?: number;
   checks?: Array<{ name: string; ok: boolean; detail: string }>;
+  fallback?: boolean;
+}
+
+export interface AuditFinding {
+  category: "math" | "checks" | "layout" | "documentation" | "gost";
+  severity: "error" | "warning" | "info";
+  code: string;
+  message: string;
+  region_id?: string | null;
+}
+
+export interface AuditReport {
+  ok: boolean;
+  title: string;
+  score: number;
+  grade: "A" | "B" | "C" | "D";
+  regions_total: number;
+  math_errors: number;
+  lint_warnings: number;
+  checks_total: number;
+  checks_passed: number;
+  checks_failed: number;
+  has_text_notes: boolean;
+  has_visuals: boolean;
+  gost_ready: boolean;
+  findings: AuditFinding[];
+  recommendations: string[];
   fallback?: boolean;
 }
