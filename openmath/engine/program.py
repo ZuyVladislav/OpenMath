@@ -465,10 +465,12 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
         arg = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
         val = fn(arg)
         if isinstance(val, pint.Quantity):
-            return float(val.to(f_unit).magnitude if f_unit is not None else val.magnitude)
+            if f_unit is None or val.units == f_unit:
+                return float(val.magnitude)
+            return float(val.to(f_unit).magnitude)
         return float(val)
 
-    res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=16, epsabs=1e-4, epsrel=1e-4)
+    res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=8, epsabs=1e-3, epsrel=1e-3)
 
     if f_unit is not None and x_unit is not None:
         return ureg.Quantity(float(res_val), f_unit * x_unit)
@@ -560,6 +562,62 @@ def _om_prog_cmp(op_code: str, left: Any, right: Any) -> bool:
     raise ValueError(f"Unsupported comparison operator: {op_code}")
 
 
+def _om_prog_setcol(arr: Any, col_idx: Any, val: Any, origin: int = 0) -> Any:
+    """Assign a column vector `val` into column `col_idx` of 2D matrix `arr` (auto-growing)."""
+    c = int(round(float(col_idx.magnitude if isinstance(col_idx, pint.Quantity) else col_idx))) - origin
+    if c < 0:
+        raise IndexError(f"Negative column index {c}")
+    col_u = val.units if isinstance(val, pint.Quantity) else None
+    col_raw = np.asarray(val.magnitude if isinstance(val, pint.Quantity) else val).ravel()
+    n_rows = int(col_raw.shape[0])
+    if arr is None:
+        mat = np.zeros((n_rows, c + 1), dtype=col_raw.dtype if col_raw.dtype != object else object)
+        mat[:, c] = col_raw
+        return get_ureg().Quantity(mat, col_u) if col_u is not None else mat
+    arr_u = arr.units if isinstance(arr, pint.Quantity) else None
+    base = np.asarray(arr.magnitude if isinstance(arr, pint.Quantity) else arr)
+    if base.ndim == 1:
+        base = base.reshape(-1, 1)
+    r_need = max(base.shape[0], n_rows)
+    c_need = max(base.shape[1], c + 1)
+    dtype = object if (base.dtype == object or col_raw.dtype == object) else np.result_type(base.dtype, col_raw.dtype, np.float64)
+    out = np.zeros((r_need, c_need), dtype=dtype)
+    out[: base.shape[0], : base.shape[1]] = base
+    if arr_u is not None and col_u is not None and arr_u != col_u:
+        col_raw = np.asarray(val.to(arr_u).magnitude).ravel()
+    out[:n_rows, c] = col_raw
+    out_u = arr_u if arr_u is not None else col_u
+    return get_ureg().Quantity(out, out_u) if out_u is not None else out
+
+
+def _om_prog_setrow(arr: Any, row_idx: Any, val: Any, origin: int = 0) -> Any:
+    """Assign a row vector `val` into row `row_idx` of 2D matrix `arr` (auto-growing)."""
+    r = int(round(float(row_idx.magnitude if isinstance(row_idx, pint.Quantity) else row_idx))) - origin
+    if r < 0:
+        raise IndexError(f"Negative row index {r}")
+    row_u = val.units if isinstance(val, pint.Quantity) else None
+    row_raw = np.asarray(val.magnitude if isinstance(val, pint.Quantity) else val).ravel()
+    n_cols = int(row_raw.shape[0])
+    if arr is None:
+        mat = np.zeros((r + 1, n_cols), dtype=row_raw.dtype if row_raw.dtype != object else object)
+        mat[r, :] = row_raw
+        return get_ureg().Quantity(mat, row_u) if row_u is not None else mat
+    arr_u = arr.units if isinstance(arr, pint.Quantity) else None
+    base = np.asarray(arr.magnitude if isinstance(arr, pint.Quantity) else arr)
+    if base.ndim == 1:
+        base = base.reshape(1, -1)
+    r_need = max(base.shape[0], r + 1)
+    c_need = max(base.shape[1], n_cols)
+    dtype = object if (base.dtype == object or row_raw.dtype == object) else np.result_type(base.dtype, row_raw.dtype, np.float64)
+    out = np.zeros((r_need, c_need), dtype=dtype)
+    out[: base.shape[0], : base.shape[1]] = base
+    if arr_u is not None and row_u is not None and arr_u != row_u:
+        row_raw = np.asarray(val.to(arr_u).magnitude).ravel()
+    out[r, :n_cols] = row_raw
+    out_u = arr_u if arr_u is not None else row_u
+    return get_ureg().Quantity(out, out_u) if out_u is not None else out
+
+
 class _MathcadProgramRewriter(ast.NodeTransformer):
     """Rewrite Mathcad program AST for auto-growing array assignment, ORIGIN indexing, and implicit returns."""
 
@@ -582,13 +640,36 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         return stmts
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
-        # First scan all subscripted targets so we pre-initialize undefined local arrays to None
+        # First scan all subscripted / matcol / matrow targets and detect whether each
+        # local array is read as an input BEFORE being written
         local_arrs: set[str] = set()
+        read_before_write: set[str] = set()
         for sub in ast.walk(node):
             if isinstance(sub, ast.Assign):
                 for tgt in sub.targets:
                     if isinstance(tgt, ast.Subscript) and isinstance(tgt.value, ast.Name):
                         local_arrs.add(tgt.value.id)
+                    elif (
+                        isinstance(tgt, ast.Name)
+                        and isinstance(sub.value, ast.Call)
+                        and isinstance(sub.value.func, ast.Name)
+                        and sub.value.func.id in ("__om_setcol__", "__om_setrow__")
+                    ):
+                        local_arrs.add(tgt.id)
+                # Exclude the self-argument of __om_setcol__(M, ...) from read_before_write
+                if (
+                    isinstance(sub.value, ast.Call)
+                    and isinstance(sub.value.func, ast.Name)
+                    and sub.value.func.id in ("__om_setcol__", "__om_setrow__")
+                ):
+                    for r_arg in sub.value.args[1:]:
+                        for r_sub in ast.walk(r_arg):
+                            if isinstance(r_sub, ast.Name) and isinstance(r_sub.ctx, ast.Load):
+                                read_before_write.add(r_sub.id)
+                else:
+                    for r_sub in ast.walk(sub.value):
+                        if isinstance(r_sub, ast.Name) and isinstance(r_sub.ctx, ast.Load):
+                            read_before_write.add(r_sub.id)
         self.assigned_arrays = local_arrs
 
         node = self.generic_visit(node)  # type: ignore[assignment]
@@ -608,15 +689,19 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             ),
         ]
         for aname in sorted(local_arrs - arg_names):
-            # If array is not already passed/defined in globals, initialize to None
+            init_val: ast.expr = (
+                ast.Call(
+                    func=ast.Name(id="__om_init_arr__", ctx=ast.Load()),
+                    args=[ast.Constant(value=aname)],
+                    keywords=[],
+                )
+                if aname in read_before_write
+                else ast.Constant(value=None)
+            )
             init_stmts.append(
                 ast.Assign(
                     targets=[ast.Name(id=aname, ctx=ast.Store())],
-                    value=ast.Call(
-                        func=ast.Name(id="__om_init_arr__", ctx=ast.Load()),
-                        args=[ast.Constant(value=aname)],
-                        keywords=[],
-                    ),
+                    value=init_val,
                 )
             )
         node.body = init_stmts + node.body
@@ -633,6 +718,30 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                     targets=[ast.Name(id=arr_name, ctx=ast.Store())],
                     value=ast.Call(
                         func=ast.Name(id="__om_setitem__", ctx=ast.Load()),
+                        args=[
+                            ast.Name(id=arr_name, ctx=ast.Load()),
+                            idx_node,
+                            node.value,
+                            ast.Constant(value=self.origin),
+                        ],
+                        keywords=[],
+                    ),
+                )
+        if len(node.targets) == 1 and isinstance(node.targets[0], ast.Call):
+            call_t = node.targets[0]
+            if (
+                isinstance(call_t.func, ast.Name)
+                and call_t.func.id in ("matcol", "matrow")
+                and len(call_t.args) == 2
+                and isinstance(call_t.args[0], ast.Name)
+            ):
+                arr_name = call_t.args[0].id
+                idx_node = self.visit(call_t.args[1])
+                helper_id = "__om_setcol__" if call_t.func.id == "matcol" else "__om_setrow__"
+                return ast.Assign(
+                    targets=[ast.Name(id=arr_name, ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id=helper_id, ctx=ast.Load()),
                         args=[
                             ast.Name(id=arr_name, ctx=ast.Load()),
                             idx_node,
@@ -812,12 +921,23 @@ def _transpile_mathcad_program(
             continue
         indent = len(raw) - len(raw.lstrip(" \t"))
         py_indent = " " * (4 + indent)
+        # Matrix column/row slice assignment: `matcol(M, j) ← val` / `matrow(M, i) ← val`
+        mc_m = re.match(
+            r"^(matcol|matrow)\s*\(\s*([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*,\s*([^)]+)\)\s*(?:←|:=)\s*(.+)$",
+            stripped,
+        )
         # Local function definition inside Mathcad program: `f(x) ← expr` -> `f = lambda x: expr`
         loc_fn = re.match(
             r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)\s*(?:←|:=)\s*(.+)$",
             stripped,
         )
-        if loc_fn and not re.match(r"^(if|elif|while|for|return|matrix)\b", loc_fn.group(1)):
+        if mc_m:
+            helper_nm = "__om_setcol__" if mc_m.group(1) == "matcol" else "__om_setrow__"
+            arr_nm = mc_m.group(2).strip()
+            idx_s = mc_m.group(3).strip()
+            rhs_s = mc_m.group(4).strip()
+            line = f"{arr_nm} = {helper_nm}({arr_nm}, {idx_s}, {rhs_s})"
+        elif loc_fn and not re.match(r"^(if|elif|while|for|return|matrix)\b", loc_fn.group(1)):
             p_list = [p.strip() for p in loc_fn.group(2).split(",") if p.strip()]
             if p_list and all(re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", p) for p in p_list):
                 line = f"{loc_fn.group(1)} = lambda {', '.join(p_list)}: {loc_fn.group(3).strip()}"
@@ -903,6 +1023,8 @@ def execute_program_block(
         "NaN": float("nan"),
         "nan": float("nan"),
         "__om_setitem__": _om_prog_setitem,
+        "__om_setcol__": lambda a, idx, v: _om_prog_setcol(a, idx, v, origin),
+        "__om_setrow__": lambda a, idx, v: _om_prog_setrow(a, idx, v, origin),
         "__om_getitem__": _om_prog_getitem,
         "__om_iter__": _om_iter_range,
         "__om_mul__": _om_prog_mul,
