@@ -16,6 +16,7 @@ from openmath.config import init_project_config
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets, format_diff_text
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
+from openmath.exporters.bom_exporter import export_bom, extract_bom
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.html_exporter import export_html
 from openmath.exporters.latex_exporter import export_latex
@@ -109,7 +110,18 @@ def main(argv: list[str] | None = None) -> int:
     p_batch.add_argument("--sheet", default="", help="Optional Excel sheet name/index when --variants is .xlsx")
     p_batch.add_argument("--outputs", default="", help="Comma-separated output variable/alias names")
     p_batch.add_argument("--formats", default="omath,mcdx,pdf,docx", help="Comma-separated formats: omath,mcdx,pdf,docx")
+    p_batch.add_argument("--workers", type=int, default=1, help="Number of parallel worker threads (default: 1)")
+    p_batch.add_argument("--merge-pdf", dest="merge_pdf", action="store_true", help="Assemble all variant sheets into a single Batch Album.pdf")
     p_batch.add_argument("--out-dir", required=True, help="Output directory")
+
+    # bom (GOST Bill of Materials / Specification)
+    p_bom = sub.add_parser(
+        "bom",
+        help="Extract GOST Bill of Materials / Specification from a calculation sheet (.csv, .xlsx, or .json)",
+    )
+    p_bom.add_argument("input", help="Path to .omath.json or .mcdx calculation sheet")
+    p_bom.add_argument("-o", "--output", help="Optional output file path (.csv, .xlsx, or .json)")
+    p_bom.add_argument("--json", dest="as_json", action="store_true", help="Print BOM report as JSON")
 
     # lint
     p_lint = sub.add_parser("lint", help="Lint an .omath.json or .mcdx calculation sheet for engineering/layout issues")
@@ -390,8 +402,35 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir,
             outputs=outputs,
             formats=formats,
+            workers=int(args.workers),
+            merge_pdf=bool(args.merge_pdf),
         )
         print(f"Generated {len(rows)} variants in {pathlib.Path(args.out_dir).resolve()}")
+        return 0
+
+    if args.command == "bom":
+        ws = load_template(args.input)
+        if args.output:
+            try:
+                out_p, rep = export_bom(ws, args.output, auto_evaluate=True)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            if args.as_json:
+                payload = rep.model_dump()
+                payload["output_path"] = str(out_p)
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(f"Exported BOM ({rep.total_items} items, total mass {rep.total_mass_kg} kg): {out_p}")
+            return 0
+        rep = extract_bom(ws, auto_evaluate=True)
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(f"Спецификация: {rep.title} ({rep.total_items} поз., итого {rep.total_mass_kg} кг)")
+            for it in rep.items:
+                m_str = f"{it.total_mass_kg} кг" if it.total_mass_kg is not None else "-"
+                print(f"  {it.pos:2d}. [{it.designation}] {it.name} | кол-во: {it.qty} | масса: {m_str}")
         return 0
 
     if args.command == "lint":
