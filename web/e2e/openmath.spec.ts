@@ -2300,4 +2300,88 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W33: Visual Matrix Editor (3x3 insert & live eval), Multi-select Alignment Toolbar + Undo, and W28/W38 Laplace & SP16 catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Visual Matrix Editor -> pick 3x3 preset -> edit cell (1,1) to 9 -> Insert on Sheet -> live matrix render
+    const countBeforeMat = await page.locator(".om-region").count();
+    await page.getByRole("button", { name: "⊞ Матрица" }).click();
+    const matDialog = page.getByRole("dialog", { name: "Конструктор матриц и векторов" });
+    await expect(matDialog).toBeVisible();
+    await expect(matDialog).toHaveAttribute("aria-modal", "true");
+
+    await matDialog.getByRole("button", { name: "3×3" }).click();
+    await matDialog.getByLabel("Ячейка 1,1").fill("9");
+    await expect(matDialog.getByTestId("matrix-editor-preview")).toContainText(
+      "M := matrix([[9, 2, 3], [4, 5, 6], [7, 8, 9]])"
+    );
+    await matDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(matDialog).toHaveCount(0);
+    await expect(page.locator(".om-region")).toHaveCount(countBeforeMat + 1, { timeout: 8_000 });
+    await expect(page.locator(".om-region").last().locator(".om-res-tex")).toContainText("9", {
+      timeout: 8_000,
+    });
+
+    // 2. Multi-select 2 blocks (r_L in right col + r_q in left col) -> Alignment Toolbar -> Align Left -> Undo restores X
+    const rL = page.locator('.om-region[data-region-id="r_L"]');
+    const rQ = page.locator('.om-region[data-region-id="r_q"]');
+    const leftBeforeL = await rL.evaluate((el) => parseFloat(window.getComputedStyle(el).left));
+    const leftBeforeQ = await rQ.evaluate((el) => parseFloat(window.getComputedStyle(el).left));
+    expect(leftBeforeL).toBeGreaterThan(leftBeforeQ + 40);
+
+    await rL.click({ position: { x: 4, y: 12 } });
+    await rQ.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
+    const alignBar = page.getByRole("toolbar", { name: "Выравнивание выделенных блоков" });
+    await expect(alignBar).toBeVisible();
+    await alignBar.getByRole("button", { name: "⇤ По левому краю" }).click();
+
+    const leftAfterAlign = await rL.evaluate((el) => parseFloat(window.getComputedStyle(el).left));
+    expect(Math.abs(leftAfterAlign - leftBeforeQ)).toBeLessThan(2);
+
+    // Undo restores r_L back to its original right-column X
+    await page.keyboard.press("Control+z");
+    const leftAfterUndo = await rL.evaluate((el) => parseFloat(window.getComputedStyle(el).left));
+    expect(Math.abs(leftAfterUndo - leftBeforeL)).toBeLessThan(2);
+
+    // 3. Search W28 Symbolic Laplace & W38 SP 16 Steel Connections in HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "laplace_transform",
+      "inv_laplace_transform",
+      "partial_fractions",
+      "solve_symbolic",
+      "sp16_bolt_group_check",
+      "column_baseplate_check",
+      "sp16_buckling_phi",
+      "sp16_column_stability",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
