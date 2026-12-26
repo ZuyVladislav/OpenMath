@@ -435,7 +435,8 @@
             "histogram",
             "truss2d",
             "tornado",
-            "mesh2d"
+            "mesh2d",
+            "truss3d"
           ],
           "title": "Plot Type",
           "type": "string"
