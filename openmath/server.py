@@ -25,15 +25,18 @@ from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.html_exporter import worksheet_to_html
 from openmath.exporters.latex_exporter import worksheet_to_latex
 from openmath.exporters.markdown_exporter import worksheet_to_markdown
+from openmath.exporters.matlab_exporter import worksheet_to_matlab
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.exporters.python_exporter import worksheet_to_python
 from openmath.exporters.xlsx_exporter import worksheet_to_xlsx_bytes
+from openmath.importers.matlab_reader import parse_matlab_script
 from openmath.importers.smath_reader import parse_smath_xml
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
+from openmath.optimize_sheet import OptimizeRequest, OptimizeResult, optimize_worksheet
 from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaffold_templates
 from openmath.sdk import import_jupyter_notebook
@@ -156,6 +159,22 @@ def create_app() -> FastAPI:
     def api_units_convert(req: UnitConvertRequest) -> dict[str, Any]:
         try:
             return convert_unit_expression(req.expr, req.to)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/optimize", response_model=OptimizeResult)
+    def api_optimize(req: OptimizeRequest) -> OptimizeResult:
+        try:
+            return optimize_worksheet(
+                req.worksheet,
+                objective=req.objective,
+                variables=req.variables,
+                sense=req.sense,
+                constraints=req.constraints,
+                method=req.method,
+                max_iter=req.max_iter,
+                seed=req.seed,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -327,6 +346,16 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse SMath Studio .sm file: {exc}") from exc
 
+    @app.post("/api/import/matlab", response_model=Worksheet)
+    async def api_import_matlab(file: UploadFile = File(...)) -> Worksheet:
+        data = await file.read()
+        try:
+            stem = pathlib.Path(file.filename or "script.m").stem
+            ws = parse_matlab_script(data.decode("utf-8", errors="replace"), title=stem)
+            return evaluate_worksheet(ws)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse MATLAB .m script: {exc}") from exc
+
     @app.post("/api/inspect/mcdx")
     async def api_inspect_mcdx(file: UploadFile = File(...)) -> dict[str, Any]:
         data = await file.read()
@@ -428,6 +457,15 @@ def create_app() -> FastAPI:
             content=py_src.encode("utf-8"),
             media_type="text/x-python; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="openmath_calc.py"'},
+        )
+
+    @app.post("/api/export/matlab")
+    def api_export_matlab(worksheet: Worksheet) -> Response:
+        m_src = worksheet_to_matlab(worksheet, auto_evaluate=True)
+        return Response(
+            content=m_src.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="openmath_calc.m"'},
         )
 
     @app.post("/api/batch/zip")

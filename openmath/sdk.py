@@ -28,9 +28,11 @@ from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.html_exporter import export_html, worksheet_to_html
 from openmath.exporters.latex_exporter import export_latex, worksheet_to_latex
 from openmath.exporters.markdown_exporter import export_markdown, worksheet_to_markdown
+from openmath.exporters.matlab_exporter import export_matlab, worksheet_to_matlab
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.exporters.python_exporter import export_python, worksheet_to_python
 from openmath.exporters.xlsx_exporter import export_xlsx
+from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import read_mcdx
@@ -113,13 +115,15 @@ class Sheet:
 
     @classmethod
     def from_file(cls, path: str | pathlib.Path) -> Sheet:
-        """Load a ``Sheet`` from ``.omath.json``, ``.mcdx``, SMath ``.sm``, or Jupyter ``.ipynb``."""
+        """Load a ``Sheet`` from ``.omath.json``, ``.mcdx``, SMath ``.sm``, MATLAB ``.m``, or Jupyter ``.ipynb``."""
         p = pathlib.Path(path).resolve()
         suf = p.suffix.lower()
         if suf == ".ipynb":
             return cls.from_worksheet(import_jupyter_notebook(p))
         if suf == ".sm":
             return cls.from_worksheet(read_smath(p))
+        if suf == ".m":
+            return cls.from_worksheet(read_matlab(p))
         if suf == ".mcdx":
             return cls.from_worksheet(read_mcdx(p))
         raw = json.loads(p.read_text(encoding="utf-8"))
@@ -533,6 +537,13 @@ class Sheet:
         if path is None:
             return worksheet_to_python(self._ws)
         return export_python(self._ws, path)
+
+    def to_matlab(self, path: str | pathlib.Path | None = None) -> str | pathlib.Path:
+        """Export worksheet to a MATLAB / GNU Octave `.m` script string or file."""
+        self._ensure_evaluated()
+        if path is None:
+            return worksheet_to_matlab(self._ws, auto_evaluate=False)
+        return export_matlab(self._ws, path, auto_evaluate=False)
 
     def _repr_html_(self) -> str:
         """Rich HTML representation for native rendering inside Jupyter Notebook / JupyterLab."""
