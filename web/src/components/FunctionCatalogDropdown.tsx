@@ -818,6 +818,22 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "3D МКЭ пространственной рамы (6 DOF/узел: растяжение, кручение, изгиб в 2 плоскостях)",
     descriptionEn: "3D space frame FEM solver (6 DOF/node: axial, torsion, biaxial bending)",
   },
+  {
+    name: "fem_truss_modal_2d",
+    category: "fem",
+    signature: "fem_truss_modal_2d(nodes, members, E, A, rho, supports, n_modes)",
+    snippet: "mod2d := fem_truss_modal_2d(nodes, members, 206 GPa, 10 cm^2, 7850 kg/m^3, supports, 3)",
+    descriptionRu: "Модальный анализ 2D фермы МКЭ (собственные частоты Гц и формы колебаний)",
+    descriptionEn: "2D truss FEM modal analysis returning natural frequencies (Hz) & mode shapes",
+  },
+  {
+    name: "fem_modal_first_freq",
+    category: "fem",
+    signature: "fem_modal_first_freq(nodes, members, E, A, rho, supports)",
+    snippet: "f1_hz := fem_modal_first_freq(nodes, members, 206 GPa, 10 cm^2, 7850 kg/m^3, supports)",
+    descriptionRu: "Первая (основная) собственная частота колебаний 2D фермы (Гц)",
+    descriptionEn: "Fundamental (first) natural vibration frequency of a 2D truss (Hz)",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
@@ -1103,6 +1119,30 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "br := brayton_cycle_efficiency(12, 1.4, 288, 1400, 0.85, 0.88)",
     descriptionRu: "КПД и полезная работа газотурбинного цикла Брайтона (идеальный и реальный)",
     descriptionEn: "Ideal & real gas-turbine Brayton cycle efficiency, net work & back-work ratio",
+  },
+  {
+    name: "vessel_stability_gm",
+    category: "processEnergy",
+    signature: 'vessel_stability_gm(V_disp, I_wp, KB, KG, rho_water, "GM")',
+    snippet: 'gm_m := vessel_stability_gm(500 m^3, 1800 m^4, 1.8 m, 4.4 m, 1025, "GM")',
+    descriptionRu: "Остойчивость судна: метацентрическая высота GM, BM, KM, водоизмещение и критерий ИМО",
+    descriptionEn: "Ship hydrostatics: metacentric height GM, BM, KM, mass & IMO stability check",
+  },
+  {
+    name: "cryo_boiloff_rate",
+    category: "processEnergy",
+    signature: 'cryo_boiloff_rate(area, thickness, k_ins, T_amb, T_cryo, h_vap, mass_fluid, "BOR_pct_day")',
+    snippet: 'bor := cryo_boiloff_rate(90 m^2, 0.25 m, 0.002, 293 K, 111 K, 510, 50000 kg, "BOR_pct_day")',
+    descriptionRu: "Испаряемость криогенного резервуара (СПГ / LN2): теплоприток Q_leak, расход и суточный BOR (%/сут)",
+    descriptionEn: "Cryogenic tank boil-off gas (BOG) rate (%/day), heat leak & vapor mass flow (LNG / LN2)",
+  },
+  {
+    name: "radiation_heat_transfer",
+    category: "processEnergy",
+    signature: 'radiation_heat_transfer(T1, T2, area, eps1, eps2, n_shields, "Q_rad")',
+    snippet: 'Q_rad := radiation_heat_transfer(300 K, 111 K, 40 m^2, 0.08, 0.08, 2, "Q_rad")',
+    descriptionRu: "Лучистый теплообмен Стефана–Больцмана между поверхностями с учётом радиационных экранов",
+    descriptionEn: "Stefan-Boltzmann grey-body radiation heat transfer with N thermal radiation shields",
   },
 
   // Электротехника / ПУЭ
@@ -1437,6 +1477,30 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "sob := sobol_indices(f_model, bounds, 256, 42)",
     descriptionRu: "Глобальная дисперсионная чувствительность Соболя (индексы S1 и полные ST)",
     descriptionEn: "Global variance-based Sobol sensitivity indices (first-order S1 & total ST)",
+  },
+  {
+    name: "kriging_fit",
+    category: "uncertainty",
+    signature: "kriging_fit(X, y, length_scale, noise)",
+    snippet: "krig := kriging_fit(X_doe, y_doe, 1.0, 1e-6)",
+    descriptionRu: "Построение суррогатной модели кригинга (гауссов процесс RBF) по точкам эксперимента",
+    descriptionEn: "Fit ordinary Kriging / Gaussian Process RBF surrogate model to DoE samples",
+  },
+  {
+    name: "kriging_predict",
+    category: "uncertainty",
+    signature: "kriging_predict(model, X_new)",
+    snippet: "yp := kriging_predict(krig, matrix([[0.5, 0.5]]))",
+    descriptionRu: "Прогноз среднего и стандартного отклонения (неопределённости) суррогата кригинга",
+    descriptionEn: "Predict mean response and posterior standard deviation from fitted Kriging model",
+  },
+  {
+    name: "bayesian_next_point",
+    category: "uncertainty",
+    signature: 'bayesian_next_point(model, X_candidates, "min", xi)',
+    snippet: 'x_next := bayesian_next_point(krig, X_cand, "min", 0.01)',
+    descriptionRu: "Выбор следующей точки байесовской оптимизации по критерию Expected Improvement (EI)",
+    descriptionEn: "Select next Bayesian optimization query point via Expected Improvement (EI)",
   },
 
   // ТАУ и ЦОС
