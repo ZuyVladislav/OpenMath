@@ -646,3 +646,33 @@ export async function importSmathFile(file: File): Promise<Worksheet> {
   }
   return handleJson<Worksheet>(res);
 }
+
+export async function downloadPortfolioBundle(payload: {
+  worksheets: Worksheet[];
+  include_pdf: boolean;
+  strict: boolean;
+  project_title: string;
+}): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/portfolio/bundle`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (payload.project_title || "OpenMath Project")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 26);
+  const fname = `${baseName || "OpenMath Project"}.zip`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
+}

@@ -27,6 +27,8 @@ import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { NewSheetModal } from "./components/NewSheetModal";
 import { PdfSplitPane } from "./components/PdfSplitPane";
+import { PortfolioModal } from "./components/PortfolioModal";
+import { ReportSettingsModal } from "./components/ReportSettingsModal";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
@@ -233,6 +235,8 @@ export const App: React.FC = () => {
   const [showSensitivity, setShowSensitivity] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showUnitConverter, setShowUnitConverter] = useState(false);
+  const [showPortfolio, setShowPortfolio] = useState(false);
+  const [showReportSettings, setShowReportSettings] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
@@ -403,15 +407,14 @@ export const App: React.FC = () => {
     if (!isDirtyRef.current) return;
     const t = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(
-          "openmath_autosave_v1",
-          JSON.stringify({
-            dirty: true,
-            savedAt: new Date().toLocaleTimeString(),
-            title: worksheet.title,
-            worksheet,
-          })
-        );
+        const payload = JSON.stringify({
+          dirty: true,
+          savedAt: new Date().toLocaleTimeString(),
+          title: worksheet.title,
+          worksheet,
+        });
+        window.localStorage.setItem("openmath.autosave.v1", payload);
+        window.localStorage.setItem("openmath_autosave_v1", payload);
       } catch {
         // ignore storage quota errors
       }
@@ -436,7 +439,9 @@ export const App: React.FC = () => {
           // ignore if initial-file endpoint unavailable
         }
         try {
-          const raw = window.localStorage.getItem("openmath_autosave_v1");
+          const raw =
+            window.localStorage.getItem("openmath.autosave.v1") ||
+            window.localStorage.getItem("openmath_autosave_v1");
           if (raw) {
             const parsed = JSON.parse(raw) as {
               dirty?: boolean;
@@ -1115,6 +1120,7 @@ export const App: React.FC = () => {
     isDirtyRef.current = false;
     setRecoveryBanner(null);
     try {
+      window.localStorage.removeItem("openmath.autosave.v1");
       window.localStorage.removeItem("openmath_autosave_v1");
     } catch {
       // ignore
@@ -1480,6 +1486,20 @@ export const App: React.FC = () => {
         run: () => void handleExportFormat("python"),
       },
       {
+        id: "portfolio_bundle",
+        labelRu: "Собрать пакет проекта (ZIP: HTML + XLSX + PDF)",
+        labelEn: "Build Project Portfolio Bundle (ZIP)",
+        keywords: "portfolio bundle zip project пакет проекта реестр",
+        run: () => setShowPortfolio(true),
+      },
+      {
+        id: "report_settings",
+        labelRu: "Настройки отчёта, титульного листа и ГОСТ-штампа",
+        labelEn: "Report, Title Page & GOST Stamp Designer",
+        keywords: "gost stamp header footer title page toc отчет штамп титульный",
+        run: () => setShowReportSettings(true),
+      },
+      {
         id: "cad_3d",
         labelRu: "Открыть CAD 3D (STL, FreeCAD, SolidWorks, КОМПАС)",
         labelEn: "Open CAD 3D Bridge (STL, FreeCAD, SolidWorks)",
@@ -1640,9 +1660,13 @@ export const App: React.FC = () => {
               defaultValue=""
               aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"
               onChange={(e) => {
-                const fmt = e.target.value as ExportFormat | "";
-                if (!fmt) return;
-                void handleExportFormat(fmt);
+                const val = e.target.value;
+                if (!val) return;
+                if (val === "__portfolio__") {
+                  setShowPortfolio(true);
+                } else {
+                  void handleExportFormat(val as ExportFormat);
+                }
                 e.target.value = "";
               }}
             >
@@ -1654,6 +1678,7 @@ export const App: React.FC = () => {
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (ГОСТ A4)</option>
               <option value="python">Python (.py)</option>
+              <option value="__portfolio__">Пакет проекта (ZIP)...</option>
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
               CAD 3D
@@ -2372,6 +2397,14 @@ export const App: React.FC = () => {
               >
                 {t("doc.titlePage")}
               </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Открыть конструктор титульного листа, ГОСТ-штампа, колонтитулов и формата чисел"
+                onClick={() => setShowReportSettings(true)}
+              >
+                {t("doc.reportSettings")}
+              </button>
               <select
                 className="om-select"
                 value={ps.orientation}
@@ -2506,7 +2539,7 @@ export const App: React.FC = () => {
       </header>
 
       {recoveryBanner && (
-        <div className="om-recovery-banner">
+        <div className="om-recovery-banner" role="region" aria-label="Восстановление черновика">
           <span>
             Обнаружена автосохранённая сессия «{recoveryBanner.title}»
             {recoveryBanner.savedAt ? ` (${recoveryBanner.savedAt})` : ""}
@@ -2521,10 +2554,10 @@ export const App: React.FC = () => {
               setStatus("Восстановлено из автосейва");
             }}
           >
-            Восстановить
+            Восстановить последний черновик
           </button>
           <button type="button" className="om-mini-btn" onClick={clearAutosave}>
-            Отклонить
+            Скрыть
           </button>
         </div>
       )}
@@ -2896,6 +2929,23 @@ export const App: React.FC = () => {
           onLoadExample={(exId) => void handleLoadExampleById(exId)}
           onPickFunction={handlePickCatalogFunction}
           onClose={() => setShowCommandPalette(false)}
+        />
+      )}
+      {showPortfolio && (
+        <PortfolioModal
+          currentWorksheet={worksheet}
+          onClose={() => setShowPortfolio(false)}
+        />
+      )}
+      {showReportSettings && (
+        <ReportSettingsModal
+          pageSettings={ps}
+          worksheetTitle={worksheet.title}
+          onApply={(nextPs) => {
+            updatePageSettings(nextPs, true);
+            setStatus("Настройки отчёта и ГОСТ применены");
+          }}
+          onClose={() => setShowReportSettings(false)}
         />
       )}
       {contextMenu && (

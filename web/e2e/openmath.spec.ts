@@ -1441,4 +1441,111 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W23: Report & GOST Stamp Designer modal, Project Portfolio Bundle ZIP (/api/portfolio/bundle), and Draft Autosave Recovery", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Report & GOST Stamp Designer -> configure Title Page, stamp, header token & engineering format
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await page.getByRole("button", { name: "⚙ Отчёт и ГОСТ..." }).click();
+    const reportDialog = page.getByRole("dialog", {
+      name: "Настройки отчёта, титульного листа и ГОСТ-штампа",
+    });
+    await expect(reportDialog).toBeVisible();
+    await reportDialog.getByLabel("Организация в штампе").fill("КБ Техмаш");
+    await reportDialog.getByLabel("Шифр документа ГОСТ").fill("ТМ-2026-01");
+    await reportDialog.getByLabel("Верхний колонтитул").click();
+    await reportDialog.getByRole("button", { name: "{title}" }).click();
+    await reportDialog.getByLabel("Формат чисел в отчёте").selectOption("engineering");
+    await expect(reportDialog.getByLabel("Мини-превью листа A4")).toBeVisible();
+    await reportDialog.getByRole("button", { name: "Применить к листу" }).click();
+    await expect(reportDialog).toHaveCount(0);
+    await expect(page.getByLabel("Формат чисел")).toHaveValue("engineering");
+    // Restore general format
+    await page.getByLabel("Формат чисел").selectOption("general");
+
+    // 2. Open Project Portfolio Bundle modal from Publish dropdown -> build & download real ZIP via /api/portfolio/bundle
+    await page
+      .getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)")
+      .selectOption("__portfolio__");
+    const portDialog = page.getByRole("dialog", { name: "Сборка проектного пакета (ZIP)" });
+    await expect(portDialog).toBeVisible();
+    await portDialog.getByLabel("Название проекта").fill("Проект КБ W23");
+    const zipDlPromise = page.waitForEvent("download");
+    await portDialog.getByRole("button", { name: /Собрать и скачать ZIP/ }).click();
+    const zipDl = await zipDlPromise;
+    expect(zipDl.suggestedFilename().toLowerCase()).toMatch(/\.zip$/);
+    await expect(portDialog).toContainText("собран", { timeout: 15_000 });
+    await portDialog.getByRole("button", { name: "Закрыть" }).click();
+    await expect(portDialog).toHaveCount(0);
+
+    // 2b. Verify real standalone Python (.py) script download via /api/export/python
+    const pyDlPromise = page.waitForEvent("download");
+    await page
+      .getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)")
+      .selectOption("python");
+    const pyDl = await pyDlPromise;
+    expect(pyDl.suggestedFilename().toLowerCase()).toMatch(/\.py$/);
+
+    // 3. Verify autosave draft recovery banner appears after reload when openmath.autosave.v1 is present, and dismisses cleanly
+    await page.evaluate(() => {
+      const stub = {
+        dirty: true,
+        savedAt: "12:00:00",
+        title: "Черновик балки W23",
+        worksheet: {
+          schema_version: "1.0",
+          title: "Черновик балки W23",
+          author: "",
+          description: "",
+          page_settings: {
+            paper_size: "A4",
+            orientation: "portrait",
+            margin_top_mm: 15,
+            margin_bottom_mm: 15,
+            margin_left_mm: 20,
+            margin_right_mm: 10,
+            show_grid: true,
+            grid_step_mm: 5,
+            gost_frame: false,
+            gost_stamp: {
+              document_code: "ОМ-001",
+              title: "Черновик",
+              organization: "",
+              author: "",
+              checker: "",
+            },
+            precision: 4,
+          },
+          regions: [],
+          metadata: {},
+        },
+      };
+      window.localStorage.setItem("openmath.autosave.v1", JSON.stringify(stub));
+    });
+    await page.reload();
+    const recBanner = page.getByRole("region", { name: "Восстановление черновика" });
+    await expect(recBanner).toBeVisible({ timeout: 10_000 });
+    await expect(recBanner).toContainText("Черновик балки W23");
+    await recBanner.getByRole("button", { name: "Скрыть" }).click();
+    await expect(recBanner).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
