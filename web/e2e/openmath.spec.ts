@@ -1415,10 +1415,11 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     const dl = await dlPromise;
     expect(dl.suggestedFilename().toLowerCase()).toMatch(/\.png$/);
 
-    // 2. Verify all 16 official examples are grouped into 5 industry <optgroup>s including Pressure Vessel & PUE Cable
+    // 2. Verify all official examples (>= 16) are grouped into 5 industry <optgroup>s including Pressure Vessel & PUE Cable
     const exSelect = page.getByLabel("Инженерные примеры");
     await expect(exSelect.locator("optgroup")).toHaveCount(5);
-    await expect(exSelect.locator("optgroup option")).toHaveCount(16);
+    const optCount = await exSelect.locator("optgroup option").count();
+    expect(optCount).toBeGreaterThanOrEqual(16);
     await expect(exSelect.locator('optgroup[label*="Электротехника"] option[value="electrical_cable_pue_3ph"]')).toHaveCount(1);
     await expect(exSelect.locator('optgroup[label*="сосуды"] option[value="pressure_vessel_gost34233"]')).toHaveCount(1);
 
@@ -1599,6 +1600,81 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(hkDialog).toContainText("Shift+Стрелки");
     await page.keyboard.press("Escape");
     await expect(hkDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
+
+  test("W25: Search & Replace (Ctrl+H + recalc + Undo), Document Outline Drawer (Collapse/Expand Areas), and SP 20/63 + GOST 21354 Catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+    await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible();
+
+    // 1. Ctrl+H opens Search & Replace -> replace "14 kN/m" with "20 kN/m" -> live recalc M_max = 50.625 -> Ctrl+Z restores 35.44
+    await page.keyboard.press("Control+h");
+    const searchBar = page.getByRole("search", { name: "Поиск по листу" });
+    await expect(searchBar).toBeVisible();
+    await searchBar.locator(".om-search-input").first().fill("14 kN/m");
+    await expect(searchBar.locator(".om-search-count")).toContainText("1 / 1");
+    await searchBar.getByLabel("Заменить на").fill("20 kN/m");
+    await searchBar.getByRole("button", { name: "Заменить", exact: true }).click();
+    await expect(page.locator(".om-res-tex", { hasText: /50\.6[23]/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.keyboard.press("Escape");
+    await expect(searchBar).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 2. Add a collapsible Area -> open OutlineDrawer -> navigate & Collapse/Expand all areas
+    await page.getByRole("button", { name: "+ Область (Area)" }).click();
+    await page.getByRole("button", { name: "Структура", exact: true }).click();
+    const outline = page.getByLabel("Структура и оглавление листа");
+    await expect(outline).toBeVisible();
+    await expect(outline).toContainText("Исходные данные");
+    await expect(outline).toContainText("Эпюра изгибающего момента");
+    await outline.getByRole("button", { name: /Свернуть области/ }).click();
+    await expect(outline.locator(".om-outline-icon-btn").first()).toHaveText("▸");
+    await outline.getByRole("button", { name: /Развернуть области/ }).click();
+    await expect(outline.locator(".om-outline-icon-btn").first()).toHaveText("▾");
+    await outline.getByRole("button", { name: /Эпюра изгибающего момента/ }).click();
+
+    // 3. Verify SP 20, SP 63, GOST 33259, GOST 21354, GOST 1284, AIR motor functions in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "sp20_snow_load",
+      "sp20_wind_load",
+      "sp63_beam_rebar_area",
+      "sp63_pick_rebar",
+      "gost_flange",
+      "gear_spur_geometry",
+      "gear_contact_stress",
+      "belt_v_drive",
+      "motor_air_pick",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
 
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);

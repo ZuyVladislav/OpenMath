@@ -3424,3 +3424,106 @@ body,
   flex-direction: column;
   gap: 8px;
 }
+
+/* Search & Replace Bar + Outline Drawer (W25) */
+.om-search-replace-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.om-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.om-replace-row {
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.om-search-note {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.om-outline-area-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.om-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+
+.om-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 3px 5px;
+}
+
+.om-outline-row:hover {
+  border-color: var(--border-subtle);
+  background: var(--accent-soft);
+}
+
+.om-outline-row-active {
+  border-color: var(--border-strong);
+}
+
+.om-outline-row-err {
+  border-color: #dc2626;
+}
+
+.om-outline-icon,
+.om-outline-icon-btn {
+  width: 18px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.om-outline-icon-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.om-outline-label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+  min-width: 0;
+}
+
+.om-outline-label > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-outline-label .om-history-meta {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
