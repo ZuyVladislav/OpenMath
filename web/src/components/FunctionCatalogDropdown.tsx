@@ -1082,6 +1082,14 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Максимальное контактное давление под подошвой фундаментной балки p_max (кПа)",
     descriptionEn: "Peak soil contact pressure p_max beneath Winkler foundation beam (kPa)",
   },
+  {
+    name: "fem_plate_hole_mesh",
+    category: "fem",
+    signature: "fem_plate_hole_mesh(W_half, H_half, R_hole, n_rad, n_ang)",
+    snippet: "mesh_kh := fem_plate_hole_mesh(100 mm, 100 mm, 15 mm, 8, 16)",
+    descriptionRu: "2D МКЭ-сетка пластины с круглым отверстием (классическая задача Кирша, концентратор напряжений Kt)",
+    descriptionEn: "Quarter-symmetric 2D FEM CST mesh of a plate with circular hole (Kirsch stress concentration)",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
