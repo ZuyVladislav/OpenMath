@@ -58,6 +58,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.fitsCalc": { ru: "Ø Посадки", en: "Ø ISO Fits" },
   "math.mohrCircle": { ru: "◯ Круг Мора", en: "◯ Mohr Circle" },
   "math.sectionCalc": { ru: "⌶ Сечения", en: "⌶ Sections" },
+  "math.beamWizard": { ru: "⏥ Балка", en: "⏥ Beam" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -631,6 +632,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Cross-Section Properties Calculator",
   },
   "sec.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // Beam Q / M / w Diagrams Wizard Modal (W44)
+  "beam.title": {
+    ru: "Калькулятор балки и эпюр Q(x), M(x), w(x)",
+    en: "Beam Calculator & Q(x), M(x), w(x) Diagrams",
+  },
+  "beam.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",
