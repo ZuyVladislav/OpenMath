@@ -215,6 +215,42 @@ export async function downloadDiffReport(
   URL.revokeObjectURL(url);
 }
 
+export async function downloadDiffPdf(
+  oldWorksheet: Worksheet,
+  newWorksheet: Worksheet,
+  includeUnchanged = false
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/diff/pdf`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      old_worksheet: oldWorksheet,
+      new_worksheet: newWorksheet,
+      include_unchanged: includeUnchanged,
+    }),
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      "Протокол сравнения PDF (/api/diff/pdf) будет доступен после обновления сервера (W43). Пока используйте ↓ HTML Diff или ↓ Markdown Diff."
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (newWorksheet.title || "OpenMath")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 22);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"} Diff.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function signWorksheetApi(
   worksheet: Worksheet,
   author: string,

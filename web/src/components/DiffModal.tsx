@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   diffWorksheetsApi,
+  downloadDiffPdf,
   downloadDiffReport,
   importMcdxFile,
   loadExample,
@@ -113,6 +114,16 @@ export const DiffModal: React.FC<DiffModalProps> = ({
     }
   };
 
+  const handleDownloadPdf = async () => {
+    if (!oldSheet) return;
+    setError(null);
+    try {
+      await downloadDiffPdf(oldSheet, worksheet, includeUnchanged);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const fmtVal = (disp: string, unit: string, expr: string) => {
     if (disp) return unit ? `${disp} ${unit}` : disp;
     return expr || "—";
@@ -204,6 +215,15 @@ export const DiffModal: React.FC<DiffModalProps> = ({
           </label>
           {oldSheet && (
             <div className="om-diff-dl-group">
+              <button
+                type="button"
+                className="om-mini-btn om-btn-primary"
+                disabled={busy}
+                title="Скачать монохромный PDF-протокол сравнения редакций с SHA-256 и Pint-дельтами"
+                onClick={() => void handleDownloadPdf()}
+              >
+                {t("diff.dlPdf")}
+              </button>
               <button
                 type="button"
                 className="om-mini-btn"
