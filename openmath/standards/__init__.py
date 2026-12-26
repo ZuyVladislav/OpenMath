@@ -127,6 +127,11 @@ from openmath.standards.marine_cryo_shield import (
     vessel_stability_gm,
 )
 from openmath.standards.materials import material_prop
+from openmath.standards.oil_gas_geo import (
+    casing_burst_collapse,
+    gas_pipeline_weymouth,
+    sp24_driven_pile_capacity,
+)
 from openmath.standards.piping_hvac import (
     pipe_heat_loss_per_m,
     pipe_insulation_surface_temp,
@@ -531,6 +536,13 @@ def make_standards_builtins() -> dict[str, Any]:
         "крио_испаряемость": cryo_boiloff_rate,
         "radiation_heat_transfer": radiation_heat_transfer,
         "лучистый_теплообмен": radiation_heat_transfer,
+        # Oil & gas tubulars (API 5C3), Weymouth pipelines & SP 24 driven piles
+        "casing_burst_collapse": casing_burst_collapse,
+        "обсадная_труба": casing_burst_collapse,
+        "gas_pipeline_weymouth": gas_pipeline_weymouth,
+        "газопровод_веймут": gas_pipeline_weymouth,
+        "sp24_driven_pile_capacity": sp24_driven_pile_capacity,
+        "сп24_свая": sp24_driven_pile_capacity,
     }
 
 
@@ -544,6 +556,7 @@ __all__ = [
     "bearing_life_l10h",
     "belt_v_drive",
     "brayton_cycle_efficiency",
+    "casing_burst_collapse",
     "clt_laminate_analysis",
     "cnc_milling_params",
     "cnc_turning_params",
@@ -572,6 +585,7 @@ __all__ = [
     "eurocode_steel",
     "fan_power",
     "footing_edge_pressure",
+    "gas_pipeline_weymouth",
     "gear_bending_stress",
     "gear_contact_stress",
     "gear_spur_geometry",
@@ -650,6 +664,7 @@ __all__ = [
     "sp20_wind_load",
     "sp22_m_factors",
     "sp22_soil_resistance",
+    "sp24_driven_pile_capacity",
     "sp63_beam_rebar_area",
     "sp63_concrete",
     "sp63_cracking_moment",
