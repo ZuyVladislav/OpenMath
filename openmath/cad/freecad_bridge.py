@@ -1162,3 +1162,159 @@ class FreeCADBridge(CadBridge):
                     unit_str = parsed_u
             return val, unit_str
         return None, ""
+
+
+def export_freecad_step_macro(
+    kind: str,
+    output_path: str | pathlib.Path,
+    *,
+    worksheet: Any | None = None,
+    params: Mapping[str, float] | None = None,
+    step_output_path: str | pathlib.Path | None = None,
+) -> dict[str, Any]:
+    """Generate a headless FreeCAD `.FCMacro` script that builds a 3D B-Rep GOST part and exports STEP AP214.
+
+    Supports ``shaft``, ``ibeam``, ``flange``, and ``plate`` with automatic Pint -> mm dimension
+    extraction from an evaluated OpenMath ``Worksheet`` and explicit overrides.
+    Run headless with: ``FreeCADCmd <output_path>``
+    """
+    from openmath.cad.stl_export import STL_PART_KINDS, resolve_stl_dimensions
+
+    k = str(kind).strip().lower()
+    if k not in STL_PART_KINDS:
+        raise CadDocumentError(f"Unsupported STEP macro part kind '{kind}'. Available: {', '.join(STL_PART_KINDS)}")
+
+    dims = resolve_stl_dimensions(k, worksheet=worksheet, params=params)
+    macro_p = pathlib.Path(output_path).resolve()
+    macro_p.parent.mkdir(parents=True, exist_ok=True)
+    step_p = (
+        pathlib.Path(step_output_path).resolve()
+        if step_output_path is not None
+        else macro_p.with_suffix(".step")
+    )
+
+    lines: list[str] = [
+        "# -*- coding: utf-8 -*-",
+        f'"""OpenMath -> FreeCAD headless B-Rep builder & ISO 10303 STEP AP214 exporter ({k})."""',
+        "# Run headless: FreeCADCmd " + macro_p.name,
+        "",
+        "import math",
+        "import FreeCAD",
+        "import Part",
+        "",
+        f"STEP_OUTPUT = {str(step_p)!r}",
+        f"PART_KIND = {k!r}",
+        "DIMS = {",
+    ]
+    for dk, dv in sorted(dims.items()):
+        lines.append(f"    {dk!r}: {float(dv)!r},")
+    lines.extend(
+        [
+            "}",
+            "",
+            'doc = FreeCAD.newDocument("OpenMathStepPart")',
+            "",
+        ]
+    )
+
+    if k == "shaft":
+        lines.extend(
+            [
+                "d_shaft = float(DIMS['d_shaft'])",
+                "d_brg = float(DIMS['d_bearing'])",
+                "L_tot = float(DIMS['L_total'])",
+                "L_hub = float(DIMS['L_hub'])",
+                "c_brg = Part.makeCylinder(d_brg / 2.0, L_tot, FreeCAD.Vector(0, 0, -L_tot / 2.0))",
+                "c_hub = Part.makeCylinder(d_shaft / 2.0, L_hub, FreeCAD.Vector(0, 0, -L_hub / 2.0))",
+                "shape = c_brg.fuse(c_hub).removeSplitter()",
+            ]
+        )
+    elif k == "ibeam":
+        lines.extend(
+            [
+                "hh = float(DIMS['h_beam']) / 2.0",
+                "hb = float(DIMS['b_flange']) / 2.0",
+                "hs = float(DIMS['s_web']) / 2.0",
+                "tf = float(DIMS['t_flange'])",
+                "L_span = float(DIMS['L_span'])",
+                "pts = [",
+                "    FreeCAD.Vector(-hb, -hh, 0), FreeCAD.Vector(hb, -hh, 0),",
+                "    FreeCAD.Vector(hb, -hh + tf, 0), FreeCAD.Vector(hs, -hh + tf, 0),",
+                "    FreeCAD.Vector(hs, hh - tf, 0), FreeCAD.Vector(hb, hh - tf, 0),",
+                "    FreeCAD.Vector(hb, hh, 0), FreeCAD.Vector(-hb, hh, 0),",
+                "    FreeCAD.Vector(-hb, hh - tf, 0), FreeCAD.Vector(-hs, hh - tf, 0),",
+                "    FreeCAD.Vector(-hs, -hh + tf, 0), FreeCAD.Vector(-hb, -hh + tf, 0),",
+                "    FreeCAD.Vector(-hb, -hh, 0),",
+                "]",
+                "wire = Part.makePolygon(pts)",
+                "face = Part.Face(wire)",
+                "shape = face.extrude(FreeCAD.Vector(0, 0, L_span))",
+            ]
+        )
+    elif k == "flange":
+        lines.extend(
+            [
+                "r_o = float(DIMS['D_outer']) / 2.0",
+                "r_i = float(DIMS['d_bore']) / 2.0",
+                "r_b = float(DIMS['D_bolt']) / 2.0",
+                "r_h = float(DIMS['d_hole']) / 2.0",
+                "t_f = float(DIMS['t_flange'])",
+                "n_b = max(0, int(round(float(DIMS['n_bolts']))))",
+                "shape = Part.makeCylinder(r_o, t_f)",
+                "shape = shape.cut(Part.makeCylinder(r_i, t_f + 2.0, FreeCAD.Vector(0, 0, -1.0)))",
+                "for idx in range(n_b):",
+                "    ang = 2.0 * math.pi * idx / n_b",
+                "    cx, cy = r_b * math.cos(ang), r_b * math.sin(ang)",
+                "    hole = Part.makeCylinder(r_h, t_f + 2.0, FreeCAD.Vector(cx, cy, -1.0))",
+                "    shape = shape.cut(hole)",
+            ]
+        )
+    else:  # plate
+        lines.extend(
+            [
+                "lp = float(DIMS['L_plate'])",
+                "bp = float(DIMS['B_plate'])",
+                "tp = float(DIMS['t_plate'])",
+                "rh = float(DIMS['d_hole']) / 2.0",
+                "px = float(DIMS['pitch_x']) / 2.0",
+                "py = float(DIMS['pitch_y']) / 2.0",
+                "shape = Part.makeBox(lp, bp, tp, FreeCAD.Vector(-lp / 2.0, -bp / 2.0, 0.0))",
+                "if rh > 0.1:",
+                "    for sx in (-1.0, 1.0):",
+                "        for sy in (-1.0, 1.0):",
+                "            hole = Part.makeCylinder(rh, tp + 2.0, FreeCAD.Vector(sx * px, sy * py, -1.0))",
+                "            shape = shape.cut(hole)",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            'part_obj = doc.addObject("Part::Feature", f"OpenMath_{PART_KIND}")',
+            "part_obj.Shape = shape",
+            "doc.recompute()",
+            "",
+            "# Export to ISO 10303 STEP AP214",
+            "try:",
+            "    import Import",
+            "    param = FreeCAD.ParamGet('User parameter:BaseApp/Preferences/Mod/Part/STEP')",
+            "    param.SetString('Scheme', 'AP214IS')",
+            "    Import.export([part_obj], STEP_OUTPUT)",
+            "except Exception:",
+            "    Part.export([part_obj], STEP_OUTPUT)",
+            "",
+            'print("Exported STEP AP214:", STEP_OUTPUT)',
+            "",
+        ]
+    )
+
+    macro_text = "\n".join(lines)
+    macro_p.write_text(macro_text, encoding="utf-8", newline="\n")
+    return {
+        "kind": k,
+        "schema": "STEP AP214",
+        "dimensions_mm": dims,
+        "macro_path": str(macro_p),
+        "step_output_path": str(step_p),
+        "bytes": len(macro_text.encode("utf-8")),
+    }
