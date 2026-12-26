@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 42 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 45 classical closed-form engineering solutions and international/GOST standards.
 
-- **OpenMath version:** `1.3.0`
+- **OpenMath version:** `1.4.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **42/42 PASSED** (max relative error `0.0006%`, total runtime `276.6 ms`)
+- **Result:** **45/45 PASSED** (max relative error `0.0252%`, total runtime `746.8 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -43,13 +43,16 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-33 | Геометрическая оптика | Расстояние до изображения тонкой линзы (f=100 мм, s_obj=300 мм) | `1/s_img = 1/f - 1/s_obj -> s_img = 150.0 mm` | mm | 150.0000 | 150.0000 | 0.0000% | 0.01% | **PASS** |
 | VB-34 | Лазерная фотоника | Рэлеевская длина гауссова пучка (w0=50 мкм, lambda=1000 нм) | `z_R = pi * w0^2 / lambda = 2.5 * pi mm` | mm | 7.8540 | 7.8540 | 0.0000% | 0.01% | **PASS** |
 | VB-35 | Краны / ГПМ (ГОСТ 33709) | Коэффициент запаса прочности каната полиспаста (Q=100кН, 4 ветви, F_break=150кН) | `Z_p = F_break / (Q / n_falls) = 6.000` | - | 6.0000 | 6.0000 | 0.0000% | 0.01% | **PASS** |
-| VB-36 | Динамика конструкций (Ньюмарк-β) | Коэффициент динамичности SDOF при ступенчатой нагрузке (c=0, beta=0.25, gamma=0.5) | `DAF = u_max / (F0 / k) = 2.000 (Chopra Eq. 4.3.2)` | - | 2.0000 | 2.0000 | 0.0001% | 0.20% | **PASS** |
+| VB-36 | Динамика конструкций (Ньюмарк-β) | Коэффициент динамичности SDOF при ступенчатой нагрузке (c=0, beta=0.25, gamma=0.5) | `DAF = u_max / (F0 / k) = 2.000 (Chopra Eq. 4.3.2)` | - | 2.0000 | 2.0000 | 0.0000% | 0.20% | **PASS** |
 | VB-37 | МКЭ устойчивость (2D ферма) | Критическая нагрузка стойки L=3м с упругой связью (P_cr = k_b * L = 15 МН, lambda=150) | `lambda_cr = (E*A_b/L_b) * L / P = 150.000` | - | 150.0000 | 150.0000 | 0.0000% | 0.10% | **PASS** |
 | VB-38 | МКЭ 3D-рама (изгиб + кручение) | Прогиб 3D-консоли L=3м (E=200ГПа, Iy=1000см4, Fz=-10кН, Mx=5кН·м) | `delta = F*L^3 / (3*E*Iy) = 45.000 mm` | mm | 45.0000 | 45.0000 | 0.0000% | 0.10% | **PASS** |
 | VB-39 | Механика деформируемого тела | Главное напряжение sigma_1 3D-тензора (sx=120, sy=40, txy=30 МПа) | `sigma_1 = (sx+sy)/2 + sqrt(((sx-sy)/2)^2 + txy^2) = 130.000 MPa` | MPa | 130.0000 | 130.0000 | 0.0000% | 0.01% | **PASS** |
 | VB-40 | Геометрические характеристики сечений | Момент инерции Ix прямоугольника 10x20 см по теореме Грина | `Green's theorem: Ix = b*h^3 / 12 = 6666.6667 cm^4` | cm^4 | 6666.6667 | 6666.6667 | 0.0000% | 0.01% | **PASS** |
 | VB-41 | Толстостенные цилиндры (Ламе) | Окружное напряжение на внутренней стенке цилиндра (ri=50, ro=100 мм, pi=100 МПа) | `Lame: sigma_theta_in = pi * (ro^2 + ri^2) / (ro^2 - ri^2) = 166.6667 MPa` | MPa | 166.6667 | 166.6667 | 0.0000% | 0.01% | **PASS** |
 | VB-42 | Теория пластин (Тимошенко) | Макс. прогиб защемленной круглой пластины (R=0.5м, h=10мм, q=0.1МПа, E=210ГПа) | `Timoshenko: w_max = q * R^4 / (64 * D)` | mm | 5.0781 | 5.0781 | 0.0000% | 0.01% | **PASS** |
+| VB-43 | Контактная механика (Герц) | Макс. контактное давление шара R=10мм на плоскость (F=1000Н, E=210ГПа) | `Hertz: p_max = 3*F / (2*pi*a^2)` | MPa | 2953.4694 | 2953.4694 | 0.0000% | 0.01% | **PASS** |
+| VB-44 | Механика разрушения (КИН K_I) | Коэффициент интенсивности напряжений K_I центральной трещины (a=10мм, W=200мм, s=200МПа) | `Feddersen: K_I = sigma * sqrt(pi*a / cos(pi*a/W))` | MPa*m^0.5 | 35.6693 | 35.6693 | 0.0000% | 0.01% | **PASS** |
+| VB-45 | 1D УрЧП теплопроводности (Кранк-Николсон) | Температура центра стержня L=1м при T(x,0)=sin(pi*x/L), alpha=0.01, t=5с | `Fourier: T(L/2, t) = exp(-alpha * (pi/L)^2 * t)` | - | 0.6105 | 0.6107 | 0.0252% | 0.50% | **PASS** |
 
 ## Reproducing
 
