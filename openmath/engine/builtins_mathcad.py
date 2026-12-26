@@ -24,6 +24,7 @@ from openmath.engine.bvp_and_nonlinear import make_bvp_and_nonlinear_builtins
 from openmath.engine.contact_fracture_pro import make_contact_fracture_pro_builtins
 from openmath.engine.control_dsp import make_control_dsp_builtins
 from openmath.engine.doe_rsm import make_doe_rsm_builtins
+from openmath.engine.dsp_graphs_pro import make_dsp_graphs_pro_builtins
 from openmath.engine.engineering_econ import make_engineering_econ_builtins
 from openmath.engine.excel_io import make_excel_builtins
 from openmath.engine.fatigue_fracture import make_fatigue_fracture_builtins
@@ -36,6 +37,7 @@ from openmath.engine.fem_plate_2d import make_fem_plate_2d_builtins
 from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.fem_thermal_2d import make_fem_thermal_2d_builtins
 from openmath.engine.fem_truss_3d import make_fem_truss_3d_builtins
+from openmath.engine.fem_winkler_beam import make_fem_winkler_beam_builtins
 from openmath.engine.geometry_tensors import make_geometry_tensors_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.kalman_nd_wavelets import make_kalman_nd_wavelets_builtins
@@ -1598,6 +1600,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_plasticity_shells_builtins(),
         **make_contact_fracture_pro_builtins(),
         **make_pde_1d_solvers_builtins(),
+        **make_fem_winkler_beam_builtins(),
+        **make_dsp_graphs_pro_builtins(),
         **make_ode_signals_pro_builtins(),
         **make_bvp_and_nonlinear_builtins(),
         **make_doe_rsm_builtins(),
