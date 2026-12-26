@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **34**
-- **Canonical engineering functions:** **175** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **35**
+- **Canonical engineering functions:** **177** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -42,6 +42,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 32. Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv) (3)
 33. Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330 (4)
 34. Инженерные сети зданий (освещение СП 52, спринклеры СП 485, каналы Маннинга) (3)
+35. Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок (2)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -387,6 +388,13 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `lighting_lumen_method(E_req: 'Any', area: 'Any', lumen_fixture: 'Any', util_factor: 'Any' = 0.65, maint_factor: 'Any' = 0.8, prop: 'str' = 'n_fixtures') -> 'pint.Quantity \| int \| float'` | `освещение_люмен` | Compute required number of luminaires, actual illuminance, and total luminous flux per SP 52.13330. |
 | `manning_open_channel(width: 'Any', depth: 'Any', slope: 'Any', n_manning: 'Any' = 0.013, side_slope: 'Any' = 0.0, prop: 'str' = 'Q') -> 'pint.Quantity \| float \| str'` | `канал_маннинг` | Compute uniform open-channel flow (area, hydraulic radius, velocity, discharge, Froude number, regime). |
 | `sprinkler_flow_calc(K_factor: 'Any', P_bar: 'Any', n_heads: 'Any' = 1, duration_min: 'Any' = 60.0, prop: 'str' = 'Q_lps') -> 'pint.Quantity \| float'` | `спринклер_расход` | Compute fire sprinkler discharge flow rate and fire-water tank volume (SP 485.1311500 / NFPA 13). |
+
+## 35. Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `battery_pack_design(V_cell: 'Any', Ah_cell: 'Any', n_series: 'Any', n_parallel: 'Any', C_rate: 'Any' = 1.0, mass_cell_g: 'Any' = 48.0, R_int_mOhm: 'Any' = 20.0, prop: 'str' = 'E_kWh') -> 'pint.Quantity \| float'` | `акб_сборка` | Compute series-parallel traction/industrial battery pack electrical, gravimetric & thermal parameters. |
+| `iso286_fit(nominal_mm: 'Any', hole_zone: 'str' = 'H7', shaft_zone: 'str' = 'g6', prop: 'str' = 'summary') -> 'pint.Quantity \| str'` | `посадка_исо286` | Compute ISO 286 / GOST 25346 hole/shaft limit deviations, clearances/interferences, and fit type. |
 
 ## Regenerating
 
