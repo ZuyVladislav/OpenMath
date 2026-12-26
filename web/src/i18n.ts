@@ -51,6 +51,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.batchWizard": { ru: "⊞ Варианты", en: "⊞ Variants" },
   "math.calculator": { ru: "🖩 Калькулятор", en: "🖩 Calculator" },
   "math.handbook": { ru: "📖 Справочник", en: "📖 Handbook" },
+  "math.matrixEditor": { ru: "⊞ Матрица", en: "⊞ Matrix" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -546,6 +547,17 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Search by name, signature, GOST/SP, FEM, ODE, composites...",
   },
   "handbook.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // Visual Matrix Editor & Alignment Toolbar (W33)
+  "matEdit.title": { ru: "Конструктор матриц и векторов (Insert Matrix)", en: "Matrix & Vector Builder (Insert Matrix)" },
+  "matEdit.name": { ru: "Имя", en: "Name" },
+  "matEdit.unit": { ru: "Единица", en: "Unit" },
+  "matEdit.presets": { ru: "Пресеты", en: "Presets" },
+  "matEdit.preview": { ru: "Выражение", en: "Expression" },
+  "align.selected": { ru: "Выделено", en: "Selected" },
+  "align.left": { ru: "⇤ По левому краю", en: "⇤ Align Left" },
+  "align.top": { ru: "⇡ По верхнему краю", en: "⇡ Align Top" },
+  "align.snapGrid": { ru: "⊞ Привязать к сетке", en: "⊞ Snap to Grid" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

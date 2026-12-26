@@ -4272,3 +4272,82 @@ body,
   white-space: nowrap;
   min-width: 0;
 }
+
+/* Visual Matrix Editor Modal & Alignment Toolbar (W33) */
+.om-align-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 12px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.om-align-count {
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.om-matrix-modal {
+  width: min(680px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-matrix-toolbar,
+.om-matrix-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-matrix-grid-wrap {
+  overflow: auto;
+  max-height: 280px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  display: flex;
+  justify-content: center;
+}
+
+.om-matrix-grid-table {
+  border-collapse: separate;
+  border-spacing: 5px;
+  border-left: 2px solid var(--text-main);
+  border-right: 2px solid var(--text-main);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.om-matrix-cell-input {
+  width: 68px;
+  text-align: center;
+  font-family: Consolas, "Courier New", monospace;
+}
+
+.om-matrix-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  font-size: 11.5px;
+  overflow-x: auto;
+}
+
+.om-matrix-preview code {
+  font-family: Consolas, "Courier New", monospace;
+  white-space: nowrap;
+}
