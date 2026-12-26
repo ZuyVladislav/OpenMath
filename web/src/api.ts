@@ -963,6 +963,21 @@ export async function importXlsxFile(file: File): Promise<Worksheet> {
   return handleJson<Worksheet>(res);
 }
 
+export async function importCsvFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/csv`, {
+    method: "POST",
+    body: fd,
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      "Импорт экспериментальных данных CSV/TSV (/api/import/csv) будет доступен после обновления сервера (W49)."
+    );
+  }
+  return handleJson<Worksheet>(res);
+}
+
 export async function downloadGalleryHtml(): Promise<void> {
   const res = await fetch(`${API_BASE}/api/gallery/html`);
   if (res.status === 404 || res.status === 405 || res.status === 501) {

@@ -6,6 +6,7 @@ import {
   downloadIpynb,
   evaluateWorksheet,
   fetchInitialFile,
+  importCsvFile,
   importIpynbFile,
   importMatlabFile,
   importMcdxFile,
@@ -52,6 +53,7 @@ import { PortfolioModal } from "./components/PortfolioModal";
 import { QuickUnitsPopover, type QuickUnitMode } from "./components/QuickUnitsPopover";
 import { ReportSettingsModal } from "./components/ReportSettingsModal";
 import { SearchReplaceBar } from "./components/SearchReplaceBar";
+import { SectionCalculatorModal } from "./components/SectionCalculatorModal";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SheetTabsBar } from "./components/SheetTabsBar";
 import { SheetTestModal } from "./components/SheetTestModal";
@@ -298,6 +300,7 @@ export const App: React.FC = () => {
   const [showSymbolsPalette, setShowSymbolsPalette] = useState(false);
   const [showFitsCalc, setShowFitsCalc] = useState(false);
   const [showMohrCircle, setShowMohrCircle] = useState(false);
+  const [showSectionCalc, setShowSectionCalc] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1386,6 +1389,10 @@ export const App: React.FC = () => {
           setShowMohrCircle(false);
           return;
         }
+        if (showSectionCalc) {
+          setShowSectionCalc(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1529,6 +1536,7 @@ export const App: React.FC = () => {
     showSymbolsPalette,
     showFitsCalc,
     showMohrCircle,
+    showSectionCalc,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -1679,6 +1687,13 @@ export const App: React.FC = () => {
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован Excel ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".csv") || lower.endsWith(".tsv")) {
+          const ws = await importCsvFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован CSV ${file.name} (${ws.regions.length} блоков)`);
         } else {
           const txt = await file.text();
           const parsed = JSON.parse(txt) as Worksheet;
@@ -1726,16 +1741,18 @@ export const App: React.FC = () => {
     dragDepthRef.current = 0;
     setFileDragActive(false);
     const file = e.dataTransfer.files?.[0];
-    if (!file) return;
+    if (!file || e.defaultPrevented) return;
     const lower = file.name.toLowerCase();
-    // Intercept worksheet & script files (.mcdx / .omath.json / .json / .ipynb / .sm / .m); leave .xlsx/.csv/.fcstd to cards/modals
+    // Intercept worksheet & data files (.mcdx / .omath.json / .json / .ipynb / .sm / .m / .csv / .tsv)
     if (
       lower.endsWith(".mcdx") ||
       lower.endsWith(".omath.json") ||
       lower.endsWith(".json") ||
       lower.endsWith(".ipynb") ||
       lower.endsWith(".sm") ||
-      lower.endsWith(".m")
+      lower.endsWith(".m") ||
+      lower.endsWith(".csv") ||
+      lower.endsWith(".tsv")
     ) {
       e.preventDefault();
       await openWorksheetFile(file);
@@ -2391,6 +2408,20 @@ export const App: React.FC = () => {
         run: () => setShowMohrCircle(true),
       },
       {
+        id: "section_calc",
+        labelRu: "Калькулятор геометрических характеристик сечений (⌶ Сечения)...",
+        labelEn: "Cross-Section Properties Calculator (I-Beam / Channel / Pipe / RHS)...",
+        keywords: "section ibeam channel pipe box rhs ix wx сечение двутавр швеллер труба гсп момент инерции",
+        run: () => setShowSectionCalc(true),
+      },
+      {
+        id: "import_csv",
+        labelRu: "Импорт экспериментальных данных CSV / TSV (.csv / .tsv)...",
+        labelEn: "Import Experimental CSV / TSV Data (.csv / .tsv)...",
+        keywords: "import csv tsv sensor data table plot импорт таблица датчики",
+        run: () => fileInputRef.current?.click(),
+      },
+      {
         id: "examples_gallery",
         labelRu: "Галерея инженерных примеров (поиск и отрасли)...",
         labelEn: "Engineering Examples Gallery (Search & Domains)...",
@@ -2798,7 +2829,7 @@ export const App: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m,.xlsx"
+              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m,.xlsx,.csv,.tsv"
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
@@ -3287,6 +3318,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowMohrCircle(true)}
               >
                 {t("math.mohrCircle")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный калькулятор геометрических характеристик сечений (Двутавр, Швеллер, Труба, ГСП)"
+                onClick={() => setShowSectionCalc(true)}
+              >
+                {t("math.sectionCalc")}
               </button>
               <button
                 type="button"
@@ -4165,6 +4204,7 @@ export const App: React.FC = () => {
             numberFormat={ps.number_format || "general"}
             precision={ps.precision || 4}
             onSelectRegion={focusAndScrollToRegion}
+            onNotify={showToast}
             onClose={() => setShowVariables(false)}
           />
         )}
@@ -4404,6 +4444,15 @@ export const App: React.FC = () => {
             showToast("Формула Круга Мора вставлена на лист");
           }}
           onClose={() => setShowMohrCircle(false)}
+        />
+      )}
+      {showSectionCalc && (
+        <SectionCalculatorModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Характеристика сечения вставлена на лист");
+          }}
+          onClose={() => setShowSectionCalc(false)}
         />
       )}
       {showSheetTests && (
