@@ -9,6 +9,11 @@ from openmath.standards.acoustics_sp51 import (
     sound_attenuation_distance,
     sound_insulation_mass_law,
 )
+from openmath.standards.composites_hvac_pro import (
+    clt_laminate_analysis,
+    heat_pump_cop,
+    valve_kv_cv,
+)
 from openmath.standards.concrete_sp63 import (
     sp63_beam_rebar_area,
     sp63_concrete,
@@ -444,6 +449,13 @@ def make_standards_builtins() -> dict[str, Any]:
         "быстроходность_насоса": pump_specific_speed,
         "brayton_cycle_efficiency": brayton_cycle_efficiency,
         "цикл_брайтона": brayton_cycle_efficiency,
+        # Composite laminates (CLT), heat pumps & control valve sizing (Kv/Cv)
+        "clt_laminate_analysis": clt_laminate_analysis,
+        "композит_clt": clt_laminate_analysis,
+        "heat_pump_cop": heat_pump_cop,
+        "тепловой_насос": heat_pump_cop,
+        "valve_kv_cv": valve_kv_cv,
+        "клапан_kv": valve_kv_cv,
     }
 
 
@@ -456,6 +468,7 @@ __all__ = [
     "bearing_life_l10h",
     "belt_v_drive",
     "brayton_cycle_efficiency",
+    "clt_laminate_analysis",
     "compressor_isentropic",
     "corrosion_allowance",
     "db_sum",
@@ -491,6 +504,7 @@ __all__ = [
     "gost_flange_bolt_torque",
     "gost_key",
     "gost_thread",
+    "heat_pump_cop",
     "hx_area_required",
     "hx_ntu_effectiveness",
     "hx_overall_U",
@@ -563,6 +577,7 @@ __all__ = [
     "steam_sat_temp",
     "transformer_losses_efficiency",
     "tsiolkovsky_dv",
+    "valve_kv_cv",
     "vessel_head_thickness",
     "vessel_mawp",
     "vessel_shell_thickness",
