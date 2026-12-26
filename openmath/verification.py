@@ -316,6 +316,40 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define_eval("res := robot_ik_2r(300 mm, 250 mm, px, py, 'down', 'th2')", unit="deg"),
             "res",
         ),
+        # 19. Isentropic/real gas compressor discharge temperature
+        (
+            "VB-19",
+            "Турбомашины / Компрессоры",
+            "Температура нагнетания воздушного компрессора (P2/P1=6, eta=0.85)",
+            "T1 + T1*(r^((k-1)/k) - 1)/eta_is",
+            "K",
+            300.0 + (300.0 * (6.0 ** ((1.4 - 1.0) / 1.4)) - 300.0) / 0.85,
+            0.05,
+            Sheet("VB19")
+            .define_eval("res := compressor_isentropic(1 bar, 6 bar, 300 K, 1.4, 0.85, 2 kg/s, 1005 J/(kg*K), 'T2')", unit="K"),
+            "res",
+        ),
+        # 20. Quasi-isotropic CFRP [0/45/-45/90]_s laminate isotropy (CLT)
+        (
+            "VB-20",
+            "Композиты (CLT)",
+            "Квазиизотропия углепластика [0/45/-45/90]_s (Ex_eff / Ey_eff)",
+            "CLT quasi-isotropic symmetry: Ex_eff / Ey_eff = 1.0",
+            "-",
+            1.0,
+            0.01,
+            Sheet("VB20")
+            .define_eval(
+                "Ex := clt_laminate_analysis(135 GPa, 10 GPa, 5 GPa, 0.3, '[0/45/-45/90]_s', 0.125 mm, 0, 0, 0, 'Ex_eff')",
+                unit="GPa",
+            )
+            .define_eval(
+                "Ey := clt_laminate_analysis(135 GPa, 10 GPa, 5 GPa, 0.3, '[0/45/-45/90]_s', 0.125 mm, 0, 0, 0, 'Ey_eff')",
+                unit="GPa",
+            )
+            .define_eval("res := Ex / Ey"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []
@@ -378,7 +412,7 @@ def format_verification_markdown(report: VerificationBookReport) -> str:
         "# OpenMath Engineering Verification Book",
         "",
         "Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live "
-        "OpenMath calculation engine (with Pint physical units) against 15 classical closed-form "
+        f"OpenMath calculation engine (with Pint physical units) against {report.total_cases} classical closed-form "
         "engineering solutions and international/GOST standards.",
         "",
         f"- **OpenMath version:** `{report.openmath_version}`",
