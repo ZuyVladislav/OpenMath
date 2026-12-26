@@ -228,6 +228,118 @@ class _DxfR12Writer:
         tx = min(x1, x2) + text_height * 0.3
         self.add_text(tx, y1 + text_height * 0.35, label, height=text_height, layer=text_layer)
 
+    def add_gost_frame(
+        self,
+        *,
+        title: str = "Engineering Drawing",
+        designation: str = "OM-00.001",
+        material: str = "Steel C245",
+        author: str = "",
+        sheet_format: str = "auto",
+    ) -> dict[str, Any]:
+        """Wrap current drawing entities inside a GOST 2.104 A4/A3 border (20/5/5/5 mm) and title block on layer FRAME."""
+        bb = self.bbox()
+        dw = max(bb["xmax"] - bb["xmin"], 10.0)
+        dh = max(bb["ymax"] - bb["ymin"], 10.0)
+
+        # Standard GOST 2.301 sheet dimensions (landscape A4: 297x210, A3: 420x297)
+        fmt = (sheet_format or "auto").strip().upper()
+        if fmt == "A4":
+            sheet_w, sheet_h = 297.0, 210.0
+        elif fmt == "A3":
+            sheet_w, sheet_h = 420.0, 297.0
+        else:
+            if dw > 240.0 or dh > 165.0:
+                fmt, sheet_w, sheet_h = "A3", 420.0, 297.0
+            else:
+                fmt, sheet_w, sheet_h = "A4", 297.0, 210.0
+
+        # Inner drawing area above title block: margins 20 left, 5 right, 5 top, 5 bottom; title block 185x55
+        usable_w = sheet_w - 25.0
+        usable_h = sheet_h - 10.0 - 60.0
+        raw_scale = max(dw / (usable_w * 0.78), dh / (usable_h * 0.75), 0.1)
+        # Pick clean GOST 2.302 scale factor (model units per sheet mm)
+        std_scales = (0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0)
+        scale = next((s for s in std_scales if s >= raw_scale), math.ceil(raw_scale / 50.0) * 50.0)
+        scale_label = f"1:{_fmt(scale)}" if scale >= 1.0 else f"{_fmt(1.0 / scale)}:1"
+
+        fw = sheet_w * scale
+        fh = sheet_h * scale
+        m_left = 20.0 * scale
+        m_other = 5.0 * scale
+        tb_w = 185.0 * scale
+        tb_h = 55.0 * scale
+
+        # Center drawing inside usable region above the title block
+        cx_d = 0.5 * (bb["xmin"] + bb["xmax"])
+        cy_d = 0.5 * (bb["ymin"] + bb["ymax"])
+        x0 = cx_d - m_left - 0.5 * (fw - m_left - m_other)
+        y0 = cy_d - (m_other + tb_h) - 0.5 * (fh - 2.0 * m_other - tb_h)
+        x1, y1 = x0 + fw, y0 + fh
+
+        # Outer cut sheet border & inner GOST 2.104 frame (20/5/5/5 mm)
+        self.add_closed_polyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], layer="FRAME")
+        ix0, iy0 = x0 + m_left, y0 + m_other
+        ix1, iy1 = x1 - m_other, y1 - m_other
+        self.add_closed_polyline([(ix0, iy0), (ix1, iy0), (ix1, iy1), (ix0, iy1)], layer="FRAME")
+
+        # GOST 2.104 Form 1 title block (185 x 55 mm at bottom-right of inner frame)
+        tx0, ty0 = ix1 - tb_w, iy0
+        tx1, ty1 = ix1, iy0 + tb_h
+        self.add_closed_polyline([(tx0, ty0), (tx1, ty0), (tx1, ty1), (tx0, ty1)], layer="FRAME")
+
+        # Vertical grid lines inside title block (offsets from tx0 in mm: 7, 17, 40, 55, 65, 135, 150, 167)
+        col_x = [tx0 + off * scale for off in (7.0, 17.0, 40.0, 55.0, 65.0, 135.0, 150.0, 167.0)]
+        # Full-height separator between left signature block (65 mm) and main fields (120 mm)
+        self.add_line(col_x[4], ty0, col_x[4], ty1, layer="FRAME")
+        # Left columns (Izm / List / N dokum / Podp / Data)
+        for cx in col_x[:4]:
+            self.add_line(cx, ty0, cx, ty1, layer="FRAME")
+        # Right columns for Lit / Mass / Scale (height 40 mm from ty0)
+        for cx in col_x[5:]:
+            self.add_line(cx, ty0 + 20.0 * scale, cx, ty0 + 40.0 * scale, layer="FRAME")
+        self.add_line(col_x[5], ty0, col_x[5], ty0 + 40.0 * scale, layer="FRAME")
+
+        # Horizontal lines inside title block
+        for row_mm in (5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0):
+            ry = ty0 + row_mm * scale
+            self.add_line(tx0, ry, col_x[4], ry, layer="FRAME")
+        # Main right-side horizontal dividers (15 mm material, 40 mm title, 55 mm designation)
+        self.add_line(col_x[4], ty0 + 15.0 * scale, col_x[5], ty0 + 15.0 * scale, layer="FRAME")
+        self.add_line(col_x[4], ty0 + 40.0 * scale, tx1, ty0 + 40.0 * scale, layer="FRAME")
+        self.add_line(col_x[5], ty0 + 20.0 * scale, tx1, ty0 + 20.0 * scale, layer="FRAME")
+        self.add_line(col_x[5], ty0 + 35.0 * scale, tx1, ty0 + 35.0 * scale, layer="FRAME")
+
+        # GOST 2.104 labels & values on TEXT layer
+        th_sm = 2.5 * scale
+        th_md = 3.5 * scale
+        th_lg = 4.5 * scale
+        self.add_text(tx0 + 1.5 * scale, ty0 + 26.0 * scale, "Разраб.", height=th_sm, layer="TEXT")
+        self.add_text(tx0 + 1.5 * scale, ty0 + 21.0 * scale, "Пров.", height=th_sm, layer="TEXT")
+        if author:
+            self.add_text(col_x[1] + 1.5 * scale, ty0 + 26.0 * scale, str(author)[:18], height=th_sm, layer="TEXT")
+
+        self.add_text(col_x[4] + 3.0 * scale, ty0 + 45.0 * scale, str(designation)[:36], height=th_lg, layer="TEXT")
+        self.add_text(col_x[4] + 3.0 * scale, ty0 + 25.0 * scale, str(title)[:34], height=th_md, layer="TEXT")
+        self.add_text(col_x[4] + 3.0 * scale, ty0 + 5.5 * scale, str(material)[:34], height=th_sm, layer="TEXT")
+
+        self.add_text(col_x[5] + 2.0 * scale, ty0 + 36.2 * scale, "Лит.", height=th_sm, layer="TEXT")
+        self.add_text(col_x[6] + 2.0 * scale, ty0 + 36.2 * scale, "Масса", height=th_sm, layer="TEXT")
+        self.add_text(col_x[7] + 1.5 * scale, ty0 + 36.2 * scale, "Масштаб", height=th_sm, layer="TEXT")
+        self.add_text(col_x[7] + 2.0 * scale, ty0 + 26.0 * scale, scale_label, height=th_md, layer="TEXT")
+        self.add_text(col_x[5] + 2.0 * scale, ty0 + 7.5 * scale, f"Лист 1  ({fmt})", height=th_sm, layer="TEXT")
+
+        return {
+            "format": fmt,
+            "scale": scale_label,
+            "sheet_mm": [sheet_w, sheet_h],
+            "margins_mm": {"left": 20, "top": 5, "right": 5, "bottom": 5},
+            "designation": designation,
+            "title": title,
+            "material": material,
+            "author": author,
+        }
+
     def bbox(self) -> dict[str, float]:
         if not self._xs or not self._ys:
             return {"xmin": 0.0, "ymin": 0.0, "xmax": 0.0, "ymax": 0.0}
@@ -284,13 +396,14 @@ class _DxfR12Writer:
             "0", "ENDTAB",
             "0", "TABLE",
             "2", "LAYER",
-            "70", "6",
+            "70", "7",
             "0", "LAYER", "2", "CONTOUR", "70", "0", "62", "7", "6", "CONTINUOUS",
             "0", "LAYER", "2", "AXIS", "70", "0", "62", "1", "6", "CENTER",
             "0", "LAYER", "2", "AXES", "70", "0", "62", "1", "6", "CENTER",
             "0", "LAYER", "2", "DIMENSIONS", "70", "0", "62", "3", "6", "CONTINUOUS",
             "0", "LAYER", "2", "HOLES", "70", "0", "62", "5", "6", "CONTINUOUS",
             "0", "LAYER", "2", "TEXT", "70", "0", "62", "7", "6", "CONTINUOUS",
+            "0", "LAYER", "2", "FRAME", "70", "0", "62", "7", "6", "CONTINUOUS",
             "0", "ENDTAB",
             "0", "ENDSEC",
         ]
@@ -324,6 +437,8 @@ def build_gost_profile_dxf(
     params: Mapping[str, float] | None = None,
     include_axes: bool = True,
     include_label: bool = True,
+    include_gost_frame: bool = False,
+    gost_frame_meta: Mapping[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Generate a 2D DXF R12 cross-section for a GOST structural/mechanical profile.
 
@@ -691,8 +806,19 @@ def build_gost_profile_dxf(
         txt_h = max(3.5, (bb["ymax"] - bb["ymin"]) * 0.05)
         w.add_text(bb["xmin"], bb["ymin"] - txt_h * 2.0, label, height=txt_h, layer="TEXT")
 
+    frame_info: dict[str, Any] | None = None
+    if include_gost_frame:
+        fm = dict(gost_frame_meta or {})
+        frame_info = w.add_gost_frame(
+            title=fm.get("title") or label,
+            designation=fm.get("designation") or f"OM-{k.upper()}-001",
+            material=fm.get("material") or "Сталь С245",
+            author=fm.get("author") or "",
+            sheet_format=fm.get("format") or "auto",
+        )
+
     dxf_text = w.render()
-    meta = {
+    meta: dict[str, Any] = {
         "kind": k,
         "standard": standard,
         "label": label,
@@ -703,6 +829,8 @@ def build_gost_profile_dxf(
         "entity_count": w.entity_count,
         "bbox_mm": w.bbox(),
     }
+    if frame_info is not None:
+        meta["gost_frame"] = frame_info
     return dxf_text, meta
 
 
@@ -714,6 +842,8 @@ def export_gost_profile_dxf(
     params: Mapping[str, float] | None = None,
     include_axes: bool = True,
     include_label: bool = True,
+    include_gost_frame: bool = False,
+    gost_frame_meta: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Generate and save a 2D DXF R12 GOST cross-section to disk."""
     dxf_text, meta = build_gost_profile_dxf(
@@ -722,6 +852,8 @@ def export_gost_profile_dxf(
         params=params,
         include_axes=include_axes,
         include_label=include_label,
+        include_gost_frame=include_gost_frame,
+        gost_frame_meta=gost_frame_meta,
     )
     out = pathlib.Path(output_path).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)

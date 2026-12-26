@@ -634,6 +634,36 @@ def run_verification_benchmarks() -> VerificationBookReport:
             ),
             "res",
         ),
+        # 41. Lame thick-walled cylinder inner hoop stress (ri=50, ro=100 mm, pi=100 MPa -> 166.6667 MPa)
+        (
+            "VB-41",
+            "Толстостенные цилиндры (Ламе)",
+            "Окружное напряжение на внутренней стенке цилиндра (ri=50, ro=100 мм, pi=100 МПа)",
+            "Lame: sigma_theta_in = pi * (ro^2 + ri^2) / (ro^2 - ri^2) = 166.6667 MPa",
+            "MPa",
+            100.0 * (100.0 ** 2 + 50.0 ** 2) / (100.0 ** 2 - 50.0 ** 2),
+            0.01,
+            Sheet("VB41").define_eval(
+                "res := lame_thick_cylinder(50 mm, 100 mm, 100 MPa, 0 MPa, 0.3, 210000 MPa, 'sigma_theta_in')",
+                unit="MPa",
+            ),
+            "res",
+        ),
+        # 42. Clamped circular plate under uniform pressure (Timoshenko w_max = q*R^4 / (64*D))
+        (
+            "VB-42",
+            "Теория пластин (Тимошенко)",
+            "Макс. прогиб защемленной круглой пластины (R=0.5м, h=10мм, q=0.1МПа, E=210ГПа)",
+            "Timoshenko: w_max = q * R^4 / (64 * D)",
+            "mm",
+            (0.1e6 * (0.5 ** 4) / (64.0 * (210e9 * (0.01 ** 3) / (12.0 * (1.0 - 0.3 ** 2))))) * 1000.0,
+            0.01,
+            Sheet("VB42").define_eval(
+                "res := circular_plate_bending(0.5 m, 0.01 m, 0.1 MPa, 210 GPa, 0.3, 'clamped', 'uniform', 'w_max')",
+                unit="mm",
+            ),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

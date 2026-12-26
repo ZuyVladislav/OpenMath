@@ -23,7 +23,7 @@ from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_work
 from openmath.doctor import DoctorReport, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
-from openmath.exporters.bom_exporter import bom_to_csv, bom_to_xlsx_bytes, extract_bom
+from openmath.exporters.bom_exporter import bom_to_csv, bom_to_docx_bytes, bom_to_xlsx_bytes, extract_bom
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.gallery_exporter import render_gallery_html_string
 from openmath.exporters.html_exporter import worksheet_to_html
@@ -609,7 +609,16 @@ def create_app() -> FastAPI:
                 media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 headers={"Content-Disposition": 'attachment; filename="OpenMath BOM.xlsx"'},
             )
-        raise HTTPException(status_code=400, detail=f"Unsupported BOM format '{format}'. Expected 'xlsx', 'csv', or 'json'.")
+        if fmt == "docx":
+            return Response(
+                content=bom_to_docx_bytes(rep, author=worksheet.author or ""),
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath BOM.docx"'},
+            )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported BOM format '{format}'. Expected 'xlsx', 'docx', 'csv', or 'json'.",
+        )
 
     @app.post("/api/batch/zip")
     def api_batch_zip(req: BatchRequest) -> Response:

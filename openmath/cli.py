@@ -297,10 +297,17 @@ def main(argv: list[str] | None = None) -> int:
     # bom (GOST Bill of Materials / Specification)
     p_bom = sub.add_parser(
         "bom",
-        help="Extract GOST Bill of Materials / Specification from a calculation sheet (.csv, .xlsx, or .json)",
+        help="Extract GOST Bill of Materials / Specification from a calculation sheet (.csv, .xlsx, .docx, or .json)",
     )
     p_bom.add_argument("input", help="Path to .omath.json or .mcdx calculation sheet")
-    p_bom.add_argument("-o", "--output", help="Optional output file path (.csv, .xlsx, or .json)")
+    p_bom.add_argument("-o", "--output", help="Optional output file path (.csv, .xlsx, .docx, or .json)")
+    p_bom.add_argument(
+        "--format",
+        dest="bom_format",
+        default="",
+        choices=("", "csv", "xlsx", "docx", "json"),
+        help="Optional output format when generating BOM file (csv, xlsx, docx, json)",
+    )
     p_bom.add_argument("--json", dest="as_json", action="store_true", help="Print BOM report as JSON")
 
     # doctor (environment & calculation engine diagnostics)
@@ -673,9 +680,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "bom":
         ws = load_template(args.input)
-        if args.output:
+        target_out = args.output
+        if not target_out and args.bom_format and args.bom_format != "json":
+            in_p = pathlib.Path(args.input)
+            stem = in_p.name[:-11] if in_p.name.lower().endswith(".omath.json") else in_p.stem
+            target_out = str(in_p.parent / f"{stem} BOM.{args.bom_format}")
+        if target_out:
             try:
-                out_p, rep = export_bom(ws, args.output, auto_evaluate=True)
+                out_p, rep = export_bom(ws, target_out, auto_evaluate=True)
             except ValueError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
@@ -687,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Exported BOM ({rep.total_items} items, total mass {rep.total_mass_kg} kg): {out_p}")
             return 0
         rep = extract_bom(ws, auto_evaluate=True)
-        if args.as_json:
+        if args.as_json or args.bom_format == "json":
             print(rep.model_dump_json(indent=2))
         else:
             print(f"Спецификация: {rep.title} ({rep.total_items} поз., итого {rep.total_mass_kg} кг)")
