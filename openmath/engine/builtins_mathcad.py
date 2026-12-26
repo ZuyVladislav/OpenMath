@@ -35,6 +35,7 @@ from openmath.engine.fem_plate_2d import make_fem_plate_2d_builtins
 from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.fem_thermal_2d import make_fem_thermal_2d_builtins
 from openmath.engine.fem_truss_3d import make_fem_truss_3d_builtins
+from openmath.engine.geometry_tensors import make_geometry_tensors_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.kalman_nd_wavelets import make_kalman_nd_wavelets_builtins
 from openmath.engine.linalg_advanced import make_linalg_advanced_builtins
@@ -1590,6 +1591,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_modal_2d_builtins(origin=origin),
         **make_fem_buckling_2d_builtins(origin=origin),
         **make_fem_dynamics_newmark_builtins(),
+        **make_geometry_tensors_builtins(),
         **make_ode_signals_pro_builtins(),
         **make_bvp_and_nonlinear_builtins(),
         **make_doe_rsm_builtins(),
