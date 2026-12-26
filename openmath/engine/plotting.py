@@ -1766,6 +1766,256 @@ def build_truss2d_svg(
     return "\n".join(lines)
 
 
+def build_truss3d_svg(
+    nodes: list[list[float]],
+    members: list[list[int]],
+    ux_mm: list[float],
+    uy_mm: list[float],
+    uz_mm: list[float],
+    forces_kn: list[float],
+    scale: float,
+    u_max_mm: float,
+    sigma_max_mpa: float,
+    title: str = "",
+    azimuth: float = 38.0,
+    elevation: float = 24.0,
+    width: int = 560,
+    height: int = 360,
+    support_nodes: list[int] | None = None,
+) -> str:
+    """Render an isometric 3D space-truss SVG with axes (X, Y, Z), dashed undeformed geometry,
+    scaled deformed bars colored by axial force N [kN], and max |u| / max |σ| metrics."""
+    if len(nodes) < 2 or not members:
+        return build_plot_svg([], title=title, x_label="x [m]", y_label="y [m]", width=width, height=height)
+
+    def_nodes = [
+        [
+            float(nodes[i][0]) + (float(ux_mm[i]) * 1e-3 * scale if i < len(ux_mm) else 0.0),
+            float(nodes[i][1]) + (float(uy_mm[i]) * 1e-3 * scale if i < len(uy_mm) else 0.0),
+            float(nodes[i][2]) + (float(uz_mm[i]) * 1e-3 * scale if i < len(uz_mm) else 0.0),
+        ]
+        for i in range(len(nodes))
+    ]
+
+    az = math.radians(azimuth)
+    el = math.radians(elevation)
+    cos_a, sin_a = math.cos(az), math.sin(az)
+    cos_e, sin_e = math.cos(el), math.sin(el)
+
+    def _raw_proj(pt: list[float]) -> tuple[float, float, float]:
+        x, y, z = float(pt[0]), float(pt[1]), float(pt[2])
+        xr = x * cos_a - y * sin_a
+        yr = x * sin_a + y * cos_a
+        yp = z * cos_e - yr * sin_e
+        depth = yr * cos_e + z * sin_e  # larger = closer to viewer
+        return xr, yp, depth
+
+    all_pts = [list(p) for p in nodes] + def_nodes
+    raw_all = [_raw_proj(p) for p in all_pts]
+    rx_min = min(p[0] for p in raw_all)
+    rx_max = max(p[0] for p in raw_all)
+    ry_min = min(p[1] for p in raw_all)
+    ry_max = max(p[1] for p in raw_all)
+    rx_span = max(rx_max - rx_min, 1e-6)
+    ry_span = max(ry_max - ry_min, 1e-6)
+
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 8
+    pad_l, pad_r = 48.0, 34.0
+    pad_t = title_h + 24.0
+    pad_b = 62.0
+    eff_height = max(height, int(round(pad_t + pad_b + 220)))
+    avail_w = width - pad_l - pad_r
+    avail_h = eff_height - pad_t - pad_b
+
+    px_per_m = min(avail_w / (rx_span * 1.18), avail_h / (ry_span * 1.22))
+    rx_mid = 0.5 * (rx_min + rx_max)
+    ry_mid = 0.5 * (ry_min + ry_max)
+    cx_px = pad_l + avail_w * 0.52
+    cy_px = pad_t + avail_h * 0.50
+
+    def proj(pt: list[float]) -> tuple[float, float, float]:
+        xr, yp, depth = _raw_proj(pt)
+        return cx_px + (xr - rx_mid) * px_per_m, cy_px - (yp - ry_mid) * px_per_m, depth
+
+    max_abs_f = max((abs(float(f)) for f in forces_kn if math.isfinite(float(f))), default=1.0)
+    if max_abs_f <= 1e-12:
+        max_abs_f = 1.0
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    # Title and engineering metrics subtitle
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    sub_txt = (
+        f"max |u| = {_fmt_tick(u_max_mm)} mm · max |σ| = {_fmt_tick(sigma_max_mpa)} MPa · "
+        f"масштаб деформ. ×{_fmt_tick(scale)}"
+    )
+    lines.append(
+        f'<text x="{width / 2:.1f}" y="{title_h + 13:.1f}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.3" fill="#444444">{html.escape(sub_txt)}</text>'
+    )
+
+    # Subtle ground plane footprint at z = z_min
+    xs_0 = [float(p[0]) for p in nodes]
+    ys_0 = [float(p[1]) for p in nodes]
+    zs_0 = [float(p[2]) for p in nodes]
+    x0_min, x0_max = min(xs_0), max(xs_0)
+    y0_min, y0_max = min(ys_0), max(ys_0)
+    z0_min = min(zs_0)
+    if (x0_max - x0_min) > 1e-6 and (y0_max - y0_min) > 1e-6:
+        gp_pts = [
+            proj([x0_min, y0_min, z0_min]),
+            proj([x0_max, y0_min, z0_min]),
+            proj([x0_max, y0_max, z0_min]),
+            proj([x0_min, y0_max, z0_min]),
+        ]
+        gp_str = " ".join(f"{p[0]:.1f},{p[1]:.1f}" for p in gp_pts)
+        lines.append(
+            f'<polygon points="{gp_str}" fill="none" stroke="#D1D5DB" stroke-width="0.9" stroke-dasharray="3,3"/>'
+        )
+
+    # 1) Undeformed 3D wireframe (dashed gray)
+    for idx, mem in enumerate(members):
+        if len(mem) < 2:
+            continue
+        ni, nj = int(mem[0]), int(mem[1])
+        if 0 <= ni < len(nodes) and 0 <= nj < len(nodes):
+            p1 = proj(nodes[ni])
+            p2 = proj(nodes[nj])
+            lines.append(
+                f'<line x1="{p1[0]:.2f}" y1="{p1[1]:.2f}" x2="{p2[0]:.2f}" y2="{p2[1]:.2f}" '
+                f'stroke="#9CA3AF" stroke-width="1.15" stroke-dasharray="4,3" data-truss3d-orig="{idx}"/>'
+            )
+
+    # 2) Deformed 3D bars sorted back-to-front (painter's algorithm)
+    bars_render: list[tuple[float, int, tuple[float, float, float], tuple[float, float, float], float]] = []
+    for idx, mem in enumerate(members):
+        if len(mem) < 2:
+            continue
+        ni, nj = int(mem[0]), int(mem[1])
+        if not (0 <= ni < len(def_nodes) and 0 <= nj < len(def_nodes)):
+            continue
+        p1 = proj(def_nodes[ni])
+        p2 = proj(def_nodes[nj])
+        avg_d = 0.5 * (p1[2] + p2[2])
+        f_kn = float(forces_kn[idx]) if idx < len(forces_kn) else 0.0
+        bars_render.append((avg_d, idx, p1, p2, f_kn))
+
+    bars_render.sort(key=lambda item: item[0])
+    for _avg_d, idx, p1, p2, f_kn in bars_render:
+        col = _force_color_hex(f_kn, max_abs_f)
+        lw = 1.9 + 2.3 * min(1.0, abs(f_kn) / max_abs_f)
+        lines.append(
+            f'<line x1="{p1[0]:.2f}" y1="{p1[1]:.2f}" x2="{p2[0]:.2f}" y2="{p2[1]:.2f}" '
+            f'stroke="{col}" stroke-width="{lw:.2f}" stroke-linecap="round" data-truss3d-mem="{idx}"/>'
+        )
+        if len(members) <= 16 and math.hypot(p2[0] - p1[0], p2[1] - p1[1]) >= 42.0:
+            mx, my = 0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])
+            lbl = f"{f_kn:+.1f}"
+            lines.append(
+                f'<rect x="{mx - 15:.1f}" y="{my - 6.2:.1f}" width="30" height="10.8" rx="2" '
+                f'fill="#FFFFFF" fill-opacity="0.88"/>'
+            )
+            lines.append(
+                f'<text x="{mx:.1f}" y="{my + 2.1:.1f}" text-anchor="middle" '
+                f'font-family="Consolas, DejaVu Sans Mono, monospace" font-size="8.0" font-weight="bold" fill="{col}">{lbl}</text>'
+            )
+
+    # 3) Deformed nodes and support markers (sorted back-to-front)
+    sup_set: set[int] = set(support_nodes or [])
+    if not sup_set:
+        for i in range(len(nodes)):
+            ux_v = abs(float(ux_mm[i])) if i < len(ux_mm) else 0.0
+            uy_v = abs(float(uy_mm[i])) if i < len(uy_mm) else 0.0
+            uz_v = abs(float(uz_mm[i])) if i < len(uz_mm) else 0.0
+            if ux_v <= 1e-9 and uy_v <= 1e-9 and uz_v <= 1e-9:
+                sup_set.add(i)
+
+    node_render = [(proj(def_nodes[i])[2], i, proj(def_nodes[i])) for i in range(len(def_nodes))]
+    node_render.sort(key=lambda item: item[0])
+    for _d, i, p_n in node_render:
+        px, py = p_n[0], p_n[1]
+        if i in sup_set:
+            tri = f"{px:.1f},{py + 3.2:.1f} {px - 6.5:.1f},{py + 12.2:.1f} {px + 6.5:.1f},{py + 12.2:.1f}"
+            lines.append(
+                f'<polygon points="{tri}" fill="#FFFFFF" stroke="#111111" stroke-width="1.15" data-truss3d-support="{i}"/>'
+            )
+        lines.append(
+            f'<circle cx="{px:.2f}" cy="{py:.2f}" r="3.3" fill="#FFFFFF" stroke="#111111" stroke-width="1.3" data-truss3d-node="{i}"/>'
+        )
+        lines.append(
+            f'<text x="{px + 5.5:.1f}" y="{py - 4.0:.1f}" font-family="Arial, sans-serif" font-size="8.5" fill="#111111">{i}</text>'
+        )
+
+    # 4) Compact 3D orientation triad (X, Y, Z) in bottom-left corner
+    ax_ox = 42.0
+    ax_oy = eff_height - pad_b - 12.0
+    ax_len = 24.0
+    axes_spec = [
+        ("X", cos_a, sin_a * sin_e, "#111111"),
+        ("Y", -sin_a, cos_a * sin_e, "#374151"),
+        ("Z", 0.0, -cos_e, "#111111"),
+    ]
+    lines.append('<g data-truss3d-axes="1">')
+    for lbl, dx_u, dy_u, col_a in axes_spec:
+        ex = ax_ox + dx_u * ax_len
+        ey = ax_oy + dy_u * ax_len
+        lines.append(
+            f'<line x1="{ax_ox:.1f}" y1="{ax_oy:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
+            f'stroke="{col_a}" stroke-width="1.3" stroke-linecap="round"/>'
+        )
+        lx = ax_ox + dx_u * (ax_len + 9.0)
+        ly = ax_oy + dy_u * (ax_len + 9.0) + 3.0
+        lines.append(
+            f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="{col_a}">{lbl}</text>'
+        )
+    lines.append("</g>")
+
+    # 5) Bottom axial-force legend N [kN] (Compression blue <- 0 -> Tension red)
+    bar_w = 230.0
+    bar_x = (width - bar_w) / 2.0
+    bar_y = eff_height - 32.0
+    bar_h = 9.0
+    steps = 24
+    for s_i in range(steps):
+        frac = -1.0 + 2.0 * (s_i / (steps - 1))
+        col = _force_color_hex(frac * max_abs_f, max_abs_f)
+        bx = bar_x + s_i * (bar_w / steps)
+        lines.append(
+            f'<rect x="{bx:.2f}" y="{bar_y:.1f}" width="{bar_w / steps + 0.6:.2f}" height="{bar_h:.1f}" fill="{col}"/>'
+        )
+    lines.append(
+        f'<rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="{bar_w:.1f}" height="{bar_h:.1f}" fill="none" stroke="#111111" stroke-width="0.8"/>'
+    )
+    lines.append(
+        f'<text x="{bar_x - 6:.1f}" y="{bar_y + 7.5:.1f}" text-anchor="end" font-family="Arial, sans-serif" font-size="8.8" fill="#1B4F72">'
+        f"−{_fmt_tick(max_abs_f)} кН (сжатие)</text>"
+    )
+    lines.append(
+        f'<text x="{bar_x + bar_w / 2:.1f}" y="{bar_y + 20:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="8.6" fill="#444444">'
+        f"N [kN] · Узлов: {len(nodes)} · Стержней: {len(members)}</text>"
+    )
+    lines.append(
+        f'<text x="{bar_x + bar_w + 6:.1f}" y="{bar_y + 7.5:.1f}" text-anchor="start" font-family="Arial, sans-serif" font-size="8.8" fill="#B02A37">'
+        f"+{_fmt_tick(max_abs_f)} кН (растяжение)</text>"
+    )
+
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
 def build_tornado_svg(
     items: list[dict[str, Any]],
     base_val: float,
@@ -2040,6 +2290,107 @@ def evaluate_plot_region(
             "scale": scale_eff,
             "u_max_mm": round(u_max_mm, 4),
             "vm_max_mpa": round(vm_max_mpa, 3),
+        }
+        return [], svg, grid_payload
+
+    # --- 3D FEM Space Truss plot (isometric undeformed + scaled deformed colored by N [kN]) ---
+    if ptype == "truss3d":
+        exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
+        res_obj_3d: dict[str, Any] | None = None
+        for ex in exprs:
+            try:
+                val = eval_expr(ex, env)
+            except Exception:
+                continue
+            if isinstance(val, dict) and val.get("kind") == "fem_truss_3d":
+                res_obj_3d = val
+                break
+        if res_obj_3d is None:
+            for v in env.values():
+                if isinstance(v, dict) and v.get("kind") == "fem_truss_3d":
+                    res_obj_3d = v
+                    break
+
+        if res_obj_3d is not None:
+            nodes_3d = [[float(p[0]), float(p[1]), float(p[2])] for p in res_obj_3d.get("nodes", [])]
+            members_3d = [[int(m[0]), int(m[1])] for m in res_obj_3d.get("members", [])]
+            ux_mm = [float(v) for v in res_obj_3d.get("ux", [])]
+            uy_mm = [float(v) for v in res_obj_3d.get("uy", [])]
+            uz_mm = [float(v) for v in res_obj_3d.get("uz", [])]
+            forces_kn = [float(v) for v in res_obj_3d.get("N_members", [])]
+            u_max_mm = float(
+                res_obj_3d.get(
+                    "u_max",
+                    max((math.sqrt(a * a + b * b + c * c) for a, b, c in zip(ux_mm, uy_mm, uz_mm)), default=0.0),
+                )
+            )
+            sigma_max_mpa = float(
+                res_obj_3d.get(
+                    "sigma_max",
+                    max((abs(float(s)) for s in res_obj_3d.get("sigma_members", [])), default=0.0),
+                )
+            )
+        else:
+            # Built-in demo 3D tripod truss when user adds truss3d plot before defining fem_truss_3d
+            nodes_3d = [
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [1.0, 1.732, 0.0],
+                [1.0, 0.577, 2.2],
+            ]
+            members_3d = [[0, 3], [1, 3], [2, 3]]
+            ux_mm = [0.0, 0.0, 0.0, 0.42]
+            uy_mm = [0.0, 0.0, 0.0, 0.12]
+            uz_mm = [0.0, 0.0, 0.0, -0.85]
+            forces_kn = [-24.5, -18.2, -16.8]
+            u_max_mm = 0.96
+            sigma_max_mpa = 24.5
+
+        xs_n = [p[0] for p in nodes_3d]
+        ys_n = [p[1] for p in nodes_3d]
+        zs_n = [p[2] for p in nodes_3d]
+        char_len = max(
+            (max(xs_n) - min(xs_n)) if xs_n else 1.0,
+            (max(ys_n) - min(ys_n)) if ys_n else 1.0,
+            (max(zs_n) - min(zs_n)) if zs_n else 1.0,
+            1e-3,
+        )
+        u_max_m = u_max_mm * 1e-3
+        scale_eff = (0.12 * char_len / u_max_m) if u_max_m > 1e-12 else 1.0
+        if scale_eff > 10.0:
+            scale_eff = round(scale_eff / 10.0) * 10.0
+        elif scale_eff > 1.0:
+            scale_eff = round(scale_eff, 1)
+        else:
+            scale_eff = round(scale_eff, 2)
+
+        az_eff = float(region.azimuth) if region.azimuth is not None else 38.0
+        el_eff = float(region.elevation) if region.elevation is not None else 24.0
+
+        svg = build_truss3d_svg(
+            nodes_3d,
+            members_3d,
+            ux_mm,
+            uy_mm,
+            uz_mm,
+            forces_kn,
+            scale=scale_eff,
+            u_max_mm=u_max_mm,
+            sigma_max_mpa=sigma_max_mpa,
+            title=region.plot_title or "3D МКЭ: пространственная ферма (осевые силы N [kN])",
+            azimuth=az_eff,
+            elevation=el_eff,
+        )
+        grid_payload = {
+            "type": "truss3d",
+            "n_nodes": len(nodes_3d),
+            "n_members": len(members_3d),
+            "scale": scale_eff,
+            "u_max_mm": round(u_max_mm, 4),
+            "sigma_max_mpa": round(sigma_max_mpa, 3),
+            "max_force_kn": round(max((abs(f) for f in forces_kn), default=0.0), 3),
+            "azimuth": az_eff,
+            "elevation": el_eff,
         }
         return [], svg, grid_payload
 
