@@ -1435,6 +1435,44 @@
         }
       }
     },
+    "/api/gallery/html": {
+      "get": {
+        "summary": "Api Gallery Html",
+        "operationId": "api_gallery_html_api_gallery_html_get",
+        "parameters": [
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "OpenMath Engineering Calculations Gallery",
+              "title": "Title"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cad/inspect": {
       "post": {
         "tags": [
