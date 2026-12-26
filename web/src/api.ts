@@ -353,6 +353,33 @@ export async function downloadIpynb(ws: Worksheet): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+export async function downloadLatexTemplate(
+  ws: Worksheet,
+  template: "article" | "gost" | "ieee"
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/latex?template=${encodeURIComponent(template)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (ws.title || "OpenMath Sheet")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 22);
+  const suffix = template === "gost" ? " GOST" : template === "ieee" ? " IEEE" : "";
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"}${suffix}.tex`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function previewBatch(
   worksheet: Worksheet,
   variants: BatchVariantItem[],

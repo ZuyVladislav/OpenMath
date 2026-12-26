@@ -3184,4 +3184,78 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W45: Interactive JointWizardModal (SP 16 bolts & fillet weld + SVG + insert), LaTeX GOST/IEEE publish options, and 267-function Handbook (W37)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open JointWizardModal -> check bolted joint & fillet weld tabs + SVG -> "+ Вставить на лист"
+    await page.getByRole("button", { name: "🔩 Узлы" }).click();
+    const jntDialog = page.getByRole("dialog", {
+      name: "Калькулятор болтовых и сварных соединений (СП 16.13330)",
+    });
+    await expect(jntDialog).toBeVisible();
+    await expect(jntDialog.getByTestId("joint-svg")).toBeVisible();
+    const resTable = jntDialog.getByTestId("joint-results");
+    await expect(resTable).toContainText("PASS");
+
+    await jntDialog.getByRole("tab", { name: /Угловой сварной шов/i }).click();
+    await expect(jntDialog.getByTestId("joint-svg")).toBeVisible();
+    await expect(resTable).toContainText("PASS");
+
+    await jntDialog.getByRole("tab", { name: /Болтовой стык/i }).click();
+    await jntDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(jntDialog).toHaveCount(0);
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify LaTeX GOST & IEEE options in Publication dropdown
+    await expect(
+      page.locator(
+        'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__latex_gost__"]'
+      )
+    ).toHaveText("LaTeX ГОСТ (.tex)");
+    await expect(
+      page.locator(
+        'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__latex_ieee__"]'
+      )
+    ).toHaveText("LaTeX IEEE (.tex)");
+
+    // 3. Verify 267 functions & W37 entries in HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:26[7-9]|2[7-9]\d|[3-9]\d\d)/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "hertz_contact_sphere",
+      "hertz_contact_cylinder",
+      "sif_mode1_plate",
+      "pde_heat_1d",
+      "pde_wave_1d",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
