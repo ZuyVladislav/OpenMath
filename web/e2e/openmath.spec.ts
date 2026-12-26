@@ -2855,4 +2855,62 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W40: A4 Layout Overlap Checker & Auto-Fixer, Plot ↓ CSV download, and 251-function Handbook (W46)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Run "📐 Проверить A4" on clean beam worksheet -> verify 0 overlaps toast
+    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await page.getByRole("button", { name: "📐 Проверить A4" }).click();
+    await expect(page.getByTestId("om-toast")).toContainText("0 наложений", {
+      timeout: 10_000,
+    });
+
+    // 2. Verify "↓ CSV" button on 2D XY plot triggers a UTF-8 BOM CSV file download
+    const csvBtn = page.getByRole("button", { name: "Экспорт точек графика в CSV" }).first();
+    await expect(csvBtn).toBeVisible({ timeout: 10_000 });
+    const [download] = await Promise.all([page.waitForEvent("download"), csvBtn.click()]);
+    expect(download.suggestedFilename().toLowerCase()).toMatch(/\.csv$/);
+
+    // 3. Verify >= 250 (251) functions in HandbookModal including W46 optics & cranes entries
+    await page.getByRole("button", { name: "Математика" }).click();
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:25[1-9]|2[6-9]\d|[3-9]\d\d)/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "thin_lens_system",
+      "gaussian_beam_waist",
+      "fiber_link_budget",
+      "wire_rope_safety_gost",
+      "crane_wheel_hertz_contact",
+      "train_traction_davis",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

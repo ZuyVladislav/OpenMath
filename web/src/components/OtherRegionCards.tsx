@@ -599,6 +599,112 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgXml)}`;
   };
 
+  const hasCsvData = Boolean(
+    (region.result?.plot_series && region.result.plot_series.length > 0) ||
+      region.result?.plot_grid?.curves?.length ||
+      region.result?.plot_grid?.counts?.length ||
+      region.result?.plot_grid?.items?.length ||
+      (region.result?.plot_grid?.x?.length &&
+        region.result?.plot_grid?.y?.length &&
+        region.result?.plot_grid?.z?.length)
+  );
+
+  const handleExportCsv = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const esc = (v: string | number | null | undefined) => {
+      const s = v === null || v === undefined ? "" : String(v);
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows: string[] = [];
+    const series = region.result?.plot_series;
+    const grid = region.result?.plot_grid;
+
+    if (series && series.length > 0) {
+      const xHead = `${region.x_label || region.plot_var || "x"}${region.x_unit ? ` (${region.x_unit})` : ""}`;
+      const sharedX =
+        series.length > 1 &&
+        series.every(
+          (s) =>
+            s.x.length === series[0].x.length &&
+            (s.x.length === 0 || (s.x[0] === series[0].x[0] && s.x[s.x.length - 1] === series[0].x[series[0].x.length - 1]))
+        );
+      if (series.length === 1 || sharedX) {
+        const header = [
+          xHead,
+          ...series.map((s) => {
+            const u = s.axis === "y2" ? region.y2_unit : region.y_unit;
+            return `${s.label || "y"}${u ? ` (${u})` : ""}`;
+          }),
+        ];
+        rows.push(header.map(esc).join(","));
+        const n = series[0].x.length;
+        for (let i = 0; i < n; i++) {
+          const cols: Array<string | number> = [series[0].x[i]];
+          for (const s of series) cols.push(s.y[i] ?? "");
+          rows.push(cols.map(esc).join(","));
+        }
+      } else {
+        const header: string[] = [];
+        series.forEach((s, idx) => {
+          header.push(`${xHead} [${idx + 1}]`);
+          header.push(s.label || `y_${idx + 1}`);
+        });
+        rows.push(header.map(esc).join(","));
+        const maxLen = Math.max(...series.map((s) => Math.max(s.x.length, s.y.length)));
+        for (let i = 0; i < maxLen; i++) {
+          const cols: Array<string | number> = [];
+          for (const s of series) {
+            cols.push(i < s.x.length ? s.x[i] : "");
+            cols.push(i < s.y.length ? s.y[i] : "");
+          }
+          rows.push(cols.map(esc).join(","));
+        }
+      }
+    } else if (grid?.curves && grid.curves.length > 0) {
+      rows.push(["theta_rad", ...grid.curves.map((c) => c.label || "r")].map(esc).join(","));
+      const n = grid.curves[0].theta_rad.length;
+      for (let i = 0; i < n; i++) {
+        rows.push([grid.curves[0].theta_rad[i], ...grid.curves.map((c) => c.r[i] ?? "")].map(esc).join(","));
+      }
+    } else if (grid?.edges && grid.counts) {
+      rows.push(["bin_start", "bin_end", "count"].map(esc).join(","));
+      for (let i = 0; i < grid.counts.length; i++) {
+        rows.push([grid.edges[i] ?? "", grid.edges[i + 1] ?? "", grid.counts[i]].map(esc).join(","));
+      }
+    } else if (grid?.items && grid.items.length > 0) {
+      rows.push(["parameter", "low", "high", "swing", "impact_pct"].map(esc).join(","));
+      for (const it of grid.items) {
+        rows.push([it.name, it.low, it.high, it.swing, it.impact_pct].map(esc).join(","));
+      }
+    } else if (grid?.x && grid.y && grid.z) {
+      rows.push(["x", "y", "z"].map(esc).join(","));
+      for (let iy = 0; iy < grid.y.length; iy++) {
+        for (let ix = 0; ix < grid.x.length; ix++) {
+          const zv = grid.z[iy]?.[ix];
+          if (zv !== null && zv !== undefined) {
+            rows.push([grid.x[ix], grid.y[iy], zv].map(esc).join(","));
+          }
+        }
+      }
+    }
+    if (rows.length === 0) return;
+
+    const base = (region.plot_title || "OpenMath Plot")
+      .replace(/[\\/:*?"<>|_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 26);
+    const blob = new Blob(["\uFEFF" + rows.join("\r\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${base || "Plot"} Data.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="om-plot-card">
       {region.result?.plot_svg && (
@@ -645,6 +751,17 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
             >
               ↓ PNG
             </button>
+            {hasCsvData && (
+              <button
+                type="button"
+                className="om-mini-btn"
+                aria-label="Экспорт точек графика в CSV"
+                title="Скачать числовые точки (x, y) графика в CSV (UTF-8 BOM для Excel)"
+                onClick={handleExportCsv}
+              >
+                ↓ CSV
+              </button>
+            )}
           </div>
         </div>
       )}
