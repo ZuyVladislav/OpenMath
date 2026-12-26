@@ -43,6 +43,7 @@ import {
 import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { GearWizardModal } from "./components/GearWizardModal";
+import { SpringWizardModal } from "./components/SpringWizardModal";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { JointWizardModal } from "./components/JointWizardModal";
@@ -309,6 +310,7 @@ export const App: React.FC = () => {
   const [showBeamWizard, setShowBeamWizard] = useState(false);
   const [showJointWizard, setShowJointWizard] = useState(false);
   const [showGearWizard, setShowGearWizard] = useState(false);
+  const [showSpringWizard, setShowSpringWizard] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1413,6 +1415,10 @@ export const App: React.FC = () => {
           setShowGearWizard(false);
           return;
         }
+        if (showSpringWizard) {
+          setShowSpringWizard(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1560,6 +1566,7 @@ export const App: React.FC = () => {
     showBeamWizard,
     showJointWizard,
     showGearWizard,
+    showSpringWizard,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -2484,6 +2491,13 @@ export const App: React.FC = () => {
         labelEn: "Gear Pair Calculator (GOST 21354)...",
         keywords: "gear pinion wheel gost 21354 module teeth передача шестерня колесо модуль зубья редуктор",
         run: () => setShowGearWizard(true),
+      },
+      {
+        id: "spring_wizard",
+        labelRu: "Калькулятор пружины сжатия ГОСТ 13765 (〰 Пружина)...",
+        labelEn: "Compression Spring Calculator (GOST 13765)...",
+        keywords: "spring coil helical gost 13765 stiffness wahl пружина витки сжатие жесткость валь",
+        run: () => setShowSpringWizard(true),
       },
       {
         id: "import_csv",
@@ -3451,6 +3465,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowGearWizard(true)}
               >
                 {t("math.gearWizard")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный калькулятор цилиндрической винтовой пружины сжатия ГОСТ 13765"
+                onClick={() => setShowSpringWizard(true)}
+              >
+                {t("math.springWizard")}
               </button>
               <button
                 type="button"
@@ -4605,6 +4627,15 @@ export const App: React.FC = () => {
             showToast("Формула межосевого расстояния передачи вставлена на лист");
           }}
           onClose={() => setShowGearWizard(false)}
+        />
+      )}
+      {showSpringWizard && (
+        <SpringWizardModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула жёсткости пружины вставлена на лист");
+          }}
+          onClose={() => setShowSpringWizard(false)}
         />
       )}
       {showSheetTests && (

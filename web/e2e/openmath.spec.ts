@@ -3319,4 +3319,68 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W47: Interactive SpringWizardModal (GOST 13765 k=9.58, Kw=1.184 + SVG + insert) and 275-function Handbook (W38)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open SpringWizardModal -> verify c=8.00, Kw=1.184, k=9.58 N/mm & SVG drawing -> "+ Вставить на лист"
+    await page.getByRole("button", { name: "〰 Пружина" }).click();
+    const springDialog = page.getByRole("dialog", {
+      name: "Калькулятор пружины сжатия (ГОСТ 13765-87)",
+    });
+    await expect(springDialog).toBeVisible();
+    await expect(springDialog.getByTestId("spring-svg")).toBeVisible();
+    const resTable = springDialog.getByTestId("spring-results");
+    await expect(resTable).toContainText("8.00");
+    await expect(resTable).toContainText("1.184");
+    await expect(resTable).toContainText("9.58");
+
+    await springDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(springDialog).toHaveCount(0);
+    await expect(page.locator(".om-math-card", { hasText: /k_spring/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify 275-function Handbook with W38 functions (fem_winkler_beam, notch_filter_signal)
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:27[5-9]|2[89]\d|[3-9]\d\d)/);
+
+    const searchInput = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "fem_winkler_beam",
+      "winkler_w_max",
+      "notch_filter_signal",
+      "bandpass_filter_signal",
+      "shortest_path_network",
+      "max_flow_network",
+    ]) {
+      await searchInput.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+    await expect(hbDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

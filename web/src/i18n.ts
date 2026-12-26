@@ -61,6 +61,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.beamWizard": { ru: "⏥ Балка", en: "⏥ Beam" },
   "math.jointWizard": { ru: "🔩 Узлы", en: "🔩 Joints" },
   "math.gearWizard": { ru: "⚙ Передача", en: "⚙ Gears" },
+  "math.springWizard": { ru: "〰 Пружина", en: "〰 Spring" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -661,6 +662,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
     ru: "Рамка и основная надпись ГОСТ 2.104",
     en: "GOST 2.104 Frame & Title Block",
   },
+
+  // GOST 13765 Compression Spring Wizard Modal (W47)
+  "spring.title": {
+    ru: "Калькулятор пружины сжатия (ГОСТ 13765-87)",
+    en: "Compression Coil Spring Calculator (GOST 13765)",
+  },
+  "spring.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",
