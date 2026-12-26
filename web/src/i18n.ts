@@ -53,6 +53,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.handbook": { ru: "📖 Справочник", en: "📖 Handbook" },
   "math.matrixEditor": { ru: "⊞ Матрица", en: "⊞ Matrix" },
   "math.symbolsPalette": { ru: "Σ Символы", en: "Σ Symbols" },
+  "math.quickUnits": { ru: "📏 Вставить ед.", en: "📏 Units" },
   "math.fitsCalc": { ru: "Ø Посадки", en: "Ø ISO Fits" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
@@ -584,6 +585,11 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "sheetTest.runBtn": { ru: "▶ Запустить тесты", en: "▶ Run Tests" },
   "sheetTest.downloadJson": { ru: "↓ .omath.test.json", en: "↓ .omath.test.json" },
   "nav.fitWidth": { ru: "По ширине A4", en: "Fit A4 Width" },
+
+  // Quick Units Picker (W37)
+  "qunits.title": { ru: "Быстрая вставка единиц измерения", en: "Quick Engineering Units Picker" },
+  "qunits.modeFormula": { ru: "В формулу (* unit)", en: "Into Formula (* unit)" },
+  "qunits.modeOutput": { ru: "В единицу вывода (→ unit)", en: "Output Unit (→ unit)" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",
