@@ -172,8 +172,13 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     p_dxf.add_argument("--profile", default=None, help="Standard profile number/size (e.g. 20, 75x6, 108x4)")
     p_dxf.add_argument("--set", dest="params", default="", help="Comma-separated numeric dimension overrides in mm")
     p_dxf.add_argument("-o", "--output", required=True, help="Output .dxf file path")
-    p_dxf.add_argument("--no-axes", action="store_true", help="Omit centerlines on AXES layer")
+    p_dxf.add_argument("--no-axes", action="store_true", help="Omit centerlines on AXES/AXIS layer")
     p_dxf.add_argument("--no-label", action="store_true", help="Omit profile text label")
+    p_dxf.add_argument("--gost-frame", dest="gost_frame", action="store_true", help="Add GOST 2.104 A4/A3 border and title block on layer FRAME")
+    p_dxf.add_argument("--sheet-title", dest="sheet_title", default="", help="Title text for GOST 2.104 title block")
+    p_dxf.add_argument("--designation", default="", help="Document designation for GOST 2.104 title block")
+    p_dxf.add_argument("--material", default="", help="Material specification for GOST 2.104 title block")
+    p_dxf.add_argument("--author", default="", help="Author name for GOST 2.104 title block")
 
     # openmath cad openscad
     p_scad = cad_sub.add_parser(
@@ -327,6 +332,16 @@ def handle_cad_command(args: argparse.Namespace) -> int:
         if args.cad_command == "dxf":
             raw_params = _parse_kv_pairs(args.params)
             parsed_params = {k: float(v) for k, v in raw_params.items()} if raw_params else None
+            frame_meta = {
+                k: v
+                for k, v in (
+                    ("title", args.sheet_title),
+                    ("designation", args.designation),
+                    ("material", args.material),
+                    ("author", args.author),
+                )
+                if v
+            }
             info = export_gost_profile_dxf(
                 args.kind,
                 args.output,
@@ -334,6 +349,8 @@ def handle_cad_command(args: argparse.Namespace) -> int:
                 params=parsed_params,
                 include_axes=not args.no_axes,
                 include_label=not args.no_label,
+                include_gost_frame=bool(args.gost_frame),
+                gost_frame_meta=frame_meta or None,
             )
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
