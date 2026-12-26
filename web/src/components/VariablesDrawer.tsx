@@ -19,6 +19,7 @@ interface VariablesDrawerProps {
   numberFormat?: NumberFormatMode;
   precision?: number;
   onSelectRegion: (region: Region) => void;
+  onNotify?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -89,11 +90,13 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
   numberFormat = "general",
   precision = 4,
   onSelectRegion,
+  onNotify,
   onClose,
 }) => {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | "IN" | "OUT" | "units" | "err">("all");
+  const [mdCopied, setMdCopied] = useState(false);
 
   const allVars = useMemo(() => extractWorksheetVariables(regions), [regions]);
 
@@ -137,6 +140,42 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleCopyMarkdown = () => {
+    const escMd = (s: string) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+    const lines: string[] = [
+      "| Переменная | Роль | Значение | Ед. | Стр. |",
+      "| --- | :---: | ---: | --- | :---: |",
+    ];
+    for (const v of filtered) {
+      const valStr = v.hasError
+        ? v.displayValue
+        : formatDisplayNumber(v.displayValue, numberFormat, precision).text;
+      lines.push(
+        `| \`${escMd(v.name)}\` | ${v.role} | ${escMd(valStr)} | ${escMd(v.unit || "—")} | ${v.page} |`
+      );
+    }
+    const mdText = lines.join("\n");
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      void navigator.clipboard.writeText(mdText).catch(() => {});
+    } else {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = mdText;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        // ignore clipboard restriction
+      }
+    }
+    setMdCopied(true);
+    window.setTimeout(() => setMdCopied(false), 1800);
+    onNotify?.(`Скопирована Markdown-таблица переменных (${filtered.length} строк)`);
+  };
+
   return (
     <aside className="om-vars-drawer" aria-label="Переменные листа">
       <div className="om-vars-head">
@@ -144,6 +183,15 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
           {t("vars.title")} ({allVars.length})
         </strong>
         <div className="om-vars-head-acts">
+          <button
+            type="button"
+            className="om-mini-btn"
+            disabled={filtered.length === 0}
+            title="Скопировать таблицу переменных в Markdown"
+            onClick={handleCopyMarkdown}
+          >
+            {mdCopied ? "✓ MD" : "📋 Markdown"}
+          </button>
           <button
             type="button"
             className="om-mini-btn"

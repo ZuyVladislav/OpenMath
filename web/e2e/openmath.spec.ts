@@ -3059,4 +3059,62 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W43: Interactive SectionCalculatorModal (I-beam & Box RHS + SVG + insert), .csv import accept, and VariablesDrawer Markdown copy", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open SectionCalculatorModal -> verify I-beam & Box RHS SVG & Ix/Wx -> "+ Вставить на лист"
+    await page.getByRole("button", { name: "⌶ Сечения" }).click();
+    const secDialog = page.getByRole("dialog", {
+      name: "Калькулятор геометрических характеристик сечений",
+    });
+    await expect(secDialog).toBeVisible();
+    await expect(secDialog.getByTestId("section-svg")).toBeVisible();
+    const secRes = secDialog.getByTestId("section-results");
+    await expect(secRes).toContainText("1809."); // Ix ~1809 cm^4 for default I-beam 200x100
+    await expect(secRes).toContainText("180.9"); // Wx ~180.9 cm^3
+
+    await secDialog.getByRole("tab", { name: /Профильная труба/i }).click();
+    await expect(secDialog.getByTestId("section-svg")).toBeVisible();
+    await expect(secRes).toContainText("1178."); // Ix ~1178 cm^4 for 160x120x6 RHS
+    await expect(secRes).toContainText("147.3"); // Wx ~147.3 cm^3
+
+    await secDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(secDialog).toHaveCount(0);
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify .csv/.tsv accepted by file import input
+    const acceptAttr = await page.locator('input[type="file"]').first().getAttribute("accept");
+    expect(acceptAttr || "").toContain(".csv");
+    expect(acceptAttr || "").toContain(".tsv");
+
+    // 3. Open VariablesDrawer -> click "📋 Markdown" -> verify confirmation toast
+    await page.getByRole("button", { name: /Переменные/i }).click();
+    const varsDrawer = page.getByLabel("Переменные листа");
+    await expect(varsDrawer).toBeVisible();
+    await varsDrawer.getByRole("button", { name: "📋 Markdown" }).click();
+    await expect(page.getByTestId("om-toast")).toContainText("Markdown-таблица переменных", {
+      timeout: 5_000,
+    });
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
