@@ -6,7 +6,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   // Top bar
   "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
-  "top.import": { ru: "Импорт .mcdx / .ipynb / .sm", en: "Import .mcdx / .ipynb / .sm" },
+  "top.import": { ru: "Импорт .mcdx/.ipynb/.sm/.m", en: "Import .mcdx/.ipynb/.sm/.m" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
@@ -43,6 +43,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.gostSelect": { ru: "+ ГОСТ-сортамент...", en: "+ GOST Catalog..." },
   "math.fnCatalog": { ru: "ƒx Функции ГОСТ / СП / ОДУ ▾", en: "ƒx GOST / SP / ODE Functions ▾" },
   "math.unitsConverter": { ru: "⇄ Единицы", en: "⇄ Units" },
+  "math.optimize": { ru: "⚡ Оптимизация", en: "⚡ Optimize" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -374,6 +375,23 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "reportCfg.preview": { ru: "Живое мини-превью A4", en: "Live A4 Mini-Preview" },
   "reportCfg.apply": { ru: "Применить к листу", en: "Apply to Sheet" },
 
+  // Sheet Optimizer Modal (W24)
+  "opt.title": { ru: "Оптимизация параметров расчётного листа", en: "Calculation Sheet Parameter Optimizer" },
+  "opt.objective": { ru: "Целевая переменная", en: "Objective variable" },
+  "opt.sense": { ru: "Направление", en: "Sense" },
+  "opt.minimize": { ru: "Минимизировать", en: "Minimize" },
+  "opt.maximize": { ru: "Максимизировать", en: "Maximize" },
+  "opt.method": { ru: "Метод", en: "Method" },
+  "opt.varsTitle": { ru: "Варьируемые параметры [мин .. макс]", en: "Decision variables [min .. max]" },
+  "opt.constraintsTitle": { ru: "Ограничения (напр. sigma <= 200, k_zap >= 1.5)", en: "Constraints (e.g. sigma <= 200, k_zap >= 1.5)" },
+  "opt.addConstraint": { ru: "+ Ограничение", en: "+ Add Constraint" },
+  "opt.runBtn": { ru: "Запустить оптимизацию", en: "Run Optimization" },
+  "opt.running": { ru: "Оптимизация...", en: "Optimizing..." },
+  "opt.applyBtn": { ru: "Применить оптимум к листу", en: "Apply Optimum to Sheet" },
+  "opt.convergence": { ru: "Сходимость целевой функции по итерациям", en: "Objective Convergence History" },
+  "opt.feasibleOk": { ru: "Оптимум найден (ограничения выполнены)", en: "Optimum found (all constraints satisfied)" },
+  "opt.feasibleFail": { ru: "Ограничения не полностью выполнены", en: "Constraints not fully satisfied" },
+
   // Split PDF Preview
   "splitPdf.title": { ru: "Предпросмотр PDF A4", en: "Live PDF A4 Preview" },
   "splitPdf.refresh": { ru: "↻ Обновить", en: "↻ Refresh" },
@@ -403,8 +421,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "OpenMath Keyboard Shortcuts (Mathcad Prime Compatible)",
   },
   "dnd.title": {
-    ru: "Отпустите файл .mcdx, .omath.json, .ipynb или .sm",
-    en: "Drop .mcdx, .omath.json, .ipynb, or .sm file here",
+    ru: "Отпустите файл .mcdx, .omath.json, .ipynb, .sm или .m",
+    en: "Drop .mcdx, .omath.json, .ipynb, .sm, or .m file here",
   },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",

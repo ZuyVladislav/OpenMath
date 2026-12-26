@@ -3373,3 +3373,54 @@ body,
   text-align: center;
   color: var(--text-muted);
 }
+
+/* Sheet Optimizer Modal (W24) */
+.om-opt-modal {
+  width: min(760px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.om-opt-vars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.om-opt-var-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-opt-bounds {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.om-opt-constraints {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.om-opt-c-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.om-opt-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

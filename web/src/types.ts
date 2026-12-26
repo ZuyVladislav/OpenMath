@@ -415,3 +415,60 @@ export interface UnitCatalogCategory {
   category: string;
   units: string[];
 }
+
+export interface OptimizeVarSpec {
+  name: string;
+  low: number;
+  high: number;
+  initial?: number | null;
+  unit?: string;
+}
+
+export interface OptimizeConstraintSpec {
+  expr: string;
+}
+
+export interface OptimizeRequestPayload {
+  worksheet: Worksheet;
+  objective: string;
+  sense: "minimize" | "maximize";
+  variables: OptimizeVarSpec[];
+  constraints: OptimizeConstraintSpec[];
+  method?: "auto" | "slsqp" | "nelder-mead" | "differential_evolution";
+  max_iter?: number;
+  seed?: number;
+}
+
+export interface OptimizeIterationPoint {
+  step: number;
+  vars: Record<string, number>;
+  objective: number;
+  feasible: boolean;
+}
+
+export interface OptimizeConstraintResult {
+  expr: string;
+  lhs_value?: number | null;
+  rhs_value?: number | null;
+  margin?: number | null;
+  satisfied: boolean;
+}
+
+export interface OptimizeResult {
+  ok: boolean;
+  feasible: boolean;
+  sense: "minimize" | "maximize";
+  objective_name: string;
+  objective_unit: string;
+  initial_objective?: number | null;
+  optimal_objective?: number | null;
+  improvement_pct?: number | null;
+  optimal_vars: Record<string, number>;
+  var_units: Record<string, string>;
+  constraints: OptimizeConstraintResult[];
+  iterations: number;
+  evaluations: number;
+  history: OptimizeIterationPoint[];
+  message: string;
+  optimized_worksheet?: Worksheet | null;
+}

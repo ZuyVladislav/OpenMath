@@ -124,6 +124,7 @@ export const PortfolioModal: React.FC<PortfolioModalProps> = ({
       <div
         className="om-modal om-portfolio-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Сборка проектного пакета (ZIP)"
         onMouseDown={(e) => e.stopPropagation()}
       >

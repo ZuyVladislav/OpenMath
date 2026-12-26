@@ -5,6 +5,7 @@ import {
   evaluateWorksheet,
   fetchInitialFile,
   importIpynbFile,
+  importMatlabFile,
   importMcdxFile,
   importSmathFile,
   lintWorksheetApi,
@@ -26,6 +27,7 @@ import { FunctionCatalogDropdown, type FunctionEntry } from "./components/Functi
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { NewSheetModal } from "./components/NewSheetModal";
+import { OptimizeModal } from "./components/OptimizeModal";
 import { PdfSplitPane } from "./components/PdfSplitPane";
 import { PortfolioModal } from "./components/PortfolioModal";
 import { ReportSettingsModal } from "./components/ReportSettingsModal";
@@ -237,6 +239,7 @@ export const App: React.FC = () => {
   const [showUnitConverter, setShowUnitConverter] = useState(false);
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [showReportSettings, setShowReportSettings] = useState(false);
+  const [showOptimize, setShowOptimize] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
@@ -1054,6 +1057,13 @@ export const App: React.FC = () => {
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован SMath ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".m")) {
+          const ws = await importMatlabFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован MATLAB ${file.name} (${ws.regions.length} блоков)`);
         } else {
           const txt = await file.text();
           const parsed = JSON.parse(txt) as Worksheet;
@@ -1103,13 +1113,14 @@ export const App: React.FC = () => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
-    // Intercept worksheet & notebook files (.mcdx / .omath.json / .json / .ipynb / .sm); leave .xlsx/.csv/.fcstd to cards/modals
+    // Intercept worksheet & script files (.mcdx / .omath.json / .json / .ipynb / .sm / .m); leave .xlsx/.csv/.fcstd to cards/modals
     if (
       lower.endsWith(".mcdx") ||
       lower.endsWith(".omath.json") ||
       lower.endsWith(".json") ||
       lower.endsWith(".ipynb") ||
-      lower.endsWith(".sm")
+      lower.endsWith(".sm") ||
+      lower.endsWith(".m")
     ) {
       e.preventDefault();
       await openWorksheetFile(file);
@@ -1486,6 +1497,20 @@ export const App: React.FC = () => {
         run: () => void handleExportFormat("python"),
       },
       {
+        id: "export_matlab",
+        labelRu: "Экспорт расчёта в MATLAB / Octave (.m)",
+        labelEn: "Export Worksheet to MATLAB / Octave (.m)",
+        keywords: "export matlab octave m script код экспорт",
+        run: () => void handleExportFormat("matlab"),
+      },
+      {
+        id: "optimize_sheet",
+        labelRu: "Оптимизация параметров конструкции...",
+        labelEn: "Optimize Calculation Sheet Parameters...",
+        keywords: "optimize minimize maximize slsqp constraint оптимизация минимум максимум",
+        run: () => setShowOptimize(true),
+      },
+      {
         id: "portfolio_bundle",
         labelRu: "Собрать пакет проекта (ZIP: HTML + XLSX + PDF)",
         labelEn: "Build Project Portfolio Bundle (ZIP)",
@@ -1636,7 +1661,7 @@ export const App: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".mcdx,.json,.omath.json,.ipynb,.sm"
+              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m"
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
@@ -1678,6 +1703,7 @@ export const App: React.FC = () => {
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (ГОСТ A4)</option>
               <option value="python">Python (.py)</option>
+              <option value="matlab">MATLAB / Octave (.m)</option>
               <option value="__portfolio__">Пакет проекта (ZIP)...</option>
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
@@ -2007,6 +2033,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowUnitConverter(true)}
               >
                 {t("math.unitsConverter")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Оптимизация параметров расчётного листа (SLSQP / DE с ограничениями)"
+                onClick={() => setShowOptimize(true)}
+              >
+                {t("math.optimize")}
               </button>
               <button
                 type="button"
@@ -2946,6 +2980,19 @@ export const App: React.FC = () => {
             setStatus("Настройки отчёта и ГОСТ применены");
           }}
           onClose={() => setShowReportSettings(false)}
+        />
+      )}
+      {showOptimize && (
+        <OptimizeModal
+          worksheet={worksheet}
+          onApplyWorksheet={(updated, summary) => {
+            setPast((h) => [...h.slice(-49), worksheet]);
+            setFuture([]);
+            setWorksheet(updated);
+            triggerEvaluate(updated);
+            setStatus(summary);
+          }}
+          onClose={() => setShowOptimize(false)}
         />
       )}
       {contextMenu && (

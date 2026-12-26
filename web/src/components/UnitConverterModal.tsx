@@ -84,6 +84,7 @@ export const UnitConverterModal: React.FC<UnitConverterModalProps> = ({
       <div
         className="om-modal om-units-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Конвертер инженерных единиц"
         onMouseDown={(e) => e.stopPropagation()}
       >

@@ -65,6 +65,7 @@ export const ReportSettingsModal: React.FC<ReportSettingsModalProps> = ({
       <div
         className="om-modal om-report-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Настройки отчёта, титульного листа и ГОСТ-штампа"
         onMouseDown={(e) => e.stopPropagation()}
       >

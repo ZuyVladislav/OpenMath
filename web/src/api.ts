@@ -12,6 +12,8 @@ import type {
   DesignChecksReport,
   ExampleMeta,
   LintReport,
+  OptimizeRequestPayload,
+  OptimizeResult,
   ScaffoldTemplateInfo,
   SignWorksheetResponse,
   UnitCatalogCategory,
@@ -218,7 +220,16 @@ export async function verifyWorksheetApi(
   return handleJson<VerifyReport>(res);
 }
 
-export type ExportFormat = "mcdx" | "pdf" | "docx" | "xlsx" | "latex" | "markdown" | "html" | "python";
+export type ExportFormat =
+  | "mcdx"
+  | "pdf"
+  | "docx"
+  | "xlsx"
+  | "latex"
+  | "markdown"
+  | "html"
+  | "python"
+  | "matlab";
 
 const EXPORT_EXT: Record<ExportFormat, string> = {
   mcdx: "mcdx",
@@ -229,6 +240,7 @@ const EXPORT_EXT: Record<ExportFormat, string> = {
   markdown: "md",
   html: "html",
   python: "py",
+  matlab: "m",
 };
 
 export async function downloadExport(ws: Worksheet, format: ExportFormat): Promise<void> {
@@ -675,4 +687,23 @@ export async function downloadPortfolioBundle(payload: {
   a.click();
   URL.revokeObjectURL(url);
   return fname;
+}
+
+export async function importMatlabFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/matlab`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<OptimizeResult> {
+  const res = await fetch(`${API_BASE}/api/optimize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<OptimizeResult>(res);
 }
