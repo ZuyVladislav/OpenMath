@@ -1170,15 +1170,27 @@
       "post": {
         "summary": "Api Export Latex",
         "operationId": "api_export_latex_api_export_latex_post",
+        "parameters": [
+          {
+            "name": "template",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "article",
+              "title": "Template"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Worksheet"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
