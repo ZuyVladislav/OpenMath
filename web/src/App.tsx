@@ -4,6 +4,7 @@ import {
   downloadExport,
   downloadGalleryHtml,
   downloadIpynb,
+  downloadLatexTemplate,
   evaluateWorksheet,
   fetchInitialFile,
   importCsvFile,
@@ -42,6 +43,7 @@ import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
+import { JointWizardModal } from "./components/JointWizardModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { MathSymbolsPalette, type SymbolInsertItem } from "./components/MathSymbolsPalette";
 import { MatrixEditorModal } from "./components/MatrixEditorModal";
@@ -303,6 +305,7 @@ export const App: React.FC = () => {
   const [showMohrCircle, setShowMohrCircle] = useState(false);
   const [showSectionCalc, setShowSectionCalc] = useState(false);
   const [showBeamWizard, setShowBeamWizard] = useState(false);
+  const [showJointWizard, setShowJointWizard] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1399,6 +1402,10 @@ export const App: React.FC = () => {
           setShowBeamWizard(false);
           return;
         }
+        if (showJointWizard) {
+          setShowJointWizard(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1544,6 +1551,7 @@ export const App: React.FC = () => {
     showMohrCircle,
     showSectionCalc,
     showBeamWizard,
+    showJointWizard,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -1811,6 +1819,20 @@ export const App: React.FC = () => {
       showToast(msg);
     }
   }, [worksheet, showToast]);
+
+  const handleExportLatexProfile = useCallback(
+    async (tpl: "gost" | "ieee") => {
+      setStatus(`Экспорт LaTeX (${tpl.toUpperCase()})...`);
+      try {
+        await downloadLatexTemplate(worksheet, tpl);
+        setStatus(`Экспортирован LaTeX (${tpl.toUpperCase()})`);
+        showToast(`Скачан LaTeX (${tpl.toUpperCase()})`);
+      } catch (err) {
+        setStatus(`Ошибка экспорта LaTeX: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [worksheet, showToast]
+  );
 
   const updatePageSettings = (patch: Partial<Worksheet["page_settings"]>, recalc = false) => {
     setWorksheet((prev) => {
@@ -2429,6 +2451,13 @@ export const App: React.FC = () => {
         run: () => setShowBeamWizard(true),
       },
       {
+        id: "joint_wizard",
+        labelRu: "Калькулятор болтовых и сварных соединений СП 16 (🔩 Узлы)...",
+        labelEn: "Bolted & Welded Steel Joints Calculator (SP 16)...",
+        keywords: "joint bolts weld fillet sp16 узлы болты стык сварной шов катет сп16",
+        run: () => setShowJointWizard(true),
+      },
+      {
         id: "import_csv",
         labelRu: "Импорт экспериментальных данных CSV / TSV (.csv / .tsv)...",
         labelEn: "Import Experimental CSV / TSV Data (.csv / .tsv)...",
@@ -2562,6 +2591,20 @@ export const App: React.FC = () => {
         labelEn: "Export Worksheet to LaTeX (.tex)",
         keywords: "export latex tex экспорт",
         run: () => void handleExportFormat("latex"),
+      },
+      {
+        id: "export_latex_gost",
+        labelRu: "Экспорт расчёта в LaTeX ГОСТ (.tex)",
+        labelEn: "Export Worksheet to LaTeX GOST (.tex)",
+        keywords: "export latex gost tex экспорт гост",
+        run: () => void handleExportLatexProfile("gost"),
+      },
+      {
+        id: "export_latex_ieee",
+        labelRu: "Экспорт расчёта в LaTeX IEEE (.tex)",
+        labelEn: "Export Worksheet to LaTeX IEEE (.tex)",
+        keywords: "export latex ieee tex экспорт статья",
+        run: () => void handleExportLatexProfile("ieee"),
       },
       {
         id: "export_python",
@@ -2756,7 +2799,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb, handleExportLatexProfile]
   );
 
   return (
@@ -2875,6 +2918,10 @@ export const App: React.FC = () => {
                   void handleDownloadGallery();
                 } else if (val === "__ipynb__") {
                   void handleExportIpynb();
+                } else if (val === "__latex_gost__") {
+                  void handleExportLatexProfile("gost");
+                } else if (val === "__latex_ieee__") {
+                  void handleExportLatexProfile("ieee");
                 } else {
                   void handleExportFormat(val as ExportFormat);
                 }
@@ -2886,6 +2933,8 @@ export const App: React.FC = () => {
               </option>
               <option value="xlsx">Excel (.xlsx)</option>
               <option value="latex">LaTeX (.tex)</option>
+              <option value="__latex_gost__">LaTeX ГОСТ (.tex)</option>
+              <option value="__latex_ieee__">LaTeX IEEE (.tex)</option>
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (ГОСТ A4)</option>
               <option value="python">Python (.py)</option>
@@ -3348,6 +3397,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowBeamWizard(true)}
               >
                 {t("math.beamWizard")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный калькулятор болтовых стыков и угловых сварных швов по СП 16.13330"
+                onClick={() => setShowJointWizard(true)}
+              >
+                {t("math.jointWizard")}
               </button>
               <button
                 type="button"
@@ -4484,6 +4541,15 @@ export const App: React.FC = () => {
             showToast("Формула изгибающего момента балки вставлена на лист");
           }}
           onClose={() => setShowBeamWizard(false)}
+        />
+      )}
+      {showJointWizard && (
+        <JointWizardModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула соединения СП 16 вставлена на лист");
+          }}
+          onClose={() => setShowJointWizard(false)}
         />
       )}
       {showSheetTests && (
