@@ -2215,4 +2215,89 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W32: 1-click Compare Two Open Tabs (live /api/diff), Interactive HandbookModal search & insert, and W26/W27/W37 catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Duplicate active tab -> modify load 14 kN/m -> 20 kN/m on Tab 2 -> click ⇄ Compare Tabs -> verify live /api/diff delta
+    const tabsBar = page.getByRole("tablist", { name: "Вкладки расчётов" });
+    await tabsBar.locator(".om-sheet-tab").first().getByRole("button", { name: /Дублировать вкладку/ }).click();
+    await expect(tabsBar.getByRole("tab")).toHaveCount(2);
+    await expect(tabsBar.getByRole("button", { name: "⇄ Сравнить вкладки" })).toBeVisible();
+
+    await page.keyboard.press("Control+h");
+    const searchBar = page.getByRole("search", { name: "Поиск по листу" });
+    await searchBar.locator(".om-search-input").first().fill("14 kN/m");
+    await searchBar.getByLabel("Заменить на").fill("20 kN/m");
+    await searchBar.getByRole("button", { name: "Заменить", exact: true }).click();
+    await expect(page.locator(".om-res-tex", { hasText: /50\.6[23]/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.keyboard.press("Escape");
+
+    await tabsBar.getByRole("button", { name: "⇄ Сравнить вкладки" }).click();
+    const diffDialog = page.getByRole("dialog", { name: "Сравнение ревизий расчёта" });
+    await expect(diffDialog).toBeVisible();
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("M_max", {
+      timeout: 10_000,
+    });
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("+42.86%");
+    await expect(diffDialog.getByLabel("Сравнить с открытой вкладкой")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(diffDialog).toHaveCount(0);
+
+    // 2. Open Interactive HandbookModal -> search W26/W27/W37 functions -> insert clt_laminate_analysis onto sheet
+    const countBeforeInsert = await page.locator(".om-region").count();
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toHaveAttribute("aria-modal", "true");
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "fem_thermal_2d",
+      "fem_thermal_t_max",
+      "ode_solve_ivp",
+      "step_metrics",
+      "hilbert_envelope",
+      "xcorr_lag",
+      "milp_solve",
+      "pchip_interp",
+      "num_derivative",
+      "stft_peak_track",
+      "heat_pump_cop",
+      "valve_kv_cv",
+      "clt_laminate_analysis",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+
+    await hbDialog.getByRole("button", { name: "+ Вставить на лист" }).first().click();
+    await expect(hbDialog).toHaveCount(0);
+    await expect(page.locator(".om-region")).toHaveCount(countBeforeInsert + 1, {
+      timeout: 8_000,
+    });
+    await expect(page.getByTestId("om-toast")).toContainText("clt_laminate_analysis");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

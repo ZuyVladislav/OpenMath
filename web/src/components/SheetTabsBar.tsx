@@ -14,6 +14,7 @@ interface SheetTabsBarProps {
   onNewTab: () => void;
   onDuplicateTab: (id: string) => void;
   onCloseTab: (id: string) => void;
+  onCompareTabs?: () => void;
 }
 
 export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
@@ -23,6 +24,7 @@ export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
   onNewTab,
   onDuplicateTab,
   onCloseTab,
+  onCompareTabs,
 }) => {
   const { t } = useI18n();
 
@@ -90,6 +92,16 @@ export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
       >
         +
       </button>
+      {tabs.length >= 2 && onCompareTabs && (
+        <button
+          type="button"
+          className="om-sheet-tab-compare"
+          title="Сравнить текущую вкладку с другой открытой вкладкой (Semantic Diff)"
+          onClick={onCompareTabs}
+        >
+          {t("tabs.compareTabs")}
+        </button>
+      )}
     </div>
   );
 };
