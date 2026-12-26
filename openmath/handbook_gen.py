@@ -46,6 +46,7 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.engine.engineering_econ": (29, "Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002"),
     "openmath.standards.robotics_mechatronics": (30, "Робототехника, ЧПУ (ШВП) и сервоприводы"),
     "openmath.standards.turbomachinery": (31, "Турбомашины, компрессоры, насосы и цикл Брайтона"),
+    "openmath.standards.composites_hvac_pro": (32, "Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv)"),
 }
 
 

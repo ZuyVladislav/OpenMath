@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.2.0`
-- **Domains covered:** **31**
-- **Canonical engineering functions:** **165** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **32**
+- **Canonical engineering functions:** **168** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -39,6 +39,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 29. Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002 (11)
 30. Робототехника, ЧПУ (ШВП) и сервоприводы (5)
 31. Турбомашины, компрессоры, насосы и цикл Брайтона (4)
+32. Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv) (3)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -359,6 +360,14 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `brayton_cycle_efficiency(pressure_ratio: 'Any', k: 'Any' = 1.4, T1: 'Any' = 288.0, T3: 'Any' = 1400.0, eta_c: 'Any' = 0.85, eta_t: 'Any' = 0.88, cp: 'Any' = 1005.0, prop: 'str' = 'eta_real') -> 'pint.Quantity \| float'` | `цикл_брайтона` | Compute ideal and real Brayton gas-turbine cycle efficiency, net work, and back-work ratio. |
 | `compressor_isentropic(P1: 'Any', P2: 'Any', T1: 'Any', k: 'Any' = 1.4, eta_is: 'Any' = 0.82, m_dot: 'Any' = 1.0, cp: 'Any' = 1005.0, prop: 'str' = 'T2') -> 'pint.Quantity \| float'` | `компрессор_сжатие` | Compute real gas compressor discharge temperature, specific work, shaft power, and pressure ratio. |
 | `pump_specific_speed(n_rpm: 'Any', Q: 'Any', H: 'Any', prop: 'str' = 'n_s') -> 'float \| str'` | `быстроходность_насоса` | Compute European/GOST pump specific speed n_s = 3.65 * n * sqrt(Q) / H^(3/4) and impeller class. |
+
+## 32. Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv)
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `clt_laminate_analysis(E1: 'Any', E2: 'Any', G12: 'Any', nu12: 'Any', ply_angles_deg: 'Any', ply_thickness: 'Any', Nx: 'Any' = 0.0, Ny: 'Any' = 0.0, Nxy: 'Any' = 0.0, prop: 'str' = 'Ex_eff', Xt: 'Any' = 1500.0, Xc: 'Any' = 1200.0, Yt: 'Any' = 50.0, Yc: 'Any' = 250.0, S12: 'Any' = 70.0) -> 'pint.Quantity \| np.ndarray \| float'` | `композит_clt` | Classical Lamination Theory (CLT) stiffness (A/B/D), effective moduli, strains, and Tsai-Hill safety factor. |
+| `heat_pump_cop(T_evap: 'Any', T_cond: 'Any', eta_carnot: 'Any' = 0.52, Q_heat: 'Any' = 10.0, prop: 'str' = 'COP_real') -> 'pint.Quantity \| float'` | `тепловой_насос` | Compute Carnot and real heat pump / refrigeration COP, compressor power, evaporator load, and EER. |
+| `valve_kv_cv(Q_vol: 'Any', dP: 'Any', rho: 'Any' = 1000.0, prop: 'str' = 'Kv') -> 'float'` | `клапан_kv` | Compute liquid control valve flow coefficients Kv (metric, IEC 60534) and Cv (US gpm / psi^0.5). |
 
 ## Regenerating
 

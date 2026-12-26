@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 15 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 20 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.2.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **18/18 PASSED** (max relative error `0.0006%`, total runtime `758.3 ms`)
+- **Result:** **20/20 PASSED** (max relative error `0.0006%`, total runtime `589.9 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -26,6 +26,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-16 | Электроэнергетика (МЭК 60909) | Ток трехфазного КЗ за трансформатором 1000 кВА | `c*U / (sqrt(3)*Z_tr)` | kA | 25.2591 | 25.2591 | 0.0001% | 0.05% | **PASS** |
 | VB-17 | ЧПУ / Мехатроника | Тяговый момент ШВП при осевой нагрузке 4.5 кН | `F * lead / (2*pi*eta)` | N*m | 7.9577 | 7.9577 | 0.0006% | 0.05% | **PASS** |
 | VB-18 | Робототехника (2R FK/IK) | Обратная кинематика 2R-манипулятора (угол th2) | `IK(FK(300, 250, 30 deg, 45 deg)) -> 45 deg` | deg | 45.0000 | 45.0000 | 0.0000% | 0.05% | **PASS** |
+| VB-19 | Турбомашины / Компрессоры | Температура нагнетания воздушного компрессора (P2/P1=6, eta=0.85) | `T1 + T1*(r^((k-1)/k) - 1)/eta_is` | K | 535.9449 | 535.9449 | 0.0000% | 0.05% | **PASS** |
+| VB-20 | Композиты (CLT) | Квазиизотропия углепластика [0/45/-45/90]_s (Ex_eff / Ey_eff) | `CLT quasi-isotropic symmetry: Ex_eff / Ey_eff = 1.0` | - | 1.0000 | 1.0000 | 0.0000% | 0.01% | **PASS** |
 
 ## Reproducing
 
