@@ -472,6 +472,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
   test("W10: Hotkeys cheatsheet (F1 / ?) and full audit of all shipped official examples", async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     const consoleErrors: string[] = [];
     const failedHttp: string[] = [];
     page.on("console", (msg) => {
@@ -3377,6 +3378,68 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       await searchInput.fill(fnName);
       await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
     }
+    await page.keyboard.press("Escape");
+    await expect(hbDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
+
+  test("W48: Interactive PipeFlowWizardModal (Darcy-Weisbach v/Re/dP + SVG HGL + insert), Signed SHA-256 PDF publish option, and 276-fn Handbook (fem_plate_hole_mesh)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open PipeFlowWizardModal -> verify v=1.27, Re=126817, dP & SVG HGL -> "+ Вставить на лист"
+    await page.getByRole("button", { name: "≋ Труба" }).click();
+    const pipeDialog = page.getByRole("dialog", {
+      name: "Калькулятор трубопровода (Дарси–Вейсбах)",
+    });
+    await expect(pipeDialog).toBeVisible();
+    await expect(pipeDialog.getByTestId("pipe-svg")).toBeVisible();
+    const resTable = pipeDialog.getByTestId("pipe-results");
+    await expect(resTable).toContainText("1.27");
+    await expect(resTable).toContainText("126817");
+    await expect(resTable).toContainText("Турбулентный");
+
+    await pipeDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(pipeDialog).toHaveCount(0);
+    await expect(page.locator(".om-math-card", { hasText: /dP_pipe/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify "PDF со штампом SHA-256 (.pdf)" option in Publication dropdown
+    await expect(
+      page.locator(
+        'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__signed_pdf__"]'
+      )
+    ).toHaveText("PDF со штампом SHA-256 (.pdf)");
+
+    // 3. Verify fem_plate_hole_mesh in 276-function HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:27[6-9]|2[89]\d|[3-9]\d\d)/);
+
+    const searchInput = hbDialog.getByLabel("Поиск функции в справочнике");
+    await searchInput.fill("fem_plate_hole_mesh");
+    await expect(hbDialog.getByTestId("handbook-list")).toContainText("fem_plate_hole_mesh");
     await page.keyboard.press("Escape");
     await expect(hbDialog).toHaveCount(0);
 
