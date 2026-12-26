@@ -12,6 +12,8 @@ import type {
   DesignChecksReport,
   ExampleMeta,
   LintReport,
+  OptimizeRequestPayload,
+  OptimizeResult,
   ScaffoldTemplateInfo,
   SignWorksheetResponse,
   UnitCatalogCategory,
@@ -218,7 +220,16 @@ export async function verifyWorksheetApi(
   return handleJson<VerifyReport>(res);
 }
 
-export type ExportFormat = "mcdx" | "pdf" | "docx" | "xlsx" | "latex" | "markdown" | "html" | "python";
+export type ExportFormat =
+  | "mcdx"
+  | "pdf"
+  | "docx"
+  | "xlsx"
+  | "latex"
+  | "markdown"
+  | "html"
+  | "python"
+  | "matlab";
 
 const EXPORT_EXT: Record<ExportFormat, string> = {
   mcdx: "mcdx",
@@ -229,6 +240,7 @@ const EXPORT_EXT: Record<ExportFormat, string> = {
   markdown: "md",
   html: "html",
   python: "py",
+  matlab: "m",
 };
 
 export async function downloadExport(ws: Worksheet, format: ExportFormat): Promise<void> {
@@ -645,4 +657,53 @@ export async function importSmathFile(file: File): Promise<Worksheet> {
     throw new Error("Импорт SMath (.sm) будет доступен после обновления сервера (/api/import/smath)");
   }
   return handleJson<Worksheet>(res);
+}
+
+export async function downloadPortfolioBundle(payload: {
+  worksheets: Worksheet[];
+  include_pdf: boolean;
+  strict: boolean;
+  project_title: string;
+}): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/portfolio/bundle`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (payload.project_title || "OpenMath Project")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 26);
+  const fname = `${baseName || "OpenMath Project"}.zip`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
+}
+
+export async function importMatlabFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/matlab`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<OptimizeResult> {
+  const res = await fetch(`${API_BASE}/api/optimize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<OptimizeResult>(res);
 }

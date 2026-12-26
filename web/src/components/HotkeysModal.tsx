@@ -38,8 +38,12 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
     title: "Редактирование, выделение и расчёт",
     items: [
       { keys: "F9", desc: "Принудительно пересчитать весь лист" },
+      { keys: "Ctrl + K", desc: "Командная палитра (действия, примеры, функции, мастера)" },
       { keys: "Ctrl + F", desc: "Быстрый поиск по переменным, тексту и таблицам" },
-      { keys: "Ctrl + Z / Ctrl + Y", desc: "Отменить / повторить действие" },
+      { keys: "Ctrl + H", desc: "Поиск и замена по листу (с Undo и пересчётом)" },
+      { keys: "Ctrl + Z / Ctrl + Y", desc: "Отменить / повторить действие (+ меню истории ⏱)" },
+      { keys: "↑ ↓ ← → / Shift+Стрелки", desc: "Сдвиг выделенных блоков на шаг сетки / 1 мм" },
+      { keys: "Ctrl + Колесо мыши", desc: "Плавное масштабирование полотна A4" },
       { keys: "Рамка мышью / Shift+клик", desc: "Выделение нескольких блоков (marquee)" },
       { keys: "Ctrl + C / X / V", desc: "Копировать / вырезать / вставить выделенные блоки" },
       { keys: "Ctrl + D", desc: "Дублировать выделенный блок" },
@@ -51,7 +55,7 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
     title: "Отчёт, печать и файлы",
     items: [
       { keys: "Ctrl + P", desc: "Печать чистого документа A4 / ГОСТ (@media print)" },
-      { keys: "Drag & Drop", desc: "Перетащить .mcdx или .omath.json прямо на окно" },
+      { keys: "Drag & Drop", desc: "Перетащить .mcdx, .omath.json, .ipynb, .sm или .m на окно" },
       { keys: "F1 или ?", desc: "Открыть / закрыть эту шпаргалку горячих клавиш" },
     ],
   },
@@ -64,6 +68,7 @@ export const HotkeysModal: React.FC<HotkeysModalProps> = ({ onClose }) => {
       <div
         className="om-modal om-hotkeys-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Шпаргалка горячих клавиш"
         onMouseDown={(e) => e.stopPropagation()}
       >

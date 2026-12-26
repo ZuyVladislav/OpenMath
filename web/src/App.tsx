@@ -5,6 +5,7 @@ import {
   evaluateWorksheet,
   fetchInitialFile,
   importIpynbFile,
+  importMatlabFile,
   importMcdxFile,
   importSmathFile,
   lintWorksheetApi,
@@ -26,7 +27,12 @@ import { FunctionCatalogDropdown, type FunctionEntry } from "./components/Functi
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { NewSheetModal } from "./components/NewSheetModal";
+import { OptimizeModal } from "./components/OptimizeModal";
+import { OutlineDrawer } from "./components/OutlineDrawer";
 import { PdfSplitPane } from "./components/PdfSplitPane";
+import { PortfolioModal } from "./components/PortfolioModal";
+import { ReportSettingsModal } from "./components/ReportSettingsModal";
+import { SearchReplaceBar } from "./components/SearchReplaceBar";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
@@ -233,12 +239,16 @@ export const App: React.FC = () => {
   const [showSensitivity, setShowSensitivity] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showUnitConverter, setShowUnitConverter] = useState(false);
+  const [showPortfolio, setShowPortfolio] = useState(false);
+  const [showReportSettings, setShowReportSettings] = useState(false);
+  const [showOptimize, setShowOptimize] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
   const [reportMode, setReportMode] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
+  const [showOutline, setShowOutline] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [splitPdf, setSplitPdf] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
@@ -287,6 +297,10 @@ export const App: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIdx, setSearchIdx] = useState(0);
+  const [searchReplaceOpen, setSearchReplaceOpen] = useState(false);
+  const [searchReplaceValue, setSearchReplaceValue] = useState("");
+  const [searchMatchCase, setSearchMatchCase] = useState(false);
+  const [searchReplaceNote, setSearchReplaceNote] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [recoveryBanner, setRecoveryBanner] = useState<{
     title: string;
@@ -403,15 +417,14 @@ export const App: React.FC = () => {
     if (!isDirtyRef.current) return;
     const t = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(
-          "openmath_autosave_v1",
-          JSON.stringify({
-            dirty: true,
-            savedAt: new Date().toLocaleTimeString(),
-            title: worksheet.title,
-            worksheet,
-          })
-        );
+        const payload = JSON.stringify({
+          dirty: true,
+          savedAt: new Date().toLocaleTimeString(),
+          title: worksheet.title,
+          worksheet,
+        });
+        window.localStorage.setItem("openmath.autosave.v1", payload);
+        window.localStorage.setItem("openmath_autosave_v1", payload);
       } catch {
         // ignore storage quota errors
       }
@@ -436,7 +449,9 @@ export const App: React.FC = () => {
           // ignore if initial-file endpoint unavailable
         }
         try {
-          const raw = window.localStorage.getItem("openmath_autosave_v1");
+          const raw =
+            window.localStorage.getItem("openmath.autosave.v1") ||
+            window.localStorage.getItem("openmath_autosave_v1");
           if (raw) {
             const parsed = JSON.parse(raw) as {
               dirty?: boolean;
@@ -752,8 +767,9 @@ export const App: React.FC = () => {
   }, [worksheet.regions]);
 
   const searchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
+    const rawQ = searchQuery.trim();
+    if (!rawQ) return [];
+    const needle = searchMatchCase ? rawQ : rawQ.toLowerCase();
     const sorted = [...worksheet.regions].sort(
       (a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x
     );
@@ -777,9 +793,125 @@ export const App: React.FC = () => {
         r.result?.unit || "",
         r.result?.error || "",
       ];
-      return hayParts.join(" ").toLowerCase().includes(q);
+      const hay = hayParts.join(" ");
+      return (searchMatchCase ? hay : hay.toLowerCase()).includes(needle);
     });
-  }, [worksheet.regions, searchQuery]);
+  }, [worksheet.regions, searchQuery, searchMatchCase]);
+
+  const replaceTextInString = useCallback(
+    (src: string, needle: string, repl: string): { next: string; count: number } => {
+      if (!src || !needle) return { next: src, count: 0 };
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(escaped, searchMatchCase ? "g" : "gi");
+      let count = 0;
+      const next = src.replace(re, () => {
+        count += 1;
+        return repl;
+      });
+      return { next, count };
+    },
+    [searchMatchCase]
+  );
+
+  const applyReplaceOnRegion = useCallback(
+    (r: Region, needle: string, repl: string): { updated: Region; replaced: number } => {
+      let total = 0;
+      let nextRegion: Region = r;
+      const patchStr = (val: string) => {
+        const { next, count } = replaceTextInString(val, needle, repl);
+        total += count;
+        return next;
+      };
+      if (r.kind === "math" && r.expression) {
+        const nextExpr = patchStr(r.expression);
+        if (nextExpr !== r.expression) {
+          nextRegion = { ...nextRegion, expression: nextExpr, latex: "" };
+        }
+      }
+      if (r.kind === "text" && r.text) {
+        const nextText = patchStr(r.text);
+        if (nextText !== r.text) nextRegion = { ...nextRegion, text: nextText };
+      }
+      if (r.kind === "area" && r.area_title) {
+        const nextTitle = patchStr(r.area_title);
+        if (nextTitle !== r.area_title) nextRegion = { ...nextRegion, area_title: nextTitle };
+      }
+      if (r.kind === "plot") {
+        const nextTitle = r.plot_title ? patchStr(r.plot_title) : r.plot_title;
+        const nextExprs = (r.plot_exprs || []).map((ex) => patchStr(ex));
+        if (nextTitle !== r.plot_title || nextExprs.some((ex, i) => ex !== r.plot_exprs[i])) {
+          nextRegion = { ...nextRegion, plot_title: nextTitle, plot_exprs: nextExprs };
+        }
+      }
+      if (r.kind === "program" && r.program_code) {
+        const nextCode = patchStr(r.program_code);
+        if (nextCode !== r.program_code) nextRegion = { ...nextRegion, program_code: nextCode };
+      }
+      return { updated: nextRegion, replaced: total };
+    },
+    [replaceTextInString]
+  );
+
+  const handleReplaceOne = useCallback(() => {
+    const needle = searchQuery.trim();
+    if (!needle || searchMatches.length === 0) return;
+    const target = searchMatches[Math.min(searchIdx, searchMatches.length - 1)];
+    if (!target) return;
+    const { updated, replaced } = applyReplaceOnRegion(target, needle, searchReplaceValue);
+    if (replaced === 0) {
+      setSearchReplaceNote("Нет замен в текущем блоке");
+      return;
+    }
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: prev.regions.map((r) => (r.id === target.id ? updated : r)),
+    }));
+    setSearchReplaceNote(`Заменено: ${replaced}`);
+    setStatus(`Заменено вхождений: ${replaced}`);
+  }, [searchQuery, searchMatches, searchIdx, applyReplaceOnRegion, searchReplaceValue, commitWorksheet]);
+
+  const handleReplaceAll = useCallback(() => {
+    const needle = searchQuery.trim();
+    if (!needle || searchMatches.length === 0) return;
+    let totalReplaced = 0;
+    let touchedRegions = 0;
+    const nextRegions = worksheet.regions.map((r) => {
+      const { updated, replaced } = applyReplaceOnRegion(r, needle, searchReplaceValue);
+      if (replaced > 0) {
+        totalReplaced += replaced;
+        touchedRegions += 1;
+        return updated;
+      }
+      return r;
+    });
+    if (totalReplaced === 0) {
+      setSearchReplaceNote("Совпадений для замены не найдено");
+      return;
+    }
+    commitWorksheet((prev) => ({ ...prev, regions: nextRegions }));
+    setSearchReplaceNote(`Заменено: ${totalReplaced} (в ${touchedRegions} бл.)`);
+    setStatus(`Заменено ${totalReplaced} вхождений`);
+  }, [searchQuery, searchMatches, worksheet.regions, applyReplaceOnRegion, searchReplaceValue, commitWorksheet]);
+
+  const handleSetAllAreasCollapsed = useCallback(
+    (collapsed: boolean) => {
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: prev.regions.map((r) =>
+          r.kind === "area" ? { ...r, area_collapsed: collapsed } : r
+        ),
+      }));
+      setStatus(collapsed ? "Все области свёрнуты" : "Все области развёрнуты");
+    },
+    [commitWorksheet]
+  );
+
+  const handleToggleAreaCollapsed = useCallback(
+    (areaRegion: Region) => {
+      handleUpdateRegion({ ...areaRegion, area_collapsed: !areaRegion.area_collapsed }, true);
+    },
+    [handleUpdateRegion]
+  );
 
   const searchMatchIds = useMemo(() => searchMatches.map((r) => r.id), [searchMatches]);
 
@@ -867,6 +999,19 @@ export const App: React.FC = () => {
       if (ctrl && !e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         setSearchOpen(true);
+        setSearchReplaceNote(null);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 20);
+        return;
+      }
+
+      if (ctrl && !e.shiftKey && !e.altKey && key === "h") {
+        e.preventDefault();
+        setSearchOpen(true);
+        setSearchReplaceOpen(true);
+        setSearchReplaceNote(null);
         window.setTimeout(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
@@ -1049,6 +1194,13 @@ export const App: React.FC = () => {
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован SMath ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".m")) {
+          const ws = await importMatlabFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован MATLAB ${file.name} (${ws.regions.length} блоков)`);
         } else {
           const txt = await file.text();
           const parsed = JSON.parse(txt) as Worksheet;
@@ -1098,13 +1250,14 @@ export const App: React.FC = () => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
-    // Intercept worksheet & notebook files (.mcdx / .omath.json / .json / .ipynb / .sm); leave .xlsx/.csv/.fcstd to cards/modals
+    // Intercept worksheet & script files (.mcdx / .omath.json / .json / .ipynb / .sm / .m); leave .xlsx/.csv/.fcstd to cards/modals
     if (
       lower.endsWith(".mcdx") ||
       lower.endsWith(".omath.json") ||
       lower.endsWith(".json") ||
       lower.endsWith(".ipynb") ||
-      lower.endsWith(".sm")
+      lower.endsWith(".sm") ||
+      lower.endsWith(".m")
     ) {
       e.preventDefault();
       await openWorksheetFile(file);
@@ -1115,6 +1268,7 @@ export const App: React.FC = () => {
     isDirtyRef.current = false;
     setRecoveryBanner(null);
     try {
+      window.localStorage.removeItem("openmath.autosave.v1");
       window.localStorage.removeItem("openmath_autosave_v1");
     } catch {
       // ignore
@@ -1276,9 +1430,9 @@ export const App: React.FC = () => {
     ];
     for (const ex of examples) {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
-      if (/(beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм)/.test(key)) {
+      if (/(beam|rc_beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм|ж\/б)/.test(key)) {
         groups[0].items.push(ex);
-      } else if (/(shaft|gear|flange|bearing|vessel|pressure|gost34233|вал|зубч|фланц|подшип|сосуд)/.test(key)) {
+      } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|вал|зубч|редуктор|фланц|подшип|сосуд|устал)/.test(key)) {
         groups[1].items.push(ex);
       } else if (/(hydraul|thermal|water|air|гидрав|тепло)/.test(key)) {
         groups[2].items.push(ex);
@@ -1420,7 +1574,33 @@ export const App: React.FC = () => {
         run: () => {
           setShowChecks((v) => !v);
           setShowVariables(false);
+          setShowOutline(false);
           setSplitPdf(false);
+        },
+      },
+      {
+        id: "document_outline",
+        labelRu: "Открыть структуру и оглавление листа (Outline)",
+        labelEn: "Toggle Document Outline Drawer",
+        keywords: "outline toc structure sections areas структура оглавление дерево",
+        run: () => {
+          setShowOutline((v) => !v);
+          setShowVariables(false);
+          setShowChecks(false);
+          setSplitPdf(false);
+        },
+      },
+      {
+        id: "search_replace",
+        labelRu: "Поиск и замена по листу (Ctrl+H)",
+        labelEn: "Search & Replace in Sheet (Ctrl+H)",
+        keywords: "search replace find ctrl+h ctrl+f поиск замена",
+        shortcut: "Ctrl+H",
+        run: () => {
+          setSearchOpen(true);
+          setSearchReplaceOpen(true);
+          setSearchReplaceNote(null);
+          window.setTimeout(() => searchInputRef.current?.focus(), 20);
         },
       },
       {
@@ -1478,6 +1658,34 @@ export const App: React.FC = () => {
         labelEn: "Export Worksheet to Python Script (.py)",
         keywords: "export python py script код экспорт",
         run: () => void handleExportFormat("python"),
+      },
+      {
+        id: "export_matlab",
+        labelRu: "Экспорт расчёта в MATLAB / Octave (.m)",
+        labelEn: "Export Worksheet to MATLAB / Octave (.m)",
+        keywords: "export matlab octave m script код экспорт",
+        run: () => void handleExportFormat("matlab"),
+      },
+      {
+        id: "optimize_sheet",
+        labelRu: "Оптимизация параметров конструкции...",
+        labelEn: "Optimize Calculation Sheet Parameters...",
+        keywords: "optimize minimize maximize slsqp constraint оптимизация минимум максимум",
+        run: () => setShowOptimize(true),
+      },
+      {
+        id: "portfolio_bundle",
+        labelRu: "Собрать пакет проекта (ZIP: HTML + XLSX + PDF)",
+        labelEn: "Build Project Portfolio Bundle (ZIP)",
+        keywords: "portfolio bundle zip project пакет проекта реестр",
+        run: () => setShowPortfolio(true),
+      },
+      {
+        id: "report_settings",
+        labelRu: "Настройки отчёта, титульного листа и ГОСТ-штампа",
+        labelEn: "Report, Title Page & GOST Stamp Designer",
+        keywords: "gost stamp header footer title page toc отчет штамп титульный",
+        run: () => setShowReportSettings(true),
       },
       {
         id: "cad_3d",
@@ -1616,7 +1824,7 @@ export const App: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".mcdx,.json,.omath.json,.ipynb,.sm"
+              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m"
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
@@ -1640,9 +1848,13 @@ export const App: React.FC = () => {
               defaultValue=""
               aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"
               onChange={(e) => {
-                const fmt = e.target.value as ExportFormat | "";
-                if (!fmt) return;
-                void handleExportFormat(fmt);
+                const val = e.target.value;
+                if (!val) return;
+                if (val === "__portfolio__") {
+                  setShowPortfolio(true);
+                } else {
+                  void handleExportFormat(val as ExportFormat);
+                }
                 e.target.value = "";
               }}
             >
@@ -1654,6 +1866,8 @@ export const App: React.FC = () => {
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (ГОСТ A4)</option>
               <option value="python">Python (.py)</option>
+              <option value="matlab">MATLAB / Octave (.m)</option>
+              <option value="__portfolio__">Пакет проекта (ZIP)...</option>
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
               CAD 3D
@@ -1749,6 +1963,7 @@ export const App: React.FC = () => {
                   if (next) {
                     setShowVariables(false);
                     setShowChecks(false);
+                    setShowOutline(false);
                   }
                   return next;
                 });
@@ -1765,6 +1980,7 @@ export const App: React.FC = () => {
                   const next = !v;
                   if (next) {
                     setShowVariables(false);
+                    setShowOutline(false);
                     setSplitPdf(false);
                   }
                   return next;
@@ -1809,12 +2025,31 @@ export const App: React.FC = () => {
                   if (next) {
                     setSplitPdf(false);
                     setShowChecks(false);
+                    setShowOutline(false);
                   }
                   return next;
                 });
               }}
             >
               {t("ctrl.variables")} ({totalVarsCount})
+            </button>
+            <button
+              type="button"
+              className={`om-tool ${showOutline ? "om-tool-active" : ""}`}
+              title="Структура и оглавление листа (заголовки, области, графики, таблицы, ошибки)"
+              onClick={() => {
+                setShowOutline((v) => {
+                  const next = !v;
+                  if (next) {
+                    setShowVariables(false);
+                    setShowChecks(false);
+                    setSplitPdf(false);
+                  }
+                  return next;
+                });
+              }}
+            >
+              {t("ctrl.outline")}
             </button>
             <button
               type="button"
@@ -1982,6 +2217,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowUnitConverter(true)}
               >
                 {t("math.unitsConverter")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Оптимизация параметров расчётного листа (SLSQP / DE с ограничениями)"
+                onClick={() => setShowOptimize(true)}
+              >
+                {t("math.optimize")}
               </button>
               <button
                 type="button"
@@ -2372,6 +2615,14 @@ export const App: React.FC = () => {
               >
                 {t("doc.titlePage")}
               </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Открыть конструктор титульного листа, ГОСТ-штампа, колонтитулов и формата чисел"
+                onClick={() => setShowReportSettings(true)}
+              >
+                {t("doc.reportSettings")}
+              </button>
               <select
                 className="om-select"
                 value={ps.orientation}
@@ -2506,7 +2757,7 @@ export const App: React.FC = () => {
       </header>
 
       {recoveryBanner && (
-        <div className="om-recovery-banner">
+        <div className="om-recovery-banner" role="region" aria-label="Восстановление черновика">
           <span>
             Обнаружена автосохранённая сессия «{recoveryBanner.title}»
             {recoveryBanner.savedAt ? ` (${recoveryBanner.savedAt})` : ""}
@@ -2521,74 +2772,42 @@ export const App: React.FC = () => {
               setStatus("Восстановлено из автосейва");
             }}
           >
-            Восстановить
+            Восстановить последний черновик
           </button>
           <button type="button" className="om-mini-btn" onClick={clearAutosave}>
-            Отклонить
+            Скрыть
           </button>
         </div>
       )}
 
       {searchOpen && (
-        <div className="om-search-bar" role="search" aria-label="Поиск по листу">
-          <input
-            ref={searchInputRef}
-            type="text"
-            className="om-search-input"
-            placeholder={t("search.placeholder")}
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setSearchIdx(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                jumpToSearchMatch(e.shiftKey ? searchIdx - 1 : searchIdx + 1);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setSearchOpen(false);
-                setSearchQuery("");
-              }
-            }}
-          />
-          <span className="om-search-count">
-            {searchQuery.trim()
-              ? searchMatches.length > 0
-                ? `${Math.min(searchIdx + 1, searchMatches.length)} / ${searchMatches.length}`
-                : t("search.noMatches")
-              : t("search.enterQuery")}
-          </span>
-          <button
-            type="button"
-            className="om-mini-btn"
-            disabled={searchMatches.length === 0}
-            title="Предыдущее совпадение (Shift+Enter)"
-            onClick={() => jumpToSearchMatch(searchIdx - 1)}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="om-mini-btn"
-            disabled={searchMatches.length === 0}
-            title="Следующее совпадение (Enter)"
-            onClick={() => jumpToSearchMatch(searchIdx + 1)}
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            className="om-mini-btn"
-            title="Закрыть поиск (Esc)"
-            onClick={() => {
-              setSearchOpen(false);
-              setSearchQuery("");
-            }}
-          >
-            ✕
-          </button>
-        </div>
+        <SearchReplaceBar
+          inputRef={searchInputRef}
+          query={searchQuery}
+          replaceValue={searchReplaceValue}
+          showReplace={searchReplaceOpen}
+          matchCase={searchMatchCase}
+          matchCount={searchMatches.length}
+          activeIdx={searchIdx}
+          replaceNote={searchReplaceNote}
+          onQueryChange={(q) => {
+            setSearchQuery(q);
+            setSearchIdx(0);
+            setSearchReplaceNote(null);
+          }}
+          onReplaceChange={setSearchReplaceValue}
+          onToggleReplace={() => setSearchReplaceOpen((v) => !v)}
+          onToggleMatchCase={() => setSearchMatchCase((v) => !v)}
+          onPrev={() => jumpToSearchMatch(searchIdx - 1)}
+          onNext={() => jumpToSearchMatch(searchIdx + 1)}
+          onReplaceOne={handleReplaceOne}
+          onReplaceAll={handleReplaceAll}
+          onClose={() => {
+            setSearchOpen(false);
+            setSearchQuery("");
+            setSearchReplaceNote(null);
+          }}
+        />
       )}
 
       {showErrorsPanel && errorRegions.length > 0 && (
@@ -2772,6 +2991,16 @@ export const App: React.FC = () => {
             onClose={() => setShowChecks(false)}
           />
         )}
+        {showOutline && !reportMode && (
+          <OutlineDrawer
+            regions={worksheet.regions}
+            selectedId={selectedId}
+            onSelectRegion={focusAndScrollToRegion}
+            onToggleArea={handleToggleAreaCollapsed}
+            onSetAllAreasCollapsed={handleSetAllAreasCollapsed}
+            onClose={() => setShowOutline(false)}
+          />
+        )}
         {splitPdf && !reportMode && (
           <PdfSplitPane worksheet={worksheet} onClose={() => setSplitPdf(false)} />
         )}
@@ -2896,6 +3125,36 @@ export const App: React.FC = () => {
           onLoadExample={(exId) => void handleLoadExampleById(exId)}
           onPickFunction={handlePickCatalogFunction}
           onClose={() => setShowCommandPalette(false)}
+        />
+      )}
+      {showPortfolio && (
+        <PortfolioModal
+          currentWorksheet={worksheet}
+          onClose={() => setShowPortfolio(false)}
+        />
+      )}
+      {showReportSettings && (
+        <ReportSettingsModal
+          pageSettings={ps}
+          worksheetTitle={worksheet.title}
+          onApply={(nextPs) => {
+            updatePageSettings(nextPs, true);
+            setStatus("Настройки отчёта и ГОСТ применены");
+          }}
+          onClose={() => setShowReportSettings(false)}
+        />
+      )}
+      {showOptimize && (
+        <OptimizeModal
+          worksheet={worksheet}
+          onApplyWorksheet={(updated, summary) => {
+            setPast((h) => [...h.slice(-49), worksheet]);
+            setFuture([]);
+            setWorksheet(updated);
+            triggerEvaluate(updated);
+            setStatus(summary);
+          }}
+          onClose={() => setShowOptimize(false)}
         />
       )}
       {contextMenu && (

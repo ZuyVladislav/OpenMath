@@ -139,6 +139,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       <div
         className="om-modal om-cmd-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Командная палитра"
         onMouseDown={(e) => e.stopPropagation()}
       >
