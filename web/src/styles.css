@@ -4847,3 +4847,26 @@ body,
   background: #ffffff;
   padding: 4px 6px;
 }
+
+/* Beam Q/M/w Wizard Modal (W44) */
+.om-beam-modal {
+  width: min(820px, 95vw);
+  max-height: 92vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-beam-diagrams {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.om-beam-svg-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 2px 4px;
+}

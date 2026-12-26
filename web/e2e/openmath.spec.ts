@@ -3117,4 +3117,71 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W44: Interactive BeamWizardModal (Q/M/w SVG diagrams, M_max=qL^2/8, cantilever + insert) and 262-function Handbook (W36)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open BeamWizardModal -> verify 3 SVG diagrams (Q, M, w) and M_max = 12*6^2/8 = 54.00 kN*m
+    await page.getByRole("button", { name: "⏥ Балка" }).click();
+    const beamDialog = page.getByRole("dialog", {
+      name: "Калькулятор балки и эпюр Q(x), M(x), w(x)",
+    });
+    await expect(beamDialog).toBeVisible();
+    await expect(beamDialog.getByTestId("beam-svg-q")).toBeVisible();
+    await expect(beamDialog.getByTestId("beam-svg-m")).toBeVisible();
+    await expect(beamDialog.getByTestId("beam-svg-w")).toBeVisible();
+    const resTable = beamDialog.getByTestId("beam-results");
+    await expect(resTable).toContainText("54.00"); // q*L^2/8 = 12*36/8 = 54.00
+    await expect(resTable).toContainText("36.00"); // R_A = R_B = 36.00
+
+    // Switch to Cantilever + UDL -> M_max = q*L^2/2 = 216.00 kN*m -> insert on sheet
+    await beamDialog.getByRole("tab", { name: /Консоль \+ распределённая/i }).click();
+    await expect(resTable).toContainText("216.00");
+    await beamDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(beamDialog).toHaveCount(0);
+    await expect(page.locator(".om-res-tex", { hasText: /216/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify 262 functions & W36 entries in HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:26[2-9]|2[7-9]\d|[3-9]\d\d)/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "lame_thick_cylinder",
+      "rotating_disk_stress",
+      "ramberg_osgood_strain",
+      "ramberg_osgood_stress",
+      "neuber_notch_stress",
+      "circular_plate_bending",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
