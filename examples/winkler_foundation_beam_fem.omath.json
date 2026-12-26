@@ -1,0 +1,347 @@
+{
+  "schema_version": "1.0",
+  "title": "Расчет фундаментной балки на упругом основании Винклера (МКЭ)",
+  "author": "Инженер-геотехник",
+  "description": "МКЭ-расчет железобетонной ленточной фундаментной балки длиной 10 м под двумя колоннами на упругом грунтовом основании с согласованной матрицей постели Винклера (fem_winkler_beam): проверка контактного давления под подошвой, изгибных напряжений бетона и осадки с эпюрами w(x) и M(x).",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "width_mm": 210.0,
+    "height_mm": 297.0,
+    "margin_top_mm": 18.0,
+    "margin_bottom_mm": 18.0,
+    "margin_left_mm": 20.0,
+    "margin_right_mm": 10.0,
+    "show_grid": true,
+    "grid_step_mm": 5.0,
+    "gost_frame": false,
+    "gost_stamp": {
+      "document_code": "ОМ-ФУНД-38",
+      "title": "Фундаментная балка на основании Винклера (МКЭ)",
+      "organization": "КБ Оснований и Фундаментов",
+      "author": "Инженер-геотехник",
+      "checker": "Гл. конструктор",
+      "sheet_number": 1,
+      "sheets_total": 2
+    },
+    "precision": 4,
+    "origin": 0,
+    "header_text": "Расчет фундаментной балки на упругом основании Винклера (МКЭ)",
+    "footer_text": "КБ Оснований и Фундаментов · Расчетная записка",
+    "header_date": "2026",
+    "show_page_numbers": true
+  },
+  "regions": [
+    {
+      "id": "r_h1",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 14.0,
+      "width": 170.0,
+      "text": "1. Геометрия ленточной балки, жесткость бетона B25 и характеристики грунта",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_L",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 28.0,
+      "width": 78.0,
+      "expression": "L_beam := 10 m",
+      "operator": "define"
+    },
+    {
+      "id": "r_b",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 28.0,
+      "width": 82.0,
+      "expression": "b_foot := 1.0 m",
+      "operator": "define"
+    },
+    {
+      "id": "r_h",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 42.0,
+      "width": 78.0,
+      "expression": "h_sec := 0.6 m",
+      "operator": "define"
+    },
+    {
+      "id": "r_Eb",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 42.0,
+      "width": 82.0,
+      "expression": "E_b := 30 GPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_ksoil",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 56.0,
+      "width": 78.0,
+      "expression": "k_soil := 25 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_Rsoil",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 56.0,
+      "width": 82.0,
+      "expression": "R_soil := 200 kPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_Rb",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 70.0,
+      "width": 78.0,
+      "expression": "R_b := 14.5 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_wadm",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 70.0,
+      "width": 82.0,
+      "expression": "w_adm := 10 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_EI",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 84.0,
+      "width": 78.0,
+      "expression": "EI_b := E_b * b_foot * h_sec^3 / 12",
+      "operator": "define"
+    },
+    {
+      "id": "r_W",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 84.0,
+      "width": 82.0,
+      "expression": "W_b := b_foot * h_sec^2 / 6",
+      "operator": "define"
+    },
+    {
+      "id": "r_h2",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 102.0,
+      "width": 170.0,
+      "text": "2. МКЭ-расчет балки под двумя колоннами (P1 = 350 кН, P2 = 420 кН) и проверки",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_loads",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 116.0,
+      "width": 170.0,
+      "expression": "loads_col := matrix([[2.5, 350000], [7.5, 420000]])",
+      "operator": "define"
+    },
+    {
+      "id": "r_fem",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 134.0,
+      "width": 170.0,
+      "expression": "wb := fem_winkler_beam(L_beam, EI_b, k_soil, loads_col, \"free_free\", 40)",
+      "operator": "define"
+    },
+    {
+      "id": "r_wmax",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 152.0,
+      "width": 78.0,
+      "expression": "w_max := winkler_w_max(wb)",
+      "operator": "define_eval",
+      "result_unit": "mm",
+      "show_substitution": false
+    },
+    {
+      "id": "r_Mmax",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 152.0,
+      "width": 82.0,
+      "expression": "M_max := winkler_M_max(wb)",
+      "operator": "define_eval",
+      "result_unit": "kN*m",
+      "show_substitution": false
+    },
+    {
+      "id": "r_pmax",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 176.0,
+      "width": 78.0,
+      "expression": "p_max := winkler_p_max(wb)",
+      "operator": "define_eval",
+      "result_unit": "kPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_sig",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 176.0,
+      "width": 82.0,
+      "expression": "sigma_max := M_max / W_b",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk1",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 204.0,
+      "width": 78.0,
+      "expression": "p_max <= R_soil",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk2",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 204.0,
+      "width": 82.0,
+      "expression": "sigma_max <= R_b",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk3",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 234.0,
+      "width": 78.0,
+      "expression": "w_max <= w_adm",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_p2_h1",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 14.0,
+      "width": 170.0,
+      "text": "3. Эпюры осадки w(x) и изгибающего момента M(x) по длине фундаментной балки",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_xvec",
+      "kind": "math",
+      "page": 2,
+      "x": 20.0,
+      "y": 28.0,
+      "width": 52.0,
+      "expression": "x_v := winkler_x_m(wb)",
+      "operator": "define"
+    },
+    {
+      "id": "r_wvec",
+      "kind": "math",
+      "page": 2,
+      "x": 78.0,
+      "y": 28.0,
+      "width": 52.0,
+      "expression": "w_v := winkler_w_mm(wb)",
+      "operator": "define"
+    },
+    {
+      "id": "r_mvec",
+      "kind": "math",
+      "page": 2,
+      "x": 136.0,
+      "y": 28.0,
+      "width": 54.0,
+      "expression": "M_v := winkler_M_kNm(wb)",
+      "operator": "define"
+    },
+    {
+      "id": "r_plot_w",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 46.0,
+      "width": 170.0,
+      "height": 88.0,
+      "plot_type": "xy",
+      "plot_title": "Осадка фундаментной балки w(x) [мм]",
+      "plot_exprs": [
+        "linterp(x_v, w_v, x)"
+      ],
+      "plot_var": "x",
+      "x_min": "0",
+      "x_max": "10",
+      "x_label": "Координата вдоль балки x [м]",
+      "y_label": "Осадка w [мм]",
+      "samples": 80
+    },
+    {
+      "id": "r_plot_M",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 144.0,
+      "width": 170.0,
+      "height": 88.0,
+      "plot_type": "xy",
+      "plot_title": "Эпюра изгибающего момента M(x) [кН·м]",
+      "plot_exprs": [
+        "linterp(x_v, M_v, x)"
+      ],
+      "plot_var": "x",
+      "x_min": "0",
+      "x_max": "10",
+      "x_label": "Координата вдоль балки x [м]",
+      "y_label": "Момент M [кН·м]",
+      "samples": 80
+    },
+    {
+      "id": "r_p2_out",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 244.0,
+      "width": 170.0,
+      "text": "Вывод: пиковое контактное давление под подошвой балки составляет 89.2 кПа (запас более 2.2 раз к R_soil = 200 кПа), максимальный изгибающий момент под колонной равен 233.7 кН·м (напряжения 3.89 МПа ниже допуска бетона B25 14.5 МПа), а максимальная осадка 3.57 мм не превышает допустимые 10 мм.",
+      "text_style": "body"
+    }
+  ]
+}
