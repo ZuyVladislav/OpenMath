@@ -4476,3 +4476,32 @@ body,
   background: #ffffff;
   padding: 4px 8px;
 }
+
+/* Sheet Regression Test Runner Modal (W36) */
+.om-sheet-test-modal {
+  width: min(760px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-sheet-test-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-sheet-test-table-wrap,
+.om-sheet-test-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow: auto;
+}

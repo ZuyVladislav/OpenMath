@@ -606,8 +606,10 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
           <span className="om-plot-type-tag">
             {ptype === "mesh2d"
               ? "FEM Mesh 2D"
-              : ptype === "truss2d"
-                ? "FEM Truss 2D"
+              : ptype === "truss3d"
+                ? "FEM Truss 3D"
+                : ptype === "truss2d"
+                  ? "FEM Truss 2D"
               : ptype === "tornado"
                 ? "Tornado"
                 : ptype === "polar"
@@ -689,14 +691,18 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   | "polar"
                   | "histogram"
                   | "truss2d"
+                  | "truss3d"
                   | "mesh2d"
                   | "tornado"
                   | "contour"
                   | "surface3d"
                   | "quiver";
-                const updates: Partial<Region> = { plot_type: nextType };
+                const updates: Partial<Region> = { plot_type: nextType as Region["plot_type"] };
                 if (nextType === "mesh2d") {
                   updates.plot_title = region.plot_title || "2D МКЭ сетка (напряжения фон Мизеса)";
+                } else if (nextType === "truss3d") {
+                  updates.plot_exprs = [];
+                  updates.plot_title = region.plot_title || "3D ферма (изометрия)";
                 } else if (nextType === "truss2d") {
                   updates.plot_exprs = [];
                   updates.plot_title = region.plot_title || "2D МКЭ-ферма";
@@ -742,6 +748,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               <option value="polar">Полярный r(θ)</option>
               <option value="histogram">Гистограмма</option>
               <option value="truss2d">МКЭ Ферма 2D</option>
+              <option value="truss3d">3D ферма (изометрия)</option>
               <option value="mesh2d">2D МКЭ сетка (напряжения Мизеса)</option>
               <option value="tornado">Торнадо чувствительности</option>
               <option value="quiver">Векторное поле (Quiver)</option>
