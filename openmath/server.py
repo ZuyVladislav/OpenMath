@@ -515,7 +515,7 @@ def create_app() -> FastAPI:
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
-        @app.get("/{full_path:path}")
+        @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa(full_path: str):
             candidate = WEB_DIST_DIR / full_path
             if full_path and candidate.is_file():
