@@ -1,5 +1,5 @@
 {
-  "suite": "OpenMath Official Engineering Regression Suite (20 Cross-Domain Benchmarks)",
+  "suite": "OpenMath Official Engineering Regression Suite (25 Cross-Domain Benchmarks)",
   "cases": [
     {
       "name": "Steel I-Beam Bending (GOST 8239 / Sopromat)",
@@ -229,6 +229,72 @@
         { "var": "M_over", "expected": 2601.40, "unit": "kN*m", "rel_tol": 0.01 },
         { "var": "util_V", "min": 0.5, "max": 0.9 },
         { "var": "k_overturn", "min": 1.5, "max": 3.5 }
+      ]
+    },
+    {
+      "name": "Hertz Sphere Contact, Fracture SIF (K_Ic) & 1D Quench Heat PDE",
+      "sheet": "hertz_contact_and_heat_quench_pde.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "p_contact", "expected": 2993.0, "unit": "MPa", "rel_tol": 0.01 },
+        { "var": "K_I_val", "expected": 26.0, "rel_tol": 0.02 },
+        { "var": "a_crit", "expected": 12.3, "unit": "mm", "rel_tol": 0.02 },
+        { "var": "T_center", "expected": 190.1, "rel_tol": 0.02 }
+      ]
+    },
+    {
+      "name": "Winkler Elastic Foundation Beam FEM (Two-Column Strip Footing)",
+      "sheet": "winkler_foundation_beam_fem.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "w_max", "expected": 3.57, "unit": "mm", "rel_tol": 0.02 },
+        { "var": "M_max", "expected": 233.7, "unit": "kN*m", "rel_tol": 0.02 },
+        { "var": "p_max", "expected": 89.2, "unit": "kPa", "rel_tol": 0.02 },
+        { "var": "sigma_max", "expected": 3.89, "unit": "MPa", "rel_tol": 0.02 }
+      ]
+    },
+    {
+      "name": "Gas Turbine Rotating Disk, Lame Thick Cylinder & Neuber Notch",
+      "sheet": "turbine_disk_lame_and_neuber.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "sigma_disk", "expected": 571.0, "unit": "MPa", "rel_tol": 0.01 },
+        { "var": "v_rim", "expected": 289.0, "unit": "m/s", "rel_tol": 0.01 },
+        { "var": "sigma_cyl", "expected": 381.3, "unit": "MPa", "rel_tol": 0.01 },
+        { "var": "sigma_notch", "expected": 833.6, "unit": "MPa", "rel_tol": 0.01 },
+        { "var": "sigma_hub_vm", "expected": 560.2, "unit": "MPa", "rel_tol": 0.01 }
+      ]
+    },
+    {
+      "name": "3-Phase Industrial Cable Sizing & RLC Filter Resonance (PUE)",
+      "sheet": "electrical_cable_pue_3ph.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "I_load", "expected": 76.414, "unit": "A", "rel_tol": 0.005 },
+        { "var": "dU_volts", "expected": 10.8571, "unit": "V", "rel_tol": 0.005 },
+        { "var": "f_res", "expected": 503.292, "unit": "Hz", "rel_tol": 0.005 },
+        { "var": "util_I", "min": 0.7, "max": 0.95 }
+      ]
+    },
+    {
+      "name": "Cylindrical Gear Reducer Strength & Bearing L10h Life (GOST 21354)",
+      "sheet": "gearbox_reducer_gost21354.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "T_1", "expected": 36.476, "unit": "N*m", "rel_tol": 0.005 },
+        { "var": "a_w", "expected": 165.0, "unit": "mm", "rel_tol": 0.005 },
+        { "var": "sigma_H", "expected": 299.604, "unit": "MPa", "rel_tol": 0.005 },
+        { "var": "L_10h", "expected": 39777.0, "unit": "h", "rel_tol": 0.01 }
       ]
     }
   ]

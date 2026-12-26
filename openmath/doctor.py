@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import os
 import pathlib
 import platform
 import shutil
@@ -58,9 +59,20 @@ def _pkg_version(name: str) -> str:
 
 
 def _root_dir() -> pathlib.Path:
+    env_root = os.environ.get("OPENMATH_ROOT")
+    if env_root:
+        cand = pathlib.Path(env_root)
+        if cand.is_dir():
+            return cand
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return pathlib.Path(getattr(sys, "_MEIPASS"))
-    return pathlib.Path(__file__).resolve().parent.parent
+    pkg_parent = pathlib.Path(__file__).resolve().parent.parent
+    if (pkg_parent / "examples").is_dir() or (pkg_parent / "web" / "dist").is_dir():
+        return pkg_parent
+    cwd = pathlib.Path.cwd()
+    if (cwd / "examples").is_dir() or (cwd / "web" / "dist").is_dir():
+        return cwd
+    return pkg_parent
 
 
 def _run_engine_selftest() -> tuple[bool, float, str]:

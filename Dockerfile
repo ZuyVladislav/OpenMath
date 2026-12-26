@@ -10,11 +10,21 @@ RUN npm run build
 
 FROM python:3.12-slim AS runtime
 
+ARG OPENMATH_VERSION=1.4.0
+
+LABEL org.opencontainers.image.title="OpenMath Studio" \
+      org.opencontainers.image.description="Open-source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx)" \
+      org.opencontainers.image.version="${OPENMATH_VERSION}" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/ZuyVladislav/OpenMath"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     OPENMATH_HOST=0.0.0.0 \
-    OPENMATH_PORT=8000
+    OPENMATH_PORT=8000 \
+    OPENMATH_ROOT=/app \
+    OPENMATH_DATA_DIR=/data
 
 RUN apt-get update -qq \
     && apt-get install -y --no-install-recommends fonts-dejavu-core curl \
@@ -24,8 +34,9 @@ RUN apt-get update -qq \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
+COPY pyproject.toml MANIFEST.in README.md LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY openmath/ ./openmath/
+COPY schemas/ ./schemas/
 COPY examples/ ./examples/
 COPY --from=frontend-builder /app/web/dist ./web/dist
 
@@ -36,6 +47,7 @@ RUN python -m pip install --no-cache-dir . \
 USER openmath
 
 EXPOSE 8000
+STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/api/health || exit 1

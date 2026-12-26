@@ -107,8 +107,8 @@ class TestOfficialSuite20:
         raw = json.loads(OFFICIAL_SUITE.read_text(encoding="utf-8"))
         cases = raw["cases"]
         sheets = [c["sheet"] for c in cases]
-        assert len(cases) == 20
-        assert len(set(sheets)) == 20, "Official suite must contain 20 unique example sheets"
+        assert len(cases) >= 20
+        assert len(set(sheets)) == len(cases), "Official suite must contain unique example sheets"
 
         for required in (
             "newmark_seismic_mdof_response.omath.json",
@@ -121,7 +121,7 @@ class TestOfficialSuite20:
 
         rep = run_sheet_tests([str(OFFICIAL_SUITE)])
         assert rep.ok is True, f"Suite failures: {[c.model_dump() for c in rep.cases if not c.ok]}"
-        assert rep.total_cases == 20
-        assert rep.passed_cases == 20
+        assert rep.total_cases >= 20
+        assert rep.passed_cases == rep.total_cases
         assert rep.failed_cases == 0
         assert rep.total_assertions >= 100

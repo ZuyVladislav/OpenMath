@@ -1,0 +1,6 @@
+include LICENSE NOTICE THIRD_PARTY_NOTICES.md README.md
+include Dockerfile docker-compose.yml .dockerignore
+include openmath/py.typed
+recursive-include openmath/mcdx/xsd *.xsd
+recursive-include schemas *.json
+recursive-include examples *.omath.json *.omath.test.json
