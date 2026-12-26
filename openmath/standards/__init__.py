@@ -98,6 +98,15 @@ from openmath.standards.pressure_vessels import (
     vessel_mawp,
     vessel_shell_thickness,
 )
+from openmath.standards.process_energy import (
+    arrhenius_rate,
+    corrosion_allowance,
+    energy_co2_savings,
+    eos_peng_robinson,
+    ph_henderson,
+    pv_array_output,
+    wind_turbine_power,
+)
 from openmath.standards.sections import (
     section_annulus,
     section_box,
@@ -327,13 +336,30 @@ def make_standards_builtins() -> dict[str, Any]:
         "матрица_поворота": rot_matrix_3d,
         "quaternion_mul": quaternion_mul,
         "кватернион_умн": quaternion_mul,
+        # Process engineering, oil & gas, and renewable energy / energy audit
+        "eos_peng_robinson": eos_peng_robinson,
+        "пенг_робинсон": eos_peng_robinson,
+        "arrhenius_rate": arrhenius_rate,
+        "аррениус": arrhenius_rate,
+        "ph_henderson": ph_henderson,
+        "ph_буфер": ph_henderson,
+        "corrosion_allowance": corrosion_allowance,
+        "прибавка_коррозия": corrosion_allowance,
+        "pv_array_output": pv_array_output,
+        "солнечная_панель": pv_array_output,
+        "wind_turbine_power": wind_turbine_power,
+        "ветрогенератор": wind_turbine_power,
+        "energy_co2_savings": energy_co2_savings,
+        "экономия_co2": energy_co2_savings,
     }
 
 
 __all__ = [
     "air_prop",
+    "arrhenius_rate",
     "bearing_life_l10h",
     "belt_v_drive",
+    "corrosion_allowance",
     "db_sum",
     "duct_dynamic_pressure",
     "duct_equiv_diameter",
@@ -345,6 +371,8 @@ __all__ = [
     "em_antenna_friis",
     "em_microstrip_z0",
     "em_skin_depth",
+    "energy_co2_savings",
+    "eos_peng_robinson",
     "eurocode_hea",
     "eurocode_heb",
     "eurocode_ipe",
@@ -374,12 +402,14 @@ __all__ = [
     "motor_air_pick",
     "nusselt_pipe_turbulent",
     "optics_airy_resolution",
+    "ph_henderson",
     "pipe_heat_loss_per_m",
     "pipe_insulation_surface_temp",
     "pipe_thermal_expansion",
     "pipe_wall_thickness",
     "pump_npsh_available",
     "pump_shaft_power",
+    "pv_array_output",
     "quaternion_mul",
     "rankine_ka",
     "rankine_kp",
@@ -422,4 +452,5 @@ __all__ = [
     "water_prop",
     "weld_fillet_capacity",
     "weld_fillet_leg",
+    "wind_turbine_power",
 ]

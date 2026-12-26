@@ -190,6 +190,44 @@
         }
       }
     },
+    "/api/audit": {
+      "post": {
+        "summary": "Api Audit",
+        "operationId": "api_audit_api_audit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/units/catalog": {
       "get": {
         "summary": "Api Units Catalog",
@@ -1729,6 +1767,139 @@
   },
   "components": {
     "schemas": {
+      "AuditFinding": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "math",
+              "checks",
+              "layout",
+              "documentation",
+              "gost"
+            ],
+            "title": "Category"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "severity",
+          "code",
+          "message"
+        ],
+        "title": "AuditFinding"
+      },
+      "AuditReport": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "score": {
+            "type": "integer",
+            "title": "Score"
+          },
+          "grade": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ],
+            "title": "Grade"
+          },
+          "regions_total": {
+            "type": "integer",
+            "title": "Regions Total"
+          },
+          "math_errors": {
+            "type": "integer",
+            "title": "Math Errors"
+          },
+          "lint_warnings": {
+            "type": "integer",
+            "title": "Lint Warnings"
+          },
+          "checks_total": {
+            "type": "integer",
+            "title": "Checks Total"
+          },
+          "checks_passed": {
+            "type": "integer",
+            "title": "Checks Passed"
+          },
+          "checks_failed": {
+            "type": "integer",
+            "title": "Checks Failed"
+          },
+          "has_text_notes": {
+            "type": "boolean",
+            "title": "Has Text Notes"
+          },
+          "has_visuals": {
+            "type": "boolean",
+            "title": "Has Visuals"
+          },
+          "gost_ready": {
+            "type": "boolean",
+            "title": "Gost Ready"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AuditFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "recommendations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recommendations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "title",
+          "score",
+          "grade",
+          "regions_total",
+          "math_errors",
+          "lint_warnings",
+          "checks_total",
+          "checks_passed",
+          "checks_failed",
+          "has_text_notes",
+          "has_visuals",
+          "gost_ready"
+        ],
+        "title": "AuditReport"
+      },
       "BatchRequest": {
         "properties": {
           "worksheet": {
