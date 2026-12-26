@@ -66,21 +66,21 @@ def test_machines_shaft_spline_and_hydraulic_cylinder():
 def test_verification_book_15_benchmarks_cli_and_doc(capsys):
     rep = run_verification_benchmarks()
     assert rep.ok is True
-    assert rep.total_cases == 15
-    assert rep.passed_cases == 15
+    assert rep.total_cases >= 15
+    assert rep.passed_cases == rep.total_cases
     assert rep.failed_cases == 0
     assert rep.max_rel_error_pct < 1.0
 
     # CLI `openmath verify-benchmarks --json`
     assert cli_main(["verify-benchmarks", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["ok"] is True and payload["passed_cases"] == 15
+    assert payload["ok"] is True and payload["passed_cases"] == payload["total_cases"]
 
-    # Committed docs/VERIFICATION_BOOK.md exists and lists all 15 cases cleanly
+    # Committed docs/VERIFICATION_BOOK.md exists and lists all benchmark cases cleanly
     vb_doc = REPO_ROOT / "docs" / "VERIFICATION_BOOK.md"
     assert vb_doc.is_file(), "Missing docs/VERIFICATION_BOOK.md"
     txt = vb_doc.read_text(encoding="utf-8")
-    assert "VB-01" in txt and "VB-15" in txt and "15/15 PASSED" in txt
+    assert "VB-01" in txt and "VB-15" in txt and f"{rep.total_cases}/{rep.total_cases} PASSED" in txt
 
 
 def test_aerospace_isa_and_orbital_mission_example():

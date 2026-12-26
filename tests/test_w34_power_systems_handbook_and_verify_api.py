@@ -89,8 +89,8 @@ def test_api_verify_benchmarks_endpoint():
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
-    assert body["total_cases"] == 15
-    assert body["passed_cases"] == 15
+    assert body["total_cases"] >= 15
+    assert body["passed_cases"] == body["total_cases"]
     assert body["failed_cases"] == 0
     assert body["max_rel_error_pct"] < 0.05
-    assert len(body["cases"]) == 15
+    assert len(body["cases"]) == body["total_cases"]
