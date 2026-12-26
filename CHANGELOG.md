@@ -4,6 +4,31 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-26
+
+### Added
+- **2D Continuum FEM (Structural & Thermal), Stiff ODEs & Signal Diagnostics**:
+  - **2D Plane-Stress / Plane-Strain CST FEM** (`openmath/engine/fem_plate_2d.py`): `fem_rect_mesh`, `fem_mesh_nodes`, `fem_mesh_elements`, `fem_plane_stress`, `fem_plate_max_disp`, `fem_plate_max_vm` (`scipy.sparse` + Pint).
+  - **2D Steady-State Thermal FEM** (`openmath/engine/fem_thermal_2d.py`): `fem_thermal_2d` with Dirichlet, Robin convection, and internal heat-generation BCs (`fem_thermal_t_max`, `fem_thermal_t_min`, `fem_thermal_flux_max`).
+  - **2D FEM Visualization (`plot_type="mesh2d"`)** (`openmath/engine/plotting.py`, `openmath/models.py`, `schemas/omath.schema.json`): pure SVG deformed CST stress colormap (`sigma_vm [MPa]`) and undeformed temperature colormap (`T [degC]`) across Web UI, PDF, DOCX, and HTML.
+  - **Advanced Statistics, PCA, Stiff ODEs & Vibration Diagnostics** (`openmath/engine/stats_advanced.py`, `openmath/engine/ode_signals_pro.py`): `anova_oneway`, `shapiro_test`, `mann_whitney`, `ttest_welch`, `chi2_gof`, `conf_interval_mean`, `pca_decompose`, `savgol_smooth`, `ode_solve_ivp` (`RK45`/`Radau`/`BDF`/`LSODA`), `step_metrics`, `hilbert_envelope`, and `xcorr_lag`.
+- **Expanded Engineering Standards (31 Domains / 165 Canonical Functions)**:
+  - **SP 20.13330 Snow & Wind Loads** (`loads_sp20.py`), **SP 63.13330 Reinforced Concrete** (`concrete_sp63.py`), **GOST 33259 Flanges** (`flanges_gost33259.py`), **GOST 21354 Gears / GOST 1284 V-Belts / AIR Motors** (`gears_belts.py`), **SP 14.13330 Seismic** (`seismic_sp14.py`), **SP 51.13330 Acoustics** (`acoustics_sp51.py`), **Heat Exchangers LMTD/ε-NTU/Nusselt** (`heat_exchangers.py`), **RF/EM/Optics/WGS-84 Geodesy/3D Kinematics** (`em_geo.py`), **Chemical Process & Renewables** (`process_energy.py`: Peng-Robinson, Arrhenius, PV, Wind, CO2), **IAPWS-IF97 Steam / ISA Atmosphere / Aero / Orbital** (`steam_aero.py`), **Shafts / GOST 1139 Splines / Hydraulic Cylinders** (`machines_hydraulics.py`), **Power Systems / IEC 60909 Short-Circuit / Transformers** (`power_systems.py`), **Robotics 2R FK/IK / DH / CNC Ballscrews / Servo** (`robotics_mechatronics.py`), and **Turbomachinery & Brayton Cycle** (`turbomachinery.py`).
+  - Auto-generated **Function Reference Handbook** (`openmath/handbook_gen.py`, `openmath handbook`, `docs/FUNCTION_REFERENCE.md`).
+- **Importers, Exporters, Optimization, BOM, Audit & Verification**:
+  - **Pure-Python Importers & Exporters (0% GPL)**: **MATLAB / GNU Octave `.m`** import & runnable export (`matlab_reader.py`, `matlab_exporter.py`, CLI/SDK/REST) and native **Excel `.xlsx` -> Worksheet** importer (`xlsx_reader.py`, `zipfile` + `lxml.etree`, CLI/SDK/`POST /api/import/xlsx`).
+  - **Universal Worksheet Optimizer** (`openmath/optimize_sheet.py`, `openmath optimize`, `POST /api/optimize`): Pint-preserving SLSQP / Differential Evolution / Nelder-Mead optimization with constraint satisfaction margins and iteration history.
+  - **GOST Bill of Materials (BOM)** (`openmath/exporters/bom_exporter.py`, `openmath bom`, `POST /api/export/bom` -> CSV, monochrome native OOXML XLSX, JSON), **Parallel Batch + Merged PDF Album** (`openmath batch --workers N --merge-pdf`), **System Diagnostics** (`openmath doctor`, `GET /api/doctor`), **Quality Audit** (`openmath audit`, `POST /api/audit`, A–D grade & 0..100 score), and **8 strict-lint-clean templates** (`GET /api/templates`, `POST /api/templates/{name}`, `POST /api/cad/export/step-macro`).
+  - **Engineering Verification Book** (`openmath/verification.py`, `openmath verify-benchmarks`, `GET /api/verify-benchmarks`, `docs/VERIFICATION_BOOK.md`): **18/18** classical analytical benchmarks passing with max relative error **0.0006%**.
+  - **OpenAPI 3.1, PEP 561, Stress Benchmark & 15 MCP Tools**: `openmath/py.typed`, synced `docs/OPENAPI.json` (**53 endpoints**), `tools/stress_benchmark.py` + `docs/PERFORMANCE.md` (1000 Pint formulas in 1.38 s / 5.47 MB RAM; 50 concurrent API evaluations p95 = 221 ms, 0 errors), and 3 new MCP tools (`optimize_worksheet`, `export_bom`, `system_doctor`, total **15 tools**).
+- **Web 2D WYSIWYG Studio & Official Examples (25 Examples, 27 Playwright E2E)**:
+  - **Multi-Tab Workspace (`SheetTabsBar`)** with independent per-tab state and cross-tab `Ctrl+C`/`Ctrl+V`, **Calculator Form Mode (`CalculatorFormModal`)**, **Batch Variants Wizard (`BatchVariantsModal`)**, **Optimization Wizard (`OptimizeModal` + convergence SVG)**, **Project Portfolio ZIP (`PortfolioModal`)**, **Report & GOST Stamp Designer (`ReportSettingsModal` + live A4 preview)**, **Formula Dependency Graph (`DependencyGraphModal` SVG)**, **Quality Audit (`AuditModal`)**, **System Doctor & Live Verification (`DoctorModal`)**, **Search & Replace (`Ctrl+H`)**, **Document Outline (`OutlineDrawer`)**, **1-click Snapshot & Compare Diff**, **2x HiDPI PNG plot export (`↓ PNG`)**, **Excel TSV paste in tables**, **ContextMenu LaTeX/value copy**, and **draft autosave recovery**.
+  - **9 new strict-linted official examples (total 25/25 with 0 DOM overlaps)**: `rc_beam_sp63_design`, `fatigue_shaft_weibull`, `gearbox_reducer_gost21354`, `shell_tube_heat_exchanger`, `seismic_building_sp14_analysis`, `pv_wind_hybrid_microgrid`, `aerospace_isa_and_orbital_mission`, `cnc_ballscrew_servo_drive`, and `fem_plate_2d_von_mises`.
+
+### Changed
+- Improved external `MCDX-310` parity on `OPEN_TRAIN` (`217` sheets) to **90.73%** self-contained excl. PRNG (**90 exact 100%**, **0 timeouts**, `median 47.4 ms`, 0 regressions) and broke **80%+** on `BLIND_93` (**80.02%** self-contained excl. PRNG, 0 regressions).
+- Expanded automated test coverage to **385+ `pytest`** tests and **27 Playwright E2E** live-browser scenarios.
+
 ## [1.2.0] - 2026-12-26
 
 ### Added

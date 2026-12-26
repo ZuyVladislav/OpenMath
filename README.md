@@ -7,7 +7,7 @@
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
 
-Write live 2D mathematical formulas on A4 calculation sheets with automatic physical unit checking, symbolic algebra, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D structural FEM, control systems & DSP, Monte Carlo / Tornado sensitivity, constrained & global optimization, Mathcad & Python program blocks, 2D/3D/polar/histogram/quiver/truss/tornado plots, GOST 2.104 PDF (with title page, TOC, and `/Outlines` bookmarks), native Word OMML (`<m:oMath>`) DOCX, LaTeX/Markdown/HTML/Excel/Python export, `.mcdx` & SMath `.sm` & Jupyter `.ipynb` import, bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, 3D STL, 2D DXF R12, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks, SHA-256 sign-off, project portfolio bundling, Python SDK & plugins, and a 12-tool Model Context Protocol (`openmath-mcp`) server.
+Write live 2D mathematical formulas on multi-tab A4 calculation sheets with automatic physical unit checking, symbolic algebra, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D structural & thermal continuum FEM (`mesh2d` colormaps), control systems & DSP, Monte Carlo / Tornado sensitivity, universal worksheet optimization (`openmath optimize`), 31 engineering standards domains (165+ functions), Mathcad & Python program blocks, GOST 2.104 PDF (with title page, TOC, `/Outlines`, and merged batch albums), native Word OMML (`<m:oMath>`) DOCX, LaTeX/Markdown/HTML/Excel/Python/MATLAB/BOM export, `.mcdx` & SMath `.sm` & MATLAB `.m` & Excel `.xlsx` & Jupyter `.ipynb` import, bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, 3D STL, 2D DXF R12, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks & Quality Audit (`openmath audit`), 18-case Analytical Verification Book (`openmath verify-benchmarks`), SHA-256 sign-off, project portfolio bundling, Python SDK & plugins (`py.typed`), and a 15-tool Model Context Protocol (`openmath-mcp`) server.
 
 ---
 
@@ -18,11 +18,12 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | Benchmark | Result |
 | --- | --- |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
-| **External Corpus `MCDX-310` — Open Train (217 `.mcdx`)** | **84.65%** (`2828/3341`) / **88.18%** excl. PRNG (`2828/3207`) on 188 self-contained sheets (**85 exact 100%**); `MCDX-220` subset: **91.15%** excl. PRNG (`0` timeouts) |
-| **External Corpus `MCDX-310` — Blind Validation (93 `.mcdx`)** | **78.30%** (`754/963`) / **79.28%** excl. PRNG (`754/951`) on 83 self-contained sheets (**40 exact 100%**, **0 regressions**) |
-| **Official Engineering Suite (16 `.omath.json`)** | **16/16** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation (0 mismatches), and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **300+ `pytest`** unit/integration/contract tests + **17 Playwright E2E** live-browser scenarios |
-| **Performance & Scale (`tools/perf_benchmark.py`)** | **250 Pint formulas in 0.37 s** (1.5 ms/formula), **11.5x** faster `.mcdx` XML reader (`median 65.7 ms`), **25 batch variants** in **0.25 s**, PDF in **0.09 s**, OMML DOCX in **0.02 s** |
+| **External Corpus `MCDX-310` — Open Train (217 `.mcdx`)** | **86.82%** (`2917/3360`) / **90.73%** excl. PRNG on 189 self-contained sheets (**90 exact 100%**, **0 timeouts**, **0 regressions**) |
+| **External Corpus `MCDX-310` — Blind Validation (93 `.mcdx`)** | **79.02%** / **80.02%** excl. PRNG (`761/951`) on 83 self-contained sheets (**40 exact 100%**, **0 regressions**) |
+| **Analytical Verification Book (`openmath verify-benchmarks`)** | **18/18** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.0006%`**) |
+| **Official Engineering Suite (25 `.omath.json`)** | **25/25** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
+| **Automated Test Suites** | **385+ `pytest`** unit/integration/contract tests + **27 Playwright E2E** live-browser scenarios |
+| **Stress & Scale (`tools/stress_benchmark.py`)** | **1000 Pint formulas in 1.38 s** (`5.47 MB` RAM), **50 concurrent `/api/evaluate` requests** `p50=115 ms` / `p95=221 ms` (**0 errors**), PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**, **0% GPL/AGPL/LGPL/SSPL** runtime dependencies (enforced by `tests/test_licenses_and_hygiene.py`) |
 
 ---
@@ -31,30 +32,33 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 
 | Capability | OpenMath Implementation |
 | --- | --- |
-| **2D WYSIWYG Math Canvas** | React + TypeScript + **MathLive** (`<math-field>`) + **KaTeX** on A4/Letter sheets with **RU/EN i18n**, mm rulers, `Ctrl+Wheel` zoom, dark UI chrome, **PDF Split live preview**, **Command Palette (`Ctrl+K`)**, **Engineering Unit Converter modal (`⇄ Units`)**, **Design Checks drawer**, **Tornado Sensitivity modal**, **What-If sliders**, **Semantic Diff & SHA-256 Sign-off modals**, **3D STL Canvas preview**, **New Sheet wizard**, **Context Menu**, arrow-key block nudging + `Distribute Y`, **Edit History popover**, Report/Print A4 mode, `.mcdx`/`.omath.json`/`.ipynb` drag-and-drop, and **Polar, Histogram, Truss 2D, Tornado, Log X/Y, Quiver, Contour & 3D Surface plots**. |
-| **GOST, SP, Eurocode & Engineering Standards** | Built-in **GOST, SP, PUE & Eurocode 3** catalogs with Pint units (`openmath/standards/`): steel profiles (GOST 8239/8240/8509/10704/30245/8278 & EN 1993 IPE/HEA/HEB), 18 engineering materials, bolts/bearings/threads/keys, arbitrary cross-sections, SP 16 welds & buckling, GOST 13765 helical springs, SP 63 concrete/rebar, SP 64 timber, SP 60 HVAC ducts, piping/insulation/pumps, GOST 34233.2 pressure vessels, SP 22 geotechnics, PUE 3-phase cables & RLC filters, vibration/acoustics, water/air thermophysics; plus zero-dependency **`READEXCEL`/`WRITEEXCEL`/`READCSV`/`WRITECSV`** and GOST 2.105 multipage tables. |
+| **2D WYSIWYG Math Canvas & Multi-Tab Studio** | React + TypeScript + **MathLive** + **KaTeX** on A4/Letter sheets with **Multi-Tab Workspace (`SheetTabsBar` + cross-tab `Ctrl+C`/`Ctrl+V`)**, **RU/EN i18n**, mm rulers, `Ctrl+Wheel` zoom, dark UI chrome, **PDF Split live preview**, **Command Palette (`Ctrl+K`)**, **Search & Replace (`Ctrl+H`)**, **Document Outline (`OutlineDrawer`)**, **Calculator Form Mode**, **Batch Variants Wizard**, **Optimization Wizard (convergence SVG)**, **Formula Dependency Graph (SVG)**, **Quality Audit & Design Checks**, **System Doctor & Live Verification**, **1-click Snapshot Diff**, **Report & GOST Stamp Designer**, **Project Portfolio ZIP**, **Unit Converter**, **2x HiDPI PNG & SVG plot export**, **Excel TSV table paste**, **draft autosave**, and **2D FEM `mesh2d`, Polar, Histogram, Truss 2D, Tornado, Log, Quiver, Contour & 3D Surface plots**. |
+| **31 Engineering Standards Domains (165+ Functions)** | Built-in **GOST, SP, PUE, IEC & Eurocode 3** catalogs with Pint units (`openmath/standards/`, documented in `docs/FUNCTION_REFERENCE.md`): steel profiles & SP 16 welds/buckling, SP 20 snow/wind loads, SP 63 concrete/rebar, SP 64 timber, SP 14 seismic, SP 51 acoustics, SP 22 geotechnics, SP 60 HVAC ducts, piping/pumps, GOST 34233.2 pressure vessels, GOST 33259 flanges, GOST 21354 gears / GOST 1284 V-belts / AIR motors, shafts / GOST 1139 splines / hydraulic cylinders, heat exchangers (LMTD/ε-NTU/Nusselt), IAPWS-IF97 steam / ISA atmosphere / aero / orbital, chemical process & renewables, power systems / IEC 60909 short-circuit / transformers, robotics 2R FK/IK / DH / CNC ballscrews / servo, and turbomachinery / Brayton cycle. |
 | **Physical Units & Dimensions** | Powered by **Pint** with SI, USCS (`<currentUnitSystem name="us"/>`), and engineering/GOST aliases (`mm`, `MPa`, `GPa`, `kN`, `kN·m`, `rpm`, `kW`, `man_hour`, `RUB`, Cyrillic `мм`, `МПа`, `кН`, `кВт`, `об/мин`), engineering `10^3k` notation, and dedicated CLI/REST/UI unit converter (`openmath units`, `/api/units/convert|catalog`). |
-| **FEM, Control/DSP, Uncertainty, Optimization & Symbolic Engine** | **SymPy + NumPy + SciPy**: 2D trusses/frames/1D beams/modal/buckling FEM, Control/DSP (`bode_tf`, `margin_tf`, `step_tf`, `pid_tf`, `butter_filter`, `psd_welch`), **Monte Carlo & Tornado sensitivity**, **constrained SLSQP & global optimization / HiGHS `linprog` / `root_brent` / `pareto_front`**, advanced linear algebra (`cholesky_decomp`, `svd_decomp`, `pinv_mat`, `nullspace`, `expm_mat`, `interp2d_grid`, `dblquad`, `find_peaks`), symbolic ODE/Jacobian/Hessian/Taylor/Fourier, **1D `Pdesolve`**, fatigue/fracture (Wöhler/Miner/Goodman/Paris), HVAC psychrometrics, gas dynamics, 2D heat conduction, and engineering economics/reliability (NPV/IRR/LCOE/Weibull). |
+| **2D FEM, Control/DSP, Optimization, Stats & Symbolic Engine** | **SymPy + NumPy + SciPy**: **2D plane-stress/strain CST FEM (`fem_plane_stress`) & 2D steady-state thermal FEM (`fem_thermal_2d`) with `mesh2d` colormaps**, 2D trusses/frames/1D beams/modal/buckling FEM, Control/DSP & vibration (`bode_tf`, `margin_tf`, `step_tf`, `pid_tf`, `butter_filter`, `psd_welch`, `ode_solve_ivp`, `step_metrics`, `hilbert_envelope`, `xcorr_lag`), **Monte Carlo & Tornado**, **universal worksheet optimizer (`openmath optimize`)**, constrained SLSQP/global/HiGHS `linprog`/`root`/`pareto_front`, advanced linear algebra, statistics/PCA/SavGol, **1D `Pdesolve`**, fatigue/fracture, HVAC psychrometrics, gas dynamics, and engineering economics/reliability. |
 | **Solve Blocks & Programs** | Mathcad-style `Given / Constraints / Find / Minerr / Minimize / Maximize / Odesolve / Pdesolve` blocks (regular & parametric) preserving Pint units, plus sandboxed **Mathcad** (`←`, `if/else if/else`, `for`, `while`, `break`, `continue`, `try / on error`, local lambdas, auto-growing 1D/2D arrays with `ORIGIN`) and **Python** script blocks with wall-clock timeout guards. |
-| **1-to-1 `.mcdx`, SMath `.sm` & Jupyter `.ipynb`** | Clean-room OPC/XML `.mcdx` reader & writer (XSD-validated round-trip across **16/16 official examples** and benchmarked on **310 external `.mcdx` files**), zero-GPL **SMath Studio `.sm`** XML/RPN importer (`openmath/importers/smath_reader.py`), and **Jupyter `.ipynb`** importer. |
-| **Parametric CAD Bridges & 3D STL/STEP** | Bidirectional parameter sync (`openmath/cad/`) for **KOMPAS-3D** (COM API 7/5 + `.a3d`), **FreeCAD** (`.FCStd`, `.FCMacro`, **STEP AP214** headless macro CLI), **SolidWorks / Inventor / T-FLEX** parameter tables, pure-Python watertight **3D STL**, **2D DXF R12** GOST sections, **OpenSCAD** (`.scad`), and JSON manifests. |
-| **Publication Exporters, Governance & SDK** | GOST 2.104 **2D-math PDF** (title page, auto-TOC, `/Outlines` bookmarks, `Лист X из Y`), native **OMML DOCX** (`<m:oMath>`), **LaTeX (`.tex`)**, **Markdown (`.md`)**, standalone offline **MathML HTML (`.html`)**, 3-tab **Excel (`.xlsx`)**, runnable **Python (`.py`)**, **Linter**, **Semantic Diff**, **SHA-256 Sign-off**, **Design Checks (`openmath checks`)**, **Project Portfolio Bundler (`openmath bundle`)**, `openmath.toml` (`openmath init`), `openmath watch`, fluent **Python SDK (`Sheet`)**, and `@plugin_function` plugins. |
-| **Batch Variants, Desktop, Linux & Docker** | `batch_variants` with `.xlsx`/`.csv`/`.json` inputs generating `.omath.json`, `.mcdx`, `.pdf`, `.docx`, monochrome `summary.xlsx`/`.csv`/`.json`; zero-Python **Windows x64 portable** (Tauri v2 + PyInstaller), standalone **Linux `.deb` & `.AppImage`**, and non-root **Docker**. |
-| **Built-in MCP Server (`openmath-mcp`)** | Standard **Model Context Protocol** (`2025-03-26`) over `stdio` and `Streamable HTTP` (`POST /mcp`) exposing **12 stable tools** (`math_*`, `cad_sync_variables`, `lint_worksheet`, `diff_worksheets`, `design_checks`, `sign_and_verify`, `search_standards`). |
+| **`.mcdx`, SMath `.sm`, MATLAB `.m`, Excel `.xlsx` & `.ipynb`** | Clean-room OPC/XML `.mcdx` reader & writer (XSD-validated round-trip across **25/25 official examples**, **90.73%** `OPEN_TRAIN` / **80.02%** `BLIND_93` on `MCDX-310`), plus zero-GPL pure-Python importers for **SMath Studio `.sm`**, **MATLAB / GNU Octave `.m`**, **Excel `.xlsx`** (with formula translation), and **Jupyter `.ipynb`**. |
+| **Parametric CAD Bridges & 3D STL/STEP** | Bidirectional parameter sync (`openmath/cad/`) for **KOMPAS-3D** (COM API 7/5 + `.a3d`), **FreeCAD** (`.FCStd`, `.FCMacro`, **STEP AP214** headless macro CLI & REST), **SolidWorks / Inventor / T-FLEX** parameter tables, pure-Python watertight **3D STL**, **2D DXF R12** GOST sections, **OpenSCAD** (`.scad`), and JSON manifests. |
+| **Publication Exporters, Governance, Audit & SDK** | GOST 2.104 **2D-math PDF** (title page, auto-TOC, `/Outlines`, merged batch albums), native **OMML DOCX** (`<m:oMath>`), **LaTeX (`.tex`)**, **Markdown (`.md`)**, standalone offline **MathML HTML (`.html`)**, 3-tab **Excel (`.xlsx`)**, runnable **Python (`.py`)** & **MATLAB (`.m`)**, **GOST BOM (CSV/XLSX)**, **Linter**, **Quality Audit (`openmath audit`)**, **Verification Book (`openmath verify-benchmarks`)**, **System Doctor (`openmath doctor`)**, **Semantic Diff**, **SHA-256 Sign-off**, **Project Portfolio Bundler**, `openmath.toml`, **8 scaffold templates**, fluent typed **Python SDK (`py.typed`)**, and `@plugin_function` plugins. |
+| **Parallel Batch, Desktop, Linux & Docker** | Multithreaded `openmath batch --workers N --merge-pdf` with `.xlsx`/`.csv`/`.json` inputs generating `.omath.json`, `.mcdx`, `.pdf`, `.docx`, `Batch Album.pdf`, and `summary.xlsx`; zero-Python **Windows x64 portable** (Tauri v2 + PyInstaller), standalone **Linux `.deb` & `.AppImage`**, and non-root **Docker**. |
+| **Built-in MCP Server (`openmath-mcp`)** | Standard **Model Context Protocol** (`2025-03-26`) over `stdio` and `Streamable HTTP` (`POST /mcp`) exposing **15 stable tools** (`math_*`, `cad_sync_variables`, `lint_worksheet`, `diff_worksheets`, `design_checks`, `sign_and_verify`, `search_standards`, `optimize_worksheet`, `export_bom`, `system_doctor`). |
 
 ---
 
 ## Documentation & Schemas
 
 - **[Architecture Overview](docs/ARCHITECTURE.md)** — core modules, data flow, Service API, and storage layout.
-- **[Python SDK & Plugins Guide](docs/SDK_AND_PLUGINS.md)** — fluent `Sheet` API, Jupyter notebooks, and `@plugin_function` / `entry_points` extensions.
-- **[CLI & REST API Reference](docs/CLI_AND_API_REFERENCE.md)** — complete reference of `openmath` CLI commands and FastAPI endpoints.
+- **[Function Reference Handbook](docs/FUNCTION_REFERENCE.md)** — auto-generated catalog of 31 engineering domains and 165 canonical functions.
+- **[Analytical Verification Book](docs/VERIFICATION_BOOK.md)** — 18 classical analytical benchmarks (`openmath verify-benchmarks`, max error `0.0006%`).
+- **[Performance & Stress Report](docs/PERFORMANCE.md)** — 500/1000 Pint formula benchmarks & 50-client concurrency report.
+- **[Python SDK & Plugins Guide](docs/SDK_AND_PLUGINS.md)** — fluent typed `Sheet` API (`py.typed`), Jupyter notebooks, and `@plugin_function` / `entry_points` extensions.
+- **[CLI & REST API Reference](docs/CLI_AND_API_REFERENCE.md)** — complete reference of `openmath` CLI commands, 53 FastAPI endpoints (`docs/OPENAPI.json`), and 15 MCP tools.
 - **[CAD Integration Guide](docs/CAD_INTEGRATION.md)** — KOMPAS-3D, FreeCAD (STEP AP214), 3D STL, 2D DXF R12, OpenSCAD, SolidWorks/Inventor/T-FLEX, and batch 3D variants.
 - **[Linux & On-Premise Deployment](docs/LINUX_DEPLOYMENT.md)** — standalone `.deb`/`.AppImage`, Astra Linux / RED OS, and Docker Compose.
 - **[User Guide (RU)](docs/USER_GUIDE_RU.md)** — practical engineering workflow guide in Russian.
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-310` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
-- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0`).
+- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0` -> `v1.3.0`).
 
 ---
 
@@ -118,7 +122,7 @@ docker compose up --build
 
 ---
 
-## Included Engineering Examples (16/16 Strict-Lint & Round-Trip Verified)
+## Included Engineering Examples (25/25 Strict-Lint & Round-Trip Verified)
 
 1. **Strength of Materials (Sopromat)** — [`examples/beam_bending_sopromat.omath.json`](examples/beam_bending_sopromat.omath.json): simply supported steel beam, `M(x)` plot, unit-aware Solve Block for `h_req`.
 2. **Machine Design (Gearbox Shaft)** — [`examples/shaft_machine_design.omath.json`](examples/shaft_machine_design.omath.json): GOST Cyrillic units (`кВт`, `об/мин`, `МПа`), Mathcad Program Block for Ra40 diameter selection.
@@ -136,6 +140,15 @@ docker compose up --build
 14. **PID Control & Bode Stability Margins** — [`examples/control_pid_bode_stability.omath.json`](examples/control_pid_bode_stability.omath.json): transfer function closed-loop synthesis (`pid_tf`, `bode_tf`, `margin_tf`, `step_tf`) with gain/phase margins.
 15. **Cylindrical Pressure Vessel (GOST 34233.2-2016)** — [`examples/pressure_vessel_gost34233.omath.json`](examples/pressure_vessel_gost34233.omath.json): shell/head thickness, MAWP, and SP 16.13330 nozzle fillet weld (`6/6` design checks PASS).
 16. **3-Phase 0.4 kV Feeder Cable & RLC Filter (PUE)** — [`examples/electrical_cable_pue_3ph.omath.json`](examples/electrical_cable_pue_3ph.omath.json): 3-phase current, GOST cable ampacity & voltage drop, and RLC resonance (`4/4` design checks PASS).
+17. **RC Beam & Snow Load Design (SP 63 / SP 20)** — [`examples/rc_beam_sp63_design.omath.json`](examples/rc_beam_sp63_design.omath.json): snow load zoning, concrete/rebar sizing, cracking moment, and `M(x)` diagram.
+18. **Shaft Fatigue & Weibull Reliability** — [`examples/fatigue_shaft_weibull.omath.json`](examples/fatigue_shaft_weibull.omath.json): Goodman/Miner fatigue life, GOST 27.002 Weibull reliability, and Wöhler S-N curve.
+19. **Single-Stage Gearbox Reducer (GOST 21354 + AIR Motor)** — [`examples/gearbox_reducer_gost21354.omath.json`](examples/gearbox_reducer_gost21354.omath.json): AIR motor selection, spur gear contact/bending stress, bearing check, and `sigma_H(b_w)` plot.
+20. **Shell-and-Tube Heat Exchanger (LMTD & ε-NTU)** — [`examples/shell_tube_heat_exchanger.omath.json`](examples/shell_tube_heat_exchanger.omath.json): water properties, `Re/Pr/Nu`, overall `U`, LMTD/ε-NTU, and dual temperature profile plot.
+21. **Seismic Frame Building Analysis (SP 14.13330)** — [`examples/seismic_building_sp14_analysis.omath.json`](examples/seismic_building_sp14_analysis.omath.json): 3-story frame modal seismic forces, base shear/overturning, and response spectrum `beta(T)`.
+22. **Hybrid PV + Wind Microgrid & LCOE** — [`examples/pv_wind_hybrid_microgrid.omath.json`](examples/pv_wind_hybrid_microgrid.omath.json): solar array & wind turbine output, NPV/LCOE economics, CO2 savings, and power curve.
+23. **Aerospace ISA Atmosphere & Orbital Mission** — [`examples/aerospace_isa_and_orbital_mission.omath.json`](examples/aerospace_isa_and_orbital_mission.omath.json): ISA profile, lift/drag, Mach number, Tsiolkovsky delta-V, LEO velocity/period, and `rho(h)` plot.
+24. **CNC Ballscrew & Servo Axis Drive** — [`examples/cnc_ballscrew_servo_drive.omath.json`](examples/cnc_ballscrew_servo_drive.omath.json): ballscrew torque/power, trapezoidal servo acceleration profile, bearing check, and `v(t)` plot.
+25. **2D Continuum FEM Cantilever Plate (von Mises)** — [`examples/fem_plate_2d_von_mises.omath.json`](examples/fem_plate_2d_von_mises.omath.json): 192 CST elements, peak von Mises stress & deflection checks, and live `mesh2d` deformed stress colormap.
 
 ---
 
@@ -204,7 +217,7 @@ summary = batch_variants(
 
 OpenMath includes a standards-compliant **Model Context Protocol** server (`protocolVersion: 2025-03-26`) supporting both **`stdio`** and **`Streamable HTTP`** transports.
 
-### Available MCP Tools (12)
+### Available MCP Tools (15)
 
 | Tool | Description |
 | --- | --- |
@@ -212,7 +225,7 @@ OpenMath includes a standards-compliant **Model Context Protocol** server (`prot
 | `math_create_sheet` | Create a new worksheet from region specs, evaluate it, and optionally save as `.omath.json` or `.mcdx`. |
 | `math_evaluate` | Recalculate a sheet with optional input overrides and dimensional verification. |
 | `math_solve` | Execute a unit-aware Solve Block (`find`, `minimize`, `maximize`). |
-| `math_export` | Export a worksheet to `.mcdx` (with XSD check), GOST `.pdf`, native OMML `.docx`, `.tex`, `.md`, `.html`, or `.xlsx`. |
+| `math_export` | Export a worksheet to `.mcdx` (with XSD check), GOST `.pdf`, native OMML `.docx`, `.tex`, `.md`, `.html`, `.xlsx`, `.py`, or `.m`. |
 | `math_batch_variants` | Generate 1..100+ variants in `.omath.json` / `.mcdx` / `.pdf` / `.docx` + `summary.xlsx`/`summary.csv`. |
 | `cad_sync_variables` | Inspect, export, import, or batch-generate parametric CAD models (`.FCStd`, `.FCMacro`, `.scad`, `.stl`, `.dxf`, `.json`, KOMPAS-3D). |
 | `lint_worksheet` | Run engineering linter checks (errors, units, NaN/Inf, undefined variables with suggestions, A4/GOST layout bounds). |
@@ -220,6 +233,9 @@ OpenMath includes a standards-compliant **Model Context Protocol** server (`prot
 | `design_checks` | Run automated engineering utilization and pass/fail compliance checks across a worksheet. |
 | `sign_and_verify` | Compute or verify cryptographic SHA-256 integrity sign-off stamps on worksheets. |
 | `search_standards` | Search built-in GOST, SP, Eurocode 3, PUE, and material property tables. |
+| `optimize_worksheet` | Run constrained optimization over numeric worksheet inputs with Pint units and feasibility reporting. |
+| `export_bom` | Extract and export a GOST Bill of Materials / specification table (CSV, monochrome XLSX, JSON). |
+| `system_doctor` | Run environment diagnostics, library checks, CAD bridge availability, and live Pint evaluation self-test. |
 
 ### Connecting via `stdio` / Streamable HTTP
 
@@ -258,7 +274,7 @@ pytest -v
 # Performance benchmark (250 Pint formulas, 25 batch variants, PDF/DOCX/MCDX)
 python tools/perf_benchmark.py
 
-# Frontend production build & Playwright E2E (all 16 examples + 17 UI scenarios)
+# Frontend production build & Playwright E2E (all 25 examples + 27 UI scenarios)
 cd web && npm run build
 npx playwright test
 ```
