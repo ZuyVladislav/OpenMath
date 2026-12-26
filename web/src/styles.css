@@ -4437,3 +4437,42 @@ body,
   font-weight: 700;
   font-size: 12px;
 }
+
+/* ISO 286 / GOST 25346 Fits Calculator & Variables CSV header (W35) */
+.om-vars-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.om-fits-modal {
+  width: min(680px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-fits-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-fits-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.om-fits-svg-wrap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 4px 8px;
+}

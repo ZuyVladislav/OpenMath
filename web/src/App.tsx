@@ -29,6 +29,7 @@ import {
 import { DependencyGraphModal } from "./components/DependencyGraphModal";
 import { DiffModal } from "./components/DiffModal";
 import { DoctorModal } from "./components/DoctorModal";
+import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
@@ -285,6 +286,7 @@ export const App: React.FC = () => {
   const [showHandbook, setShowHandbook] = useState(false);
   const [showMatrixEditor, setShowMatrixEditor] = useState(false);
   const [showSymbolsPalette, setShowSymbolsPalette] = useState(false);
+  const [showFitsCalc, setShowFitsCalc] = useState(false);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
     label: string;
@@ -1198,6 +1200,10 @@ export const App: React.FC = () => {
           setShowSymbolsPalette(false);
           return;
         }
+        if (showFitsCalc) {
+          setShowFitsCalc(false);
+          return;
+        }
         if (showBatch) {
           setShowBatch(false);
           return;
@@ -1329,6 +1335,7 @@ export const App: React.FC = () => {
     showHandbook,
     showMatrixEditor,
     showSymbolsPalette,
+    showFitsCalc,
     showBatch,
   ]);
 
@@ -1699,7 +1706,7 @@ export const App: React.FC = () => {
         groups[1].items.push(ex);
       } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|aerospace|isa_|orbital|гидрав|тепло|теплообмен|аэро|орбит|атмосфер)/.test(key)) {
         groups[2].items.push(ex);
-      } else if (/(elec|cable|pue|rlc|pv_wind|microgrid|электр|кабел|пуэ|солнеч|ветро|микросет)/.test(key)) {
+      } else if (/(elec|cable|pue|rlc|pv_wind|microgrid|battery|ev_battery|электр|кабел|пуэ|солнеч|ветро|микросет|акб|батаре)/.test(key)) {
         groups[3].items.push(ex);
       } else {
         groups[4].items.push(ex);
@@ -2058,6 +2065,13 @@ export const App: React.FC = () => {
         labelEn: "Greek Letters, Operators & Constants Palette",
         keywords: "symbols greek sigma alpha operators constants символы греческие операторы константы",
         run: () => setShowSymbolsPalette((v) => !v),
+      },
+      {
+        id: "iso286_fits",
+        labelRu: "Посадки и допуски ГОСТ 25346 / ISO 286 (схема полей)...",
+        labelEn: "ISO 286 / GOST 25346 Limits & Fits Calculator...",
+        keywords: "iso286 gost 25346 fits tolerance h7 g6 посадки допуски зазор натяг",
+        run: () => setShowFitsCalc(true),
       },
       {
         id: "gallery_html",
@@ -2869,6 +2883,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowSymbolsPalette((v) => !v)}
               >
                 {t("math.symbolsPalette")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Визуальный калькулятор посадок и допусков ГОСТ 25346 / ISO 286 (H7/g6, H7/k6, H7/p6)"
+                onClick={() => setShowFitsCalc(true)}
+              >
+                {t("math.fitsCalc")}
               </button>
               <button
                 type="button"
@@ -3839,6 +3861,15 @@ export const App: React.FC = () => {
         <MathSymbolsPalette
           onInsert={handleInsertMathSymbol}
           onClose={() => setShowSymbolsPalette(false)}
+        />
+      )}
+      {showFitsCalc && (
+        <FitsCalculatorModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула посадки ГОСТ 25346 вставлена на лист");
+          }}
+          onClose={() => setShowFitsCalc(false)}
         />
       )}
       {showDoctor && (
