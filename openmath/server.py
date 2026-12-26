@@ -19,7 +19,7 @@ from openmath.audit_sheet import AuditReport, audit_worksheet
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
 from openmath.checks import DesignChecksReport, extract_design_checks
-from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets
+from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_worksheets
 from openmath.doctor import DoctorReport, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
@@ -245,7 +245,40 @@ def create_app() -> FastAPI:
                 content=diff_to_markdown(rep).encode("utf-8"),
                 media_type="text/markdown; charset=utf-8",
             )
+        if fmt == "pdf":
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+                tmp_pdf = pathlib.Path(tf.name)
+            try:
+                diff_to_pdf(rep, tmp_pdf)
+                pdf_bytes = tmp_pdf.read_bytes()
+            finally:
+                tmp_pdf.unlink(missing_ok=True)
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath Diff Report.pdf"'},
+            )
         return rep.model_dump()
+
+    @app.post("/api/diff/pdf")
+    def api_diff_pdf(req: DiffRequest) -> Response:
+        rep = diff_worksheets(
+            req.old_worksheet,
+            req.new_worksheet,
+            include_unchanged=req.include_unchanged,
+        )
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+            tmp_pdf = pathlib.Path(tf.name)
+        try:
+            diff_to_pdf(rep, tmp_pdf)
+            pdf_bytes = tmp_pdf.read_bytes()
+        finally:
+            tmp_pdf.unlink(missing_ok=True)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="OpenMath Diff Report.pdf"'},
+        )
 
     @app.post("/api/sign")
     def api_sign(req: SignRequest) -> dict[str, Any]:

@@ -457,6 +457,36 @@ def run_verification_benchmarks() -> VerificationBookReport:
             ),
             "res",
         ),
+        # 29. Rectangular barge metacentric height GM (L=20 m, B=6 m, T=2 m, KG=1.5 m -> GM = 1.0 m)
+        (
+            "VB-29",
+            "Теория корабля (Остойчивость)",
+            "Метацентрическая высота прямоугольного понтона (BM=1.5м, KB=1.0м, KG=1.5м)",
+            "GM = KB + I_wp / V_disp - KG = 1.000 m",
+            "m",
+            1.0,
+            0.01,
+            Sheet("VB29").define_eval(
+                "res := vessel_stability_gm(240 m^3, 360 m^4, 1.0 m, 1.5 m, 1025 kg/m^3, 'GM')",
+                unit="m",
+            ),
+            "res",
+        ),
+        # 30. Stefan-Boltzmann radiative heat transfer with 1 equal-emissivity shield (Q1 / Q0 = 0.5)
+        (
+            "VB-30",
+            "Лучистый теплообмен (Стефан-Больцман)",
+            "Ослабление лучистого потока 1 тепловым экраном (Q1 / Q0 = 0.5)",
+            "Incropera & DeWitt: Q_N / Q_0 = 1 / (N + 1) = 0.5000",
+            "-",
+            0.5,
+            0.01,
+            Sheet("VB30")
+            .define_eval("Q0 := radiation_heat_transfer(600 K, 300 K, 2 m^2, 0.80, 0.80, 0, 'Q_rad')", unit="W")
+            .define_eval("Q1 := radiation_heat_transfer(600 K, 300 K, 2 m^2, 0.80, 0.80, 1, 'Q_rad')", unit="W")
+            .define_eval("res := Q1 / Q0"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []
