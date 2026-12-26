@@ -6,7 +6,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   // Top bar
   "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
-  "top.import": { ru: "Импорт .mcdx / .ipynb", en: "Import .mcdx / .ipynb" },
+  "top.import": { ru: "Импорт .mcdx / .ipynb / .sm", en: "Import .mcdx / .ipynb / .sm" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
@@ -179,8 +179,9 @@ const DICT: Record<string, { ru: string; en: string }> = {
 
   // Example industry groups
   "exGroup.structural": { ru: "Сопромат и строительство", en: "Structural & Civil" },
-  "exGroup.mechanical": { ru: "Машиностроение и ГОСТ", en: "Mechanical & GOST" },
+  "exGroup.mechanical": { ru: "Машиностроение, сосуды и ГОСТ", en: "Mechanical, Vessels & GOST" },
   "exGroup.thermalFluid": { ru: "Гидравлика и теплотехника", en: "Hydraulics & Thermal" },
+  "exGroup.electrical": { ru: "Электротехника и энергетика (ПУЭ)", en: "Electrical & Power (PUE)" },
   "exGroup.controlPlots": { ru: "ТАУ, сигналы и графика", en: "Control, DSP & Plots" },
 
   // Function catalog
@@ -364,8 +365,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "OpenMath Keyboard Shortcuts (Mathcad Prime Compatible)",
   },
   "dnd.title": {
-    ru: "Отпустите файл .mcdx, .omath.json или .ipynb",
-    en: "Drop .mcdx, .omath.json, or .ipynb file here",
+    ru: "Отпустите файл .mcdx, .omath.json, .ipynb или .sm",
+    en: "Drop .mcdx, .omath.json, .ipynb, or .sm file here",
   },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",

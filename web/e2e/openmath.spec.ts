@@ -1388,4 +1388,57 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W22: 2x HiDPI PNG plot export (↓ PNG), all 16 examples in 5 industry <optgroup>s, and Python (.py) / SMath (.sm) UI", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Verify ↓ PNG export button on plot card produces a real .png download
+    const pngBtn = page.getByRole("button", { name: "Экспорт графика в PNG 2x" }).first();
+    await expect(pngBtn).toBeVisible();
+    const dlPromise = page.waitForEvent("download");
+    await pngBtn.click();
+    const dl = await dlPromise;
+    expect(dl.suggestedFilename().toLowerCase()).toMatch(/\.png$/);
+
+    // 2. Verify all 16 official examples are grouped into 5 industry <optgroup>s including Pressure Vessel & PUE Cable
+    const exSelect = page.getByLabel("Инженерные примеры");
+    await expect(exSelect.locator("optgroup")).toHaveCount(5);
+    await expect(exSelect.locator("optgroup option")).toHaveCount(16);
+    await expect(exSelect.locator('optgroup[label*="Электротехника"] option[value="electrical_cable_pue_3ph"]')).toHaveCount(1);
+    await expect(exSelect.locator('optgroup[label*="сосуды"] option[value="pressure_vessel_gost34233"]')).toHaveCount(1);
+
+    // Load both new W23 examples -> verify 0 calculation errors
+    await exSelect.selectOption("pressure_vessel_gost34233");
+    await expect(page.locator(".om-title-input")).toHaveValue(/сосуда/i, { timeout: 10_000 });
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    await exSelect.selectOption("electrical_cable_pue_3ph");
+    await expect(page.locator(".om-title-input")).toHaveValue(/линии|кабел|ПУЭ/i, { timeout: 10_000 });
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 3. Verify Python (.py) publish option and .sm accept attribute on file input
+    await expect(
+      page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="python"]')
+    ).toHaveText("Python (.py)");
+    const acceptAttr = await page.locator('input[type="file"][accept*=".mcdx"]').getAttribute("accept");
+    expect(acceptAttr).toContain(".sm");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

@@ -218,7 +218,7 @@ export async function verifyWorksheetApi(
   return handleJson<VerifyReport>(res);
 }
 
-export type ExportFormat = "mcdx" | "pdf" | "docx" | "xlsx" | "latex" | "markdown" | "html";
+export type ExportFormat = "mcdx" | "pdf" | "docx" | "xlsx" | "latex" | "markdown" | "html" | "python";
 
 const EXPORT_EXT: Record<ExportFormat, string> = {
   mcdx: "mcdx",
@@ -228,6 +228,7 @@ const EXPORT_EXT: Record<ExportFormat, string> = {
   latex: "tex",
   markdown: "md",
   html: "html",
+  python: "py",
 };
 
 export async function downloadExport(ws: Worksheet, format: ExportFormat): Promise<void> {
@@ -631,4 +632,17 @@ export async function convertUnitsApi(expr: string, to: string): Promise<UnitCon
     body: JSON.stringify({ expr, to }),
   });
   return handleJson<UnitConvertResult>(res);
+}
+
+export async function importSmathFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/smath`, {
+    method: "POST",
+    body: fd,
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error("Импорт SMath (.sm) будет доступен после обновления сервера (/api/import/smath)");
+  }
+  return handleJson<Worksheet>(res);
 }
