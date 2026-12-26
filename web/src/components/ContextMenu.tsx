@@ -29,6 +29,7 @@ interface ContextMenuProps {
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
   onCopyLatex: (region: Region) => void;
+  onCopyValue: (region: Region) => void;
   onToggleSubstitution: (region: Region) => void;
   onToggleSlider: (id: string) => void;
 }
@@ -40,6 +41,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onDuplicate,
   onDelete,
   onCopyLatex,
+  onCopyValue,
   onToggleSubstitution,
   onToggleSlider,
 }) => {
@@ -132,6 +134,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 }}
               >
                 {t("ctx.copyLatex")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="om-ctx-item"
+                onClick={() => {
+                  onCopyValue(menu.region);
+                  onClose();
+                }}
+              >
+                {t("ctx.copyValue")}
               </button>
               <button
                 type="button"
