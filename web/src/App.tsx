@@ -45,6 +45,7 @@ import { ReportSettingsModal } from "./components/ReportSettingsModal";
 import { SearchReplaceBar } from "./components/SearchReplaceBar";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SheetTabsBar } from "./components/SheetTabsBar";
+import { SheetTestModal } from "./components/SheetTestModal";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
@@ -287,6 +288,7 @@ export const App: React.FC = () => {
   const [showMatrixEditor, setShowMatrixEditor] = useState(false);
   const [showSymbolsPalette, setShowSymbolsPalette] = useState(false);
   const [showFitsCalc, setShowFitsCalc] = useState(false);
+  const [showSheetTests, setShowSheetTests] = useState(false);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
     label: string;
@@ -1204,6 +1206,10 @@ export const App: React.FC = () => {
           setShowFitsCalc(false);
           return;
         }
+        if (showSheetTests) {
+          setShowSheetTests(false);
+          return;
+        }
         if (showBatch) {
           setShowBatch(false);
           return;
@@ -1336,6 +1342,7 @@ export const App: React.FC = () => {
     showMatrixEditor,
     showSymbolsPalette,
     showFitsCalc,
+    showSheetTests,
     showBatch,
   ]);
 
@@ -1700,7 +1707,7 @@ export const App: React.FC = () => {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
       if (/(heatsink|thermal_2d|радиатор)/.test(key)) {
         groups[2].items.push(ex);
-      } else if (/(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|truss|von_mises|cfrp|composite|wing_spar|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит)/.test(key)) {
+      } else if (/(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|truss|tripod|von_mises|cfrp|composite|wing_spar|балк|сопромат|землян|ферм|мачт|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит)/.test(key)) {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(key)) {
         groups[1].items.push(ex);
@@ -2151,6 +2158,13 @@ export const App: React.FC = () => {
         labelEn: "Calculation Quality Audit (Grade A/B/C/D & Score 0–100)",
         keywords: "audit quality grade score экспертиза оценка аудит качество",
         run: () => setShowAudit(true),
+      },
+      {
+        id: "sheet_tests",
+        labelRu: "Автотесты расчёта (.omath.test.json / CI-регрессии)...",
+        labelEn: "Sheet Regression Tests (.omath.test.json / CI)...",
+        keywords: "test regression junit omath.test.json автотесты регрессия эталоны",
+        run: () => setShowSheetTests(true),
       },
       {
         id: "export_pdf",
@@ -3291,6 +3305,14 @@ export const App: React.FC = () => {
               >
                 {t("doc.audit")}
               </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Конструктор и запуск инженерных автотестов расчёта (.omath.test.json)"
+                onClick={() => setShowSheetTests(true)}
+              >
+                {t("doc.sheetTests")}
+              </button>
               <select
                 className="om-select"
                 value={ps.orientation}
@@ -3774,6 +3796,24 @@ export const App: React.FC = () => {
             </span>
             <span>·</span>
             <span>{Math.round(zoom * 100)}%</span>
+            <button
+              type="button"
+              className="om-statusbar-btn"
+              aria-label="Переключить зум По ширине A4 / 100%"
+              title="Переключить масштаб: По ширине листа A4 / 100%"
+              onClick={() => {
+                if (Math.abs(zoom - 1.0) > 0.02) {
+                  setZoom(1.0);
+                } else {
+                  const scroller = document.querySelector(".om-canvas-scroll");
+                  const avail = scroller ? scroller.clientWidth - 72 : window.innerWidth - 280;
+                  const target = Math.max(0.75, Math.min(1.4, Number((avail / 794).toFixed(2))));
+                  setZoom(Math.abs(target - 1.0) < 0.03 ? 1.15 : target);
+                }
+              }}
+            >
+              {Math.abs(zoom - 1.0) > 0.02 ? "100%" : t("nav.fitWidth")}
+            </button>
             <span>·</span>
             <span>{displayStatus}</span>
             <span>·</span>
@@ -3871,6 +3911,9 @@ export const App: React.FC = () => {
           }}
           onClose={() => setShowFitsCalc(false)}
         />
+      )}
+      {showSheetTests && (
+        <SheetTestModal worksheet={worksheet} onClose={() => setShowSheetTests(false)} />
       )}
       {showDoctor && (
         <DoctorModal
