@@ -105,6 +105,8 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         "optimize_worksheet",
         "export_bom",
         "system_doctor",
+        "audit_worksheet",
+        "verify_benchmarks",
     }
 
     # math_open_mcdx on real io.mcdx

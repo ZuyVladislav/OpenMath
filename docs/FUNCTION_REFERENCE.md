@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **33**
-- **Canonical engineering functions:** **172** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **34**
+- **Canonical engineering functions:** **175** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -41,6 +41,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 31. Турбомашины, компрессоры, насосы и цикл Брайтона (4)
 32. Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv) (3)
 33. Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330 (4)
+34. Инженерные сети зданий (освещение СП 52, спринклеры СП 485, каналы Маннинга) (3)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -378,6 +379,14 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `sp16_bolt_group_check(N_shear: 'Any', n_bolts: 'Any', d_bolt: 'Any', bolt_class: 'str' = '8.8', t_min: 'Any' = 10.0, steel_Ry: 'Any' = 240.0, n_planes: 'Any' = 1, prop: 'str' = 'util') -> 'pint.Quantity \| float \| bool'` | `сп16_болты` | Check steel bolted connection in shear and bearing per SP 16.13330.2017 Section 14.2. |
 | `sp16_buckling_phi(lambda_bar: 'Any', curve: 'str' = 'b') -> 'float'` | `сп16_фи` | Compute axial buckling stability factor phi(lambda_bar) per SP 16.13330.2017 Section 7.1.3 & Table D.1. |
 | `sp16_column_stability(N_axial: 'Any', A: 'Any', i_min: 'Any', L_ef: 'Any', steel_Ry: 'Any' = 240.0, curve: 'str' = 'b', E: 'Any' = 206000.0, prop: 'str' = 'util') -> 'pint.Quantity \| float \| bool'` | `сп16_колонна` | Check axially compressed steel column stability per SP 16.13330.2017 Section 7.1.3. |
+
+## 34. Инженерные сети зданий (освещение СП 52, спринклеры СП 485, каналы Маннинга)
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `lighting_lumen_method(E_req: 'Any', area: 'Any', lumen_fixture: 'Any', util_factor: 'Any' = 0.65, maint_factor: 'Any' = 0.8, prop: 'str' = 'n_fixtures') -> 'pint.Quantity \| int \| float'` | `освещение_люмен` | Compute required number of luminaires, actual illuminance, and total luminous flux per SP 52.13330. |
+| `manning_open_channel(width: 'Any', depth: 'Any', slope: 'Any', n_manning: 'Any' = 0.013, side_slope: 'Any' = 0.0, prop: 'str' = 'Q') -> 'pint.Quantity \| float \| str'` | `канал_маннинг` | Compute uniform open-channel flow (area, hydraulic radius, velocity, discharge, Froude number, regime). |
+| `sprinkler_flow_calc(K_factor: 'Any', P_bar: 'Any', n_heads: 'Any' = 1, duration_min: 'Any' = 60.0, prop: 'str' = 'Q_lps') -> 'pint.Quantity \| float'` | `спринклер_расход` | Compute fire sprinkler discharge flow rate and fire-water tank volume (SP 485.1311500 / NFPA 13). |
 
 ## Regenerating
 
