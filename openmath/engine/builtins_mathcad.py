@@ -27,9 +27,11 @@ from openmath.engine.fatigue_fracture import make_fatigue_fracture_builtins
 from openmath.engine.fem_frame_modal import make_fem_frame_modal_builtins
 from openmath.engine.fem_plate_2d import make_fem_plate_2d_builtins
 from openmath.engine.fem_structural import make_fem_builtins
+from openmath.engine.fem_thermal_2d import make_fem_thermal_2d_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
 from openmath.engine.linalg_advanced import make_linalg_advanced_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
+from openmath.engine.ode_signals_pro import make_ode_signals_pro_builtins
 from openmath.engine.optimization import make_optimization_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
 from openmath.engine.stats_advanced import make_stats_advanced_builtins
@@ -1560,6 +1562,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_builtins(origin=origin),
         **make_fem_frame_modal_builtins(origin=origin),
         **make_fem_plate_2d_builtins(origin=origin),
+        **make_fem_thermal_2d_builtins(origin=origin),
+        **make_ode_signals_pro_builtins(),
         **make_control_dsp_builtins(),
         **make_uncertainty_builtins(),
         **make_symbolic_advanced_builtins(),
