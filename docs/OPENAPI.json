@@ -26,6 +26,24 @@
         }
       }
     },
+    "/api/doctor": {
+      "get": {
+        "summary": "Api Doctor",
+        "operationId": "api_doctor_api_doctor_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctorReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/initial-file": {
       "get": {
         "summary": "Api Initial File",
@@ -2701,6 +2719,115 @@
           "new_worksheet"
         ],
         "title": "DiffRequest"
+      },
+      "DoctorCheckItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "ok"
+        ],
+        "title": "DoctorCheckItem"
+      },
+      "DoctorReport": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "openmath_version": {
+            "type": "string",
+            "title": "Openmath Version"
+          },
+          "python_version": {
+            "type": "string",
+            "title": "Python Version"
+          },
+          "os": {
+            "type": "string",
+            "title": "Os"
+          },
+          "packages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Packages"
+          },
+          "web_dist_ready": {
+            "type": "boolean",
+            "title": "Web Dist Ready"
+          },
+          "examples_count": {
+            "type": "integer",
+            "title": "Examples Count"
+          },
+          "project_config_found": {
+            "type": "boolean",
+            "title": "Project Config Found"
+          },
+          "plugins_count": {
+            "type": "integer",
+            "title": "Plugins Count"
+          },
+          "plugins": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plugins"
+          },
+          "cad_bridges": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Cad Bridges"
+          },
+          "engine_selftest_ok": {
+            "type": "boolean",
+            "title": "Engine Selftest Ok"
+          },
+          "engine_selftest_ms": {
+            "type": "number",
+            "title": "Engine Selftest Ms"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheckItem"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "openmath_version",
+          "python_version",
+          "os",
+          "web_dist_ready",
+          "examples_count",
+          "project_config_found",
+          "plugins_count",
+          "engine_selftest_ok",
+          "engine_selftest_ms"
+        ],
+        "title": "DoctorReport"
       },
       "EvalResult": {
         "properties": {
