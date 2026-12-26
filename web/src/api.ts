@@ -21,6 +21,8 @@ import type {
   SignWorksheetResponse,
   UnitCatalogCategory,
   UnitConvertResult,
+  VerificationBookReport,
+  VerificationCaseResult,
   VerifyReport,
   Worksheet,
   WorksheetDiffReport,
@@ -886,4 +888,183 @@ export async function downloadCadStepMacro(
   a.click();
   URL.revokeObjectURL(url);
   return fname;
+}
+
+function makeBenchRegion(id: string, y: number, expression: string, resultUnit = "") {
+  return {
+    id,
+    kind: "math" as const,
+    page: 1,
+    x: 20,
+    y,
+    width: 140,
+    expression,
+    latex: "",
+    operator: "define_eval" as const,
+    result_unit: resultUnit,
+    show_substitution: false,
+    text: "",
+    text_style: "body" as const,
+    table_name: "",
+    headers: [] as string[],
+    rows: [] as string[][],
+    column_units: [] as string[],
+    plot_type: "xy" as const,
+    plot_title: "",
+    plot_exprs: [] as string[],
+    plot_var: "x",
+    plot_var_y: "y",
+    x_min: "0",
+    x_max: "1",
+    y_min: "0",
+    y_max: "1",
+    x_unit: "",
+    y_unit: "",
+    z_unit: "",
+    x_label: "",
+    y_label: "",
+    z_label: "",
+    samples: 10,
+    azimuth: 40,
+    elevation: 28,
+    area_title: "",
+    area_collapsed: false,
+    area_height_mm: 20,
+    solve_mode: "find" as const,
+    guesses: {} as Record<string, string>,
+    constraints: [] as string[],
+    objective: "",
+    targets: [] as string[],
+    target_units: {} as Record<string, string>,
+    program_lang: "mathcad" as const,
+    program_target: "",
+    program_code: "",
+    program_result_unit: "",
+  };
+}
+
+export async function fetchVerificationBenchmarks(): Promise<VerificationBookReport> {
+  try {
+    const res = await fetch(`${API_BASE}/api/verify-benchmarks`);
+    if (res.ok) {
+      return (await res.json()) as VerificationBookReport;
+    }
+  } catch {
+    // fallback below when backend is pre-W34
+  }
+
+  const t0 = performance.now();
+  const benchSheet: Worksheet = {
+    schema_version: "1.0",
+    title: "Verification Fallback",
+    author: "",
+    description: "",
+    page_settings: {
+      paper_size: "A4",
+      orientation: "portrait",
+      width_mm: 210,
+      height_mm: 297,
+      margin_top_mm: 15,
+      margin_bottom_mm: 15,
+      margin_left_mm: 20,
+      margin_right_mm: 10,
+      show_grid: false,
+      grid_step_mm: 5,
+      gost_frame: false,
+      gost_stamp: {
+        document_code: "",
+        title: "",
+        organization: "",
+        author: "",
+        checker: "",
+        sheet_number: 1,
+        sheets_total: 1,
+      },
+      precision: 6,
+      origin: 0,
+    },
+    regions: [
+      makeBenchRegion("vb_1", 20, "w_beam := 5 * (10 kN/m) * (6 m)^4 / (384 * (210 GPa) * (10000 cm^4))", "mm"),
+      makeBenchRegion("vb_2", 40, "P_cr := pi^2 * (210 GPa) * (2550 cm^4) / (4 m)^2", "kN"),
+      makeBenchRegion("vb_3", 60, "f_truss := (100 kN) / (2 * sin(pi / 4))", "kN"),
+      makeBenchRegion("vb_4", 80, "dv_rock := 320 * 9.80665 * ln(12000 / 3500)", ""),
+    ],
+    metadata: {},
+  };
+
+  const evaluated = await evaluateWorksheet(benchSheet);
+  const byId = new Map(evaluated.regions.map((r) => [r.id, r]));
+  const specs = [
+    {
+      id: "VB-01",
+      domain: "Сопромат",
+      title: "Прогиб свободно опертой балки (Эйлер-Бернулли)",
+      ref: "5*q*L^4 / (384*E*I)",
+      unit: "mm",
+      expected: ((5 * 10e3 * 6 ** 4) / (384 * 210e9 * 1e-4)) * 1000,
+      regionId: "vb_1",
+    },
+    {
+      id: "VB-02",
+      domain: "Устойчивость",
+      title: "Критическая сила Эйлера стержня",
+      ref: "pi^2*E*I / L^2",
+      unit: "kN",
+      expected: (Math.PI ** 2 * 210e9 * 2550e-8) / (16 * 1000),
+      regionId: "vb_2",
+    },
+    {
+      id: "VB-03",
+      domain: "Строительная механика",
+      title: "Усилие в раскосе симметричной 2D фермы",
+      ref: "P / (2*sin(45 deg))",
+      unit: "kN",
+      expected: 100 / (2 * Math.sin(Math.PI / 4)),
+      regionId: "vb_3",
+    },
+    {
+      id: "VB-04",
+      domain: "Космонавтика",
+      title: "Характеристическая скорость Циолковского",
+      ref: "Isp*g0*ln(m0/mf)",
+      unit: "m/s",
+      expected: 320 * 9.80665 * Math.log(12000 / 3500),
+      regionId: "vb_4",
+    },
+  ];
+
+  const cases: VerificationCaseResult[] = specs.map((s) => {
+    const reg = byId.get(s.regionId);
+    const num = Number(reg?.result?.value ?? reg?.result?.display_value ?? NaN);
+    const rel = Number.isFinite(num)
+      ? (Math.abs(num - s.expected) / Math.max(Math.abs(s.expected), 1e-12)) * 100
+      : 100;
+    return {
+      id: s.id,
+      domain: s.domain,
+      title: s.title,
+      reference_source: s.ref,
+      unit: s.unit,
+      expected: s.expected,
+      computed: Number.isFinite(num) ? num : 0,
+      rel_error_pct: Number(rel.toFixed(6)),
+      tolerance_pct: 0.05,
+      passed: Number.isFinite(num) && rel <= 0.05,
+    };
+  });
+
+  const passedCases = cases.filter((c) => c.passed).length;
+  const maxErr = cases.reduce((acc, c) => Math.max(acc, c.rel_error_pct), 0);
+  return {
+    ok: passedCases === cases.length,
+    openmath_version: "1.2.0",
+    python_version: "live",
+    total_cases: cases.length,
+    passed_cases: passedCases,
+    failed_cases: cases.length - passedCases,
+    max_rel_error_pct: maxErr,
+    elapsed_ms: performance.now() - t0,
+    cases,
+    fallback: true,
+  };
 }

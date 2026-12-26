@@ -2043,4 +2043,86 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W30: Calculator Form Mode (live recalc + Apply to sheet), Live Verification Benchmarks in DoctorModal, and W34/W35 catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Calculator Form Mode from Math ribbon -> change q from 14 to 20 -> live output recalc -> Apply to Sheet
+    await page.getByRole("button", { name: "🖩 Калькулятор" }).click();
+    const calcDialog = page.getByRole("dialog", { name: "Режим инженерного калькулятора" });
+    await expect(calcDialog).toBeVisible();
+    await expect(calcDialog).toHaveAttribute("aria-modal", "true");
+    await expect(calcDialog.getByTestId("calc-outputs-panel")).toContainText("35.44");
+
+    const qInput = calcDialog.getByLabel("Вход q");
+    await qInput.fill("20");
+    await qInput.press("Enter");
+    await expect(calcDialog.getByTestId("calc-outputs-panel")).toContainText(/50\.6[23]/, {
+      timeout: 10_000,
+    });
+
+    await calcDialog.getByRole("button", { name: "Применить к листу" }).click();
+    await expect(calcDialog).toHaveCount(0);
+    await expect(page.locator(".om-res-tex", { hasText: /50\.6[23]/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 2. Open System Doctor modal -> Run Analytical Benchmarks -> verify table & Download Protocol (.md)
+    await page.getByRole("button", { name: "Диагностика системы / О программе" }).click();
+    const docDialog = page.getByRole("dialog", { name: "Диагностика системы и о программе" });
+    await expect(docDialog).toBeVisible();
+    await docDialog.getByRole("button", { name: "Запустить верификацию эталонов" }).click();
+    const verifyTable = docDialog.getByTestId("doctor-verify-table");
+    await expect(verifyTable).toBeVisible({ timeout: 15_000 });
+    await expect(verifyTable).toContainText("PASS");
+    await expect(docDialog).toContainText("max err");
+
+    const mdDlPromise = page.waitForEvent("download");
+    await docDialog.getByRole("button", { name: "↓ Скачать протокол (.md)" }).click();
+    const mdDl = await mdDlPromise;
+    expect(mdDl.suggestedFilename().toLowerCase()).toMatch(/\.md$/);
+
+    await page.keyboard.press("Escape");
+    await expect(docDialog).toHaveCount(0);
+
+    // 3. Verify W34 Power Systems & W35 Robotics / CNC functions in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "power_factor_correction",
+      "short_circuit_3ph",
+      "transformer_losses_efficiency",
+      "robot_fk_2r",
+      "robot_ik_2r",
+      "dh_transform",
+      "ballscrew_calc",
+      "servo_motion_profile",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
