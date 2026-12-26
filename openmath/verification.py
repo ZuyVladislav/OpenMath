@@ -12,6 +12,7 @@ import ast
 import math
 import pathlib
 import platform
+import re
 import time
 from typing import Any
 
@@ -46,15 +47,20 @@ class VerificationBookReport(BaseModel):
     cases: list[VerificationCaseResult] = Field(default_factory=list)
 
 
+_QTY_REPR_RE = re.compile(r"<Quantity\(\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,[^>]+>\)?")
+
+
 def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
     sheet.evaluate()
     if "." in var_name:
         base, field = var_name.split(".", 1)
         val = sheet[base]
         if isinstance(val, str) and val.startswith("{"):
-            val = ast.literal_eval(val)
+            sanitized = _QTY_REPR_RE.sub(r"\1", val)
+            val = ast.literal_eval(sanitized)
         if isinstance(val, dict) and field in val:
-            return float(val[field])
+            raw = val[field]
+            return float(raw.magnitude if hasattr(raw, "magnitude") else raw)
         raise KeyError(f"Field '{field}' not found in '{base}'")
     return float(sheet[var_name])
 
@@ -612,6 +618,30 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define("fr := fem_frame_3d(nodes, mems, 200 GPa, 80 GPa, 20 cm^2, 1000 cm^4, 1000 cm^4, 2000 cm^4, sup, lds)")
             .define_eval("res := fem_frame3d_max_disp(fr)", unit="mm"),
             "res",
+        ),
+        # 39. 3D Stress Tensor principal stress sigma_1 (sxx=120, syy=40, txy=30 MPa -> sigma_1 = 130 MPa)
+        (
+            "VB-39",
+            "Механика деформируемого тела",
+            "Главное напряжение sigma_1 3D-тензора (sx=120, sy=40, txy=30 МПа)",
+            "sigma_1 = (sx+sy)/2 + sqrt(((sx-sy)/2)^2 + txy^2) = 130.000 MPa",
+            "MPa",
+            130.0,
+            0.01,
+            Sheet("VB39").define_eval("st := principal_stresses_3d(120 MPa, 40 MPa, 0 MPa, 30 MPa, 0 MPa, 0 MPa)"),
+            "st.sigma1",
+        ),
+        # 40. Arbitrary Polygon Section Properties by Green's theorem (10x20 cm rectangle -> Ix = b*h^3/12)
+        (
+            "VB-40",
+            "Геометрические характеристики сечений",
+            "Момент инерции Ix прямоугольника 10x20 см по теореме Грина",
+            "Green's theorem: Ix = b*h^3 / 12 = 6666.6667 cm^4",
+            "cm^4",
+            10.0 * (20.0 ** 3) / 12.0,
+            0.01,
+            Sheet("VB40").define_eval("sec := polygon_section_props([[0, 0], [10, 0], [10, 20], [0, 20]])"),
+            "sec.Ix",
         ),
     ]
 

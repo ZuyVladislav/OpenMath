@@ -525,12 +525,18 @@ class Sheet:
             return worksheet_to_html(self._ws, auto_evaluate=False)
         return export_html(self._ws, path, auto_evaluate=False)
 
-    def to_latex(self, path: str | pathlib.Path | None = None) -> str | pathlib.Path:
-        """Export evaluated worksheet to LaTeX `.tex` string or file."""
+    def to_latex(
+        self,
+        path: str | pathlib.Path | None = None,
+        *,
+        template: str = "article",
+    ) -> str | pathlib.Path:
+        """Export evaluated worksheet to LaTeX `.tex` string or file (`article`, `gost`, or `ieee`)."""
         self._ensure_evaluated()
         if path is None:
-            return worksheet_to_latex(self._ws, auto_evaluate=False)
-        return export_latex(self._ws, path, auto_evaluate=False)
+            tex_src, _figs = worksheet_to_latex(self._ws, template=template, auto_evaluate=False)
+            return tex_src
+        return export_latex(self._ws, path, template=template, auto_evaluate=False)
 
     def to_markdown(self, path: str | pathlib.Path | None = None) -> str | pathlib.Path:
         """Export evaluated worksheet to Markdown `.md` string or file."""
