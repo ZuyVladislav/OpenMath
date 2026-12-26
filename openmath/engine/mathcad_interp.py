@@ -357,15 +357,23 @@ def grubbs_classic_fn(y: Any, alpha: Any = 0.05) -> np.ndarray:
 
 
 def trim_fn(v: Any, idx: Any) -> Any:
-    """Mathcad trim(v, idx): remove element(s) at index `idx` from vector `v`."""
+    """Mathcad trim(v, idx): remove element(s)/row(s) at index `idx` from vector or 2D matrix `v`."""
     u = _unit_of(v)
-    arr = np.asarray(_mag(v), dtype=float).ravel()
+    arr = np.asarray(_mag(v), dtype=float)
     idxs = np.atleast_1d(np.asarray(_mag(idx), dtype=int)).ravel()
-    mask = np.ones(len(arr), dtype=bool)
-    for i in idxs:
-        if 0 <= i < len(arr):
-            mask[i] = False
-    res = arr[mask]
+    if arr.ndim == 2 and arr.shape[1] > 1:
+        mask = np.ones(arr.shape[0], dtype=bool)
+        for i in idxs:
+            if 0 <= i < arr.shape[0]:
+                mask[i] = False
+        res = arr[mask, :]
+    else:
+        flat = arr.ravel()
+        mask = np.ones(len(flat), dtype=bool)
+        for i in idxs:
+            if 0 <= i < len(flat):
+                mask[i] = False
+        res = flat[mask]
     return get_ureg().Quantity(res, u) if u is not None else res
 
 

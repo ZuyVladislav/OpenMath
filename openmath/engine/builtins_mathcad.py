@@ -116,7 +116,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     # --- Algebra, roots & linear systems ---
     def polyroots(coeffs: Any) -> np.ndarray:
         """Mathcad polyroots(v): v[0] + v[1]*x + ... + v[n]*x^n = 0 (ascending order)."""
-        arr = np.asarray(_mag(coeffs), dtype=float).ravel()
+        raw = np.asarray(_mag(coeffs)).ravel()
+        is_cplx = np.iscomplexobj(raw) or any(isinstance(x, complex) for x in raw.tolist())
+        arr = np.asarray(raw, dtype=complex if is_cplx else float)
         # np.roots expects descending powers
         roots = np.roots(arr[::-1])
         # Return real array if all imaginary parts negligible
@@ -395,13 +397,18 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         sp_val = max(0.15, min(1.0, float(_strip_dimless(span))))
         return {"kind": "loess", "x": xs, "y": ys, "span": sp_val}
 
-    def expfit_fn(vx: Any, vy: Any) -> np.ndarray:
-        """Fit y = a * exp(b * x) + c -> returns [a, b, c]."""
+    def expfit_fn(vx: Any, vy: Any, vg: Any = None) -> np.ndarray:
+        """Fit y = a * exp(b * x) + c -> returns [a, b, c] (optional initial guess vg)."""
         xs = np.asarray(_mag(vx), dtype=float).ravel()
         ys = np.asarray(_mag(vy), dtype=float).ravel()
-        y_shift = min(0.0, float(np.min(ys)) - 1.0)
-        b_init = float(np.polyfit(xs, np.log(np.maximum(ys - y_shift, 1e-9)), 1)[0])
-        p0 = np.array([float(ys[0] - y_shift), b_init, y_shift], dtype=float)
+        if vg is not None:
+            p0 = np.asarray(_mag(vg), dtype=float).ravel()[:3]
+            if len(p0) < 3:
+                p0 = np.pad(p0, (0, 3 - len(p0)), constant_values=1.0)
+        else:
+            y_shift = min(0.0, float(np.min(ys)) - 1.0)
+            b_init = float(np.polyfit(xs, np.log(np.maximum(ys - y_shift, 1e-9)), 1)[0])
+            p0 = np.array([float(ys[0] - y_shift), b_init, y_shift], dtype=float)
         res = sp_opt.least_squares(lambda p: p[0] * np.exp(p[1] * xs) + p[2] - ys, p0)
         return np.asarray(res.x, dtype=float)
 
@@ -438,13 +445,32 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def identity(n: Any) -> np.ndarray:
         return np.eye(int(_strip_dimless(n)), dtype=float)
 
-    def eigenvals(M: Any) -> np.ndarray:
-        vals = np.linalg.eigvals(np.asarray(_mag(M), dtype=float))
+    def eigenvals(M: Any) -> Any:
+        u = M.units if isinstance(M, pint.Quantity) else None
+        raw = _mag(M)
+        if isinstance(raw, np.ndarray) and raw.dtype == object:
+            # Extract homogeneous Pint unit from an object matrix of Quantities
+            flat_items = list(raw.ravel())
+            first_q = next((it for it in flat_items if isinstance(it, pint.Quantity)), None)
+            if first_q is not None and u is None:
+                u = first_q.units
+                conv = []
+                for it in flat_items:
+                    if isinstance(it, pint.Quantity):
+                        conv.append(float(it.to(u).magnitude))
+                    else:
+                        conv.append(float(it))
+                arr = np.asarray(conv, dtype=float).reshape(raw.shape)
+            else:
+                arr = np.asarray([float(_mag(it)) for it in flat_items], dtype=float).reshape(raw.shape)
+        else:
+            arr = np.asarray(raw, dtype=float)
+        vals = np.linalg.eigvals(arr)
         order = np.argsort(-np.abs(vals))
         vals = vals[order]
         if np.all(np.abs(np.imag(vals)) < 1e-10):
-            return np.real(vals)
-        return vals
+            vals = np.real(vals)
+        return ureg.Quantity(vals, u) if u is not None else vals
 
     def eigenvecs(M: Any, side: str = "R") -> np.ndarray:
         arr = np.asarray(_mag(M), dtype=float)
@@ -739,6 +765,13 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def qnorm(p: Any, mu: Any = 0.0, sigma: Any = 1.0) -> float:
         return float(sp_stats.norm.ppf(float(_mag(p)), loc=float(_mag(mu)), scale=float(_mag(sigma))))
 
+    def rnd_fn(x: Any) -> Any:
+        """Mathcad rnd(x): uniform random number in [0, x], preserving Pint units."""
+        u = _unit_of(x)
+        mag = float(_mag(x))
+        val = float(np.random.default_rng(42).uniform(0.0, mag))
+        return ureg.Quantity(val, u) if u is not None else val
+
     def rnorm(m: Any, mu: Any = 0.0, sigma: Any = 1.0) -> np.ndarray:
         rng = np.random.default_rng(42)
         return rng.normal(loc=float(_mag(mu)), scale=float(_mag(sigma)), size=int(_strip_dimless(m)))
@@ -852,40 +885,63 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.random.default_rng(42).lognormal(mean=float(_strip_dimless(mu)), sigma=float(_strip_dimless(sigma)), size=int(_strip_dimless(m)))
 
     def grubbs_fn(v: Any, p: Any = 0.95) -> Any:
-        """Mathcad Grubbs(v, p): iteratively remove two-sided Grubbs outliers at confidence p."""
-        u = _unit_of(v)
-        arr = np.asarray(_mag(v), dtype=float).ravel().tolist()
+        """Mathcad Grubbs(v, p): return 2-column matrix [[idx, val], ...] of Grubbs outliers (or NaN if none).
+
+        For a 2D matrix with >= 2 columns, detects outliers in the data column (column 0 if column 1
+        is monotonic index-like, otherwise the last column) and returns rows [idx, row_vals...].
+        """
+        raw = np.asarray(_mag(v), dtype=float)
+        if raw.ndim == 2 and raw.shape[1] > 1:
+            # Pick non-index data column
+            col0 = raw[:, 0]
+            col_last = raw[:, -1]
+            c_idx = 0 if (raw.shape[0] >= 3 and np.allclose(np.diff(col_last), 1.0)) else (raw.shape[1] - 1)
+            data = raw[:, c_idx]
+        else:
+            data = raw.ravel()
         pv = float(_strip_dimless(p))
         alpha = max(1e-12, min(1.0 - 1e-12, 1.0 - pv))
-        while len(arr) >= 3:
-            n = len(arr)
-            a_np = np.array(arr, dtype=float)
+        active = list(range(len(data)))
+        outliers: list[tuple[int, float]] = []
+        while len(active) >= 3:
+            n = len(active)
+            a_np = np.array([data[i] for i in active], dtype=float)
             mean_v = float(np.mean(a_np))
             sd_v = float(np.std(a_np, ddof=1))
             if sd_v <= 0.0:
                 break
             devs = np.abs(a_np - mean_v)
-            idx_max = int(np.argmax(devs))
-            g_stat = float(devs[idx_max] / sd_v)
+            pos = int(np.argmax(devs))
+            g_stat = float(devs[pos] / sd_v)
             t_crit = float(sp_stats.t.ppf(1.0 - alpha / (2.0 * n), df=n - 2))
             g_crit = ((n - 1.0) / math.sqrt(n)) * math.sqrt((t_crit ** 2) / (n - 2.0 + t_crit ** 2))
             if g_stat > g_crit:
-                arr.pop(idx_max)
+                orig_i = active.pop(pos)
+                outliers.append((orig_i + origin, float(data[orig_i])))
             else:
                 break
-        res = np.array(arr, dtype=float)
-        return ureg.Quantity(res, u) if u is not None else res
+        if not outliers:
+            return float("nan")
+        outliers.sort(key=lambda t: t[0])
+        return np.array([[float(i), val] for i, val in outliers], dtype=float)
 
     def three_sigma_fn(v: Any) -> Any:
-        """Mathcad ThreeSigma(v): remove elements lying outside mean +/- 3*stdev(sample)."""
-        u = _unit_of(v)
+        """Mathcad ThreeSigma(v): return [[idx, val], ...] of elements outside mean +/- 3*stdev (or NaN)."""
         a_np = np.asarray(_mag(v), dtype=float).ravel()
         if len(a_np) < 2:
-            return ureg.Quantity(a_np, u) if u is not None else a_np
+            return float("nan")
         mean_v = float(np.mean(a_np))
         sd_v = float(np.std(a_np, ddof=1))
-        filtered = a_np[np.abs(a_np - mean_v) <= 3.0 * sd_v]
-        return ureg.Quantity(filtered, u) if u is not None else filtered
+        if sd_v <= 0.0:
+            return float("nan")
+        outliers = [
+            [float(i + origin), float(val)]
+            for i, val in enumerate(a_np)
+            if abs(float(val) - mean_v) > 3.0 * sd_v
+        ]
+        if not outliers:
+            return float("nan")
+        return np.array(outliers, dtype=float)
 
     # --- Signal processing (FFT) ---
     def cfft(v: Any) -> np.ndarray:
@@ -1344,6 +1400,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "conjugate": conj,
         "hist": histogram_fn,
         "time": lambda x=0: 0.0,
+        "rnd": rnd_fn,
         "Seed": lambda x=1: 0,
         "seed": lambda x=1: 0,
         "Grubbs": grubbs_fn,
