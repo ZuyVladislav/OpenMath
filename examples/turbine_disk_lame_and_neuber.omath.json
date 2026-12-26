@@ -1,0 +1,345 @@
+{
+  "schema_version": "1.0",
+  "title": "Прочностной расчет диска газовой турбины, цилиндра Ламе и концентратора по Нейберу",
+  "author": "Инженер-конструктор",
+  "description": "Комплексный прочностной расчет роторного узла ГТД из жаропрочного сплава Inconel 718: напряжения во вращающемся кольцевом диске (rotating_disk_stress), толстостенном цилиндре высокого давления по Ламе (lame_thick_cylinder), 3D тензоре напряжений ступицы (principal_stresses_3d) и упругопластическом концентраторе хвостового паза по правилу Нейбера (neuber_notch_stress) с эпюрой радиальных и окружных напряжений.",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "width_mm": 210.0,
+    "height_mm": 297.0,
+    "margin_top_mm": 18.0,
+    "margin_bottom_mm": 18.0,
+    "margin_left_mm": 20.0,
+    "margin_right_mm": 10.0,
+    "show_grid": true,
+    "grid_step_mm": 5.0,
+    "gost_frame": false,
+    "gost_stamp": {
+      "document_code": "ОМ-ПРОЧ-36",
+      "title": "Расчет диска турбины, цилиндра Ламе и Нейбера",
+      "organization": "КБ Турбомашин и Прочности",
+      "author": "Инженер-расчетчик",
+      "checker": "Гл. специалист",
+      "sheet_number": 1,
+      "sheets_total": 2
+    },
+    "precision": 4,
+    "origin": 0,
+    "header_text": "Расчет диска газовой турбины, цилиндра Ламе и концентратора Нейбера",
+    "footer_text": "КБ Турбомашин и Прочности · Расчетная записка",
+    "header_date": "2026",
+    "show_page_numbers": true
+  },
+  "regions": [
+    {
+      "id": "r_h1",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 14.0,
+      "width": 170.0,
+      "text": "1. Исходные данные диска турбины и корпуса ВД (сплав Inconel 718)",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_ri",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 28.0,
+      "width": 78.0,
+      "expression": "r_in := 60 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_ro",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 28.0,
+      "width": 82.0,
+      "expression": "r_out := 240 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_n",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 42.0,
+      "width": 78.0,
+      "expression": "n_rot := 11500 rpm",
+      "operator": "define"
+    },
+    {
+      "id": "r_rho",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 42.0,
+      "width": 82.0,
+      "expression": "rho_al := 8200 kg/m^3",
+      "operator": "define"
+    },
+    {
+      "id": "r_E",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 56.0,
+      "width": 78.0,
+      "expression": "E_mat := 205 GPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_nu",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 56.0,
+      "width": 82.0,
+      "expression": "nu_mat := 0.29",
+      "operator": "define"
+    },
+    {
+      "id": "r_Ry",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 70.0,
+      "width": 78.0,
+      "expression": "R_y := 850 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_Ru",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 70.0,
+      "width": 82.0,
+      "expression": "R_u := 1100 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_pin",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 84.0,
+      "width": 78.0,
+      "expression": "p_in := 140 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_kt",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 84.0,
+      "width": 82.0,
+      "expression": "K_t := 2.6",
+      "operator": "define"
+    },
+    {
+      "id": "r_h2",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 102.0,
+      "width": 170.0,
+      "text": "2. Расчет диска, цилиндра Ламе, 3D тензора напряжений и концентратора Нейбера",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_disk",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 116.0,
+      "width": 170.0,
+      "expression": "d_res := rotating_disk_stress(r_in, r_out, n_rot, rho_al, nu_mat)",
+      "operator": "define"
+    },
+    {
+      "id": "r_lame",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 130.0,
+      "width": 170.0,
+      "expression": "c_res := lame_thick_cylinder(80 mm, 135 mm, p_in, 0 MPa, nu_mat, E_mat)",
+      "operator": "define"
+    },
+    {
+      "id": "r_neub",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 144.0,
+      "width": 170.0,
+      "expression": "n_res := neuber_notch_stress(380 MPa, K_t, E_mat, R_y, 10)",
+      "operator": "define"
+    },
+    {
+      "id": "r_sdisk",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 160.0,
+      "width": 78.0,
+      "expression": "sigma_disk := disk_sigma_theta_max(d_res)",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_vtip",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 160.0,
+      "width": 82.0,
+      "expression": "v_rim := disk_v_tip(d_res)",
+      "operator": "define_eval",
+      "result_unit": "m/s",
+      "show_substitution": false
+    },
+    {
+      "id": "r_scyl",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 182.0,
+      "width": 78.0,
+      "expression": "sigma_cyl := lame_sigma_vm(c_res)",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_sneu",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 182.0,
+      "width": 82.0,
+      "expression": "sigma_notch := neuber_sigma_loc(n_res)",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_t3d",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 204.0,
+      "width": 170.0,
+      "expression": "t3d := principal_stresses_3d(sigma_disk, 120 MPa, -40 MPa, 65 MPa, 0 MPa, 0 MPa)",
+      "operator": "define"
+    },
+    {
+      "id": "r_svm3",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 218.0,
+      "width": 78.0,
+      "expression": "sigma_hub_vm := stress3d_von_mises(t3d)",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk1",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 218.0,
+      "width": 82.0,
+      "expression": "sigma_hub_vm <= R_y",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk2",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 248.0,
+      "width": 78.0,
+      "expression": "sigma_cyl <= R_y",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk3",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 248.0,
+      "width": 82.0,
+      "expression": "sigma_notch <= R_u",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_p2_h1",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 16.0,
+      "width": 170.0,
+      "text": "3. Распределение окружных σ_θ(r) и радиальных σ_r(r) напряжений по радиусу диска",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_p2_desc",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 30.0,
+      "width": 170.0,
+      "text": "Эпюра показывает классический профиль Тимошенко для кольцевого вращающегося диска: максимальное окружное напряжение возникает на внутренней расточке (r = 60 мм), а радиальное обращается в нуль на границах и достигает максимума при r = sqrt(r_in * r_out) = 120 мм.",
+      "text_style": "body"
+    },
+    {
+      "id": "r_plot_r",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 54.0,
+      "width": 170.0,
+      "height": 115.0,
+      "plot_type": "xy",
+      "plot_title": "Напряжения во вращающемся диске турбины σ_θ(r) и σ_r(r) [МПа]",
+      "plot_exprs": [
+        "rotating_disk_sigma_theta(r, r_in, r_out, n_rot, rho_al, nu_mat)",
+        "rotating_disk_sigma_r(r, r_in, r_out, n_rot, rho_al, nu_mat)"
+      ],
+      "plot_markers": [
+        "R_y"
+      ],
+      "plot_var": "r",
+      "x_min": "60",
+      "x_max": "240",
+      "x_unit": "mm",
+      "y_unit": "MPa",
+      "x_label": "Радиус r",
+      "y_label": "Напряжение σ",
+      "samples": 90
+    },
+    {
+      "id": "r_p2_out",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 182.0,
+      "width": 170.0,
+      "text": "Вывод: окружное напряжение на внутренней расточке диска составляет 571.0 МПа (окружная скорость обода 289 м/с), эквивалентное напряжение 3D-тензора ступицы — 560.2 МПа, цилиндра Ламе — 381.3 МПа. В зоне концентратора (Kt = 2.6) правило Нейбера снижает упругий пик 988 МПа до локального напряжения 833.6 МПа ниже предела прочности 1100 МПа. Все три проверки прочности выполнены.",
+      "text_style": "body"
+    }
+  ]
+}

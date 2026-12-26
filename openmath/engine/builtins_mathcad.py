@@ -44,6 +44,7 @@ from openmath.engine.numerical_pro import make_numerical_pro_builtins
 from openmath.engine.ode_signals_pro import make_ode_signals_pro_builtins
 from openmath.engine.optimization import make_optimization_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
+from openmath.engine.plasticity_shells import make_plasticity_shells_builtins
 from openmath.engine.state_space_kalman import make_state_space_kalman_builtins
 from openmath.engine.stats_advanced import make_stats_advanced_builtins
 from openmath.engine.surrogate_kriging import make_surrogate_kriging_builtins
@@ -1592,6 +1593,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_buckling_2d_builtins(origin=origin),
         **make_fem_dynamics_newmark_builtins(),
         **make_geometry_tensors_builtins(),
+        **make_plasticity_shells_builtins(),
         **make_ode_signals_pro_builtins(),
         **make_bvp_and_nonlinear_builtins(),
         **make_doe_rsm_builtins(),
