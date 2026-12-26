@@ -1050,6 +1050,38 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Механика разрушения LEFM: коэффициент интенсивности напряжений K_I (Тада), запас и критическая трещина a_crit",
     descriptionEn: "Linear elastic fracture mechanics Mode-I SIF K_I (Tada correction), safety factor & a_crit",
   },
+  {
+    name: "fem_winkler_beam",
+    category: "fem",
+    signature: 'fem_winkler_beam(L, EI, k_soil, loads, "free_free", n_elem, b_width)',
+    snippet: 'wb := fem_winkler_beam(10 m, 120 MN*m^2, 15 MPa, loads, "free_free", 40, 1.0 m)',
+    descriptionRu: "МКЭ-балка на упругом винклеровом основании (фундаментная балка: прогибы w, моменты M, отпор грунта p)",
+    descriptionEn: "FEM beam on elastic Winkler foundation (deflections w, bending moments M & soil pressure p)",
+  },
+  {
+    name: "winkler_w_max",
+    category: "fem",
+    signature: "winkler_w_max(res_wb)",
+    snippet: "w_fnd := winkler_w_max(wb)",
+    descriptionRu: "Максимальная осадка фундаментной балки на винклеровом основании w_max (мм)",
+    descriptionEn: "Maximum settlement w_max of Winkler elastic foundation beam (mm)",
+  },
+  {
+    name: "winkler_M_max",
+    category: "fem",
+    signature: "winkler_M_max(res_wb)",
+    snippet: "M_fnd := winkler_M_max(wb)",
+    descriptionRu: "Максимальный изгибающий момент в фундаментной балке на винклеровом основании M_max (кН·м)",
+    descriptionEn: "Maximum bending moment M_max in Winkler foundation beam (kN·m)",
+  },
+  {
+    name: "winkler_p_max",
+    category: "fem",
+    signature: "winkler_p_max(res_wb)",
+    snippet: "p_fnd := winkler_p_max(wb)",
+    descriptionRu: "Максимальное контактное давление под подошвой фундаментной балки p_max (кПа)",
+    descriptionEn: "Peak soil contact pressure p_max beneath Winkler foundation beam (kPa)",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
@@ -1904,6 +1936,22 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Непрерывное вейвлет-преобразование (вейвлет Рикера, поиск пикового масштаба и импульсов)",
     descriptionEn: "Continuous wavelet transform using L2-normalized Ricker (Mexican-hat) wavelet",
   },
+  {
+    name: "notch_filter_signal",
+    category: "control",
+    signature: "notch_filter_signal(x, fs, f0, Q_factor)",
+    snippet: "x_clean := notch_filter_signal(sig_x, 1000 Hz, 50 Hz, 30)",
+    descriptionRu: "Цифровой режекторный фильтр (IIR Notch, подавление сетевой наводки 50/60 Гц без фазового сдвига)",
+    descriptionEn: "Zero-phase IIR notch filter for narrowband interference rejection (e.g. 50/60 Hz hum)",
+  },
+  {
+    name: "bandpass_filter_signal",
+    category: "control",
+    signature: "bandpass_filter_signal(x, fs, f_low, f_high, order)",
+    snippet: "x_bp := bandpass_filter_signal(sig_x, 1000 Hz, 10 Hz, 120 Hz, 4)",
+    descriptionRu: "Полосовой фильтр Баттерворта (zero-phase filtfilt) для выделения полосы частот сигнала датчика",
+    descriptionEn: "Zero-phase Butterworth bandpass filter for isolating sensor frequency band",
+  },
 
   // ОДУ / УРЧП / Решатели
   {
@@ -2177,6 +2225,22 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "x_sol := lsolve(M, vector(5, 10))",
     descriptionRu: "Решение СЛАУ A·x = b (поддержка Pint-матриц)",
     descriptionEn: "Linear system solver A·x = b (with heterogeneous Pint units)",
+  },
+  {
+    name: "shortest_path_network",
+    category: "solvers",
+    signature: "shortest_path_network(adj_matrix, start_idx, end_idx)",
+    snippet: "sp := shortest_path_network(W_graph, 0, 4)",
+    descriptionRu: "Кратчайший путь во взвешенном графе / инженерной сети (Дейкстра: длина и маршрут)",
+    descriptionEn: "Shortest path in a weighted graph / network (Dijkstra distance & node path)",
+  },
+  {
+    name: "max_flow_network",
+    category: "solvers",
+    signature: "max_flow_network(cap_matrix, source_idx, sink_idx)",
+    snippet: "mf := max_flow_network(C_net, 0, 4)",
+    descriptionRu: "Максимальный поток в трубопроводной / логистической сети (Эдмондс–Карп / Форд–Фалкерсон)",
+    descriptionEn: "Maximum flow through a capacitated network (Edmonds-Karp / Ford-Fulkerson)",
   },
   {
     name: "Solve Block",

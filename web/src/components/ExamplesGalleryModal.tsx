@@ -31,7 +31,7 @@ export function classifyExampleGroup(ex: ExampleMeta): ExampleGroupId {
     return "thermalFluid";
   }
   if (
-    /(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|fem_frame_3d_gantry_crane|gantry_crane|truss|tripod|von_mises|cfrp|composite|wing_spar|retaining_wall|water_hammer|newmark_seismic_mdof_response|newmark|mdof|балк|сопромат|землян|ферм|мачт|кран|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит|подпорн|гидроудар|ньюмарк)/.test(
+    /(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|fem_frame_3d_gantry_crane|gantry_crane|truss|tripod|von_mises|cfrp|composite|wing_spar|retaining_wall|water_hammer|newmark_seismic_mdof_response|newmark|mdof|winkler_foundation_beam_fem|winkler|балк|сопромат|землян|ферм|мачт|кран|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит|подпорн|гидроудар|ньюмарк|винклер|фундамент)/.test(
       key
     )
   ) {
