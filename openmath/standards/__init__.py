@@ -84,6 +84,12 @@ from openmath.standards.machine_elements import (
     gost_key,
     gost_thread,
 )
+from openmath.standards.machines_hydraulics import (
+    hydraulic_cylinder_calc,
+    shaft_critical_rpm,
+    shaft_equivalent_diameter,
+    spline_gost1139_bearing,
+)
 from openmath.standards.materials import material_prop
 from openmath.standards.piping_hvac import (
     pipe_heat_loss_per_m,
@@ -384,6 +390,15 @@ def make_standards_builtins() -> dict[str, Any]:
         "орбит_скорость": orbital_velocity,
         "orbital_period": orbital_period,
         "орбит_период": orbital_period,
+        # Machine shafts, GOST 1139 splines & hydraulic cylinder drives
+        "shaft_equivalent_diameter": shaft_equivalent_diameter,
+        "вал_диаметр_экв": shaft_equivalent_diameter,
+        "shaft_critical_rpm": shaft_critical_rpm,
+        "вал_крит_обороты": shaft_critical_rpm,
+        "spline_gost1139_bearing": spline_gost1139_bearing,
+        "шлицы_смятие": spline_gost1139_bearing,
+        "hydraulic_cylinder_calc": hydraulic_cylinder_calc,
+        "гидроцилиндр": hydraulic_cylinder_calc,
     }
 
 
@@ -429,6 +444,7 @@ __all__ = [
     "hx_area_required",
     "hx_ntu_effectiveness",
     "hx_overall_U",
+    "hydraulic_cylinder_calc",
     "isa_atmosphere",
     "lmtd_counterflow",
     "lmtd_parallel",
@@ -460,6 +476,8 @@ __all__ = [
     "section_circle",
     "section_rect",
     "section_tbeam",
+    "shaft_critical_rpm",
+    "shaft_equivalent_diameter",
     "sound_attenuation_distance",
     "sound_insulation_mass_law",
     "sp14_beta",
@@ -478,6 +496,7 @@ __all__ = [
     "sp63_rebar",
     "sp64_timber",
     "spl_db",
+    "spline_gost1139_bearing",
     "spring_natural_freq",
     "spring_shear_stress",
     "spring_stiffness",
