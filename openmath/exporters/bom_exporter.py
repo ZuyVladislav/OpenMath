@@ -344,13 +344,143 @@ def bom_to_xlsx_bytes(report: BomReport) -> bytes:
     return buf.getvalue()
 
 
+def bom_to_docx_bytes(report: BomReport, *, author: str = "") -> bytes:
+    """Render a strict monochrome GOST Specification Word (.docx) document (0 shading, Word 365 compliant)."""
+    from openmath.exporters.docx_exporter import (
+        CT_NS,
+        DOC_NSMAP,
+        MC_NS,
+        REL_NS,
+        W_NS,
+        _add_blank_line,
+        _add_run,
+        _add_table,
+        _build_app_xml,
+        _build_core_xml,
+        _build_font_table_xml,
+        _build_settings_xml,
+        _build_styles_xml,
+        _make_p,
+        _xml_standalone,
+    )
+
+    _W = f"{{{W_NS}}}"
+    doc = etree.Element(f"{_W}document", nsmap=DOC_NSMAP)
+    doc.set(f"{{{MC_NS}}}Ignorable", "w14")
+    body = etree.SubElement(doc, f"{_W}body")
+
+    tp = _make_p(body, jc="center", space_before=0, space_after=160, keep_next=True)
+    _add_run(tp, f"СПЕЦИФИКАЦИЯ (ВЕДОМОСТЬ МАТЕРИАЛОВ) — {report.title}", bold=True, size_pt=13.0)
+
+    cap = _make_p(body, jc="left", space_before=80, space_after=60, keep_next=True)
+    _add_run(cap, "Таблица 1 — Ведомость материалов и комплектующих (ГОСТ)", bold=True, size_pt=11.5)
+
+    headers = ["Поз.", "Обозначение / ГОСТ", "Наименование", "Кол-во", "Масса ед., кг", "Масса общ., кг", "Примечание"]
+    rows: list[list[Any]] = []
+    for it in report.items:
+        rows.append(
+            [
+                it.pos,
+                it.designation,
+                it.name,
+                it.qty,
+                "" if it.unit_mass_kg is None else it.unit_mass_kg,
+                "" if it.total_mass_kg is None else it.total_mass_kg,
+                it.note,
+            ]
+        )
+    if not rows:
+        rows.append(["—", "—", "Позиции спецификации не обнаружены", "0", "", "", ""])
+
+    _add_table(body, headers, rows)
+    _add_blank_line(body)
+
+    sp = _make_p(body, jc="left", space_before=40, space_after=120)
+    _add_run(
+        sp,
+        f"Всего позиций: {report.total_items}. Суммарная расчётная масса: {report.total_mass_kg:.3f} кг.",
+        bold=True,
+        size_pt=11.5,
+    )
+
+    sect = etree.SubElement(body, f"{_W}sectPr")
+    pgsz = etree.SubElement(sect, f"{_W}pgSz")
+    pgsz.set(f"{_W}w", "11906")
+    pgsz.set(f"{_W}h", "16838")
+    pgmar = etree.SubElement(sect, f"{_W}pgMar")
+    pgmar.set(f"{_W}top", "1134")
+    pgmar.set(f"{_W}right", "850")
+    pgmar.set(f"{_W}bottom", "1134")
+    pgmar.set(f"{_W}left", "1417")
+    pgmar.set(f"{_W}header", "708")
+    pgmar.set(f"{_W}footer", "708")
+    pgmar.set(f"{_W}gutter", "0")
+    etree.SubElement(sect, f"{_W}cols").set(f"{_W}space", "720")
+
+    ct_root = etree.Element(f"{{{CT_NS}}}Types", nsmap={None: CT_NS})
+    for ext, ctype in (
+        ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
+        ("xml", "application/xml"),
+    ):
+        d = etree.SubElement(ct_root, f"{{{CT_NS}}}Default")
+        d.set("Extension", ext)
+        d.set("ContentType", ctype)
+    for part, ctype in (
+        ("/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"),
+        ("/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"),
+        ("/word/settings.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"),
+        ("/word/fontTable.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"),
+        ("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"),
+        ("/docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml"),
+    ):
+        ov = etree.SubElement(ct_root, f"{{{CT_NS}}}Override")
+        ov.set("PartName", part)
+        ov.set("ContentType", ctype)
+
+    pkg_rels = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+    for rid, rtype, tgt in (
+        ("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument", "word/document.xml"),
+        ("rId2", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml"),
+        ("rId3", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties", "docProps/app.xml"),
+    ):
+        rel = etree.SubElement(pkg_rels, f"{{{REL_NS}}}Relationship")
+        rel.set("Id", rid)
+        rel.set("Type", rtype)
+        rel.set("Target", tgt)
+
+    d_rels = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+    for rid, rtype, tgt in (
+        ("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml"),
+        ("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml"),
+        ("rId3", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable", "fontTable.xml"),
+    ):
+        rel = etree.SubElement(d_rels, f"{{{REL_NS}}}Relationship")
+        rel.set("Id", rid)
+        rel.set("Type", rtype)
+        rel.set("Target", tgt)
+
+    meta_ws = Worksheet(title=f"Спецификация — {report.title}", author=author)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", _xml_standalone(ct_root))
+        zf.writestr("_rels/.rels", _xml_standalone(pkg_rels))
+        zf.writestr("docProps/core.xml", _build_core_xml(meta_ws))
+        zf.writestr("docProps/app.xml", _build_app_xml())
+        zf.writestr("word/document.xml", _xml_standalone(doc))
+        zf.writestr("word/_rels/document.xml.rels", _xml_standalone(d_rels))
+        zf.writestr("word/styles.xml", _build_styles_xml())
+        zf.writestr("word/settings.xml", _build_settings_xml())
+        zf.writestr("word/fontTable.xml", _build_font_table_xml())
+    return buf.getvalue()
+
+
 def export_bom(
     worksheet: Worksheet,
     out_path: str | pathlib.Path,
     *,
     auto_evaluate: bool = True,
 ) -> tuple[pathlib.Path, BomReport]:
-    """Export worksheet BOM to `.csv`, `.xlsx`, or `.json` based on file extension."""
+    """Export worksheet BOM to `.csv`, `.xlsx`, `.docx`, or `.json` based on file extension."""
     rep = extract_bom(worksheet, auto_evaluate=auto_evaluate)
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -359,8 +489,10 @@ def export_bom(
         dst.write_text("\ufeff" + bom_to_csv(rep), encoding="utf-8", newline="")
     elif suf == ".xlsx":
         dst.write_bytes(bom_to_xlsx_bytes(rep))
+    elif suf == ".docx":
+        dst.write_bytes(bom_to_docx_bytes(rep, author=worksheet.author or ""))
     elif suf == ".json":
         dst.write_text(rep.model_dump_json(indent=2), encoding="utf-8", newline="\n")
     else:
-        raise ValueError(f"Unsupported BOM output format '{suf}'. Expected .csv, .xlsx, or .json.")
+        raise ValueError(f"Unsupported BOM output format '{suf}'. Expected .csv, .xlsx, .docx, or .json.")
     return dst, rep

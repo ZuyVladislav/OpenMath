@@ -67,7 +67,8 @@ def lame_thick_cylinder(
     p_out: Any = 0.0,
     nu: Any = 0.3,
     E: Any = 210e3,
-) -> dict[str, Any]:
+    field: Any = None,
+) -> Any:
     """Lamé analytical solution for a thick-walled pressurized cylinder.
 
     Bare numeric defaults: `r_in`, `r_out` in `mm`; `p_in`, `p_out`, `E` in `MPa`.
@@ -112,7 +113,7 @@ def lame_thick_cylinder(
     u_in_mm = (a / E_mpa) * (s_theta_in - nu_f * s_r_in)
     u_out_mm = (b / E_mpa) * (s_theta_out - nu_f * s_r_out)
 
-    return {
+    out: dict[str, Any] = {
         "kind": "lame_thick_cylinder",
         "sigma_theta_in": ureg.Quantity(s_theta_in, "MPa"),
         "sigma_theta_out": ureg.Quantity(s_theta_out, "MPa"),
@@ -124,6 +125,12 @@ def lame_thick_cylinder(
         "u_in": ureg.Quantity(u_in_mm, "mm"),
         "u_out": ureg.Quantity(u_out_mm, "mm"),
     }
+    if field is not None and str(field).strip():
+        key = str(field).strip()
+        if key not in out:
+            raise ValueError(f"Unknown field '{key}' for lame_thick_cylinder.")
+        return out[key]
+    return out
 
 
 def rotating_disk_stress(
@@ -338,7 +345,8 @@ def circular_plate_bending(
     nu: Any = 0.3,
     bc: Any = "clamped",
     load_type: Any = "uniform",
-) -> dict[str, Any]:
+    field: Any = None,
+) -> Any:
     """Timoshenko small-deflection bending of a thin circular plate.
 
     Parameters
@@ -390,7 +398,7 @@ def circular_plate_bending(
             w_m = ((3.0 + nu_f) / (16.0 * math.pi * (1.0 + nu_f))) * abs(P_n) * (R_m ** 2) / D
             sigma_pa = (3.0 * abs(P_n) / (2.0 * math.pi * h_m ** 2)) * ((1.0 + nu_f) * math.log(r_ratio) + 1.0)
 
-    return {
+    out: dict[str, Any] = {
         "kind": "circular_plate_bending",
         "bc": bc_s,
         "load_type": lt_s,
@@ -398,6 +406,12 @@ def circular_plate_bending(
         "sigma_max": ureg.Quantity(sigma_pa * 1e-6, "MPa"),
         "D_Nm": float(D),
     }
+    if field is not None and str(field).strip():
+        key = str(field).strip()
+        if key not in out:
+            raise ValueError(f"Unknown field '{key}' for circular_plate_bending.")
+        return out[key]
+    return out
 
 
 def lame_sigma_vm(res: Any) -> pint.Quantity:
