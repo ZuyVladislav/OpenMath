@@ -14,6 +14,7 @@ from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.checks import extract_design_checks, format_design_checks_text
 from openmath.config import init_project_config
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets, format_diff_text
+from openmath.doctor import format_doctor_text, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file
 from openmath.exporters.bom_exporter import export_bom, extract_bom
@@ -122,6 +123,13 @@ def main(argv: list[str] | None = None) -> int:
     p_bom.add_argument("input", help="Path to .omath.json or .mcdx calculation sheet")
     p_bom.add_argument("-o", "--output", help="Optional output file path (.csv, .xlsx, or .json)")
     p_bom.add_argument("--json", dest="as_json", action="store_true", help="Print BOM report as JSON")
+
+    # doctor (environment & calculation engine diagnostics)
+    p_doc = sub.add_parser(
+        "doctor",
+        help="Run environment, package, CAD bridge, plugin, and calculation engine self-test diagnostics",
+    )
+    p_doc.add_argument("--json", dest="as_json", action="store_true", help="Output diagnostics report as JSON")
 
     # lint
     p_lint = sub.add_parser("lint", help="Lint an .omath.json or .mcdx calculation sheet for engineering/layout issues")
@@ -432,6 +440,14 @@ def main(argv: list[str] | None = None) -> int:
                 m_str = f"{it.total_mass_kg} кг" if it.total_mass_kg is not None else "-"
                 print(f"  {it.pos:2d}. [{it.designation}] {it.name} | кол-во: {it.qty} | масса: {m_str}")
         return 0
+
+    if args.command == "doctor":
+        rep = run_doctor()
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_doctor_text(rep))
+        return 0 if rep.ok else 1
 
     if args.command == "lint":
         report = lint_worksheet(args.input, strict=bool(args.strict))

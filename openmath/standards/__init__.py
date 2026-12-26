@@ -47,6 +47,14 @@ from openmath.standards.geotechnics import (
     sp22_m_factors,
     sp22_soil_resistance,
 )
+from openmath.standards.heat_exchangers import (
+    hx_area_required,
+    hx_ntu_effectiveness,
+    hx_overall_U,
+    lmtd_counterflow,
+    lmtd_parallel,
+    nusselt_pipe_turbulent,
+)
 from openmath.standards.hvac_ducts import (
     duct_dynamic_pressure,
     duct_equiv_diameter,
@@ -279,6 +287,19 @@ def make_standards_builtins() -> dict[str, Any]:
         "звукоизоляция_масса": sound_insulation_mass_law,
         "sabine_reverb_time": sabine_reverb_time,
         "реверберация_сэбин": sabine_reverb_time,
+        # Heat exchangers & convective heat transfer (LMTD, epsilon-NTU, Dittus-Boelter / Gnielinski)
+        "lmtd_counterflow": lmtd_counterflow,
+        "напор_противоток": lmtd_counterflow,
+        "lmtd_parallel": lmtd_parallel,
+        "напор_прямоток": lmtd_parallel,
+        "hx_ntu_effectiveness": hx_ntu_effectiveness,
+        "теплообменник_ntu": hx_ntu_effectiveness,
+        "nusselt_pipe_turbulent": nusselt_pipe_turbulent,
+        "нуссельт_труба": nusselt_pipe_turbulent,
+        "hx_overall_U": hx_overall_U,
+        "теплопередача_U": hx_overall_U,
+        "hx_area_required": hx_area_required,
+        "теплообменник_площадь": hx_area_required,
     }
 
 
@@ -311,9 +332,15 @@ __all__ = [
     "gost_flange_bolt_torque",
     "gost_key",
     "gost_thread",
+    "hx_area_required",
+    "hx_ntu_effectiveness",
+    "hx_overall_U",
+    "lmtd_counterflow",
+    "lmtd_parallel",
     "make_standards_builtins",
     "material_prop",
     "motor_air_pick",
+    "nusselt_pipe_turbulent",
     "pipe_heat_loss_per_m",
     "pipe_insulation_surface_temp",
     "pipe_thermal_expansion",
