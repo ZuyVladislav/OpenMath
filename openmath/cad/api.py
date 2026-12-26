@@ -87,6 +87,8 @@ class CadDxfRequest(BaseModel):
     params: dict[str, float] | None = None
     include_axes: bool = True
     include_label: bool = True
+    include_gost_frame: bool = False
+    gost_frame_meta: dict[str, str] | None = None
     response_format: Literal["dxf", "json"] = "dxf"
 
 
@@ -383,6 +385,8 @@ def api_cad_dxf(req: CadDxfRequest) -> Any:
             params=req.params,
             include_axes=req.include_axes,
             include_label=req.include_label,
+            include_gost_frame=req.include_gost_frame,
+            gost_frame_meta=req.gost_frame_meta,
         )
         if req.response_format == "json":
             return {**meta, "dxf_text": dxf_text}

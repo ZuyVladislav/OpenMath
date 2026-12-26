@@ -41,7 +41,7 @@ class TestVerificationBook40:
 
         doc = (REPO_ROOT / "docs" / "VERIFICATION_BOOK.md").read_text(encoding="utf-8")
         assert "VB-39" in doc and "VB-40" in doc
-        assert "40/40 PASSED" in doc
+        assert f"{rep.passed_cases}/{rep.total_cases} PASSED" in doc
 
 
 class TestLatexPublicationTemplates:

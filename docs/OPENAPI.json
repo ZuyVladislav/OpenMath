@@ -2643,6 +2643,25 @@
             "title": "Include Label",
             "default": true
           },
+          "include_gost_frame": {
+            "type": "boolean",
+            "title": "Include Gost Frame",
+            "default": false
+          },
+          "gost_frame_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gost Frame Meta"
+          },
           "response_format": {
             "type": "string",
             "enum": [

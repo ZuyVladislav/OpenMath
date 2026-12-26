@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 40 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 42 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.3.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **40/40 PASSED** (max relative error `0.0006%`, total runtime `367.9 ms`)
+- **Result:** **42/42 PASSED** (max relative error `0.0006%`, total runtime `276.6 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -48,6 +48,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-38 | МКЭ 3D-рама (изгиб + кручение) | Прогиб 3D-консоли L=3м (E=200ГПа, Iy=1000см4, Fz=-10кН, Mx=5кН·м) | `delta = F*L^3 / (3*E*Iy) = 45.000 mm` | mm | 45.0000 | 45.0000 | 0.0000% | 0.10% | **PASS** |
 | VB-39 | Механика деформируемого тела | Главное напряжение sigma_1 3D-тензора (sx=120, sy=40, txy=30 МПа) | `sigma_1 = (sx+sy)/2 + sqrt(((sx-sy)/2)^2 + txy^2) = 130.000 MPa` | MPa | 130.0000 | 130.0000 | 0.0000% | 0.01% | **PASS** |
 | VB-40 | Геометрические характеристики сечений | Момент инерции Ix прямоугольника 10x20 см по теореме Грина | `Green's theorem: Ix = b*h^3 / 12 = 6666.6667 cm^4` | cm^4 | 6666.6667 | 6666.6667 | 0.0000% | 0.01% | **PASS** |
+| VB-41 | Толстостенные цилиндры (Ламе) | Окружное напряжение на внутренней стенке цилиндра (ri=50, ro=100 мм, pi=100 МПа) | `Lame: sigma_theta_in = pi * (ro^2 + ri^2) / (ro^2 - ri^2) = 166.6667 MPa` | MPa | 166.6667 | 166.6667 | 0.0000% | 0.01% | **PASS** |
+| VB-42 | Теория пластин (Тимошенко) | Макс. прогиб защемленной круглой пластины (R=0.5м, h=10мм, q=0.1МПа, E=210ГПа) | `Timoshenko: w_max = q * R^4 / (64 * D)` | mm | 5.0781 | 5.0781 | 0.0000% | 0.01% | **PASS** |
 
 ## Reproducing
 

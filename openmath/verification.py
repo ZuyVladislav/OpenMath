@@ -8,11 +8,9 @@ Zero external or GPL dependencies.
 
 from __future__ import annotations
 
-import ast
 import math
 import pathlib
 import platform
-import re
 import time
 from typing import Any
 
@@ -47,21 +45,8 @@ class VerificationBookReport(BaseModel):
     cases: list[VerificationCaseResult] = Field(default_factory=list)
 
 
-_QTY_REPR_RE = re.compile(r"<Quantity\(\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,[^>]+>\)?")
-
-
 def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
     sheet.evaluate()
-    if "." in var_name:
-        base, field = var_name.split(".", 1)
-        val = sheet[base]
-        if isinstance(val, str) and val.startswith("{"):
-            sanitized = _QTY_REPR_RE.sub(r"\1", val)
-            val = ast.literal_eval(sanitized)
-        if isinstance(val, dict) and field in val:
-            raw = val[field]
-            return float(raw.magnitude if hasattr(raw, "magnitude") else raw)
-        raise KeyError(f"Field '{field}' not found in '{base}'")
     return float(sheet[var_name])
 
 
@@ -580,8 +565,9 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define("mass := 10 kg")
             .define("k_stiff := 1000 N/m")
             .define(f"f_vec := [{', '.join(['1000'] * 400)}]")
-            .define_eval("dyn := newmark_beta_sdof(mass, 0, k_stiff, f_vec, 0.002 s)"),
-            "dyn.u_max",
+            .define("dyn := newmark_beta_sdof(mass, 0, k_stiff, f_vec, 0.002 s)")
+            .define_eval("res := newmark_u_max(dyn)", unit="m"),
+            "res",
         ),
         # 37. 2D Truss Linear Buckling FEM: pinned vertical strut with top horizontal elastic brace
         (
@@ -628,8 +614,11 @@ def run_verification_benchmarks() -> VerificationBookReport:
             "MPa",
             130.0,
             0.01,
-            Sheet("VB39").define_eval("st := principal_stresses_3d(120 MPa, 40 MPa, 0 MPa, 30 MPa, 0 MPa, 0 MPa)"),
-            "st.sigma1",
+            Sheet("VB39").define_eval(
+                "res := principal_stresses_3d(120 MPa, 40 MPa, 0 MPa, 30 MPa, 0 MPa, 0 MPa, 'sigma1')",
+                unit="MPa",
+            ),
+            "res",
         ),
         # 40. Arbitrary Polygon Section Properties by Green's theorem (10x20 cm rectangle -> Ix = b*h^3/12)
         (
@@ -640,8 +629,40 @@ def run_verification_benchmarks() -> VerificationBookReport:
             "cm^4",
             10.0 * (20.0 ** 3) / 12.0,
             0.01,
-            Sheet("VB40").define_eval("sec := polygon_section_props([[0, 0], [10, 0], [10, 20], [0, 20]])"),
-            "sec.Ix",
+            Sheet("VB40").define_eval(
+                "res := polygon_section_props([[0, 0], [10, 0], [10, 20], [0, 20]], 'Ix')"
+            ),
+            "res",
+        ),
+        # 41. Lame thick-walled cylinder inner hoop stress (ri=50, ro=100 mm, pi=100 MPa -> 166.6667 MPa)
+        (
+            "VB-41",
+            "Толстостенные цилиндры (Ламе)",
+            "Окружное напряжение на внутренней стенке цилиндра (ri=50, ro=100 мм, pi=100 МПа)",
+            "Lame: sigma_theta_in = pi * (ro^2 + ri^2) / (ro^2 - ri^2) = 166.6667 MPa",
+            "MPa",
+            100.0 * (100.0 ** 2 + 50.0 ** 2) / (100.0 ** 2 - 50.0 ** 2),
+            0.01,
+            Sheet("VB41").define_eval(
+                "res := lame_thick_cylinder(50 mm, 100 mm, 100 MPa, 0 MPa, 0.3, 210000 MPa, 'sigma_theta_in')",
+                unit="MPa",
+            ),
+            "res",
+        ),
+        # 42. Clamped circular plate under uniform pressure (Timoshenko w_max = q*R^4 / (64*D))
+        (
+            "VB-42",
+            "Теория пластин (Тимошенко)",
+            "Макс. прогиб защемленной круглой пластины (R=0.5м, h=10мм, q=0.1МПа, E=210ГПа)",
+            "Timoshenko: w_max = q * R^4 / (64 * D)",
+            "mm",
+            (0.1e6 * (0.5 ** 4) / (64.0 * (210e9 * (0.01 ** 3) / (12.0 * (1.0 - 0.3 ** 2))))) * 1000.0,
+            0.01,
+            Sheet("VB42").define_eval(
+                "res := circular_plate_bending(0.5 m, 0.01 m, 0.1 MPa, 210 GPa, 0.3, 'clamped', 'uniform', 'w_max')",
+                unit="mm",
+            ),
+            "res",
         ),
     ]
 
