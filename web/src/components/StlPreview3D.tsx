@@ -421,7 +421,15 @@ export const StlPreview3D: React.FC<StlPreview3DProps> = ({
           setZoom((z) => Math.max(0.45, Math.min(2.4, Number((z + d).toFixed(2)))));
         }}
       />
-      <div className="om-stl-hint">{t("stl.dragHint")}</div>
+      <div className="om-stl-footer">
+        <div className="om-stl-hint">{t("stl.dragHint")}</div>
+        {mesh && (
+          <div className="om-stl-dims-badge" data-testid="stl-dims-badge">
+            {Math.round(mesh.bbox[0])} × {Math.round(mesh.bbox[1])} × {Math.round(mesh.bbox[2])}{" "}
+            {t("stl.dimsMm")} · {mesh.triangles.length} {t("stl.dimsTriangles")}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -35,6 +35,7 @@ interface MathCanvasProps {
   zoom: number;
   minPages: number;
   showRulers?: boolean;
+  lockLayout?: boolean;
   sliderRegionIds?: Set<string>;
   onToggleSlider?: (id: string) => void;
   onOpenContextMenu?: (menu: ContextMenuState) => void;
@@ -71,6 +72,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   zoom,
   minPages,
   showRulers = true,
+  lockLayout = false,
   sliderRegionIds,
   onToggleSlider,
   onOpenContextMenu,
@@ -147,6 +149,10 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    if (lockLayout) {
+      onSelect(region.id);
+      return;
+    }
     const isInGroup = selectedSet.has(region.id) && selectedIds.length > 1;
     if (!isInGroup) {
       onSelect(region.id);
@@ -544,11 +550,15 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     }}
                   >
                     <div
-                      className="om-region-handle"
-                      title="Перетащить блок (или выделенную группу) по полотну"
+                      className={`om-region-handle ${lockLayout ? "om-handle-locked" : ""}`}
+                      title={
+                        lockLayout
+                          ? "Макет закреплён (Lock Layout) — перетаскивание отключено"
+                          : "Перетащить блок (или выделенную группу) по полотну"
+                      }
                       onMouseDown={(e) => startDrag(e, region, "move")}
                     >
-                      <span>⋮⋮</span>
+                      <span>{lockLayout ? "🔒" : "⋮⋮"}</span>
                       {region.alias && (
                         <span className={`om-alias-pill om-alias-${region.alias_role || "input"}`}>
                           {region.alias_role === "output" ? "OUT" : "IN"}: {region.alias}
@@ -635,11 +645,13 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       />
                     )}
 
-                    <div
-                      className="om-resize-handle"
-                      title="Изменить ширину блока"
-                      onMouseDown={(e) => startDrag(e, region, "resize")}
-                    />
+                    {!lockLayout && (
+                      <div
+                        className="om-resize-handle"
+                        title="Изменить ширину блока"
+                        onMouseDown={(e) => startDrag(e, region, "resize")}
+                      />
+                    )}
                   </div>
                 );
               })}

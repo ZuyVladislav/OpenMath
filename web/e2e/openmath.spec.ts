@@ -2735,7 +2735,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await page.getByRole("button", { name: "📖 Справочник" }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
-    await expect(hbDialog).toContainText(/Всего функций:\s*23\d/);
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:2[3-9]\d|[3-9]\d\d)/);
 
     const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
     for (const fnName of [
@@ -2747,6 +2747,105 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       "vessel_stability_gm",
       "cryo_boiloff_rate",
       "radiation_heat_transfer",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
+
+  test("W39: STL spur_gear & pressure_vessel with dims badge in CadSyncModal, Lock Layout protection, and 245-function Handbook", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error" && !msg.text().includes("422 (Unprocessable Entity)")) {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      // Until W45 backend merges spur_gear/pressure_vessel STL endpoints, client fallback handles 400/422 gracefully
+      if (res.status() >= 400 && !res.url().includes("/api/cad/stl")) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open CAD 3D -> GOST templates tab -> select spur_gear & pressure_vessel -> check dims badge
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await expect(cadDialog).toBeVisible();
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+
+    const stlSelect = cadDialog.getByLabel("3D STL форма примитива");
+    await expect(stlSelect).toBeVisible({ timeout: 10_000 });
+    await stlSelect.selectOption("spur_gear");
+    await expect(cadDialog.locator(".om-stl-viewer")).toContainText("Шестерня (spur_gear)", {
+      timeout: 10_000,
+    });
+    const dimsBadge = cadDialog.getByTestId("stl-dims-badge");
+    await expect(dimsBadge).toBeVisible({ timeout: 10_000 });
+    await expect(dimsBadge).toContainText(/×.*×.*мм · \d+ треугольников/);
+
+    await stlSelect.selectOption("pressure_vessel");
+    await expect(cadDialog.locator(".om-stl-viewer")).toContainText(
+      "Сосуд давления (pressure_vessel)",
+      { timeout: 10_000 }
+    );
+    await expect(dimsBadge).toContainText(/×.*×.*мм · \d+ треугольников/);
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+    await expect(cadDialog).toHaveCount(0);
+
+    // 2. Toggle Lock Layout -> verify ArrowRight/ArrowDown cannot nudge selected block, while F9 still recalculates
+    const sigmaCard = page.locator('.om-region[data-region-id="r_sigma"]');
+    await sigmaCard.click({ position: { x: 4, y: 12 } });
+    const posBefore = await sigmaCard.evaluate((el) => ({
+      left: (el as HTMLElement).style.left,
+      top: (el as HTMLElement).style.top,
+    }));
+    const lockBtn = page.getByTestId("lock-layout-btn");
+    await expect(lockBtn).toHaveAttribute("aria-pressed", "false");
+    await lockBtn.click();
+    await expect(lockBtn).toHaveAttribute("aria-pressed", "true");
+
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+    const posLocked = await sigmaCard.evaluate((el) => ({
+      left: (el as HTMLElement).style.left,
+      top: (el as HTMLElement).style.top,
+    }));
+    expect(posLocked).toEqual(posBefore);
+
+    await page.keyboard.press("F9");
+    await expect(page.getByTestId("eval-telemetry")).toContainText(/\d+\s*ms/, {
+      timeout: 10_000,
+    });
+    await lockBtn.click();
+    await expect(lockBtn).toHaveAttribute("aria-pressed", "false");
+
+    // 3. Verify >= 240 (245) functions in HandbookModal including W33/W34/W44/W45 entries
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*(?:24[5-9]|2[5-9]\d|[3-9]\d\d)/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "fem_truss_buckling_2d",
+      "kalman_filter_nd",
+      "newmark_beta_sdof",
+      "sp24_driven_pile_capacity",
+      "steel_carbon_equivalent",
+      "slm_energy_density",
     ]) {
       await hbSearch.fill(fnName);
       await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
