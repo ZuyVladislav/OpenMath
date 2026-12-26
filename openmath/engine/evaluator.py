@@ -206,66 +206,127 @@ def _mc_ln(x):
     return _math_unary(math.log, x)
 
 
+def _pack_homogeneous_object_array(arr: np.ndarray) -> Any:
+    """Convert an object-dtype array of plain numbers or compatible Quantities into float ndarray / Quantity."""
+    if arr.dtype != object or arr.size == 0:
+        return arr
+    flat = list(arr.ravel())
+    if all(isinstance(x, (int, float, np.number)) and not isinstance(x, bool) for x in flat):
+        return arr.astype(float)
+    q_items = [x for x in flat if isinstance(x, pint.Quantity) and not isinstance(x.magnitude, np.ndarray)]
+    if q_items and all(
+        (isinstance(x, pint.Quantity) and not isinstance(x.magnitude, np.ndarray))
+        or (isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and float(x) == 0.0)
+        for x in flat
+    ):
+        u0 = q_items[0].units
+        try:
+            mags = np.array(
+                [float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat],
+                dtype=float,
+            ).reshape(arr.shape)
+            return get_ureg().Quantity(mags, u0)
+        except Exception:
+            pass
+    return arr
+
+
+def _is_bare_zero(x: Any) -> bool:
+    if isinstance(x, bool):
+        return False
+    if isinstance(x, (int, float, np.number)):
+        return float(x) == 0.0
+    if isinstance(x, np.ndarray) and x.dtype != object and x.size > 0:
+        return bool(np.all(x == 0))
+    return False
+
+
+def _promote_zero_with_units(args: tuple[Any, ...]) -> tuple[Any, ...]:
+    """In Mathcad, bare zero is dimensionally compatible with any Quantity in min/max (e.g. max(0, F))."""
+    q0 = next((x for x in args if isinstance(x, pint.Quantity)), None)
+    if q0 is None:
+        return args
+    ureg = get_ureg()
+    u0 = q0.units
+    out = []
+    for x in args:
+        if isinstance(x, pint.Quantity):
+            out.append(x)
+        elif _is_bare_zero(x):
+            out.append(ureg.Quantity(np.zeros_like(x, dtype=float) if isinstance(x, np.ndarray) else 0.0, u0))
+        else:
+            return args
+    return tuple(out)
+
+
 def _mc_min(*args):
     if len(args) == 1:
-        a = args[0]
+        a = _pack_homogeneous_object_array(args[0]) if isinstance(args[0], np.ndarray) else args[0]
         if isinstance(a, pint.Quantity):
             return get_ureg().Quantity(float(np.min(a.magnitude)), a.units)
         arr = np.asarray(a)
         if arr.dtype == object:
             flat = list(arr.ravel())
-            if flat and all(isinstance(x, pint.Quantity) for x in flat):
-                u0 = flat[0].units
-                return get_ureg().Quantity(min(float(x.to(u0).magnitude) for x in flat), u0)
+            q_items = [x for x in flat if isinstance(x, pint.Quantity)]
+            if q_items and all(isinstance(x, pint.Quantity) or _is_bare_zero(x) for x in flat):
+                u0 = q_items[0].units
+                return get_ureg().Quantity(min(float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat), u0)
             return min(flat)
         return float(np.min(np.asarray(a, dtype=float)))
-    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in args)
+    norm_args = _promote_zero_with_units(
+        tuple(_pack_homogeneous_object_array(x) if isinstance(x, np.ndarray) else x for x in args)
+    )
+    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in norm_args)
     if has_arr:
-        if all(isinstance(x, pint.Quantity) for x in args):
-            u0 = args[0].units
-            acc = args[0].magnitude
-            for x in args[1:]:
+        if all(isinstance(x, pint.Quantity) for x in norm_args):
+            u0 = norm_args[0].units
+            acc = norm_args[0].magnitude
+            for x in norm_args[1:]:
                 acc = np.minimum(acc, x.to(u0).magnitude)
             return get_ureg().Quantity(acc, u0)
-        acc = args[0].magnitude if isinstance(args[0], pint.Quantity) else args[0]
-        for x in args[1:]:
+        acc = norm_args[0].magnitude if isinstance(norm_args[0], pint.Quantity) else norm_args[0]
+        for x in norm_args[1:]:
             acc = np.minimum(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
         return acc
-    if all(isinstance(x, pint.Quantity) for x in args):
-        u0 = args[0].units
-        return get_ureg().Quantity(min(float(x.to(u0).magnitude) for x in args), u0)
-    return min(args)
+    if all(isinstance(x, pint.Quantity) for x in norm_args):
+        u0 = norm_args[0].units
+        return get_ureg().Quantity(min(float(x.to(u0).magnitude) for x in norm_args), u0)
+    return min(norm_args)
 
 
 def _mc_max(*args):
     if len(args) == 1:
-        a = args[0]
+        a = _pack_homogeneous_object_array(args[0]) if isinstance(args[0], np.ndarray) else args[0]
         if isinstance(a, pint.Quantity):
             return get_ureg().Quantity(float(np.max(a.magnitude)), a.units)
         arr = np.asarray(a)
         if arr.dtype == object:
             flat = list(arr.ravel())
-            if flat and all(isinstance(x, pint.Quantity) for x in flat):
-                u0 = flat[0].units
-                return get_ureg().Quantity(max(float(x.to(u0).magnitude) for x in flat), u0)
+            q_items = [x for x in flat if isinstance(x, pint.Quantity)]
+            if q_items and all(isinstance(x, pint.Quantity) or _is_bare_zero(x) for x in flat):
+                u0 = q_items[0].units
+                return get_ureg().Quantity(max(float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat), u0)
             return max(flat)
         return float(np.max(np.asarray(a, dtype=float)))
-    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in args)
+    norm_args = _promote_zero_with_units(
+        tuple(_pack_homogeneous_object_array(x) if isinstance(x, np.ndarray) else x for x in args)
+    )
+    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in norm_args)
     if has_arr:
-        if all(isinstance(x, pint.Quantity) for x in args):
-            u0 = args[0].units
-            acc = args[0].magnitude
-            for x in args[1:]:
+        if all(isinstance(x, pint.Quantity) for x in norm_args):
+            u0 = norm_args[0].units
+            acc = norm_args[0].magnitude
+            for x in norm_args[1:]:
                 acc = np.maximum(acc, x.to(u0).magnitude)
             return get_ureg().Quantity(acc, u0)
-        acc = args[0].magnitude if isinstance(args[0], pint.Quantity) else args[0]
-        for x in args[1:]:
+        acc = norm_args[0].magnitude if isinstance(norm_args[0], pint.Quantity) else norm_args[0]
+        for x in norm_args[1:]:
             acc = np.maximum(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
         return acc
-    if all(isinstance(x, pint.Quantity) for x in args):
-        u0 = args[0].units
-        return get_ureg().Quantity(max(float(x.to(u0).magnitude) for x in args), u0)
-    return max(args)
+    if all(isinstance(x, pint.Quantity) for x in norm_args):
+        u0 = norm_args[0].units
+        return get_ureg().Quantity(max(float(x.to(u0).magnitude) for x in norm_args), u0)
+    return max(norm_args)
 
 
 def _mc_log(x, base=None):
@@ -387,8 +448,8 @@ def _matmul_any(left: Any, right: Any) -> Any:
                         acc = float(acc.magnitude)
                 out[i, j] = acc
         if p == 1 and ra.ndim == 1:
-            return out.ravel()
-        return out
+            return _pack_homogeneous_object_array(out.ravel())
+        return _pack_homogeneous_object_array(out)
 
     res = la @ ra
     if lu is not None and ru is not None:
@@ -541,9 +602,34 @@ def _stack_or_augment(args: tuple[Any, ...], axis: int) -> Any:
             stacked = np.vstack(compat_arrs) if axis == 0 else np.hstack(compat_arrs)
             return ureg.Quantity(stacked, u0)
 
+    if first_q is not None:
+        # Mixed-unit stack/augment (e.g. augment(ones(n), Xs [m], Ys [m])):
+        # preserve per-cell Pint Quantities in an object-dtype matrix (matching Mathcad Prime)
+        # so downstream matrix multiplication with heterogeneous unit vectors stays dimensionally valid.
+        obj_arrs: list[np.ndarray] = []
+        for a in args:
+            if isinstance(a, pint.Quantity):
+                mag = np.asarray(a.magnitude)
+                if mag.ndim == 0:
+                    mag = mag.reshape(1, 1)
+                elif mag.ndim == 1:
+                    mag = mag.reshape(-1, 1)
+                blk = np.empty(mag.shape, dtype=object)
+                for idx_c, val_c in np.ndenumerate(mag):
+                    blk[idx_c] = ureg.Quantity(val_c, a.units)
+                obj_arrs.append(blk)
+            else:
+                v = np.asarray(a, dtype=object)
+                if v.ndim == 0:
+                    v = v.reshape(1, 1)
+                elif v.ndim == 1:
+                    v = v.reshape(-1, 1)
+                obj_arrs.append(v)
+        return np.vstack(obj_arrs) if axis == 0 else np.hstack(obj_arrs)
+
     arrs = []
     for a in args:
-        v = np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a)
+        v = np.asarray(a)
         if v.ndim == 0:
             v = v.reshape(1, 1)
         elif v.ndim == 1:
@@ -1707,6 +1793,23 @@ def _format_value(
 
     if isinstance(val, (int, float, np.number)):
         fval = float(val)
+        if target_unit and any(ch in target_unit for ch in ("(", "**", "10^", "%")):
+            try:
+                scale_raw = _eval_ast_expr(preprocess_expression(target_unit, set()), env or {}, set())
+                if isinstance(scale_raw, pint.Quantity) and scale_raw.dimensionless:
+                    scale_v = float(scale_raw.to(get_ureg().dimensionless).magnitude)
+                elif isinstance(scale_raw, (int, float, np.number)) and not isinstance(scale_raw, bool):
+                    scale_v = float(scale_raw)
+                else:
+                    scale_v = 0.0
+                if scale_v != 0.0 and math.isfinite(scale_v):
+                    fmag = fval / scale_v
+                    disp = _format_scalar(fmag, precision)
+                    val_tex = _scalar_to_latex(fmag, precision)
+                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                    return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
+            except Exception:
+                pass
         disp = _format_scalar(fval, precision)
         jval = fval if (not math.isfinite(fval) or (0 < abs(fval) < 1e-4)) else round(fval, max(precision + 2, 6))
         return jval, disp, "", _scalar_to_latex(fval, precision)

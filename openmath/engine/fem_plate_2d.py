@@ -6,6 +6,7 @@ with zero GPL dependencies.
 
 Functions:
 - `fem_rect_mesh(L, H, nx, ny)` — generate symmetric triangular CST mesh on `[0, L] x [0, H]`
+- `fem_plate_hole_mesh(W_half, H_half, R_hole, n_rad=8, n_ang=16)` — quarter-symmetry graded CST mesh around a circular hole (Kirsch problem)
 - `fem_mesh_nodes(mesh)` / `fem_mesh_elements(mesh)` — extract node/element matrices from mesh dict
 - `fem_plane_stress(nodes, elements, E, nu, thickness, supports, loads, mode="stress")`
   — assemble sparse global stiffness matrix, solve nodal displacements `(ux, uy)` in `mm`,
@@ -83,6 +84,100 @@ def fem_rect_mesh(L: Any, H: Any, nx: Any, ny: Any) -> dict[str, Any]:
         "H": H_m,
         "nx": nx_i,
         "ny": ny_i,
+        "nodes": nodes,
+        "elements": elements,
+    }
+
+
+def fem_plate_hole_mesh(
+    W_half: Any,
+    H_half: Any,
+    R_hole: Any,
+    n_rad: Any = 8,
+    n_ang: Any = 16,
+) -> dict[str, Any]:
+    """Generate a quarter-symmetry graded CST mesh for a plate with a central circular hole.
+
+    The domain is `[0, W_half] x [0, H_half]` minus the quarter-disk `x^2 + y^2 < R_hole^2`.
+    Nodes are radially clustered toward the hole boundary (`s = (i / n_rad)^1.8`) to resolve
+    the Kirsch stress concentration gradient accurately. Fully compatible with `fem_plane_stress`
+    (with symmetry BCs `[["left", "roller_x"], ["bottom", "roller_y"]]`) and `plot_type="mesh2d"`.
+    """
+    W_m = _as_si(W_half, "m")
+    H_m = _as_si(H_half, "m")
+    R_m = _as_si(R_hole, "m")
+    nr = max(2, _as_int(n_rad))
+    na = max(4, _as_int(n_ang))
+
+    if R_m <= 0.0 or W_m <= R_m * 1.05 or H_m <= R_m * 1.05:
+        raise ValueError("fem_plate_hole_mesh requires R_hole > 0 and W_half, H_half > 1.05 * R_hole.")
+    if nr * na > 10_000:
+        raise ValueError("fem_plate_hole_mesh grid too fine (n_rad * n_ang must be <= 10000).")
+
+    theta_c = math.atan2(H_m, W_m)
+    na1 = max(2, min(na - 2, int(round(na * theta_c / (0.5 * math.pi)))))
+    na2 = na - na1
+
+    thetas_1 = np.linspace(0.0, theta_c, na1 + 1)
+    thetas_2 = np.linspace(theta_c, 0.5 * math.pi, na2 + 1)
+    thetas = np.concatenate([thetas_1, thetas_2[1:]])
+
+    # Power-law radial clustering near the hole edge (i=0 -> hole, i=nr -> outer box)
+    s_vals = np.linspace(0.0, 1.0, nr + 1) ** 1.8
+
+    nodes: list[list[float]] = []
+    for j in range(na + 1):
+        th = float(thetas[j])
+        x_in = R_m * math.cos(th)
+        y_in = R_m * math.sin(th)
+        if j == 0:
+            y_in = 0.0
+            x_out, y_out = W_m, 0.0
+        elif j == na:
+            x_in = 0.0
+            x_out, y_out = 0.0, H_m
+        elif j < na1:
+            x_out, y_out = W_m, W_m * math.tan(th)
+        elif j == na1:
+            x_out, y_out = W_m, H_m
+        else:
+            x_out, y_out = H_m / math.tan(th), H_m
+
+        for i in range(nr + 1):
+            s = float(s_vals[i])
+            x_pt = (1.0 - s) * x_in + s * x_out
+            y_pt = (1.0 - s) * y_in + s * y_out
+            if j == 0:
+                y_pt = 0.0
+            elif j == na:
+                x_pt = 0.0
+            nodes.append([x_pt, y_pt])
+
+    def _nid(i_rad: int, j_ang: int) -> int:
+        return j_ang * (nr + 1) + i_rad
+
+    elements: list[list[int]] = []
+    for j in range(na):
+        for i in range(nr):
+            n00 = _nid(i, j)
+            n10 = _nid(i + 1, j)
+            n11 = _nid(i + 1, j + 1)
+            n01 = _nid(i, j + 1)
+            # Alternate diagonal orientation (union-jack) with CCW winding
+            if (i + j) % 2 == 0:
+                elements.append([n00, n10, n11])
+                elements.append([n00, n11, n01])
+            else:
+                elements.append([n00, n10, n01])
+                elements.append([n10, n11, n01])
+
+    return {
+        "kind": "fem_plate_hole_mesh",
+        "W_half": W_m,
+        "H_half": H_m,
+        "R_hole": R_m,
+        "n_rad": nr,
+        "n_ang": na,
         "nodes": nodes,
         "elements": elements,
     }
@@ -398,6 +493,7 @@ def _make_fem_plate_builtins(origin: int = 0) -> dict[str, Any]:
 
     return {
         "fem_rect_mesh": fem_rect_mesh,
+        "fem_plate_hole_mesh": fem_plate_hole_mesh,
         "fem_mesh_nodes": fem_mesh_nodes,
         "fem_mesh_elements": fem_mesh_elements,
         "fem_plane_stress": fem_plane_stress,
