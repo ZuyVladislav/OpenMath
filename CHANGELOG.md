@@ -4,6 +4,37 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-26
+
+### Added
+- **Engineering Computation & Scientific Engine**:
+  - **2D Structural FEM & Modal/Buckling** (`openmath/engine/fem_structural.py`, `openmath/engine/fem_frame_modal.py`): 2D trusses (`fem_truss_2d`), 1D multi-span Euler-Bernoulli beams (`fem_beam_1d`), 2D frames (`fem_frame_2d`), natural frequency modal analysis (`fem_modal_beam`), and Euler column buckling (`fem_buckling_column`).
+  - **Control Systems & DSP** (`openmath/engine/control_dsp.py`): transfer functions, Bode plots (`bode_tf`), gain/phase stability margins (`margin_tf`), step response (`step_tf`), PID controller synthesis (`pid_tf`), Butterworth IIR filtering (`butter_filter`), and PSD (`psd_welch`).
+  - **Uncertainty, Risk & Sensitivity** (`openmath/engine/uncertainty.py`): Monte Carlo propagation (`monte_carlo`), sensitivity Tornado analysis (`tornado_sensitivity`), and wall-clock timeout guards across heavy numerical loops and symbolic operations.
+  - **Advanced Symbolic Calculus & Linear/Convex Optimization** (`openmath/engine/symbolic_advanced.py`, `openmath/engine/optimization.py`): symbolic ODE solving (`sym_dsolve`), Jacobian/Hessian/Taylor/Fourier expansions, HiGHS linear programming (`linprog`), nonlinear curve fitting with statistics (`curve_fit_stats`), constrained SLSQP optimization (`minimize_constrained`), differential-evolution global optimization (`global_minimize`), Brent root finding (`root_brent`), and Pareto front extraction (`pareto_front`).
+  - **Advanced Linear Algebra, 2D Interpolation & Signal Peaks** (`openmath/engine/linalg_advanced.py`): `cholesky_decomp`, `svd_decomp`, `pinv_mat`, `nullspace`, `expm_mat`, `logm_mat`, `sqrtm_mat`, `interp2d_grid`, `dblquad`, and `find_peaks`.
+  - **Fatigue, Fracture, HVAC Psychrometrics, Gas Dynamics & 2D Heat Transfer** (`openmath/engine/fatigue_fracture.py`, `openmath/engine/thermo_fluids.py`): S-N Wöhler curves, Palmgren-Miner damage, Goodman safety factor, Paris crack-growth life, ASHRAE psychrometrics (`psychro_dewpoint`, `psychro_enthalpy`), isentropic/normal-shock gas dynamics, and 2D steady-state heat conduction (`heat_plate_2d`).
+  - **Engineering Economics & Reliability** (`openmath/engine/engineering_econ.py`): `npv_cashflow`, `irr_cashflow`, `payback_period`, `lcoe_cost`, `annuity_payment`, and GOST 27.002 / Weibull reliability (`weibull_reliability`, `weibull_mttf`, series/parallel/k-out-of-n systems).
+- **Engineering Standards & Reference Catalogs (`openmath/standards/`)**:
+  - **Eurocode 3** steel design (EN 1993-1-1 IPE/HEA/HEB profiles & checks), **18 engineering materials**, GOST bearings/threads/keys, water/air thermophysics, **arbitrary cross-section properties** (`sections.py`), **PUE electrical** 3-phase cable sizing & RLC filters (`electrical.py`), **GOST 34233.2 pressure vessels** (`pressure_vessels.py`), **SP 22.13330 geotechnics** (`geotechnics.py`), **vibration/acoustics** (`vibration.py`), **SP 16 fillet welds & GOST 13765 helical springs** (`welds_springs.py`), **piping/insulation/pumps** (`piping_hvac.py`), **SP 64.13330 timber** (`timber_sp64.py`), and **SP 60.13330 HVAC ducts** (`hvac_ducts.py`).
+- **Exporters, Importers, Interoperability & CAD**:
+  - **Publication Exporters**: LaTeX (`.tex`), Markdown (`.md`), standalone offline MathML HTML (`.html`), 3-tab monochrome **Excel workbook (`.xlsx`)**, and runnable standalone **Python script (`.py`)** across CLI, Python SDK, REST API, and Web UI.
+  - **Importers**: **SMath Studio `.sm`** XML/RPN worksheet importer (`openmath/importers/smath_reader.py`, `openmath convert`, `Sheet.from_file`, `POST /api/import/smath`) and **Jupyter `.ipynb`** notebook import (`import_jupyter_notebook` + canvas drag-and-drop).
+  - **CAD & 3D Geometry**: watertight pure-Python **3D STL** mesh generator, **SolidWorks / Autodesk Inventor / T-FLEX** parameter bridge tables, and headless **FreeCAD STEP AP214** macro generator (`openmath cad step-macro`).
+  - **GOST Reports & PDF Outlines**: configurable GOST title page & auto-TOC in PDF/DOCX (`PageSettings`), hierarchical clickable PDF `/Outlines` bookmarks, and `Polar`, `Histogram`, `Truss 2D`, and `Tornado` plot types across Web SVG, vector PDF, and DOCX.
+- **Workflow, SDK, Plugins, Config & MCP**:
+  - **Python SDK & Plugin System** (`openmath/sdk.py`, `openmath/plugins.py`, `docs/SDK_AND_PLUGINS.md`): fluent `Sheet` API, Jupyter `_repr_html_()`, `@plugin_function` and `entry_points` plugin loader.
+  - **Engineering Operations & Governance**: semantic worksheet diff (`openmath diff`, `POST /api/diff`), cryptographic SHA-256 sign-off (`openmath sign`/`verify`, `POST /api/sign|verify`), automated engineering Design Checks (`openmath checks`, `POST /api/checks`), project portfolio bundler (`openmath bundle`, `POST /api/portfolio/bundle`), project configuration (`openmath.toml` / `openmath init`), engineering unit converter (`openmath units`, `POST /api/units/convert`, `GET /api/units/catalog`), scaffolding (`openmath new`), and live reload watcher (`openmath watch`).
+  - **MCP Server Expansion (`openmath-mcp`)**: grown from 8 to **12 tools** with `diff_worksheets`, `design_checks`, `sign_and_verify`, and `search_standards`, plus full API/CLI reference (`docs/CLI_AND_API_REFERENCE.md`).
+- **Web 2D WYSIWYG Studio & Official Examples**:
+  - Full **RU/EN internationalization**, A4 mm rulers, `Ctrl+Wheel` zoom, dark UI chrome theme, **PDF Split live preview**, canvas **Context Menu**, interactive **What-If sliders**, **DiffModal**, **SignoffModal**, **3D STL Canvas preview**, **NewSheetModal**, **SensitivityModal (Tornado)**, **ChecksDrawer**, **Command Palette (`Ctrl+K`)**, **Engineering Unit Converter modal (`⇄ Units`)**, keyboard arrow-key nudging + `Distribute Y`, compact **Edit History** popover, page navigator (`Page X of Y`), engineering `10^3k` number formatting, and expanded function catalog.
+  - **6 new strict-linted engineering examples (total 16/16 official examples with 0 DOM overlaps)**: `eurocode3_steel_beam`, `bearing_l10_life_gost`, `fem_truss_2d_bridge`, `control_pid_bode_stability`, `pressure_vessel_gost34233`, and `electrical_cable_pue_3ph`.
+
+### Changed
+- Expanded external `.mcdx` verification corpus from **106 -> 220 -> 310 unique files** (`217` open train / `93` blind validation, `0` external `.mcdx` tracked in git); achieved **91.15%** self-contained excl. PRNG on `MCDX-220` and **88.18%** (`85` exact 100% sheets) on the newly expanded `MCDX-310` baseline (`79.28%` on `BLIND_93` self-contained excl. PRNG).
+- Accelerated `.mcdx` XML reader by **11.5x** (`total_read_ms -57.9%`) and evaluation throughput (`total_eval_ms -38.3%`), with per-file `read_ms`/`eval_ms` profiling in `tools/corpus_benchmark.py`.
+- Unified single-source version reporting (`openmath.__version__`, `pyproject.toml`, `/api/health`, `openmath --version`, `openmath-mcp`) and expanded automated test suites to **300+ pytest tests** and **17 Playwright E2E scenarios**.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added
