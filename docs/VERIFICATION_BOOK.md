@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 42 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 45 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.4.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **42/42 PASSED** (max relative error `0.0006%`, total runtime `1292.9 ms`)
+- **Result:** **45/45 PASSED** (max relative error `0.0252%`, total runtime `746.8 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -50,6 +50,9 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-40 | Геометрические характеристики сечений | Момент инерции Ix прямоугольника 10x20 см по теореме Грина | `Green's theorem: Ix = b*h^3 / 12 = 6666.6667 cm^4` | cm^4 | 6666.6667 | 6666.6667 | 0.0000% | 0.01% | **PASS** |
 | VB-41 | Толстостенные цилиндры (Ламе) | Окружное напряжение на внутренней стенке цилиндра (ri=50, ro=100 мм, pi=100 МПа) | `Lame: sigma_theta_in = pi * (ro^2 + ri^2) / (ro^2 - ri^2) = 166.6667 MPa` | MPa | 166.6667 | 166.6667 | 0.0000% | 0.01% | **PASS** |
 | VB-42 | Теория пластин (Тимошенко) | Макс. прогиб защемленной круглой пластины (R=0.5м, h=10мм, q=0.1МПа, E=210ГПа) | `Timoshenko: w_max = q * R^4 / (64 * D)` | mm | 5.0781 | 5.0781 | 0.0000% | 0.01% | **PASS** |
+| VB-43 | Контактная механика (Герц) | Макс. контактное давление шара R=10мм на плоскость (F=1000Н, E=210ГПа) | `Hertz: p_max = 3*F / (2*pi*a^2)` | MPa | 2953.4694 | 2953.4694 | 0.0000% | 0.01% | **PASS** |
+| VB-44 | Механика разрушения (КИН K_I) | Коэффициент интенсивности напряжений K_I центральной трещины (a=10мм, W=200мм, s=200МПа) | `Feddersen: K_I = sigma * sqrt(pi*a / cos(pi*a/W))` | MPa*m^0.5 | 35.6693 | 35.6693 | 0.0000% | 0.01% | **PASS** |
+| VB-45 | 1D УрЧП теплопроводности (Кранк-Николсон) | Температура центра стержня L=1м при T(x,0)=sin(pi*x/L), alpha=0.01, t=5с | `Fourier: T(L/2, t) = exp(-alpha * (pi/L)^2 * t)` | - | 0.6105 | 0.6107 | 0.0252% | 0.50% | **PASS** |
 
 ## Reproducing
 

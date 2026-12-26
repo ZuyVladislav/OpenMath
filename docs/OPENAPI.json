@@ -1098,15 +1098,27 @@
       "post": {
         "summary": "Api Export Pdf",
         "operationId": "api_export_pdf_api_export_pdf_post",
+        "parameters": [
+          {
+            "name": "signed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Signed"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Worksheet"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -1254,15 +1266,27 @@
       "post": {
         "summary": "Api Export Html",
         "operationId": "api_export_html_api_export_html_post",
+        "parameters": [
+          {
+            "name": "signed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Signed"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Worksheet"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {

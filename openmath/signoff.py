@@ -384,3 +384,50 @@ def format_verify_report_text(report: VerifyReport) -> str:
     for issue in report.issues:
         lines.append(f"  ISSUE     : {issue}")
     return "\n".join(lines)
+
+
+def sha256_barcode_bits(hex_digest: str, *, max_bytes: int = 16) -> list[int]:
+    """Deterministically encode a SHA-256 hex digest into a monochrome 1D barcode bit sequence (pure Python)."""
+    clean = "".join(ch for ch in (hex_digest or "").lower() if ch in "0123456789abcdef")
+    if len(clean) < 2:
+        clean = "00" * max_bytes
+    raw = bytes.fromhex(clean[: max_bytes * 2])
+    # Start guard `10110`, payload bits with 1-bit parity per byte, stop guard `1101`
+    bits: list[int] = [1, 0, 1, 1, 0]
+    for b in raw:
+        ones = 0
+        for shift in range(7, -1, -1):
+            bit = (b >> shift) & 1
+            bits.append(bit)
+            ones += bit
+        bits.append(1 if (ones % 2 == 0) else 0)
+    bits.extend([1, 1, 0, 1])
+    return bits
+
+
+def build_integrity_stamp_summary(worksheet: Worksheet) -> dict[str, Any]:
+    """Compute SHA-256 integrity hashes, Design Checks status, and Audit Grade for signed PDF/HTML reports."""
+    # Lazy imports avoid circular dependency chains (exporters <-> audit_sheet <-> batch)
+    from openmath.audit_sheet import audit_worksheet
+    from openmath.checks import extract_design_checks
+
+    hashes = compute_worksheet_canonical_hashes(worksheet)
+    checks_rep = extract_design_checks(worksheet, auto_evaluate=False)
+    audit_rep = audit_worksheet(worksheet)
+
+    now_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    author = (worksheet.author or worksheet.page_settings.gost_stamp.author or "").strip()
+    return {
+        "combined_sha256": hashes["combined_sha256"],
+        "formulas_sha256": hashes["formulas_sha256"],
+        "inputs_sha256": hashes["inputs_sha256"],
+        "results_sha256": hashes["results_sha256"],
+        "signed_at_utc": now_utc,
+        "author": author,
+        "checks_total": checks_rep.total_checks,
+        "checks_passed": checks_rep.passed,
+        "checks_failed": checks_rep.failed,
+        "checks_ok": checks_rep.ok,
+        "audit_grade": audit_rep.grade,
+        "audit_score": audit_rep.score,
+    }
