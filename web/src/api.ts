@@ -408,6 +408,29 @@ export async function downloadBomDocx(ws: Worksheet): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+export async function downloadSignedPdf(ws: Worksheet): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/pdf?signed=true`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (ws.title || "OpenMath Sheet")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 20);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"} SHA256.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function previewBatch(
   worksheet: Worksheet,
   variants: BatchVariantItem[],

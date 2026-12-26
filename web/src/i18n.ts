@@ -62,6 +62,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.jointWizard": { ru: "🔩 Узлы", en: "🔩 Joints" },
   "math.gearWizard": { ru: "⚙ Передача", en: "⚙ Gears" },
   "math.springWizard": { ru: "〰 Пружина", en: "〰 Spring" },
+  "math.pipeWizard": { ru: "≋ Труба", en: "≋ Pipe" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -669,6 +670,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Compression Coil Spring Calculator (GOST 13765)",
   },
   "spring.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // Darcy-Weisbach Pipe Flow Wizard Modal (W48)
+  "pipe.title": {
+    ru: "Калькулятор трубопровода (Дарси–Вейсбах)",
+    en: "Pipe Flow Hydraulics Calculator (Darcy-Weisbach)",
+  },
+  "pipe.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",
