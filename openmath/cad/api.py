@@ -100,7 +100,7 @@ class CadOpenScadRequest(BaseModel):
 
 
 class CadStlRequest(BaseModel):
-    kind: Literal["shaft", "ibeam", "flange", "plate"]
+    kind: Literal["shaft", "ibeam", "flange", "plate", "spur_gear", "pressure_vessel"]
     worksheet: Worksheet | None = None
     params: dict[str, float] | None = None
     binary: bool = False

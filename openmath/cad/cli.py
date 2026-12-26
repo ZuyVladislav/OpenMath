@@ -237,7 +237,7 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
         "step-macro",
         help="Generate a headless FreeCAD .FCMacro script to build a 3D B-Rep GOST part and export STEP AP214",
     )
-    p_step.add_argument("kind", choices=STL_PART_KINDS, help="GOST 3D part kind: shaft, ibeam, flange, plate")
+    p_step.add_argument("kind", choices=("shaft", "ibeam", "flange", "plate"), help="GOST 3D part kind: shaft, ibeam, flange, plate")
     p_step.add_argument("--sheet", default=None, help="Optional .omath.json or .mcdx worksheet for dimensions")
     p_step.add_argument("--set", dest="params", default="", help="Comma-separated numeric dimension overrides in mm")
     p_step.add_argument("--step-out", dest="step_out", default=None, help="Target .step file path inside the macro")

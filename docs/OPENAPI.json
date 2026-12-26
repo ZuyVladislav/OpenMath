@@ -2919,7 +2919,9 @@
               "shaft",
               "ibeam",
               "flange",
-              "plate"
+              "plate",
+              "spur_gear",
+              "pressure_vessel"
             ],
             "title": "Kind"
           },

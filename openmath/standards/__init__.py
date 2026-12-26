@@ -9,6 +9,12 @@ from openmath.standards.acoustics_sp51 import (
     sound_attenuation_distance,
     sound_insulation_mass_law,
 )
+from openmath.standards.additive_metallurgy import (
+    fdm_print_estimate,
+    hardness_to_uts,
+    slm_energy_density,
+    steel_carbon_equivalent,
+)
 from openmath.standards.building_mep import (
     lighting_lumen_method,
     manning_open_channel,
@@ -543,6 +549,15 @@ def make_standards_builtins() -> dict[str, Any]:
         "газопровод_веймут": gas_pipeline_weymouth,
         "sp24_driven_pile_capacity": sp24_driven_pile_capacity,
         "сп24_свая": sp24_driven_pile_capacity,
+        # Additive manufacturing (SLM/FDM) & metallurgy/weldability (IIW CEV / ASTM E140)
+        "slm_energy_density": slm_energy_density,
+        "слм_энергия": slm_energy_density,
+        "fdm_print_estimate": fdm_print_estimate,
+        "фдм_печать": fdm_print_estimate,
+        "steel_carbon_equivalent": steel_carbon_equivalent,
+        "углерод_эквивалент": steel_carbon_equivalent,
+        "hardness_to_uts": hardness_to_uts,
+        "твердость_предел": hardness_to_uts,
     }
 
 
@@ -584,6 +599,7 @@ __all__ = [
     "eurocode_pick_ipe",
     "eurocode_steel",
     "fan_power",
+    "fdm_print_estimate",
     "footing_edge_pressure",
     "gas_pipeline_weymouth",
     "gear_bending_stress",
@@ -598,6 +614,7 @@ __all__ = [
     "gost_flange_bolt_torque",
     "gost_key",
     "gost_thread",
+    "hardness_to_uts",
     "heat_pump_cop",
     "hx_area_required",
     "hx_ntu_effectiveness",
@@ -650,6 +667,7 @@ __all__ = [
     "shaft_equivalent_diameter",
     "sheet_metal_bending",
     "short_circuit_3ph",
+    "slm_energy_density",
     "sound_attenuation_distance",
     "sound_insulation_mass_law",
     "sp14_beta",
@@ -682,6 +700,7 @@ __all__ = [
     "steam_sat_enthalpy",
     "steam_sat_pressure",
     "steam_sat_temp",
+    "steel_carbon_equivalent",
     "transformer_losses_efficiency",
     "tsiolkovsky_dv",
     "valve_kv_cv",
