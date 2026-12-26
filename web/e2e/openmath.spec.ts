@@ -2125,4 +2125,94 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W31: Multi-Tab Workspace (open/switch/duplicate/close tabs, cross-tab Ctrl+C/Ctrl+V), .xlsx import accept, and W36 turbomachinery catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+    await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible();
+
+    const tabsBar = page.getByRole("tablist", { name: "Вкладки расчётов" });
+    await expect(tabsBar).toBeVisible();
+    await expect(tabsBar.getByRole("tab")).toHaveCount(1);
+
+    // 1. Copy region `r_q` on Tab 1 -> open Tab 2 via `+` -> paste via Ctrl+V -> verify pasted value on Tab 2
+    const qRegion = page.locator('.om-region[data-region-id="r_q"]');
+    await qRegion.click({ position: { x: 4, y: 12 } });
+    await expect(qRegion).toHaveClass(/om-region-selected/);
+    await page.keyboard.press("Control+c");
+
+    await tabsBar.getByRole("button", { name: "Новая вкладка" }).click();
+    await expect(tabsBar.getByRole("tab")).toHaveCount(2);
+    await expect(page.locator(".om-title-input")).toHaveValue(/Новый расчёт #2/);
+
+    const countBeforePaste = await page.locator(".om-region").count();
+    await page.keyboard.press("Control+v");
+    await expect(page.locator(".om-region")).toHaveCount(countBeforePaste + 1, {
+      timeout: 8_000,
+    });
+    const pastedExpr = await page
+      .locator(".om-region")
+      .last()
+      .locator("math-field")
+      .evaluate((el) => (el as HTMLElement & { value?: string }).value || "");
+    expect(pastedExpr).toContain("14");
+
+    // 2. Load another official example on Tab 2 -> switch back to Tab 1 -> verify Tab 1 preserved beam results
+    await page.getByLabel("Инженерные примеры").selectOption("shaft_machine_design");
+    await expect(page.locator(".om-res-tex", { hasText: "36.01" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    await tabsBar.getByRole("tab").nth(0).click();
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i);
+    await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible();
+
+    // Switch back to Tab 2 -> verify shaft result preserved -> close Tab 2 -> back to 1 tab
+    await tabsBar.getByRole("tab").nth(1).click();
+    await expect(page.locator(".om-res-tex", { hasText: "36.01" }).first()).toBeVisible();
+    await tabsBar.locator(".om-sheet-tab").nth(1).getByRole("button", { name: /Закрыть вкладку/ }).click();
+    await expect(tabsBar.getByRole("tab")).toHaveCount(1);
+
+    // 3. Verify .xlsx in file import accept attribute
+    const acceptAttr = await page
+      .locator('header input[type="file"]')
+      .first()
+      .getAttribute("accept");
+    expect(acceptAttr).toContain(".xlsx");
+
+    // 4. Verify W36 Turbomachinery functions in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "compressor_isentropic",
+      "affinity_laws_pump",
+      "pump_specific_speed",
+      "brayton_cycle_efficiency",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

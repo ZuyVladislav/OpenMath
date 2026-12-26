@@ -722,6 +722,21 @@ export async function importMatlabFile(file: File): Promise<Worksheet> {
   return handleJson<Worksheet>(res);
 }
 
+export async function importXlsxFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/xlsx`, {
+    method: "POST",
+    body: fd,
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      "Импорт Excel (.xlsx) через /api/import/xlsx доступен после обновления сервера (W36)"
+    );
+  }
+  return handleJson<Worksheet>(res);
+}
+
 export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<OptimizeResult> {
   const res = await fetch(`${API_BASE}/api/optimize`, {
     method: "POST",
