@@ -468,8 +468,18 @@ export async function generateCadTemplate(
   return handleJson<CadTemplateGenerateResponse>(res);
 }
 
+export type CadDxfKind =
+  | "ibeam"
+  | "channel"
+  | "angle"
+  | "flange"
+  | "pipe"
+  | "box"
+  | "flange_drawing"
+  | "beam_elevation";
+
 export async function downloadCadDxf(payload: {
-  kind: "ibeam" | "channel" | "angle" | "flange" | "pipe" | "box";
+  kind: CadDxfKind;
   profile?: string | null;
   params?: Record<string, number> | null;
 }): Promise<string> {
@@ -485,6 +495,15 @@ export async function downloadCadDxf(payload: {
       response_format: "dxf",
     }),
   });
+  if (
+    !res.ok &&
+    (payload.kind === "flange_drawing" || payload.kind === "beam_elevation") &&
+    (res.status === 400 || res.status === 404 || res.status === 422)
+  ) {
+    throw new Error(
+      `Чертёж DXF со слоями (${payload.kind}) будет доступен после обновления сервера (W48).`
+    );
+  }
   if (!res.ok) {
     throw new Error(await res.text());
   }

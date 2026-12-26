@@ -11,6 +11,7 @@ import {
   generateCadTemplate,
   importCadToWorksheet,
   inspectCadFile,
+  type CadDxfKind,
   type CadStlKind,
 } from "../api";
 import { useI18n } from "../i18n";
@@ -86,7 +87,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [templates, setTemplates] = useState<CadTemplateInfo[]>([]);
   const [selectedTplKind, setSelectedTplKind] = useState<string>("flange");
   const [stlShape, setStlShape] = useState<CadStlKind>("flange");
-  const [dxfKind, setDxfKind] = useState<"ibeam" | "channel" | "angle" | "flange" | "pipe" | "box">("flange");
+  const [dxfKind, setDxfKind] = useState<CadDxfKind>("flange");
   const [tplLoading, setTplLoading] = useState<boolean>(false);
   const [tplMacro, setTplMacro] = useState<string | null>(null);
   const [stlPreview, setStlPreview] = useState<CadStlPreviewResponse | null>(null);
@@ -815,11 +816,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                     <select
                       aria-label="Профиль 2D DXF"
                       value={dxfKind}
-                      onChange={(e) =>
-                        setDxfKind(
-                          e.target.value as "ibeam" | "channel" | "angle" | "flange" | "pipe" | "box"
-                        )
-                      }
+                      onChange={(e) => setDxfKind(e.target.value as CadDxfKind)}
                     >
                       <option value="flange">Фланец ГОСТ 33259 (flange)</option>
                       <option value="ibeam">Двутавр ГОСТ 8239 (ibeam)</option>
@@ -827,6 +824,8 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                       <option value="angle">Уголок ГОСТ 8509 (angle)</option>
                       <option value="pipe">Труба круглая (pipe)</option>
                       <option value="box">Профильная труба (box)</option>
+                      <option value="flange_drawing">Чертёж фланца со слоями (flange_drawing)</option>
+                      <option value="beam_elevation">Расчётная схема балки (beam_elevation)</option>
                     </select>
                   </label>
                   <button
