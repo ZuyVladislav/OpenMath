@@ -2913,4 +2913,74 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W41: Jupyter Notebook (.ipynb) publish option, 6 new engineering snippets (live eval), and Ctrl+S / Ctrl+0 / Ctrl+- + F1 hotkeys", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Verify Jupyter Notebook (.ipynb) option exists in Publication export dropdown
+    await expect(
+      page.locator(
+        'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__ipynb__"]'
+      )
+    ).toHaveText("Jupyter Notebook (.ipynb)");
+
+    // 2. Open Snippets tab -> verify new engineering snippets & insert GOST 25346 fit snippet -> live recalc with 0 errors
+    await page.getByRole("tab", { name: "Сниппеты" }).click();
+    const snipPanel = page.getByLabel("Библиотека сниппетов");
+    await expect(snipPanel).toContainText("2D МКЭ пластина Мизеса");
+    await expect(snipPanel).toContainText("2D Тепловой МКЭ");
+    await expect(snipPanel).toContainText("3D Ферма");
+    await expect(snipPanel).toContainText("LQR + Фильтр Калмана");
+    await expect(snipPanel).toContainText("Посадка ГОСТ 25346");
+    await expect(snipPanel).toContainText("Устойчивость колонны СП 16");
+
+    await snipPanel.getByRole("button", { name: /Посадка ГОСТ 25346/i }).click();
+    await expect(page.locator(".om-res-tex", { hasText: /50|9/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 3. Test Ctrl+- (zoom 90%), Ctrl+0 (zoom 100%), Ctrl+S (save .omath.json download + toast)
+    await page.keyboard.press("Control+-");
+    await expect(page.locator(".om-statusbar-right")).toContainText("90%");
+    await page.keyboard.press("Control+0");
+    await expect(page.locator(".om-statusbar-right")).toContainText("100%");
+
+    const [saveDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.keyboard.press("Control+s"),
+    ]);
+    expect(saveDownload.suggestedFilename()).toMatch(/\.omath\.json$/i);
+    await expect(page.getByTestId("om-toast")).toContainText("сохранён");
+
+    // 4. Verify updated F1 Hotkeys modal lists Ctrl+S, Ctrl+0, Ctrl+= / Ctrl+-
+    await page.keyboard.press("F1");
+    const hkDialog = page.getByRole("dialog", { name: "Шпаргалка горячих клавиш" });
+    await expect(hkDialog).toBeVisible();
+    await expect(hkDialog).toContainText("Ctrl + S");
+    await expect(hkDialog).toContainText("Ctrl + 0");
+    await expect(hkDialog).toContainText("Ctrl + = / Ctrl + -");
+    await page.keyboard.press("Escape");
+    await expect(hkDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
