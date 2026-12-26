@@ -4,7 +4,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 
 - **OpenMath version:** `1.4.0`
 - **Domains covered:** **42**
-- **Canonical engineering functions:** **200** (plus Russian aliases, full Pint physical-unit support)
+- **Canonical engineering functions:** **201** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -34,7 +34,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 24. Вибрация, виброизоляция и промышленная акустика (4)
 25. Строительная акустика СП 51.13330 (затухание, закон массы, Сэбин) (3)
 26. ВЧ/ЭМ, оптика, геодезия WGS-84 и 3D-кинематика (8)
-27. 2D континуальный МКЭ (CST плоское НДС и фон Мизес) (6)
+27. 2D континуальный МКЭ (CST плоское НДС и фон Мизес) (7)
 28. Инженерная статистика, проверка гипотез, PCA и сглаживание датчиков (8)
 29. Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002 (11)
 30. Робототехника, ЧПУ (ШВП) и сервоприводы (5)
@@ -319,6 +319,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `fem_mesh_elements(mesh: 'Any') -> 'np.ndarray'` | - | Return `(M, 3)` element connectivity matrix from a `fem_rect_mesh` dict. |
 | `fem_mesh_nodes(mesh: 'Any') -> 'np.ndarray'` | - | Return `(N, 2)` node coordinate matrix (m) from a `fem_rect_mesh` dict. |
 | `fem_plane_stress(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', mode: 'str' = 'stress') -> 'dict[str, Any]'` | - | Solve 2D plane-stress or plane-strain elasticity on triangular CST elements. |
+| `fem_plate_hole_mesh(W_half: 'Any', H_half: 'Any', R_hole: 'Any', n_rad: 'Any' = 8, n_ang: 'Any' = 16) -> 'dict[str, Any]'` | - | Generate a quarter-symmetry graded CST mesh for a plate with a central circular hole. |
 | `fem_plate_max_disp(res: 'Any') -> 'pint.Quantity'` | - | Return maximum resultant nodal displacement from `fem_plane_stress` as Pint Quantity (`mm`). |
 | `fem_plate_max_vm(res: 'Any') -> 'pint.Quantity'` | - | Return maximum von Mises equivalent stress from `fem_plane_stress` as Pint Quantity (`MPa`). |
 | `fem_rect_mesh(L: 'Any', H: 'Any', nx: 'Any', ny: 'Any') -> 'dict[str, Any]'` | - | Generate a symmetric Constant Strain Triangle (CST) mesh on `[0, L] x [0, H]`. |

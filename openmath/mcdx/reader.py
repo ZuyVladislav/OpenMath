@@ -24,6 +24,41 @@ from openmath.mcdx.namespaces import A4_HEIGHT_PX, PX_PER_MM, localname
 from openmath.models import EvalResult, PageSettings, Region, Worksheet
 
 
+def _parse_scriptable_control_rl(rl_b64: str) -> str:
+    """Decode Mathcad Prime 10+ ScriptableControl `RL` base64 S-expression into an expression.
+
+    Handles scalar `(number 3.14:0x...)` and column/rectangular matrix
+    `(op_matrix:0x... (unboxed R) (unboxed C) (list (number ...) ...))` control values.
+    """
+    try:
+        raw = base64.b64decode(rl_b64).decode("utf-8", errors="ignore").strip()
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+
+    # Matrix form: (op_matrix... (unboxed R) (unboxed C) (list (number v1...) ...))
+    m_mat = re.search(r"\(op_matrix\b[^()]*\(unboxed\s+(\d+)\)\s*\(unboxed\s+(\d+)\)\s*\(list\s+(.*)\)\s*\)", raw, re.DOTALL)
+    if m_mat:
+        rows = int(m_mat.group(1))
+        cols = int(m_mat.group(2))
+        body = m_mat.group(3)
+        nums = re.findall(r"\(number\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", body)
+        if nums and len(nums) == rows * cols:
+            row_strs: list[str] = []
+            for r_i in range(rows):
+                cells = [nums[r_i * cols + c_i] for c_i in range(cols)]
+                row_strs.append("[" + ", ".join(cells) + "]")
+            return "matrix([" + ", ".join(row_strs) + "])"
+
+    # Scalar form: (number v:0x...)
+    m_num = re.search(r"\(number\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", raw)
+    if m_num:
+        return m_num.group(1)
+
+    return ""
+
+
 _CONSTANT_LABEL_MAP = {
     "c": "c_0",
     "g": "g_0",
@@ -240,6 +275,17 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         if cols == 1:
             return row_exprs[0] if row_exprs else "0"
         return "matrix([" + ", ".join(f"[{e}]" for e in row_exprs) + "])"
+
+    if tag.endswith("ScriptableControl"):
+        rl_b64 = el.get("RL", "")
+        if rl_b64:
+            parsed_rl = _parse_scriptable_control_rl(rl_b64)
+            if parsed_rl:
+                return parsed_rl
+        # Controls without an RL attribute (e.g. TextBoxScriptableControl wrapping a live expression)
+        # fall through to parse their child expression nodes.
+        parts = [_parse_ml_node(ch) for ch in el]
+        return " ".join(p for p in parts if p)
 
     if tag == "localDefine":
         children = list(el)
@@ -577,10 +623,10 @@ def _parse_inline_if(if_el: etree._Element) -> str:
                 cond = _parse_ml_node(c[0]).strip() if len(c) else _parse_ml_node(c).strip()
             elif ct == "then":
                 then_expr = _extract_inline_branch_expr(c)
-            elif ct in ("elseIf", "alsoIf"):
+            elif ct.lower() in ("elseif", "alsoif"):
                 ec, et = "", "0"
                 for sub in c:
-                    st = localname(sub.tag)
+                    st = localname(sub.tag).lower()
                     if st == "test":
                         ec = _parse_ml_node(sub[0]).strip() if len(sub) else _parse_ml_node(sub).strip()
                     elif st == "then":
@@ -590,7 +636,7 @@ def _parse_inline_if(if_el: etree._Element) -> str:
                     et = _extract_inline_branch_expr(c[1])
                 if ec:
                     elifs.append((ec, et))
-            elif ct in ("else", "otherwise"):
+            elif ct.lower() in ("else", "otherwise"):
                 else_expr = _extract_inline_branch_expr(c)
         res = else_expr
         for ec, et in reversed(elifs):
