@@ -49,6 +49,11 @@ from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffol
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
 from openmath.unit_converter import convert_unit_expression, get_units_catalog
+from openmath.verification import (
+    format_verification_text,
+    run_verification_benchmarks,
+    write_verification_book_doc,
+)
 from openmath.watcher import watch_worksheet
 
 
@@ -179,6 +184,14 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--sig", dest="sig_path", help="Explicit path to .omath.sig.json")
     p_ver.add_argument("--strict", action="store_true", help="Also fail if worksheet has lint errors")
     p_ver.add_argument("--json", dest="as_json", action="store_true", help="Output verification report as JSON")
+
+    # verify-benchmarks (Engineering Verification Book — 15 classical analytical benchmarks)
+    p_vb = sub.add_parser(
+        "verify-benchmarks",
+        help="Run the 15-case Engineering Verification Book against closed-form analytical benchmarks",
+    )
+    p_vb.add_argument("--json", dest="as_json", action="store_true", help="Output verification results as JSON")
+    p_vb.add_argument("--write-doc", dest="write_doc", default="", help="Optional path to write Markdown Verification Book")
 
     # init (create openmath.toml project configuration)
     p_init = sub.add_parser(
@@ -525,6 +538,14 @@ def main(argv: list[str] | None = None) -> int:
             print(rep.model_dump_json(indent=2))
         else:
             print(format_verify_report_text(rep))
+        return 0 if rep.ok else 1
+
+    if args.command == "verify-benchmarks":
+        rep = write_verification_book_doc(args.write_doc) if args.write_doc else run_verification_benchmarks()
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_verification_text(rep))
         return 0 if rep.ok else 1
 
     if args.command == "init":

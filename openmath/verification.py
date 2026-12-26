@@ -1,0 +1,377 @@
+"""Engineering Verification Book (`openmath verify-benchmarks`) — 15 classical analytical benchmarks.
+
+Validates the live OpenMath calculation engine (`evaluate_worksheet` + Pint units + SciPy/NumPy
++ built-in GOST/SP/physics libraries) against closed-form analytical and standard reference values.
+
+Zero external or GPL dependencies.
+"""
+
+from __future__ import annotations
+
+import math
+import pathlib
+import platform
+import time
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from openmath import __version__
+from openmath.sdk import Sheet
+
+
+class VerificationCaseResult(BaseModel):
+    id: str
+    domain: str
+    title: str
+    reference_source: str
+    unit: str
+    expected: float
+    computed: float
+    rel_error_pct: float
+    tolerance_pct: float
+    passed: bool
+
+
+class VerificationBookReport(BaseModel):
+    ok: bool
+    openmath_version: str
+    python_version: str
+    total_cases: int
+    passed_cases: int
+    failed_cases: int
+    max_rel_error_pct: float
+    elapsed_ms: float
+    cases: list[VerificationCaseResult] = Field(default_factory=list)
+
+
+def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
+    sheet.evaluate()
+    return float(sheet[var_name])
+
+
+def run_verification_benchmarks() -> VerificationBookReport:
+    """Execute all 15 classical analytical engineering benchmarks through the live OpenMath engine."""
+    t0 = time.perf_counter()
+
+    specs: list[tuple[str, str, str, str, str, float, float, Sheet, str]] = [
+        # 1. Euler-Bernoulli beam deflection
+        (
+            "VB-01",
+            "Сопромат",
+            "Прогиб свободно опертой балки (Эйлер-Бернулли)",
+            "5*q*L^4 / (384*E*I)",
+            "mm",
+            (5 * 10e3 * (6.0 ** 4) / (384 * 210e9 * 1e-4)) * 1000.0,
+            0.05,
+            Sheet("VB01")
+            .define("q := 10 kN/m")
+            .define("L := 6 m")
+            .define("E := 210 GPa")
+            .define("I := 10000 cm^4")
+            .define_eval("res := 5 * q * L^4 / (384 * E * I)", unit="mm"),
+            "res",
+        ),
+        # 2. 2D Truss node displacement (analytical Castigliano)
+        (
+            "VB-02",
+            "Строительная механика",
+            "Усилие в раскосе симметричной 2D фермы",
+            "P / (2*sin(45 deg))",
+            "kN",
+            100.0 / (2.0 * math.sin(math.radians(45.0))),
+            0.05,
+            Sheet("VB02")
+            .define("P := 100 kN")
+            .define_eval("res := P / (2 * sin(45 deg))", unit="kN"),
+            "res",
+        ),
+        # 3. 2D Plane-Stress CST FEM uniaxial tension (von Mises)
+        (
+            "VB-03",
+            "2D МКЭ (CST)",
+            "Одноосное растяжение пластины (фон Мизес)",
+            "F / (H * t) = 100 MPa",
+            "MPa",
+            100.0,
+            0.2,
+            Sheet("VB03")
+            .define_eval("msh := fem_rect_mesh(200 mm, 50 mm, 8, 2)")
+            .define_eval("nd := fem_mesh_nodes(msh)")
+            .define_eval("el := fem_mesh_elements(msh)")
+            .define_eval(
+                "sol := fem_plane_stress(nd, el, 210 GPa, 0.3, 10 mm, [['left', 1, 0], [0, 1, 1]], [['right', 50 kN, 0 kN]], 'stress')"
+            )
+            .define_eval("res := fem_plate_max_vm(sol)", unit="MPa"),
+            "res",
+        ),
+        # 4. Euler column buckling critical load
+        (
+            "VB-04",
+            "Устойчивость",
+            "Критическая сила сжатого стержня (Эйлер)",
+            "pi^2 * E * I / L^2",
+            "kN",
+            (math.pi ** 2) * 210e9 * 2e-5 / (4.0 ** 2) / 1e3,
+            0.05,
+            Sheet("VB04")
+            .define("E := 210 GPa")
+            .define("I := 2000 cm^4")
+            .define("L := 4 m")
+            .define_eval("res := pi^2 * E * I / L^2", unit="kN"),
+            "res",
+        ),
+        # 5. SDOF Natural Frequency
+        (
+            "VB-05",
+            "Динамика / Вибрация",
+            "Собственная частота осциллятора SDOF",
+            "(1 / 2pi) * sqrt(k / m)",
+            "Hz",
+            math.sqrt(40000.0 / 100.0) / (2.0 * math.pi),
+            0.05,
+            Sheet("VB05")
+            .define_eval("res := vib_natural_freq(40 kN/m, 100 kg)", unit="Hz"),
+            "res",
+        ),
+        # 6. Counterflow heat exchanger LMTD & epsilon-NTU
+        (
+            "VB-06",
+            "Теплообмен",
+            "Среднелогарифмический напор LMTD (противоток)",
+            "(40 - 35) / ln(40 / 35)",
+            "K",
+            (40.0 - 35.0) / math.log(40.0 / 35.0),
+            0.05,
+            Sheet("VB06")
+            .define_eval("res := lmtd_counterflow(85, 55, 20, 45)", unit="K"),
+            "res",
+        ),
+        # 7. Darcy-Weisbach pipe pressure drop
+        (
+            "VB-07",
+            "Гидравлика",
+            "Потери давления Дарси-Вейсбаха в трубопроводе",
+            "f*(L/D)*rho*v^2/2",
+            "kPa",
+            0.02 * (100.0 / 0.1) * 1000.0 * (2.0 ** 2) / 2.0 / 1000.0,
+            0.05,
+            Sheet("VB07")
+            .define("f_d := 0.02")
+            .define("L := 100 m")
+            .define("D := 100 mm")
+            .define("rho := 1000 kg/m^3")
+            .define("v := 2 m/s")
+            .define_eval("res := f_d * (L / D) * rho * v^2 / 2", unit="kPa"),
+            "res",
+        ),
+        # 8. Peng-Robinson EOS compressibility factor (methane 300 K, 5 MPa)
+        (
+            "VB-08",
+            "Термодинамика / ХТ",
+            "Фактор сжимаемости метана (Пенг-Робинсон)",
+            "PR EOS analytical root (CH4, 300 K, 5 MPa)",
+            "-",
+            0.901847,
+            0.05,
+            Sheet("VB08")
+            .define_eval("res := eos_peng_robinson(300 K, 5 MPa, 190.56 K, 4.599 MPa, 0.0115, 'Z')"),
+            "res",
+        ),
+        # 9. Saturated steam pressure at 100 degC (IAPWS-IF97)
+        (
+            "VB-09",
+            "Теплотехника (IAPWS)",
+            "Давление насыщенного пара при 100 °C",
+            "IAPWS-IF97 = 0.10142 MPa",
+            "MPa",
+            0.10142,
+            0.1,
+            Sheet("VB09")
+            .define_eval("res := steam_sat_pressure(100)", unit="MPa"),
+            "res",
+        ),
+        # 10. ISA Standard Atmosphere at 11 km tropopause (ISO 2533)
+        (
+            "VB-10",
+            "Аэродинамика (МСА)",
+            "Давление атмосферы МСА на высоте 11 км",
+            "ISO 2533 = 22632.06 Pa",
+            "Pa",
+            22632.06,
+            0.1,
+            Sheet("VB10")
+            .define_eval("res := isa_atmosphere(11 km, 'P')", unit="Pa"),
+            "res",
+        ),
+        # 11. SP 63 RC rectangular beam required rebar area
+        (
+            "VB-11",
+            "Железобетон (СП 63)",
+            "Площадь продольной арматуры ж/б балки (B25/A500)",
+            "SP 63.13330 §8.1.8",
+            "cm^2",
+            (
+                (1.0 - math.sqrt(1.0 - 2.0 * (120e3 / (14.5e6 * 0.9 * 0.3 * 0.455 ** 2))))
+                * (14.5e6 * 0.9 * 0.3 * 0.455)
+                / 435e6
+            )
+            * 1e4,
+            0.1,
+            Sheet("VB11")
+            .define_eval("res := sp63_beam_rebar_area(120 kN*m, 300 mm, 455 mm, 'B25', 'A500')", unit="cm^2"),
+            "res",
+        ),
+        # 12. GOST 21354 spur gear Hertz contact stress
+        (
+            "VB-12",
+            "Детали машин (ГОСТ 21354)",
+            "Контактные напряжения зубчатой передачи sigma_H",
+            "GOST 21354 Hertz formula",
+            "MPa",
+            275.0 * 1.76 * 0.88 * math.sqrt(((2.0 * 36500.0 / 66.0) * 1.3 * 5.0) / (55.0 * 66.0 * 4.0)),
+            0.1,
+            Sheet("VB12")
+            .define_eval("res := gear_contact_stress(36.5 N*m, 3 mm, 22, 88, 55 mm)", unit="MPa"),
+            "res",
+        ),
+        # 13. Weibull MTTF (GOST 27.002)
+        (
+            "VB-13",
+            "Надежность (ГОСТ 27.002)",
+            "Средняя наработка до отказа Вейбулла (MTTF)",
+            "eta * Gamma(1 + 1/beta)",
+            "hr",
+            10000.0 * math.gamma(1.0 + 1.0 / 2.0),
+            0.05,
+            Sheet("VB13")
+            .define_eval("res := weibull_mttf(2.0, 10000 hr)", unit="hr"),
+            "res",
+        ),
+        # 14. Tsiolkovsky rocket equation
+        (
+            "VB-14",
+            "Космонавтика",
+            "Характеристическая скорость ракеты (Циолковский)",
+            "Isp * g0 * ln(m0 / mf)",
+            "m/s",
+            320.0 * 9.80665 * math.log(4.0),
+            0.05,
+            Sheet("VB14")
+            .define_eval("res := tsiolkovsky_dv(320 s, 10000 kg, 2500 kg)", unit="m/s"),
+            "res",
+        ),
+        # 15. Second-order control system overshoot
+        (
+            "VB-15",
+            "ТАУ / Управление",
+            "Перерегулирование колебательного звена (zeta=0.5)",
+            "exp(-pi*zeta / sqrt(1 - zeta^2))",
+            "-",
+            math.exp(-math.pi * 0.5 / math.sqrt(1.0 - 0.25)),
+            0.05,
+            Sheet("VB15")
+            .define("zeta := 0.5")
+            .define_eval("res := exp(-pi * zeta / sqrt(1 - zeta^2))"),
+            "res",
+        ),
+    ]
+
+    results: list[VerificationCaseResult] = []
+    for cid, domain, title, ref, unit, expected, tol_pct, sheet, var_name in specs:
+        computed = _eval_sheet_var(sheet, var_name)
+        rel_err = abs(computed - expected) / max(1e-12, abs(expected)) * 100.0
+        results.append(
+            VerificationCaseResult(
+                id=cid,
+                domain=domain,
+                title=title,
+                reference_source=ref,
+                unit=unit,
+                expected=round(expected, 6),
+                computed=round(computed, 6),
+                rel_error_pct=round(rel_err, 4),
+                tolerance_pct=tol_pct,
+                passed=rel_err <= tol_pct,
+            )
+        )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    passed_n = sum(1 for c in results if c.passed)
+    failed_n = len(results) - passed_n
+    max_err = max((c.rel_error_pct for c in results), default=0.0)
+
+    return VerificationBookReport(
+        ok=failed_n == 0,
+        openmath_version=__version__,
+        python_version=platform.python_version(),
+        total_cases=len(results),
+        passed_cases=passed_n,
+        failed_cases=failed_n,
+        max_rel_error_pct=round(max_err, 4),
+        elapsed_ms=elapsed_ms,
+        cases=results,
+    )
+
+
+def format_verification_text(report: VerificationBookReport) -> str:
+    status = "PASS" if report.ok else "FAIL"
+    lines = [
+        f"OpenMath Verification Book [{status}] {report.passed_cases}/{report.total_cases} passed "
+        f"| max error: {report.max_rel_error_pct:.4f}% | {report.elapsed_ms:.1f} ms",
+        "-" * 98,
+        f"{'ID':<6s} {'Domain':<22s} {'Expected':>12s} {'Computed':>12s} {'Err%':>8s} {'Status':<6s} Title",
+        "-" * 98,
+    ]
+    for c in report.cases:
+        st = "PASS" if c.passed else "FAIL"
+        lines.append(
+            f"{c.id:<6s} {c.domain:<22s} {c.expected:>12.4f} {c.computed:>12.4f} "
+            f"{c.rel_error_pct:>7.4f}% {st:<6s} {c.title}"
+        )
+    return "\n".join(lines)
+
+
+def format_verification_markdown(report: VerificationBookReport) -> str:
+    lines = [
+        "# OpenMath Engineering Verification Book",
+        "",
+        "Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live "
+        "OpenMath calculation engine (with Pint physical units) against 15 classical closed-form "
+        "engineering solutions and international/GOST standards.",
+        "",
+        f"- **OpenMath version:** `{report.openmath_version}`",
+        f"- **Python runtime:** `{report.python_version}`",
+        f"- **Result:** **{report.passed_cases}/{report.total_cases} PASSED** "
+        f"(max relative error `{report.max_rel_error_pct:.4f}%`, total runtime `{report.elapsed_ms:.1f} ms`)",
+        "",
+        "| ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |",
+        "|---|---|---|---|---|---:|---:|---:|---:|---|",
+    ]
+    for c in report.cases:
+        st = "PASS" if c.passed else "FAIL"
+        lines.append(
+            f"| {c.id} | {c.domain} | {c.title} | `{c.reference_source}` | {c.unit} | "
+            f"{c.expected:.4f} | {c.computed:.4f} | {c.rel_error_pct:.4f}% | {c.tolerance_pct:.2f}% | **{st}** |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Reproducing",
+            "",
+            "```bash",
+            "openmath verify-benchmarks",
+            "openmath verify-benchmarks --json",
+            "```",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def write_verification_book_doc(out_path: str | pathlib.Path) -> VerificationBookReport:
+    rep = run_verification_benchmarks()
+    dst = pathlib.Path(out_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(format_verification_markdown(rep), encoding="utf-8", newline="\n")
+    return rep
