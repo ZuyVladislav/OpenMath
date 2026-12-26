@@ -37,6 +37,7 @@ from openmath.engine.optimization import make_optimization_builtins
 from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
 from openmath.engine.stats_advanced import make_stats_advanced_builtins
 from openmath.engine.symbolic_advanced import make_symbolic_advanced_builtins
+from openmath.engine.symbolic_transforms import make_symbolic_transforms_builtins
 from openmath.engine.thermo_fluids import make_thermo_fluids_builtins
 from openmath.engine.uncertainty import make_uncertainty_builtins
 from openmath.units import get_ureg
@@ -1226,6 +1227,14 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return out
         return np.hstack([Q_mat, R_mat])
 
+    def lu_fn(M: Any) -> np.ndarray:
+        """Mathcad lu(M): LU decomposition returning [P | L | U] with P @ M = L @ U."""
+        from scipy import linalg as sp_linalg
+
+        arr = np.asarray(_mag(M), dtype=float)
+        P_mat, L_mat, U_mat = sp_linalg.lu(arr)
+        return np.hstack([P_mat.T, L_mat, U_mat])
+
     def _opt_direct(fn: Callable[..., Any], *guesses: Any, maximize: bool = False) -> Any:
         """Direct Mathcad Minimize(f, x1, ...) / Maximize(f, x1, ...) outside Solve Block."""
         sign = -1.0 if maximize else 1.0
@@ -1537,6 +1546,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "ICFFT": icfft,
         "qr": qr_fn,
         "QR": qr_fn,
+        "lu": lu_fn,
+        "LU": lu_fn,
         "Minimize": minimize_fn,
         "minimize": minimize_fn,
         "Maximize": maximize_fn,
@@ -1569,6 +1580,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_control_dsp_builtins(),
         **make_uncertainty_builtins(),
         **make_symbolic_advanced_builtins(),
+        **make_symbolic_transforms_builtins(),
         **make_fatigue_fracture_builtins(),
         **make_thermo_fluids_builtins(),
         **make_optimization_builtins(),
