@@ -4678,3 +4678,57 @@ body,
   color: var(--text-muted);
   font-size: 12.5px;
 }
+
+/* STL 3D Primitive selector, Dimensions badge & Lock Layout (W39) */
+.om-stl-shape-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.om-stl-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-chrome);
+}
+
+.om-stl-footer .om-stl-hint {
+  padding: 0;
+  border: none;
+}
+
+.om-stl-dims-badge {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.om-handle-locked {
+  cursor: default !important;
+  opacity: 0.72;
+}
+
+.om-statusbar-btn-active {
+  background: #111827 !important;
+  color: #ffffff !important;
+  border-color: #111827 !important;
+}
+
+.om-theme-dark .om-statusbar-btn-active {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #3b82f6 !important;
+}
