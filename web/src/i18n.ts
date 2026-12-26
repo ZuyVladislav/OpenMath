@@ -11,6 +11,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
+  "top.quickStart": { ru: "✦ Обзор", en: "✦ Hub" },
   "top.hotkeys": { ru: "Шпаргалка горячих клавиш", en: "Keyboard Shortcuts" },
   "top.themeToggle": { ru: "Переключить тему интерфейса", en: "Toggle UI Theme" },
   "top.langToggle": { ru: "Переключить язык интерфейса (RU / EN)", en: "Switch interface language (RU / EN)" },
@@ -685,6 +686,12 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Rolling Bearing Life Calculator (GOST 8338 / ISO 281)",
   },
   "bearing.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // Quick Start & Tools Hub Modal (W50)
+  "qs.title": {
+    ru: "Центр инструментов и быстрого старта",
+    en: "Quick Start & Engineering Tools Hub",
+  },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

@@ -37,8 +37,8 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
   {
     title: "Редактирование, выделение и расчёт",
     items: [
-      { keys: "F9", desc: "Принудительно пересчитать весь лист" },
-      { keys: "Ctrl + K", desc: "Командная палитра (действия, примеры, функции, мастера)" },
+      { keys: "F9", desc: "Принудительно пересчитать весь лист (с замером мс)" },
+      { keys: "Ctrl + K", desc: "Командная палитра (✦ Обзор, 10 SVG-мастеров, 276 функций, примеры)" },
       { keys: "Ctrl + F", desc: "Быстрый поиск по переменным, тексту и таблицам" },
       { keys: "Ctrl + H", desc: "Поиск и замена по листу (с Undo и пересчётом)" },
       { keys: "Ctrl + Z / Ctrl + Y", desc: "Отменить / повторить действие (+ меню истории ⏱)" },
@@ -58,7 +58,7 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
     items: [
       { keys: "Ctrl + S", desc: "Быстро сохранить расчёт в файл .omath.json" },
       { keys: "Ctrl + P", desc: "Печать чистого документа A4 / ГОСТ (@media print)" },
-      { keys: "Drag & Drop", desc: "Перетащить .mcdx, .omath.json, .ipynb, .sm, .m или .xlsx на окно" },
+      { keys: "Drag & Drop", desc: "Перетащить .mcdx, .omath.json, .ipynb, .sm, .m, .xlsx или .csv на окно" },
       { keys: "F1 или ?", desc: "Открыть / закрыть эту шпаргалку горячих клавиш" },
     ],
   },

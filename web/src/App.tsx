@@ -42,11 +42,12 @@ import {
   classifyExampleGroup,
 } from "./components/ExamplesGalleryModal";
 import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
-import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
+import { FunctionCatalogDropdown, ENGINEERING_FUNCTIONS, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { GearWizardModal } from "./components/GearWizardModal";
 import { SpringWizardModal } from "./components/SpringWizardModal";
 import { PipeFlowWizardModal } from "./components/PipeFlowWizardModal";
 import { BearingWizardModal } from "./components/BearingWizardModal";
+import { QuickStartModal, type QuickStartActionId } from "./components/QuickStartModal";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { JointWizardModal } from "./components/JointWizardModal";
@@ -316,6 +317,7 @@ export const App: React.FC = () => {
   const [showSpringWizard, setShowSpringWizard] = useState(false);
   const [showPipeWizard, setShowPipeWizard] = useState(false);
   const [showBearingWizard, setShowBearingWizard] = useState(false);
+  const [showQuickStart, setShowQuickStart] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1432,6 +1434,10 @@ export const App: React.FC = () => {
           setShowBearingWizard(false);
           return;
         }
+        if (showQuickStart) {
+          setShowQuickStart(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1582,6 +1588,7 @@ export const App: React.FC = () => {
     showSpringWizard,
     showPipeWizard,
     showBearingWizard,
+    showQuickStart,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -2542,6 +2549,13 @@ export const App: React.FC = () => {
         run: () => setShowBearingWizard(true),
       },
       {
+        id: "quick_start_hub",
+        labelRu: "Центр инструментов и быстрого старта (✦ Обзор)...",
+        labelEn: "Quick Start & Engineering Tools Hub (✦ Hub)...",
+        keywords: "quick start hub overview tools wizards обзор центр инструментов старт мастера",
+        run: () => setShowQuickStart(true),
+      },
+      {
         id: "import_csv",
         labelRu: "Импорт экспериментальных данных CSV / TSV (.csv / .tsv)...",
         labelEn: "Import Experimental CSV / TSV Data (.csv / .tsv)...",
@@ -3050,6 +3064,15 @@ export const App: React.FC = () => {
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
               CAD 3D
+            </button>
+            <button
+              type="button"
+              className="om-btn"
+              title="Открыть Центр инструментов и быстрого старта (10 мастеров, анализ, 40 примеров, форматы)"
+              aria-label="Центр инструментов и быстрого старта"
+              onClick={() => setShowQuickStart(true)}
+            >
+              {t("top.quickStart")}
             </button>
             <button
               type="button"
@@ -4722,6 +4745,41 @@ export const App: React.FC = () => {
             showToast("Формула ресурса подшипника ISO 281 вставлена на лист");
           }}
           onClose={() => setShowBearingWizard(false)}
+        />
+      )}
+      {showQuickStart && (
+        <QuickStartModal
+          examplesCount={examples.length}
+          functionsCount={ENGINEERING_FUNCTIONS.length}
+          onAction={(action: QuickStartActionId) => {
+            switch (action) {
+              case "fits": setShowFitsCalc(true); break;
+              case "mohr": setShowMohrCircle(true); break;
+              case "section": setShowSectionCalc(true); break;
+              case "beam": setShowBeamWizard(true); break;
+              case "joint": setShowJointWizard(true); break;
+              case "gear": setShowGearWizard(true); break;
+              case "spring": setShowSpringWizard(true); break;
+              case "pipe": setShowPipeWizard(true); break;
+              case "bearing": setShowBearingWizard(true); break;
+              case "matrix": setShowMatrixEditor(true); break;
+              case "optimize": setShowOptimize(true); break;
+              case "batch": setShowBatch(true); break;
+              case "calculator": setShowCalculator(true); break;
+              case "depGraph": setShowDepGraph(true); break;
+              case "audit": setShowAudit(true); break;
+              case "sheetTests": setShowSheetTests(true); break;
+              case "a4Check": handleCheckA4Layout(); break;
+              case "sensitivity": setShowSensitivity(true); break;
+              case "examplesGallery": setShowExamplesGallery(true); break;
+              case "handbook": setShowHandbook(true); break;
+              case "doctor": setDoctorAutoVerify(false); setShowDoctor(true); break;
+              case "units": setShowUnitConverter(true); break;
+              case "cmdPalette": setShowCommandPalette(true); break;
+              case "hotkeys": setShowHotkeys(true); break;
+            }
+          }}
+          onClose={() => setShowQuickStart(false)}
         />
       )}
       {showSheetTests && (

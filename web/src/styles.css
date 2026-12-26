@@ -4981,3 +4981,98 @@ body,
   background: #ffffff;
   padding: 4px 6px;
 }
+
+/* Quick Start & Engineering Tools Hub Modal (W50) */
+.om-qs-modal {
+  width: min(920px, 95vw);
+  max-height: 92vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.om-qs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .om-qs-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.om-qs-section {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-qs-section-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.om-qs-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.om-qs-btn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.om-qs-btn {
+  text-align: left;
+  font-size: 12px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  color: var(--text-main);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-qs-btn:hover {
+  background: #f3f4f6;
+  border-color: var(--border-strong);
+}
+
+.om-qs-formats-table th {
+  width: 84px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.om-qs-formats-table td {
+  text-align: left;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.om-theme-dark .om-qs-section,
+.om-theme-dark .om-qs-btn {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-qs-btn:hover {
+  background: #334155;
+}
