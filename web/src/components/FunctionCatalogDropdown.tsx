@@ -576,6 +576,30 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Пропускная способность регулирующего клапана Kv (м³/ч) и Cv (GPM)",
     descriptionEn: "Control valve flow coefficient Kv (m³/h) and Cv (GPM)",
   },
+  {
+    name: "lighting_lumen_method",
+    category: "materials",
+    signature: "lighting_lumen_method(E_req, area, lumen_fixture, util_factor, maint_factor)",
+    snippet: "lgt := lighting_lumen_method(300, 120 m^2, 3600, 0.65, 0.8)",
+    descriptionRu: "Расчёт освещённости помещения методом коэффициента использования (СП 52.13330)",
+    descriptionEn: "Indoor lighting design via lumen utilization method per SP 52.13330",
+  },
+  {
+    name: "sprinkler_flow_calc",
+    category: "materials",
+    signature: "sprinkler_flow_calc(K_factor, P_bar, n_heads, duration_min)",
+    snippet: "spk := sprinkler_flow_calc(80, 2.5 bar, 12, 60)",
+    descriptionRu: "Расход и объём резервуара спринклерного пожаротушения (СП 10 / СП 485)",
+    descriptionEn: "Fire sprinkler discharge flow & storage tank volume per SP 10 / SP 485",
+  },
+  {
+    name: "manning_open_channel",
+    category: "materials",
+    signature: "manning_open_channel(width, depth, slope, n_manning, side_slope)",
+    snippet: "ch := manning_open_channel(2.0 m, 0.8 m, 0.002, 0.013, 0)",
+    descriptionRu: "Гидравлический расчёт открытого канала по формуле Маннинга–Шези (v, Q, Fr)",
+    descriptionEn: "Open-channel uniform flow hydraulics via Manning-Chezy formula (v, Q, Fr)",
+  },
 
   // МКЭ и сечения
   {
