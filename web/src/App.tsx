@@ -6,6 +6,7 @@ import {
   downloadGalleryHtml,
   downloadIpynb,
   downloadLatexTemplate,
+  downloadSignedPdf,
   evaluateWorksheet,
   fetchInitialFile,
   importCsvFile,
@@ -44,6 +45,7 @@ import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { GearWizardModal } from "./components/GearWizardModal";
 import { SpringWizardModal } from "./components/SpringWizardModal";
+import { PipeFlowWizardModal } from "./components/PipeFlowWizardModal";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { JointWizardModal } from "./components/JointWizardModal";
@@ -311,6 +313,7 @@ export const App: React.FC = () => {
   const [showJointWizard, setShowJointWizard] = useState(false);
   const [showGearWizard, setShowGearWizard] = useState(false);
   const [showSpringWizard, setShowSpringWizard] = useState(false);
+  const [showPipeWizard, setShowPipeWizard] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1419,6 +1422,10 @@ export const App: React.FC = () => {
           setShowSpringWizard(false);
           return;
         }
+        if (showPipeWizard) {
+          setShowPipeWizard(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1567,6 +1574,7 @@ export const App: React.FC = () => {
     showJointWizard,
     showGearWizard,
     showSpringWizard,
+    showPipeWizard,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -1858,6 +1866,19 @@ export const App: React.FC = () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setStatus(`Экспорт BOM (.docx): ${msg}`);
+      showToast(msg);
+    }
+  }, [worksheet, showToast]);
+
+  const handleExportSignedPdf = useCallback(async () => {
+    setStatus("Экспорт PDF со штампом SHA-256...");
+    try {
+      await downloadSignedPdf(worksheet);
+      setStatus("Экспортирован PDF со штампом SHA-256");
+      showToast("Скачан PDF со штампом подлинности SHA-256");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Экспорт PDF SHA-256: ${msg}`);
       showToast(msg);
     }
   }, [worksheet, showToast]);
@@ -2500,6 +2521,13 @@ export const App: React.FC = () => {
         run: () => setShowSpringWizard(true),
       },
       {
+        id: "pipe_wizard",
+        labelRu: "Калькулятор трубопровода (Дарси–Вейсбах, ≋ Труба)...",
+        labelEn: "Pipe Flow Hydraulics Calculator (Darcy-Weisbach)...",
+        keywords: "pipe flow darcy weisbach reynolds pressure drop head loss труба гидравлика дарси напор давление",
+        run: () => setShowPipeWizard(true),
+      },
+      {
         id: "import_csv",
         labelRu: "Импорт экспериментальных данных CSV / TSV (.csv / .tsv)...",
         labelEn: "Import Experimental CSV / TSV Data (.csv / .tsv)...",
@@ -2684,6 +2712,13 @@ export const App: React.FC = () => {
         run: () => void handleExportBomDocx(),
       },
       {
+        id: "export_signed_pdf",
+        labelRu: "Экспорт PDF со штампом SHA-256 (.pdf)",
+        labelEn: "Export Signed PDF with SHA-256 Stamp (.pdf)",
+        keywords: "pdf signed sha256 stamp verify audit штамп подлинности верификация",
+        run: () => void handleExportSignedPdf(),
+      },
+      {
         id: "dep_graph",
         labelRu: "Граф зависимостей формул листа",
         labelEn: "Formula Dependency Graph",
@@ -2848,7 +2883,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb, handleExportLatexProfile, handleExportBomDocx]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb, handleExportLatexProfile, handleExportBomDocx, handleExportSignedPdf]
   );
 
   return (
@@ -2973,6 +3008,8 @@ export const App: React.FC = () => {
                   void handleExportLatexProfile("ieee");
                 } else if (val === "__bom_docx__") {
                   void handleExportBomDocx();
+                } else if (val === "__signed_pdf__") {
+                  void handleExportSignedPdf();
                 } else {
                   void handleExportFormat(val as ExportFormat);
                 }
@@ -2993,6 +3030,7 @@ export const App: React.FC = () => {
               <option value="__ipynb__">Jupyter Notebook (.ipynb)</option>
               <option value="bom">Спецификация BOM (XLSX)</option>
               <option value="__bom_docx__">Спецификация BOM (Word .docx)</option>
+              <option value="__signed_pdf__">PDF со штампом SHA-256 (.pdf)</option>
               <option value="__portfolio__">Пакет проекта (ZIP)...</option>
               <option value="__gallery__">Галерея расчётов (HTML)...</option>
             </select>
@@ -3473,6 +3511,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowSpringWizard(true)}
               >
                 {t("math.springWizard")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный гидравлический калькулятор трубопровода (Дарси–Вейсбах)"
+                onClick={() => setShowPipeWizard(true)}
+              >
+                {t("math.pipeWizard")}
               </button>
               <button
                 type="button"
@@ -4636,6 +4682,15 @@ export const App: React.FC = () => {
             showToast("Формула жёсткости пружины вставлена на лист");
           }}
           onClose={() => setShowSpringWizard(false)}
+        />
+      )}
+      {showPipeWizard && (
+        <PipeFlowWizardModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула перепада давления Дарси–Вейсбаха вставлена на лист");
+          }}
+          onClose={() => setShowPipeWizard(false)}
         />
       )}
       {showSheetTests && (
