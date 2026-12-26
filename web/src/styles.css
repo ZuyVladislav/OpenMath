@@ -3948,3 +3948,121 @@ body,
   color: #f8fafc;
   border-color: #64748b;
 }
+
+/* Calculator Form Mode Modal & Verification Benchmarks (W30) */
+.om-calc-modal {
+  width: min(920px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.om-calc-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.om-calc-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.om-calc-inputs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.om-calc-input-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  font-size: 12px;
+}
+
+.om-calc-var-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.om-calc-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.om-calc-num-input {
+  width: 110px;
+  text-align: right;
+  font-family: Consolas, "Courier New", monospace;
+}
+
+.om-calc-left-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.om-calc-checks-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.om-calc-outputs-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-calc-mini-plot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.om-calc-svg-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 4px;
+  overflow: hidden;
+}
+
+.om-calc-svg-box svg {
+  width: 100%;
+  height: auto;
+  max-height: 210px;
+  display: block;
+}
+
+.om-verify-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.om-verify-table-wrap {
+  max-height: 230px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}

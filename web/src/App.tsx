@@ -16,6 +16,7 @@ import {
 import { AuditModal } from "./components/AuditModal";
 import { BatchVariantsModal } from "./components/BatchVariantsModal";
 import { CadSyncModal } from "./components/CadSyncModal";
+import { CalculatorFormModal } from "./components/CalculatorFormModal";
 import { ChecksDrawer } from "./components/ChecksDrawer";
 import { CommandPalette, type CommandActionItem } from "./components/CommandPalette";
 import {
@@ -247,7 +248,9 @@ export const App: React.FC = () => {
   const [showOptimize, setShowOptimize] = useState(false);
   const [showDepGraph, setShowDepGraph] = useState(false);
   const [showDoctor, setShowDoctor] = useState(false);
+  const [doctorAutoVerify, setDoctorAutoVerify] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
+  const [showCalculator, setShowCalculator] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -1066,10 +1069,15 @@ export const App: React.FC = () => {
         }
         if (showDoctor) {
           setShowDoctor(false);
+          setDoctorAutoVerify(false);
           return;
         }
         if (showAudit) {
           setShowAudit(false);
+          return;
+        }
+        if (showCalculator) {
+          setShowCalculator(false);
           return;
         }
         if (showBatch) {
@@ -1198,6 +1206,7 @@ export const App: React.FC = () => {
     showDiff,
     showDoctor,
     showAudit,
+    showCalculator,
     showBatch,
   ]);
 
@@ -1507,7 +1516,7 @@ export const App: React.FC = () => {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
       if (/(beam|rc_beam|sp63|sp14|seismic|enir|eurocode|fem_|truss|von_mises|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин)/.test(key)) {
         groups[0].items.push(ex);
-      } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|вал|зубч|редуктор|фланц|подшип|сосуд|устал)/.test(key)) {
+      } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(key)) {
         groups[1].items.push(ex);
       } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|aerospace|isa_|orbital|гидрав|тепло|теплообмен|аэро|орбит|атмосфер)/.test(key)) {
         groups[2].items.push(ex);
@@ -1846,7 +1855,27 @@ export const App: React.FC = () => {
         labelRu: "Диагностика системы / О программе (Doctor)",
         labelEn: "System Doctor / About OpenMath",
         keywords: "doctor about health version packages диагностика о программе версия",
-        run: () => setShowDoctor(true),
+        run: () => {
+          setDoctorAutoVerify(false);
+          setShowDoctor(true);
+        },
+      },
+      {
+        id: "verify_benchmarks",
+        labelRu: "Верификация расчётного ядра (аналитические эталоны)",
+        labelEn: "Run Engine Verification Benchmarks",
+        keywords: "verify benchmark analytical test верификация эталоны точность ядро",
+        run: () => {
+          setDoctorAutoVerify(true);
+          setShowDoctor(true);
+        },
+      },
+      {
+        id: "calculator_mode",
+        labelRu: "Режим калькулятора (Ввод → Итоги)...",
+        labelEn: "Engineering Calculator Form Mode (Inputs → Outputs)...",
+        keywords: "calculator form inputs outputs mode калькулятор форма ввод итоги",
+        run: () => setShowCalculator(true),
       },
       {
         id: "signoff_sha256",
@@ -2385,6 +2414,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowBatch(true)}
               >
                 {t("math.batchWizard")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Режим инженерного калькулятора (Ввод → Итоги, живой пересчёт и PDF)"
+                onClick={() => setShowCalculator(true)}
+              >
+                {t("math.calculator")}
               </button>
               <button
                 type="button"
@@ -3302,7 +3339,28 @@ export const App: React.FC = () => {
           }}
         />
       )}
-      {showDoctor && <DoctorModal onClose={() => setShowDoctor(false)} />}
+      {showDoctor && (
+        <DoctorModal
+          autoRunVerify={doctorAutoVerify}
+          onClose={() => {
+            setShowDoctor(false);
+            setDoctorAutoVerify(false);
+          }}
+        />
+      )}
+      {showCalculator && (
+        <CalculatorFormModal
+          worksheet={worksheet}
+          onApplyWorksheet={(updatedWs) => {
+            setPast((h) => [...h.slice(-49), worksheet]);
+            setFuture([]);
+            setWorksheet(updatedWs);
+            setStatus("Параметры из калькулятора применены к листу");
+            showToast("Параметры калькулятора применены к листу");
+          }}
+          onClose={() => setShowCalculator(false)}
+        />
+      )}
       {showAudit && (
         <AuditModal
           worksheet={worksheet}

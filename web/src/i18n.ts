@@ -49,6 +49,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.optimize": { ru: "⚡ Оптимизация", en: "⚡ Optimize" },
   "math.depGraph": { ru: "☍ Граф связей", en: "☍ Dep Graph" },
   "math.batchWizard": { ru: "⊞ Варианты", en: "⊞ Variants" },
+  "math.calculator": { ru: "🖩 Калькулятор", en: "🖩 Calculator" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -444,6 +445,24 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Basic mode (server without /api/doctor, using /api/health)",
   },
   "doctor.statusBtn": { ru: "Диагностика / О программе", en: "System Doctor / About" },
+  "doctor.runVerify": { ru: "Запустить верификацию эталонов", en: "Run Analytical Benchmarks" },
+  "doctor.runningVerify": { ru: "Выполнение верификации эталонов...", en: "Running analytical benchmarks..." },
+  "doctor.verifyTitle": { ru: "Верификация расчётного ядра (аналитические эталоны)", en: "Engine Analytical Verification Benchmarks" },
+  "doctor.downloadVerifyMd": { ru: "↓ Скачать протокол (.md)", en: "↓ Download Protocol (.md)" },
+  "doctor.verifyFallback": {
+    ru: "Клиентский прогон базовых эталонов через /api/evaluate (сервер без /api/verify-benchmarks)",
+    en: "Client benchmark run via /api/evaluate (server without /api/verify-benchmarks)",
+  },
+
+  // Calculator Form Mode Modal (W30)
+  "calc.title": { ru: "Режим инженерного калькулятора (Ввод → Итоги)", en: "Engineering Calculator Form (Inputs → Outputs)" },
+  "calc.inputs": { ru: "Исходные данные", en: "Input Parameters" },
+  "calc.outputs": { ru: "Ключевые результаты", en: "Computed Results" },
+  "calc.noInputs": { ru: "На листе не найдено простых числовых входных переменных.", en: "No simple scalar input variables found on this sheet." },
+  "calc.reset": { ru: "Сбросить", en: "Reset" },
+  "calc.liveHint": { ru: "Изменение любого входа мгновенно пересчитывает лист", en: "Editing any input recalculates live" },
+  "calc.applyBtn": { ru: "Применить к листу", en: "Apply to Sheet" },
+  "calc.exportPdf": { ru: "↓ Экспорт PDF", en: "↓ Export PDF" },
   "cad.stepCliHint": {
     ru: "CLI генерация STEP AP214 (ISO 10303) через FreeCADCmd:",
     en: "CLI STEP AP214 (ISO 10303) macro via FreeCADCmd:",
