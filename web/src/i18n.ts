@@ -59,6 +59,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.mohrCircle": { ru: "◯ Круг Мора", en: "◯ Mohr Circle" },
   "math.sectionCalc": { ru: "⌶ Сечения", en: "⌶ Sections" },
   "math.beamWizard": { ru: "⏥ Балка", en: "⏥ Beam" },
+  "math.jointWizard": { ru: "🔩 Узлы", en: "🔩 Joints" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -639,6 +640,15 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Beam Calculator & Q(x), M(x), w(x) Diagrams",
   },
   "beam.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // SP 16 Bolted & Welded Joint Wizard Modal (W45)
+  "joint.title": {
+    ru: "Калькулятор болтовых и сварных соединений (СП 16.13330)",
+    en: "Bolted & Welded Steel Joints Calculator (SP 16)",
+  },
+  "joint.tabBolts": { ru: "Болтовой стык (СП 16)", en: "Bolted Joint (SP 16)" },
+  "joint.tabWeld": { ru: "Угловой сварной шов (СП 16)", en: "Fillet Weld (SP 16)" },
+  "joint.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

@@ -1026,6 +1026,30 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Изгиб круглой пластины / днища (защемлённый или шарнирный край: w_max [мм], σ_max [МПа])",
     descriptionEn: "Circular plate bending deflection w_max & peak stress sigma_max (clamped / simply supported)",
   },
+  {
+    name: "hertz_contact_sphere",
+    category: "fem",
+    signature: "hertz_contact_sphere(F, R1, R2, E1, nu1, E2, nu2)",
+    snippet: "hz_s := hertz_contact_sphere(1500 N, 10 mm, 50 mm, 210 GPa, 0.3, 210 GPa, 0.3)",
+    descriptionRu: "Контактная задача Герца для сфер (пятно контакта a [мм], p_max [МПа], сближение δ [мкм], τ_max)",
+    descriptionEn: "Hertzian point-contact mechanics for spheres (contact radius a, p_max, deflection, tau_max)",
+  },
+  {
+    name: "hertz_contact_cylinder",
+    category: "fem",
+    signature: "hertz_contact_cylinder(F, L, R1, R2, E1, nu1, E2, nu2)",
+    snippet: "hz_c := hertz_contact_cylinder(8000 N, 40 mm, 25 mm, 100 mm, 210 GPa, 0.3, 210 GPa, 0.3)",
+    descriptionRu: "Линейный контакт Герца для цилиндров / роликов (полуширина b [мм], p_max [МПа], τ_max)",
+    descriptionEn: "Hertzian line-contact mechanics for parallel cylinders / rollers (half-width b, p_max, tau_max)",
+  },
+  {
+    name: "sif_mode1_plate",
+    category: "fem",
+    signature: 'sif_mode1_plate(sigma, a_crack, W_plate, "edge", K_Ic)',
+    snippet: 'sif := sif_mode1_plate(180 MPa, 4 mm, 100 mm, "edge", 55)',
+    descriptionRu: "Механика разрушения LEFM: коэффициент интенсивности напряжений K_I (Тада), запас и критическая трещина a_crit",
+    descriptionEn: "Linear elastic fracture mechanics Mode-I SIF K_I (Tada correction), safety factor & a_crit",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
@@ -1889,6 +1913,22 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "U_pde := Pdesolve(0.01, 1, 10, 20)",
     descriptionRu: "1D УРЧП (теплопроводность / волновое уравнение, метод прямых MOL)",
     descriptionEn: "1D PDE solver (parabolic/hyperbolic Method of Lines + Pint)",
+  },
+  {
+    name: "pde_heat_1d",
+    category: "solvers",
+    signature: "pde_heat_1d(L, alpha, T_init, T_left, T_right, t_end, nx, nt)",
+    snippet: "ht := pde_heat_1d(0.1 m, 1.2e-5, 850, 25, 25, 60 s, 40, 60)",
+    descriptionRu: "1D нестационарная теплопроводность по безусловно устойчивой схеме Кранка–Николсона (T(x, t))",
+    descriptionEn: "1D transient heat conduction PDE solver via unconditionally stable Crank-Nicolson scheme",
+  },
+  {
+    name: "pde_wave_1d",
+    category: "solvers",
+    signature: "pde_wave_1d(L, c_wave, u0_vec, t_end, nx)",
+    snippet: "wv := pde_wave_1d(1.0 m, 100 m/s, u0_vec, 0.01 s, 50)",
+    descriptionRu: "1D волновое уравнение (явная схема с автошагом CFL <= 0.9: профиль u(x, t_end) и u_max)",
+    descriptionEn: "1D wave equation PDE solver (explicit finite-difference with automatic CFL <= 0.9 stepping)",
   },
   {
     name: "rkfixed",
