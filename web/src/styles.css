@@ -4909,3 +4909,20 @@ body,
   color: #991b1b;
   border-radius: 3px;
 }
+
+/* GOST 21354 Gear Pair Wizard Modal (W46) */
+.om-gear-modal {
+  width: min(820px, 95vw);
+  max-height: 92vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-gear-svg-wrap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 4px 6px;
+}

@@ -88,6 +88,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [selectedTplKind, setSelectedTplKind] = useState<string>("flange");
   const [stlShape, setStlShape] = useState<CadStlKind>("flange");
   const [dxfKind, setDxfKind] = useState<CadDxfKind>("flange");
+  const [dxfGostFrame, setDxfGostFrame] = useState<boolean>(false);
   const [tplLoading, setTplLoading] = useState<boolean>(false);
   const [tplMacro, setTplMacro] = useState<string | null>(null);
   const [stlPreview, setStlPreview] = useState<CadStlPreviewResponse | null>(null);
@@ -373,7 +374,12 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
       const ibeamMatch = sheetVarMap.get("N_ibeam") || sheetVarMap.get("profile_no");
       const profile =
         dxfKind === "ibeam" && ibeamMatch?.numVal ? String(Math.round(ibeamMatch.numVal)) : null;
-      const fname = await downloadCadDxf({ kind: dxfKind, profile, params: dxfParams });
+      const fname = await downloadCadDxf({
+        kind: dxfKind,
+        profile,
+        params: dxfParams,
+        include_gost_frame: dxfGostFrame,
+      });
       setStatusMsg(`Скачан 2D чертёж сечения ГОСТ (DXF R12): ${fname}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -827,6 +833,14 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                       <option value="flange_drawing">Чертёж фланца со слоями (flange_drawing)</option>
                       <option value="beam_elevation">Расчётная схема балки (beam_elevation)</option>
                     </select>
+                  </label>
+                  <label className="om-check-label">
+                    <input
+                      type="checkbox"
+                      checked={dxfGostFrame}
+                      onChange={(e) => setDxfGostFrame(e.target.checked)}
+                    />
+                    {t("cad.dxfGostFrame")}
                   </label>
                   <button
                     type="button"
