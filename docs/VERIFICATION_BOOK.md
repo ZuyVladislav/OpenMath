@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 30 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 32 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.3.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **30/30 PASSED** (max relative error `0.0006%`, total runtime `422.6 ms`)
+- **Result:** **32/32 PASSED** (max relative error `0.0006%`, total runtime `283.2 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -38,6 +38,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-28 | Геотехника (Рэнкин) | Коэффициент активного давления грунта при phi=30° (Ka = 1/3) | `Rankine: Ka = (1 - sin(30°)) / (1 + sin(30°)) = 1/3` | - | 0.3333 | 0.3333 | 0.0001% | 0.01% | **PASS** |
 | VB-29 | Теория корабля (Остойчивость) | Метацентрическая высота прямоугольного понтона (BM=1.5м, KB=1.0м, KG=1.5м) | `GM = KB + I_wp / V_disp - KG = 1.000 m` | m | 1.0000 | 1.0000 | 0.0000% | 0.01% | **PASS** |
 | VB-30 | Лучистый теплообмен (Стефан-Больцман) | Ослабление лучистого потока 1 тепловым экраном (Q1 / Q0 = 0.5) | `Incropera & DeWitt: Q_N / Q_0 = 1 / (N + 1) = 0.5000` | - | 0.5000 | 0.5000 | 0.0000% | 0.01% | **PASS** |
+| VB-31 | Металлургия / Свариваемость (IIW) | Углеродный эквивалент стали IIW (C=0.18, Mn=1.20, Cr=0.25, Mo=0.10, V=0.05, Ni=0.30, Cu=0.15) | `IIW: C + Mn/6 + (Cr+Mo+V)/5 + (Ni+Cu)/15 = 0.4900` | - | 0.4900 | 0.4900 | 0.0000% | 0.01% | **PASS** |
+| VB-32 | Аддитивное производство (SLM) | Объемная плотность энергии SLM (P=200 Вт, v=800 мм/с, h=0.1 мм, t=30 мкм) | `SLM: E_v = P / (v * h * t) = 83.3333 J/mm^3` | J/mm^3 | 83.3333 | 83.3333 | 0.0000% | 0.01% | **PASS** |
 
 ## Reproducing
 

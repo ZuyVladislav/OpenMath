@@ -54,6 +54,7 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.standards.civil_infra": (37, "Инфраструктура, подпорные стены Рэнкина, дороги СП 34 и гидроудар Жуковского"),
     "openmath.standards.marine_cryo_shield": (38, "Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами"),
     "openmath.standards.oil_gas_geo": (39, "Нефтегаз (API 5C3, газопроводы Веймута) и свайные фундаменты СП 24.13330"),
+    "openmath.standards.additive_metallurgy": (40, "Аддитивное производство (SLM/FDM) и металлургия/свариваемость (IIW/ASTM E140)"),
 }
 
 

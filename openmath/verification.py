@@ -487,6 +487,35 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define_eval("res := Q1 / Q0"),
             "res",
         ),
+        # 31. IIW / EN 1011-2 steel carbon equivalent CEV
+        (
+            "VB-31",
+            "Металлургия / Свариваемость (IIW)",
+            "Углеродный эквивалент стали IIW (C=0.18, Mn=1.20, Cr=0.25, Mo=0.10, V=0.05, Ni=0.30, Cu=0.15)",
+            "IIW: C + Mn/6 + (Cr+Mo+V)/5 + (Ni+Cu)/15 = 0.4900",
+            "-",
+            0.18 + 1.20 / 6.0 + (0.25 + 0.10 + 0.05) / 5.0 + (0.30 + 0.15) / 15.0,
+            0.01,
+            Sheet("VB31").define_eval(
+                "res := steel_carbon_equivalent(0.18, 1.20, 0.25, 0.10, 0.05, 0.30, 0.15, 'CEV')"
+            ),
+            "res",
+        ),
+        # 32. SLM / LPBF volumetric energy density E_v
+        (
+            "VB-32",
+            "Аддитивное производство (SLM)",
+            "Объемная плотность энергии SLM (P=200 Вт, v=800 мм/с, h=0.1 мм, t=30 мкм)",
+            "SLM: E_v = P / (v * h * t) = 83.3333 J/mm^3",
+            "J/mm^3",
+            200.0 / (800.0 * 0.10 * 0.03),
+            0.01,
+            Sheet("VB32").define_eval(
+                "res := slm_energy_density(200 W, 800 mm/s, 0.10 mm, 0.03 mm, 'E_v')",
+                unit="J/mm^3",
+            ),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []
