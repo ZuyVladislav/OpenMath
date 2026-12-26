@@ -7,7 +7,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
   "top.examplesGallery": { ru: "📚 Каталог", en: "📚 Gallery" },
-  "top.import": { ru: "Импорт .mcdx/.ipynb/.sm/.m/.xlsx", en: "Import .mcdx/.ipynb/.sm/.m/.xlsx" },
+  "top.import": { ru: "Импорт .mcdx/.ipynb/.sm/.m/.xlsx/.csv", en: "Import .mcdx/.ipynb/.sm/.m/.xlsx/.csv" },
   "top.exportMcdx": { ru: "Экспорт .mcdx", en: "Export .mcdx" },
   "top.exportPub": { ru: "Публикация...", en: "Publish..." },
   "top.batch": { ru: "Пакет вариантов", en: "Batch Variants" },
@@ -57,6 +57,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.quickUnits": { ru: "📏 Вставить ед.", en: "📏 Units" },
   "math.fitsCalc": { ru: "Ø Посадки", en: "Ø ISO Fits" },
   "math.mohrCircle": { ru: "◯ Круг Мора", en: "◯ Mohr Circle" },
+  "math.sectionCalc": { ru: "⌶ Сечения", en: "⌶ Sections" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -536,8 +537,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "OpenMath Keyboard Shortcuts (Mathcad Prime Compatible)",
   },
   "dnd.title": {
-    ru: "Отпустите файл .mcdx, .omath.json, .ipynb, .sm, .m или .xlsx",
-    en: "Drop .mcdx, .omath.json, .ipynb, .sm, .m, or .xlsx file here",
+    ru: "Отпустите файл .mcdx, .omath.json, .ipynb, .sm, .m, .xlsx или .csv",
+    en: "Drop .mcdx, .omath.json, .ipynb, .sm, .m, .xlsx, or .csv file here",
   },
   // Multi-tab workspace (W31)
   "tabs.newTab": { ru: "Новая вкладка расчёта", en: "New calculation tab" },
@@ -623,6 +624,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
   // Mohr Circle 2D Modal (W42)
   "mohr.title": { ru: "Круг Мора (2D напряжённое состояние)", en: "Mohr's Circle (2D Plane Stress)" },
   "mohr.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // Cross-Section Properties Calculator Modal (W43)
+  "sec.title": {
+    ru: "Калькулятор геометрических характеристик сечений",
+    en: "Cross-Section Properties Calculator",
+  },
+  "sec.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",
