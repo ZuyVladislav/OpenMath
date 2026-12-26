@@ -16,6 +16,7 @@ from openmath.cad.base import CadBridgeError, CadUnavailableError
 from openmath.cad.commercial_tables import export_commercial_cad_table
 from openmath.cad.doctor import run_cad_doctor
 from openmath.cad.dxf_profile import build_gost_profile_dxf
+from openmath.cad.freecad_bridge import export_freecad_step_macro
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.cad.stl_export import build_gost_part_stl
 from openmath.cad.sync import (
@@ -442,6 +443,13 @@ def api_cad_stl(req: CadStlRequest) -> Any:
         _raise_http_for_cad_error(exc)
 
 
+class CadStepMacroRequest(BaseModel):
+    kind: Literal["shaft", "ibeam", "flange", "plate"] = "shaft"
+    worksheet: Worksheet | None = None
+    params: dict[str, float] = Field(default_factory=dict)
+    response_format: Literal["file", "json"] = "file"
+
+
 @router.post("/table")
 def api_cad_table(req: CadTableRequest) -> Any:
     """Export parametric CAD table for SolidWorks (.txt/.xlsx), Autodesk Inventor (.xml), or T-FLEX CAD (.txt)."""
@@ -469,5 +477,33 @@ def api_cad_table(req: CadTableRequest) -> Any:
             media_type=meta["media_type"],
             headers={"Content-Disposition": f'attachment; filename="OpenMath {req.format}.{ext}"'},
         )
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.post("/export/step-macro")
+def api_cad_export_step_macro(req: CadStepMacroRequest) -> Any:
+    """Generate a headless FreeCAD .FCMacro script that builds a 3D B-Rep GOST part and exports STEP AP214."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="openmath_step_macro_") as tmp:
+            out_macro = pathlib.Path(tmp) / f"OpenMath_{req.kind}_STEP.FCMacro"
+            info = export_freecad_step_macro(
+                req.kind,
+                out_macro,
+                worksheet=req.worksheet,
+                params=req.params or None,
+            )
+            macro_text = out_macro.read_text(encoding="utf-8")
+            if req.response_format == "json":
+                return {
+                    "kind": info["kind"],
+                    "dimensions_mm": info["dimensions_mm"],
+                    "macro_text": macro_text,
+                }
+            return Response(
+                content=macro_text.encode("utf-8"),
+                media_type="text/x-python; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="OpenMath {req.kind} STEP.FCMacro"'},
+            )
     except Exception as exc:
         _raise_http_for_cad_error(exc)

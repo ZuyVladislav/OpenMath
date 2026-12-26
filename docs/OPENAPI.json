@@ -503,6 +503,85 @@
         }
       }
     },
+    "/api/templates": {
+      "get": {
+        "summary": "Api List Templates",
+        "operationId": "api_list_templates_api_templates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Api List Templates Api Templates Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/{name}": {
+      "post": {
+        "summary": "Api Create Template By Name",
+        "operationId": "api_create_template_by_name_api_templates__name__post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ScaffoldCreateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/scaffold/create": {
       "post": {
         "summary": "Api Scaffold Create",
@@ -1748,6 +1827,48 @@
         }
       }
     },
+    "/api/cad/export/step-macro": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Export Step Macro",
+        "description": "Generate a headless FreeCAD .FCMacro script that builds a 3D B-Rep GOST part and exports STEP AP214.",
+        "operationId": "api_cad_export_step_macro_api_cad_export_step_macro_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadStepMacroRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Export Step Macro Api Cad Export Step Macro Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/mcp": {
       "post": {
         "summary": "Mcp Streamable Http",
@@ -2530,6 +2651,49 @@
           "worksheet"
         ],
         "title": "CadOpenScadRequest"
+      },
+      "CadStepMacroRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "shaft",
+              "ibeam",
+              "flange",
+              "plate"
+            ],
+            "title": "Kind",
+            "default": "shaft"
+          },
+          "worksheet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Worksheet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Params"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "file",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "file"
+          }
+        },
+        "type": "object",
+        "title": "CadStepMacroRequest"
       },
       "CadStlRequest": {
         "properties": {

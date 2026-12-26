@@ -259,6 +259,33 @@ def create_app() -> FastAPI:
     def api_scaffold_templates() -> list[dict[str, Any]]:
         return list_scaffold_templates()
 
+    @app.get("/api/templates")
+    def api_list_templates() -> list[dict[str, Any]]:
+        return list_scaffold_templates()
+
+    @app.post("/api/templates/{name}", response_model=Worksheet)
+    def api_create_template_by_name(name: str, req: ScaffoldCreateRequest | None = None) -> Worksheet:
+        key = name.strip().lower()
+        opts = req or ScaffoldCreateRequest(template=key)
+        if key == "blank":
+            ws = Worksheet(
+                title=(opts.title or "Новый инженерный расчет").strip(),
+                author=(opts.author or "").strip(),
+            )
+            return evaluate_worksheet(ws)
+        if key not in SCAFFOLD_CATALOG:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown template '{name}'. Available: {', '.join(SCAFFOLD_CATALOG.keys())}",
+            )
+        sheet = _build_template_sheet(key, title=opts.title, author=opts.author)
+        ws = sheet.worksheet
+        if opts.organization:
+            ws.page_settings.gost_stamp.organization = opts.organization.strip()
+        if opts.document_code:
+            ws.page_settings.gost_stamp.document_code = opts.document_code.strip()
+        return evaluate_worksheet(ws)
+
     @app.post("/api/scaffold/create", response_model=Worksheet)
     def api_scaffold_create(req: ScaffoldCreateRequest) -> Worksheet:
         key = (req.template or "gost-report").strip().lower()
