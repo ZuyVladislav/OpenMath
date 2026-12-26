@@ -1,0 +1,3999 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenMath API",
+    "description": "Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
+    "version": "1.2.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Api Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/initial-file": {
+      "get": {
+        "summary": "Api Initial File",
+        "operationId": "api_initial_file_api_initial_file_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Initial File Api Initial File Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluate": {
+      "post": {
+        "summary": "Api Evaluate",
+        "operationId": "api_evaluate_api_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lint": {
+      "post": {
+        "summary": "Api Lint",
+        "operationId": "api_lint_api_lint_post",
+        "parameters": [
+          {
+            "name": "strict",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Strict"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LintReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checks": {
+      "post": {
+        "summary": "Api Checks",
+        "operationId": "api_checks_api_checks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignChecksReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/units/catalog": {
+      "get": {
+        "summary": "Api Units Catalog",
+        "operationId": "api_units_catalog_api_units_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Units Catalog Api Units Catalog Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/units/convert": {
+      "post": {
+        "summary": "Api Units Convert",
+        "operationId": "api_units_convert_api_units_convert_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnitConvertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Units Convert Api Units Convert Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/optimize": {
+      "post": {
+        "summary": "Api Optimize",
+        "operationId": "api_optimize_api_optimize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizeResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/bundle": {
+      "post": {
+        "summary": "Api Portfolio Bundle",
+        "operationId": "api_portfolio_bundle_api_portfolio_bundle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/diff": {
+      "post": {
+        "summary": "Api Diff",
+        "operationId": "api_diff_api_diff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Diff Api Diff Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sign": {
+      "post": {
+        "summary": "Api Sign",
+        "operationId": "api_sign_api_sign_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Sign Api Sign Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/verify": {
+      "post": {
+        "summary": "Api Verify",
+        "operationId": "api_verify_api_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Verify Api Verify Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scaffold/templates": {
+      "get": {
+        "summary": "Api Scaffold Templates",
+        "operationId": "api_scaffold_templates_api_scaffold_templates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Api Scaffold Templates Api Scaffold Templates Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scaffold/create": {
+      "post": {
+        "summary": "Api Scaffold Create",
+        "operationId": "api_scaffold_create_api_scaffold_create_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScaffoldCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/import/ipynb": {
+      "post": {
+        "summary": "Api Import Ipynb",
+        "operationId": "api_import_ipynb_api_import_ipynb_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_ipynb_api_import_ipynb_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/examples": {
+      "get": {
+        "summary": "Api List Examples",
+        "operationId": "api_list_examples_api_examples_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Api List Examples Api Examples Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/examples/{example_id}": {
+      "get": {
+        "summary": "Api Get Example",
+        "operationId": "api_get_example_api_examples__example_id__get",
+        "parameters": [
+          {
+            "name": "example_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Example Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/import/mcdx": {
+      "post": {
+        "summary": "Api Import Mcdx",
+        "operationId": "api_import_mcdx_api_import_mcdx_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_mcdx_api_import_mcdx_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/import/table": {
+      "post": {
+        "summary": "Api Import Table",
+        "operationId": "api_import_table_api_import_table_post",
+        "parameters": [
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Sheet"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_table_api_import_table_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Api Import Table Api Import Table Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/import/smath": {
+      "post": {
+        "summary": "Api Import Smath",
+        "operationId": "api_import_smath_api_import_smath_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_smath_api_import_smath_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/import/matlab": {
+      "post": {
+        "summary": "Api Import Matlab",
+        "operationId": "api_import_matlab_api_import_matlab_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_matlab_api_import_matlab_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inspect/mcdx": {
+      "post": {
+        "summary": "Api Inspect Mcdx",
+        "operationId": "api_inspect_mcdx_api_inspect_mcdx_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_inspect_mcdx_api_inspect_mcdx_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Inspect Mcdx Api Inspect Mcdx Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/mcdx": {
+      "post": {
+        "summary": "Api Export Mcdx",
+        "operationId": "api_export_mcdx_api_export_mcdx_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/pdf": {
+      "post": {
+        "summary": "Api Export Pdf",
+        "operationId": "api_export_pdf_api_export_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/docx": {
+      "post": {
+        "summary": "Api Export Docx",
+        "operationId": "api_export_docx_api_export_docx_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/latex": {
+      "post": {
+        "summary": "Api Export Latex",
+        "operationId": "api_export_latex_api_export_latex_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/markdown": {
+      "post": {
+        "summary": "Api Export Markdown",
+        "operationId": "api_export_markdown_api_export_markdown_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/html": {
+      "post": {
+        "summary": "Api Export Html",
+        "operationId": "api_export_html_api_export_html_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/xlsx": {
+      "post": {
+        "summary": "Api Export Xlsx",
+        "operationId": "api_export_xlsx_api_export_xlsx_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/python": {
+      "post": {
+        "summary": "Api Export Python",
+        "operationId": "api_export_python_api_export_python_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/matlab": {
+      "post": {
+        "summary": "Api Export Matlab",
+        "operationId": "api_export_matlab_api_export_matlab_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch/zip": {
+      "post": {
+        "summary": "Api Batch Zip",
+        "operationId": "api_batch_zip_api_batch_zip_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch/preview": {
+      "post": {
+        "summary": "Api Batch Preview",
+        "operationId": "api_batch_preview_api_batch_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Api Batch Preview Api Batch Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/inspect": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Inspect",
+        "description": "Inspect parametric variables inside an uploaded `.FCStd` archive or CAD JSON manifest.",
+        "operationId": "api_cad_inspect_api_cad_inspect_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_cad_inspect_api_cad_inspect_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Cad Inspect Api Cad Inspect Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/export": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Export",
+        "description": "Export computed OpenMath worksheet parameters to FreeCAD (.FCStd), KOMPAS-3D, or JSON manifest.",
+        "operationId": "api_cad_export_api_cad_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Cad Export Api Cad Export Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/import": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Import",
+        "description": "Import modified CAD parameters into an OpenMath worksheet and recalculate it.",
+        "operationId": "api_cad_import_api_cad_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Cad Import Api Cad Import Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/batch": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Batch",
+        "description": "Batch-generate a ZIP archive of updated parametric .FCStd models + summary.csv/json.",
+        "operationId": "api_cad_batch_api_cad_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/doctor": {
+      "get": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Doctor",
+        "description": "Return CAD environment diagnostics (Pint, lxml, FreeCAD, FreeCADCmd, pywin32, KOMPAS-3D).",
+        "operationId": "api_cad_doctor_api_cad_doctor_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Cad Doctor Api Cad Doctor Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/templates": {
+      "get": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad List Templates",
+        "description": "Return catalog of built-in GOST parametric 3D CAD templates.",
+        "operationId": "api_cad_list_templates_api_cad_templates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Cad List Templates Api Cad Templates Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/templates/{kind}": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Generate Template",
+        "description": "Generate a parametric GOST `.FCStd` template (`shaft`, `ibeam`, `flange`, `plate`).",
+        "operationId": "api_cad_generate_template_api_cad_templates__kind__post",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kind"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CadTemplateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Generate Template Api Cad Templates  Kind  Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/dxf": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Dxf",
+        "description": "Export a 2D DXF R12 (AC1009) cross-section for a GOST structural/mechanical profile.",
+        "operationId": "api_cad_dxf_api_cad_dxf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadDxfRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Dxf Api Cad Dxf Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/openscad": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Openscad",
+        "description": "Generate a parametric OpenSCAD (.scad) 3D script from an OpenMath worksheet.",
+        "operationId": "api_cad_openscad_api_cad_openscad_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadOpenScadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Openscad Api Cad Openscad Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/stl": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Stl",
+        "description": "Export a watertight 3D STL mesh (ASCII or Binary) for a parametric GOST part.",
+        "operationId": "api_cad_stl_api_cad_stl_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadStlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Stl Api Cad Stl Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/table": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Table",
+        "description": "Export parametric CAD table for SolidWorks (.txt/.xlsx), Autodesk Inventor (.xml), or T-FLEX CAD (.txt).",
+        "operationId": "api_cad_table_api_cad_table_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadTableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Table Api Cad Table Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "summary": "Mcp Streamable Http",
+        "operationId": "mcp_streamable_http_mcp_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BatchRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "variants": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Variants"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputs"
+          },
+          "formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Formats"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "BatchRequest"
+      },
+      "Body_api_cad_inspect_api_cad_inspect_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "backend": {
+            "type": "string",
+            "title": "Backend",
+            "default": "auto"
+          },
+          "unit_map_json": {
+            "type": "string",
+            "title": "Unit Map Json",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_cad_inspect_api_cad_inspect_post"
+      },
+      "Body_api_import_ipynb_api_import_ipynb_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_ipynb_api_import_ipynb_post"
+      },
+      "Body_api_import_matlab_api_import_matlab_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_matlab_api_import_matlab_post"
+      },
+      "Body_api_import_mcdx_api_import_mcdx_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_mcdx_api_import_mcdx_post"
+      },
+      "Body_api_import_smath_api_import_smath_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_smath_api_import_smath_post"
+      },
+      "Body_api_import_table_api_import_table_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_table_api_import_table_post"
+      },
+      "Body_api_inspect_mcdx_api_inspect_mcdx_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_inspect_mcdx_api_inspect_mcdx_post"
+      },
+      "CadBatchRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "fcstd_base64": {
+            "type": "string",
+            "title": "Fcstd Base64"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "default": "model.FCStd"
+          },
+          "variants": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Variants"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "output",
+              "input",
+              "all"
+            ],
+            "title": "Role",
+            "default": "output"
+          },
+          "name_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Map"
+          },
+          "unit_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Map"
+          },
+          "emit_macro": {
+            "type": "boolean",
+            "title": "Emit Macro",
+            "default": false
+          },
+          "include_omath": {
+            "type": "boolean",
+            "title": "Include Omath",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet",
+          "fcstd_base64"
+        ],
+        "title": "CadBatchRequest"
+      },
+      "CadDxfRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ibeam",
+              "channel",
+              "angle",
+              "flange",
+              "pipe",
+              "box"
+            ],
+            "title": "Kind"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "include_axes": {
+            "type": "boolean",
+            "title": "Include Axes",
+            "default": true
+          },
+          "include_label": {
+            "type": "boolean",
+            "title": "Include Label",
+            "default": true
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "dxf",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "dxf"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "CadDxfRequest"
+      },
+      "CadExportRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "fcstd",
+              "auto"
+            ],
+            "title": "Format",
+            "default": "auto"
+          },
+          "fcstd_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fcstd Base64"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "default": "model.FCStd"
+          },
+          "target_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Path"
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "kompas3d",
+              "freecad",
+              "json"
+            ],
+            "title": "Backend",
+            "default": "auto"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "output",
+              "input",
+              "all"
+            ],
+            "title": "Role",
+            "default": "output"
+          },
+          "name_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Map"
+          },
+          "unit_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Map"
+          },
+          "rebuild": {
+            "type": "boolean",
+            "title": "Rebuild",
+            "default": true
+          },
+          "save": {
+            "type": "boolean",
+            "title": "Save",
+            "default": true
+          },
+          "emit_macro": {
+            "type": "boolean",
+            "title": "Emit Macro",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "CadExportRequest"
+      },
+      "CadImportRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "fcstd_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fcstd Base64"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "source_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Path"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "default": "model.FCStd"
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "kompas3d",
+              "freecad",
+              "json"
+            ],
+            "title": "Backend",
+            "default": "auto"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "name_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Map"
+          },
+          "unit_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Map"
+          },
+          "only_inputs": {
+            "type": "boolean",
+            "title": "Only Inputs",
+            "default": true
+          },
+          "recalculate": {
+            "type": "boolean",
+            "title": "Recalculate",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "CadImportRequest"
+      },
+      "CadOpenScadRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "generic",
+              "shaft",
+              "flange",
+              "ibeam",
+              "plate"
+            ],
+            "title": "Template",
+            "default": "generic"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "output",
+              "input",
+              "all"
+            ],
+            "title": "Role",
+            "default": "all"
+          },
+          "unit_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Map"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "scad",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "scad"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "CadOpenScadRequest"
+      },
+      "CadStlRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "shaft",
+              "ibeam",
+              "flange",
+              "plate"
+            ],
+            "title": "Kind"
+          },
+          "worksheet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Worksheet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "binary": {
+            "type": "boolean",
+            "title": "Binary",
+            "default": false
+          },
+          "segments": {
+            "type": "integer",
+            "title": "Segments",
+            "default": 32
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "stl",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "stl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "CadStlRequest"
+      },
+      "CadTableRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "solidworks",
+              "inventor",
+              "tflex"
+            ],
+            "title": "Format"
+          },
+          "file_format": {
+            "type": "string",
+            "enum": [
+              "txt",
+              "xlsx",
+              "xml",
+              "auto"
+            ],
+            "title": "File Format",
+            "default": "auto"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "output",
+              "input",
+              "all"
+            ],
+            "title": "Role",
+            "default": "all"
+          },
+          "unit_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Map"
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variants"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "file",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "file"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet",
+          "format"
+        ],
+        "title": "CadTableRequest"
+      },
+      "CadTemplateRequest": {
+        "properties": {
+          "container": {
+            "type": "string",
+            "enum": [
+              "both",
+              "spreadsheet",
+              "varset",
+              "partdesign"
+            ],
+            "title": "Container",
+            "default": "both"
+          },
+          "overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrides"
+          },
+          "emit_macro": {
+            "type": "boolean",
+            "title": "Emit Macro",
+            "default": false
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "fcstd",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "fcstd"
+          }
+        },
+        "type": "object",
+        "title": "CadTemplateRequest"
+      },
+      "DesignCheck": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "expression": {
+            "type": "string",
+            "title": "Expression"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "inequality",
+              "verdict",
+              "utilization",
+              "safety_factor"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL"
+            ],
+            "title": "Status"
+          },
+          "value": {
+            "title": "Value"
+          },
+          "display_value": {
+            "type": "string",
+            "title": "Display Value",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "utilization_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utilization Pct"
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "expression",
+          "kind",
+          "status"
+        ],
+        "title": "DesignCheck",
+        "description": "A single normative engineering verification check extracted from a worksheet."
+      },
+      "DesignChecksReport": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "total_checks": {
+            "type": "integer",
+            "title": "Total Checks",
+            "default": 0
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed",
+            "default": 0
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "default": 0
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "max_utilization_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Utilization Pct"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DesignCheck"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "title": "DesignChecksReport",
+        "description": "Structured summary table of all normative Design Checks in a calculation sheet."
+      },
+      "DiffRequest": {
+        "properties": {
+          "old_worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "new_worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "include_unchanged": {
+            "type": "boolean",
+            "title": "Include Unchanged",
+            "default": true
+          },
+          "format": {
+            "type": "string",
+            "title": "Format",
+            "default": "json"
+          }
+        },
+        "type": "object",
+        "required": [
+          "old_worksheet",
+          "new_worksheet"
+        ],
+        "title": "DiffRequest"
+      },
+      "EvalResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "value": {
+            "title": "Value"
+          },
+          "display_value": {
+            "type": "string",
+            "title": "Display Value",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "latex": {
+            "type": "string",
+            "title": "Latex",
+            "default": ""
+          },
+          "substitution_latex": {
+            "type": "string",
+            "title": "Substitution Latex",
+            "default": ""
+          },
+          "symbolic_latex": {
+            "type": "string",
+            "title": "Symbolic Latex",
+            "default": ""
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "plot_svg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plot Svg"
+          },
+          "plot_series": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plot Series"
+          },
+          "plot_grid": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plot Grid"
+          },
+          "stdout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stdout"
+          },
+          "solved_variables": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved Variables"
+          }
+        },
+        "type": "object",
+        "title": "EvalResult",
+        "description": "Evaluation output attached to a region after reactive calculation."
+      },
+      "GostStamp": {
+        "properties": {
+          "document_code": {
+            "type": "string",
+            "title": "Document Code",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "organization": {
+            "type": "string",
+            "title": "Organization",
+            "default": ""
+          },
+          "author": {
+            "type": "string",
+            "title": "Author",
+            "default": ""
+          },
+          "checker": {
+            "type": "string",
+            "title": "Checker",
+            "default": ""
+          },
+          "sheet_number": {
+            "type": "integer",
+            "title": "Sheet Number",
+            "default": 1
+          },
+          "sheets_total": {
+            "type": "integer",
+            "title": "Sheets Total",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "GostStamp",
+        "description": "Optional GOST 2.104-2006 / SPDS title block metadata."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "LintIssue": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity"
+          },
+          "region_id": {
+            "type": "string",
+            "title": "Region Id",
+            "default": ""
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page",
+            "default": 1
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "suggestion": {
+            "type": "string",
+            "title": "Suggestion",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "LintIssue",
+        "description": "Single lint finding on an OpenMath calculation sheet."
+      },
+      "LintReport": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "error_count": {
+            "type": "integer",
+            "title": "Error Count",
+            "default": 0
+          },
+          "warning_count": {
+            "type": "integer",
+            "title": "Warning Count",
+            "default": 0
+          },
+          "info_count": {
+            "type": "integer",
+            "title": "Info Count",
+            "default": 0
+          },
+          "region_count": {
+            "type": "integer",
+            "title": "Region Count",
+            "default": 0
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/LintIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "title": "LintReport",
+        "description": "Complete linter report for an engineering calculation worksheet."
+      },
+      "OptimizeConstraintResult": {
+        "properties": {
+          "expr": {
+            "type": "string",
+            "title": "Expr"
+          },
+          "lhs_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lhs Value"
+          },
+          "rhs_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhs Value"
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          },
+          "satisfied": {
+            "type": "boolean",
+            "title": "Satisfied"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expr",
+          "satisfied"
+        ],
+        "title": "OptimizeConstraintResult"
+      },
+      "OptimizeConstraintSpec": {
+        "properties": {
+          "expr": {
+            "type": "string",
+            "title": "Expr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expr"
+        ],
+        "title": "OptimizeConstraintSpec",
+        "description": "Inequality constraint over worksheet outputs/variables (e.g. `util_M <= 0.95`)."
+      },
+      "OptimizeIterationPoint": {
+        "properties": {
+          "step": {
+            "type": "integer",
+            "title": "Step"
+          },
+          "vars": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Vars"
+          },
+          "objective": {
+            "type": "number",
+            "title": "Objective"
+          },
+          "feasible": {
+            "type": "boolean",
+            "title": "Feasible"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step",
+          "vars",
+          "objective",
+          "feasible"
+        ],
+        "title": "OptimizeIterationPoint"
+      },
+      "OptimizeRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "objective": {
+            "type": "string",
+            "title": "Objective"
+          },
+          "sense": {
+            "type": "string",
+            "enum": [
+              "minimize",
+              "maximize"
+            ],
+            "title": "Sense",
+            "default": "minimize"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/OptimizeVarSpec"
+            },
+            "type": "array",
+            "title": "Variables"
+          },
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/OptimizeConstraintSpec"
+            },
+            "type": "array",
+            "title": "Constraints"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "slsqp",
+              "nelder-mead",
+              "differential_evolution"
+            ],
+            "title": "Method",
+            "default": "auto"
+          },
+          "max_iter": {
+            "type": "integer",
+            "title": "Max Iter",
+            "default": 80
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed",
+            "default": 42
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet",
+          "objective"
+        ],
+        "title": "OptimizeRequest",
+        "description": "JSON contract for `POST /api/optimize` (UI OptimizeModal & API)."
+      },
+      "OptimizeResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "feasible": {
+            "type": "boolean",
+            "title": "Feasible"
+          },
+          "sense": {
+            "type": "string",
+            "enum": [
+              "minimize",
+              "maximize"
+            ],
+            "title": "Sense"
+          },
+          "objective_name": {
+            "type": "string",
+            "title": "Objective Name"
+          },
+          "objective_unit": {
+            "type": "string",
+            "title": "Objective Unit",
+            "default": ""
+          },
+          "initial_objective": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Objective"
+          },
+          "optimal_objective": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optimal Objective"
+          },
+          "improvement_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Improvement Pct"
+          },
+          "optimal_vars": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Optimal Vars"
+          },
+          "var_units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Var Units"
+          },
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/OptimizeConstraintResult"
+            },
+            "type": "array",
+            "title": "Constraints"
+          },
+          "iterations": {
+            "type": "integer",
+            "title": "Iterations",
+            "default": 0
+          },
+          "evaluations": {
+            "type": "integer",
+            "title": "Evaluations",
+            "default": 0
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/OptimizeIterationPoint"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          },
+          "optimized_worksheet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Worksheet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "feasible",
+          "sense",
+          "objective_name"
+        ],
+        "title": "OptimizeResult",
+        "description": "Structured result returned by `optimize_worksheet` and `POST /api/optimize`."
+      },
+      "OptimizeVarSpec": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "low": {
+            "type": "number",
+            "title": "Low"
+          },
+          "high": {
+            "type": "number",
+            "title": "High"
+          },
+          "initial": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "low",
+          "high"
+        ],
+        "title": "OptimizeVarSpec",
+        "description": "Decision variable bounds and optional unit for worksheet optimization."
+      },
+      "PageSettings": {
+        "properties": {
+          "paper_size": {
+            "type": "string",
+            "enum": [
+              "A4",
+              "Letter"
+            ],
+            "title": "Paper Size",
+            "default": "A4"
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "portrait",
+              "landscape"
+            ],
+            "title": "Orientation",
+            "default": "portrait"
+          },
+          "width_mm": {
+            "type": "number",
+            "title": "Width Mm",
+            "default": 210.0
+          },
+          "height_mm": {
+            "type": "number",
+            "title": "Height Mm",
+            "default": 297.0
+          },
+          "margin_top_mm": {
+            "type": "number",
+            "title": "Margin Top Mm",
+            "default": 15.0
+          },
+          "margin_bottom_mm": {
+            "type": "number",
+            "title": "Margin Bottom Mm",
+            "default": 15.0
+          },
+          "margin_left_mm": {
+            "type": "number",
+            "title": "Margin Left Mm",
+            "default": 20.0
+          },
+          "margin_right_mm": {
+            "type": "number",
+            "title": "Margin Right Mm",
+            "default": 10.0
+          },
+          "show_grid": {
+            "type": "boolean",
+            "title": "Show Grid",
+            "default": true
+          },
+          "grid_step_mm": {
+            "type": "number",
+            "title": "Grid Step Mm",
+            "default": 5.0
+          },
+          "gost_frame": {
+            "type": "boolean",
+            "title": "Gost Frame",
+            "default": false
+          },
+          "gost_stamp": {
+            "$ref": "#/components/schemas/GostStamp"
+          },
+          "precision": {
+            "type": "integer",
+            "title": "Precision",
+            "default": 4
+          },
+          "number_format": {
+            "type": "string",
+            "enum": [
+              "general",
+              "fixed",
+              "scientific",
+              "engineering"
+            ],
+            "title": "Number Format",
+            "default": "general"
+          },
+          "origin": {
+            "type": "integer",
+            "title": "Origin",
+            "default": 0
+          },
+          "header_text": {
+            "type": "string",
+            "title": "Header Text",
+            "default": ""
+          },
+          "footer_text": {
+            "type": "string",
+            "title": "Footer Text",
+            "default": ""
+          },
+          "header_date": {
+            "type": "string",
+            "title": "Header Date",
+            "default": ""
+          },
+          "show_page_numbers": {
+            "type": "boolean",
+            "title": "Show Page Numbers",
+            "default": true
+          },
+          "include_title_page": {
+            "type": "boolean",
+            "title": "Include Title Page",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PageSettings",
+        "description": "Page layout settings for A4 canvas and PDF/DOCX export."
+      },
+      "PortfolioBundleRequest": {
+        "properties": {
+          "worksheets": {
+            "items": {
+              "$ref": "#/components/schemas/Worksheet"
+            },
+            "type": "array",
+            "title": "Worksheets"
+          },
+          "include_pdf": {
+            "type": "boolean",
+            "title": "Include Pdf",
+            "default": false
+          },
+          "strict": {
+            "type": "boolean",
+            "title": "Strict",
+            "default": false
+          },
+          "project_title": {
+            "type": "string",
+            "title": "Project Title",
+            "default": "Реестр инженерных расчетов OpenMath"
+          }
+        },
+        "type": "object",
+        "title": "PortfolioBundleRequest"
+      },
+      "Region": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "math",
+              "text",
+              "table",
+              "plot",
+              "solve",
+              "program",
+              "area"
+            ],
+            "title": "Kind",
+            "default": "math"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page",
+            "default": 1
+          },
+          "x": {
+            "type": "number",
+            "title": "X",
+            "default": 25.0
+          },
+          "y": {
+            "type": "number",
+            "title": "Y",
+            "default": 20.0
+          },
+          "width": {
+            "type": "number",
+            "title": "Width",
+            "default": 165.0
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "expression": {
+            "type": "string",
+            "title": "Expression",
+            "default": ""
+          },
+          "latex": {
+            "type": "string",
+            "title": "Latex",
+            "default": ""
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "define",
+              "eval",
+              "define_eval",
+              "symbolic"
+            ],
+            "title": "Operator",
+            "default": "define"
+          },
+          "result_unit": {
+            "type": "string",
+            "title": "Result Unit",
+            "default": ""
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "alias_role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "input",
+                  "output"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias Role"
+          },
+          "show_substitution": {
+            "type": "boolean",
+            "title": "Show Substitution",
+            "default": true
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "text_style": {
+            "type": "string",
+            "enum": [
+              "title",
+              "heading",
+              "body",
+              "note"
+            ],
+            "title": "Text Style",
+            "default": "body"
+          },
+          "table_name": {
+            "type": "string",
+            "title": "Table Name",
+            "default": ""
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "column_units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Column Units"
+          },
+          "plot_type": {
+            "type": "string",
+            "enum": [
+              "xy",
+              "contour",
+              "surface3d",
+              "quiver",
+              "polar",
+              "histogram",
+              "truss2d",
+              "tornado"
+            ],
+            "title": "Plot Type",
+            "default": "xy"
+          },
+          "plot_title": {
+            "type": "string",
+            "title": "Plot Title",
+            "default": ""
+          },
+          "plot_exprs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plot Exprs"
+          },
+          "plot_secondary_exprs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plot Secondary Exprs"
+          },
+          "plot_markers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plot Markers"
+          },
+          "plot_var": {
+            "type": "string",
+            "title": "Plot Var",
+            "default": "x"
+          },
+          "plot_var_y": {
+            "type": "string",
+            "title": "Plot Var Y",
+            "default": "y"
+          },
+          "x_min": {
+            "type": "string",
+            "title": "X Min",
+            "default": "0"
+          },
+          "x_max": {
+            "type": "string",
+            "title": "X Max",
+            "default": "10"
+          },
+          "y_min": {
+            "type": "string",
+            "title": "Y Min",
+            "default": "-3"
+          },
+          "y_max": {
+            "type": "string",
+            "title": "Y Max",
+            "default": "3"
+          },
+          "x_unit": {
+            "type": "string",
+            "title": "X Unit",
+            "default": ""
+          },
+          "y_unit": {
+            "type": "string",
+            "title": "Y Unit",
+            "default": ""
+          },
+          "y2_unit": {
+            "type": "string",
+            "title": "Y2 Unit",
+            "default": ""
+          },
+          "z_unit": {
+            "type": "string",
+            "title": "Z Unit",
+            "default": ""
+          },
+          "x_label": {
+            "type": "string",
+            "title": "X Label",
+            "default": "x"
+          },
+          "y_label": {
+            "type": "string",
+            "title": "Y Label",
+            "default": "y"
+          },
+          "y2_label": {
+            "type": "string",
+            "title": "Y2 Label",
+            "default": ""
+          },
+          "z_label": {
+            "type": "string",
+            "title": "Z Label",
+            "default": "z"
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples",
+            "default": 120
+          },
+          "log_x": {
+            "type": "boolean",
+            "title": "Log X",
+            "default": false
+          },
+          "log_y": {
+            "type": "boolean",
+            "title": "Log Y",
+            "default": false
+          },
+          "azimuth": {
+            "type": "number",
+            "title": "Azimuth",
+            "default": 40.0
+          },
+          "elevation": {
+            "type": "number",
+            "title": "Elevation",
+            "default": 28.0
+          },
+          "area_title": {
+            "type": "string",
+            "title": "Area Title",
+            "default": "Сворачиваемая область"
+          },
+          "area_collapsed": {
+            "type": "boolean",
+            "title": "Area Collapsed",
+            "default": false
+          },
+          "area_height_mm": {
+            "type": "number",
+            "title": "Area Height Mm",
+            "default": 70.0
+          },
+          "solve_mode": {
+            "type": "string",
+            "enum": [
+              "find",
+              "minimize",
+              "maximize"
+            ],
+            "title": "Solve Mode",
+            "default": "find"
+          },
+          "solve_func_name": {
+            "type": "string",
+            "title": "Solve Func Name",
+            "default": ""
+          },
+          "solve_func_params": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Solve Func Params"
+          },
+          "guesses": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Guesses"
+          },
+          "constraints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Constraints"
+          },
+          "objective": {
+            "type": "string",
+            "title": "Objective",
+            "default": ""
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Targets"
+          },
+          "target_units": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Target Units"
+          },
+          "image_data_uri": {
+            "type": "string",
+            "title": "Image Data Uri",
+            "default": ""
+          },
+          "image_caption": {
+            "type": "string",
+            "title": "Image Caption",
+            "default": ""
+          },
+          "program_lang": {
+            "type": "string",
+            "enum": [
+              "mathcad",
+              "python"
+            ],
+            "title": "Program Lang",
+            "default": "mathcad"
+          },
+          "program_target": {
+            "type": "string",
+            "title": "Program Target",
+            "default": ""
+          },
+          "program_code": {
+            "type": "string",
+            "title": "Program Code",
+            "default": ""
+          },
+          "program_result_unit": {
+            "type": "string",
+            "title": "Program Result Unit",
+            "default": ""
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Region",
+        "description": "A single positioned 2D block on the worksheet canvas."
+      },
+      "ScaffoldCreateRequest": {
+        "properties": {
+          "template": {
+            "type": "string",
+            "title": "Template",
+            "default": "gost-report"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "organization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization"
+          },
+          "document_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Code"
+          }
+        },
+        "type": "object",
+        "title": "ScaffoldCreateRequest"
+      },
+      "SignRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author",
+            "default": ""
+          },
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "default": "Инженер-расчетчик"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "SignRequest"
+      },
+      "UnitConvertRequest": {
+        "properties": {
+          "expr": {
+            "type": "string",
+            "title": "Expr"
+          },
+          "to": {
+            "type": "string",
+            "title": "To"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expr",
+          "to"
+        ],
+        "title": "UnitConvertRequest"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VerifyRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "strict": {
+            "type": "boolean",
+            "title": "Strict",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "VerifyRequest"
+      },
+      "Worksheet": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version",
+            "default": "1.0"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": "Untitled Engineering Calculation"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "page_settings": {
+            "$ref": "#/components/schemas/PageSettings"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/Region"
+            },
+            "type": "array",
+            "title": "Regions"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "title": "Worksheet",
+        "description": "Top-level OpenMath calculation sheet (.omath.json)."
+      }
+    }
+  }
+}
