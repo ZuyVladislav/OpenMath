@@ -166,9 +166,9 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     # openmath cad dxf
     p_dxf = cad_sub.add_parser(
         "dxf",
-        help="Export a 2D DXF R12 cross-section for GOST profiles (ibeam, channel, angle, flange, pipe, box)",
+        help="Export 2D DXF R12 profiles & layered engineering drawings (ibeam, channel, angle, flange, pipe, box, flange_drawing, beam_elevation)",
     )
-    p_dxf.add_argument("kind", choices=DXF_PROFILE_KINDS, help="GOST profile kind")
+    p_dxf.add_argument("kind", choices=DXF_PROFILE_KINDS, help="GOST profile or drawing kind")
     p_dxf.add_argument("--profile", default=None, help="Standard profile number/size (e.g. 20, 75x6, 108x4)")
     p_dxf.add_argument("--set", dest="params", default="", help="Comma-separated numeric dimension overrides in mm")
     p_dxf.add_argument("-o", "--output", required=True, help="Output .dxf file path")

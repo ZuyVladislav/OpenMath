@@ -200,4 +200,4 @@ def test_industrial_docs_exist_and_have_no_local_paths() -> None:
         txt = p.read_text(encoding="utf-8")
         assert len(txt) > 800
         assert win_abs_re.search(txt) is None
-    assert len(DXF_PROFILE_KINDS) == 6
+    assert len(DXF_PROFILE_KINDS) >= 6

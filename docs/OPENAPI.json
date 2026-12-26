@@ -2531,7 +2531,9 @@
               "angle",
               "flange",
               "pipe",
-              "box"
+              "box",
+              "flange_drawing",
+              "beam_elevation"
             ],
             "title": "Kind"
           },

@@ -13,6 +13,7 @@ from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.checks import extract_design_checks, format_design_checks_text
+from openmath.ci_templates import CI_PROVIDERS, generate_ci_config
 from openmath.config import init_project_config
 from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_worksheets, format_diff_text
 from openmath.doctor import format_doctor_text, run_doctor
@@ -337,6 +338,25 @@ def main(argv: list[str] | None = None) -> int:
     p_tst.add_argument("paths", nargs="*", help="Paths to .omath.test.json files or directories (default: current dir)")
     p_tst.add_argument("--junit-xml", dest="junit_xml", help="Optional path to export JUnit XML report for CI/CD")
     p_tst.add_argument("--json", dest="as_json", action="store_true", help="Print test suite report as JSON")
+
+    # ci-init (CI/CD pipeline generator for engineering repositories)
+    p_ci = sub.add_parser(
+        "ci-init",
+        help="Generate GitHub Actions or GitLab CI verification pipeline (lint, test, audit, bundle)",
+    )
+    p_ci.add_argument(
+        "--provider",
+        required=True,
+        choices=CI_PROVIDERS,
+        help="CI/CD provider: github (.github/workflows/openmath-check.yml) or gitlab (.gitlab-ci.yml)",
+    )
+    p_ci.add_argument("-o", "--output", default=None, help="Optional custom output file path")
+    p_ci.add_argument("--sheets-dir", dest="sheets_dir", default="calculations", help="Folder containing calculation sheets")
+    p_ci.add_argument("--suite", dest="suite_path", default="calculations/suite.omath.test.json", help="Regression suite file path")
+    p_ci.add_argument("--bundle-dir", dest="bundle_dir", default="dist/openmath-bundle", help="Bundle output directory in CI")
+    p_ci.add_argument("--project-name", dest="project_name", default="Engineering Calculations", help="Project title in CI report")
+    p_ci.add_argument("--python-version", dest="python_version", default="3.11", help="Python version in CI runner (default: 3.11)")
+    p_ci.add_argument("--json", dest="as_json", action="store_true", help="Print generation summary as JSON")
 
     # cad
     register_cad_subparser(sub)
@@ -759,6 +779,28 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_sheet_tests_text(rep))
         return 0 if rep.ok else 1
+
+    if args.command == "ci-init":
+        try:
+            info = generate_ci_config(
+                args.provider,
+                args.output,
+                python_version=args.python_version,
+                sheets_dir=args.sheets_dir,
+                suite_path=args.suite_path,
+                bundle_dir=args.bundle_dir,
+                project_name=args.project_name,
+                write=True,
+            )
+        except ValueError as exc:
+            print(f"CI template error: {exc}", file=sys.stderr)
+            return 2
+        if args.as_json:
+            summary = {k: v for k, v in info.items() if k != "content"}
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print(f"Generated {info['provider']} CI pipeline ({info['size_bytes']} bytes): {info['output_path']}")
+        return 0
 
     if args.command == "cad":
         return handle_cad_command(args)
