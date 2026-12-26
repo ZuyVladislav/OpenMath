@@ -327,6 +327,7 @@ export const App: React.FC = () => {
   const [showHistory, setShowHistory] = useState(false);
   const [splitPdf, setSplitPdf] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
+  const [lockLayout, setLockLayout] = useState(false);
   const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
   const [darkTheme, setDarkTheme] = useState<boolean>(() => {
     try {
@@ -1308,6 +1309,7 @@ export const App: React.FC = () => {
         } else if (
           !ctrl &&
           !e.altKey &&
+          !lockLayout &&
           selectedIds.length > 0 &&
           (e.key === "ArrowUp" ||
             e.key === "ArrowDown" ||
@@ -1348,6 +1350,7 @@ export const App: React.FC = () => {
     worksheet,
     selectedId,
     selectedIds,
+    lockLayout,
     cursor,
     searchOpen,
     showErrorsPanel,
@@ -2461,6 +2464,23 @@ export const App: React.FC = () => {
         run: () => setShowSignoff(true),
       },
       {
+        id: "lock_layout",
+        labelRu: "Закрепить / разблокировать макет листа (🔒 Lock Layout)",
+        labelEn: "Toggle Lock Sheet Layout (Protect A4 Positions)",
+        keywords: "lock layout freeze position protect закрепить макет замок защита вёрстки",
+        run: () => {
+          setLockLayout((prev) => {
+            const next = !prev;
+            showToast(
+              next
+                ? "Макет закреплён — блоки защищены от случайного сдвига"
+                : "Макет разблокирован — перемещение блоков включено"
+            );
+            return next;
+          });
+        },
+      },
+      {
         id: "report_mode",
         labelRu: "Переключить режим чистого отчёта / печати A4",
         labelEn: "Toggle Report / Clean A4 Print Mode",
@@ -3413,6 +3433,25 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                className={`om-tool ${lockLayout ? "om-tool-active" : ""}`}
+                aria-pressed={lockLayout}
+                title="Запретить перетаскивание и сдвиг блоков стрелками, оставив редактирование формул"
+                onClick={() => {
+                  setLockLayout((prev) => {
+                    const next = !prev;
+                    showToast(
+                      next
+                        ? "Макет закреплён — блоки защищены от сдвига"
+                        : "Макет разблокирован"
+                    );
+                    return next;
+                  });
+                }}
+              >
+                {lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}
+              </button>
+              <button
+                type="button"
                 className={`om-tool ${autoReflow ? "om-tool-active" : ""}`}
                 onClick={() => setAutoReflow((v) => !v)}
               >
@@ -3855,6 +3894,7 @@ export const App: React.FC = () => {
           zoom={zoom}
           minPages={minPages}
           showRulers={showRulers && !reportMode}
+          lockLayout={lockLayout}
           sliderRegionIds={reportMode ? undefined : sliderRegionIds}
           onToggleSlider={reportMode ? undefined : handleToggleSlider}
           onOpenContextMenu={reportMode ? undefined : setContextMenu}
@@ -3973,6 +4013,28 @@ export const App: React.FC = () => {
               }}
             >
               {Math.abs(zoom - 1.0) > 0.02 ? "100%" : t("nav.fitWidth")}
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              data-testid="lock-layout-btn"
+              className={`om-statusbar-btn ${lockLayout ? "om-statusbar-btn-active" : ""}`}
+              aria-pressed={lockLayout}
+              aria-label="Закрепить макет листа (Lock Layout)"
+              title="Закрепить макет A4: запретить случайное перетаскивание и сдвиг стрелками, оставив редактирование формул"
+              onClick={() => {
+                setLockLayout((prev) => {
+                  const next = !prev;
+                  showToast(
+                    next
+                      ? "Макет закреплён — блоки защищены от сдвига"
+                      : "Макет разблокирован"
+                  );
+                  return next;
+                });
+              }}
+            >
+              {lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}
             </button>
             <span>·</span>
             <span>{displayStatus}</span>
