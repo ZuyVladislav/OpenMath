@@ -3446,4 +3446,68 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W49: Interactive BearingWizardModal (GOST 8338 307 L10h + SVG cross-section + insert) and 0 horizontal ribbon overflow at 1280x800", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Verify 0 horizontal overflow on top ribbon & Math tab at 1280x800
+    const overflow = await page.evaluate(() => {
+      const check = (sel: string) => {
+        const el = document.querySelector(sel) as HTMLElement | null;
+        return el ? el.scrollWidth - el.clientWidth : 0;
+      };
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ribbon: check(".om-ribbon"),
+        ribbonTop: check(".om-ribbon-top"),
+        ribbonTabs: check(".om-ribbon-tabs"),
+        ribbonBar: check(".om-ribbon-bar"),
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.ribbon).toBeLessThanOrEqual(1);
+    expect(overflow.ribbonTop).toBeLessThanOrEqual(1);
+    expect(overflow.ribbonTabs).toBeLessThanOrEqual(1);
+    expect(overflow.ribbonBar).toBeLessThanOrEqual(1);
+
+    // 2. Open BearingWizardModal -> pick 307 -> verify L10h=39034 & SVG cross-section -> "+ Вставить на лист"
+    await page.getByRole("button", { name: "◎ Подшипник" }).click();
+    const brgDialog = page.getByRole("dialog", {
+      name: "Калькулятор подшипников качения (ГОСТ 8338 / ISO 281)",
+    });
+    await expect(brgDialog).toBeVisible();
+    await expect(brgDialog.getByTestId("bearing-svg")).toBeVisible();
+    await brgDialog.getByLabel("Типоразмер ГОСТ 8338").selectOption("307");
+    const resTable = brgDialog.getByTestId("bearing-results");
+    await expect(resTable).toContainText("39034");
+    await expect(resTable).toContainText("PASS");
+
+    await brgDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(brgDialog).toHaveCount(0);
+    await expect(page.locator(".om-math-card", { hasText: /L10_brg/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
