@@ -29,7 +29,7 @@ from scipy import interpolate as sp_interp
 from openmath.engine.builtins_mathcad import make_mathcad_builtins
 from openmath.engine.latex_parser import expr_to_latex, identifier_to_latex, latex_to_expr
 from openmath.engine.plotting import evaluate_plot_region
-from openmath.engine.program import execute_program_block
+from openmath.engine.program import _om_prog_setitem, execute_program_block
 from openmath.engine.solver import execute_solve_block
 from openmath.models import EvalResult, Region, Worksheet
 from openmath.units import (
@@ -743,7 +743,7 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     return s
 
 
-_CALCULUS_CALL_NAMES = frozenset(("integrate", "diff", "summation", "mproduct"))
+_CALCULUS_CALL_NAMES = frozenset(("integrate", "diff", "summation", "mproduct", "root"))
 
 
 def _eval_calculus_calls(
@@ -834,6 +834,68 @@ def _eval_calculus_calls(
                 sym_expr = sp.sympify(body_src)
                 return sp.diff(sym_expr, sym_x)
 
+        if fname == "root" and len(tree.body.args) in (2, 4):
+            from scipy import optimize as sp_opt
+
+            expr_node = tree.body.args[0]
+            var_name = ast.unparse(tree.body.args[1]).strip()
+            expr_tree = ast.Expression(body=expr_node)
+            ast.fix_missing_locations(expr_tree)
+            expr_src = ast.unparse(expr_node)
+            dv_r = defined_vars | {var_name}
+            use_fast_r = not any(k in expr_src for k in ("summation(", "mproduct(", "integrate(", "diff(", "root("))
+
+            if len(tree.body.args) == 4:
+                a_val = _eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)
+                b_val = _eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars)
+                x_unit = a_val.units if isinstance(a_val, pint.Quantity) else (b_val.units if isinstance(b_val, pint.Quantity) else None)
+                a_num = float(a_val.to(x_unit).magnitude) if (x_unit is not None and isinstance(a_val, pint.Quantity)) else float(a_val)
+                b_num = float(b_val.to(x_unit).magnitude) if (x_unit is not None and isinstance(b_val, pint.Quantity)) else float(b_val)
+                le_r = dict(env)
+
+                def _f_root(xv: float) -> float:
+                    le_r[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
+                    yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
+                    if isinstance(yv, pint.Quantity):
+                        yv = yv.magnitude
+                    if isinstance(yv, complex):
+                        yv = yv.real
+                    return float(yv)
+
+                fa, fb = _f_root(a_num), _f_root(b_num)
+                if abs(fa) < 1e-12:
+                    r_sol = a_num
+                elif abs(fb) < 1e-12:
+                    r_sol = b_num
+                elif fa * fb < 0.0:
+                    r_sol = float(sp_opt.brentq(_f_root, a_num, b_num, xtol=1e-10, maxiter=200))
+                else:
+                    res_opt = sp_opt.minimize_scalar(lambda xv: abs(_f_root(xv)), bounds=(min(a_num, b_num), max(a_num, b_num)), method="bounded")
+                    r_sol = float(res_opt.x)
+                return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
+
+            # 2-argument Mathcad root(expr, var) using current env[var] as initial guess
+            if var_name not in env:
+                raise NameError(f"Initial guess variable '{var_name}' is not defined for root({expr_src}, {var_name})")
+            x0_raw = env[var_name]
+            x_unit = x0_raw.units if isinstance(x0_raw, pint.Quantity) else None
+            x0_num = float(x0_raw.magnitude) if isinstance(x0_raw, pint.Quantity) else float(x0_raw)
+            le_r = dict(env)
+
+            def _f_root2(xv: Any) -> float:
+                xv_s = float(np.asarray(xv, dtype=float).ravel()[0])
+                le_r[var_name] = ureg.Quantity(xv_s, x_unit) if x_unit is not None else xv_s
+                yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
+                if isinstance(yv, pint.Quantity):
+                    yv = yv.magnitude
+                if isinstance(yv, complex):
+                    yv = yv.real
+                return float(yv)
+
+            r_arr = sp_opt.fsolve(_f_root2, x0_num, full_output=False)
+            r_sol = float(np.asarray(r_arr, dtype=float).ravel()[0])
+            return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
+
         if fname in ("summation", "mproduct") and len(tree.body.args) in (2, 4):
             is_prod = fname == "mproduct"
             body_node = tree.body.args[0]
@@ -923,17 +985,36 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 return not operand
             raise ValueError(f"Unsupported unary operator: {type(node.op).__name__}")
         if isinstance(node, ast.BoolOp):
+            def _to_bool_or_arr(v_eval: Any) -> Any:
+                raw_v = v_eval.magnitude if isinstance(v_eval, pint.Quantity) else v_eval
+                if isinstance(raw_v, np.ndarray):
+                    if raw_v.size == 1:
+                        return bool(raw_v.ravel()[0])
+                    return np.asarray(raw_v, dtype=bool)
+                return bool(raw_v)
+
             if isinstance(node.op, ast.And):
-                res = True
+                acc: Any = True
                 for v in node.values:
-                    if not bool(_visit(v)):
-                        return False
-                return res
+                    cur = _to_bool_or_arr(_visit(v))
+                    if isinstance(acc, np.ndarray) or isinstance(cur, np.ndarray):
+                        acc = np.logical_and(acc, cur)
+                    else:
+                        if not cur:
+                            return False
+                        acc = True
+                return acc
             if isinstance(node.op, ast.Or):
+                acc_o: Any = False
                 for v in node.values:
-                    if bool(_visit(v)):
-                        return True
-                return False
+                    cur = _to_bool_or_arr(_visit(v))
+                    if isinstance(acc_o, np.ndarray) or isinstance(cur, np.ndarray):
+                        acc_o = np.logical_or(acc_o, cur)
+                    else:
+                        if cur:
+                            return True
+                        acc_o = False
+                return acc_o
             raise ValueError(f"Unsupported boolean operator: {type(node.op).__name__}")
         if isinstance(node, ast.BinOp):
             left = _visit(node.left)
@@ -982,11 +1063,15 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     return _object_array_scale(left, right, op="mul", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
                     return _object_array_scale(right, left, op="mul", left_scalar=True)
-                # Mathcad `20 * min` where `min` resolves to builtin `_mc_min` instead of unit `minute`
+                # Mathcad `20 * min` / `72 * sec` where `min`/`sec` resolve to builtins instead of time units
                 if right is _mc_min:
                     right = ureg.Quantity(1.0, "minute")
+                elif isinstance(node.right, ast.Name) and node.right.id == "sec" and callable(right):
+                    right = ureg.Quantity(1.0, "s")
                 if left is _mc_min:
                     left = ureg.Quantity(1.0, "minute")
+                elif isinstance(node.left, ast.Name) and node.left.id == "sec" and callable(left):
+                    left = ureg.Quantity(1.0, "s")
                 return left * right
             if isinstance(node.op, ast.MatMult):
                 return _matmul_any(left, right)
@@ -995,8 +1080,12 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     return left / ureg.Quantity(1.0, f"delta_{right.unit_name}")
                 if right is _mc_min:
                     right = ureg.Quantity(1.0, "minute")
+                elif isinstance(node.right, ast.Name) and node.right.id == "sec" and callable(right):
+                    right = ureg.Quantity(1.0, "s")
                 if left is _mc_min:
                     left = ureg.Quantity(1.0, "minute")
+                elif isinstance(node.left, ast.Name) and node.left.id == "sec" and callable(left):
+                    left = ureg.Quantity(1.0, "s")
                 if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
                     return _object_array_scale(left, right, op="div", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
@@ -1007,6 +1096,10 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             if isinstance(node.op, ast.Mod):
                 return left % right
             if isinstance(node.op, ast.Pow):
+                if isinstance(node.left, ast.Name) and node.left.id == "sec" and callable(left):
+                    left = ureg.Quantity(1.0, "s")
+                elif left is _mc_min:
+                    left = ureg.Quantity(1.0, "minute")
                 if isinstance(right, pint.Quantity):
                     if not right.dimensionless:
                         raise pint.DimensionalityError(right.units, "dimensionless")
@@ -1101,7 +1194,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 vec_env["__vectorize_mode__"] = True
                 inner_src = ast.unparse(node.args[0])
                 return _eval_ast_expr(inner_src, vec_env, defined_vars)
-            if isinstance(node.func, ast.Name) and node.func.id in ("summation", "mproduct", "integrate", "diff"):
+            if isinstance(node.func, ast.Name) and node.func.id in _CALCULUS_CALL_NAMES:
                 sub_res = _eval_calculus_calls(ast.unparse(node), env, defined_vars)
                 if sub_res is not None:
                     return sub_res
@@ -1615,6 +1708,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     env = _make_base_env(origin=origin)
     defined_vars: set[str] = set()
     range_vars: set[str] = set()
+    plot_time_used = 0.0
 
     _helper_pre_cache: dict[tuple[str, int, tuple[str, ...]], tuple[str, set[str]]] = {}
 
@@ -1917,17 +2011,14 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
                             else:
-                                pos = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_expr, defined_vars), env, defined_vars))))) - orig
+                                pos_idx = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_expr, defined_vars), env, defined_vars)))))
                                 val_i = _eval_ast_expr(preprocess_expression(rhs, defined_vars), env, defined_vars)
-                                existing = env.get(arr_name)
-                                cur_list = list(existing.ravel()) if isinstance(existing, np.ndarray) else []
-                                while len(cur_list) <= pos:
-                                    cur_list.append(0.0)
-                                cur_list[pos] = float(val_i.magnitude) if isinstance(val_i, pint.Quantity) else val_i
-                                out_arr = np.array(cur_list, dtype=float if all(isinstance(x, (int, float)) for x in cur_list) else object)
+                                out_arr = _om_prog_setitem(env.get(arr_name), pos_idx, val_i, orig)
                                 env[arr_name] = out_arr
                                 defined_vars.add(arr_name)
-                                jval, disp, u_short, res_tex = _format_value(out_arr, region.result_unit, precision, env)
+                                jval, disp, u_short, res_tex = _format_value(
+                                    val_i, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                                )
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
                         elif len(idx_exprs) == 2:
@@ -2040,6 +2131,55 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 )
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
+                            else:
+                                # Scalar 2D element assignment (e.g. `D[0, 0] := val`, `D[1, 2] := val`)
+                                p1_idx = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(ie1, defined_vars), env, defined_vars)))))
+                                p2_idx = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(ie2, defined_vars), env, defined_vars)))))
+                                val_ij = _eval_ast_expr(preprocess_expression(rhs, defined_vars), env, defined_vars)
+                                out_mat = _om_prog_setitem(env.get(arr_name), (p1_idx, p2_idx), val_ij, orig)
+                                env[arr_name] = out_mat
+                                defined_vars.add(arr_name)
+                                jval, disp, u_short, res_tex = _format_value(
+                                    val_ij, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                                )
+                                region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                                continue
+
+                    # Destructuring vector/matrix assignment: e.g. `matrix([[e], [kx], [ky]]) := E[j]`
+                    if lhs.startswith("matrix(") and lhs.endswith(")"):
+                        pre_rhs = preprocess_expression(rhs, defined_vars)
+                        val = _eval_ast_expr(pre_rhs, env, defined_vars)
+                        rhs_u = val.units if isinstance(val, pint.Quantity) else None
+                        rhs_arr = np.asarray(val.magnitude if isinstance(val, pint.Quantity) else val, dtype=object)
+                        lhs_ast = ast.parse(lhs, mode="eval").body
+                        if isinstance(lhs_ast, ast.Call) and lhs_ast.args and isinstance(lhs_ast.args[0], ast.List):
+                            flat_els = rhs_arr.ravel()
+                            flat_i = 0
+                            for r_i, row_node in enumerate(lhs_ast.args[0].elts):
+                                if isinstance(row_node, ast.List):
+                                    for c_i, cell_node in enumerate(row_node.elts):
+                                        if isinstance(cell_node, ast.Name):
+                                            vname = unicodedata.normalize("NFKC", cell_node.id)
+                                            if rhs_arr.ndim == 2 and r_i < rhs_arr.shape[0] and c_i < rhs_arr.shape[1]:
+                                                el = rhs_arr[r_i, c_i]
+                                            elif flat_i < flat_els.size:
+                                                el = flat_els[flat_i]
+                                            else:
+                                                continue
+                                            flat_i += 1
+                                            if isinstance(el, np.generic):
+                                                el = el.item()
+                                            env[vname] = (
+                                                get_ureg().Quantity(el, rhs_u)
+                                                if (rhs_u is not None and not isinstance(el, pint.Quantity))
+                                                else el
+                                            )
+                                            defined_vars.add(vname)
+                        jval, disp, u_short, res_tex = _format_value(
+                            val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                        )
+                        region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                        continue
 
                     # User-defined function f(x) := ...
                     fn_sig = _parse_user_function(lhs)
@@ -2274,7 +2414,21 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "plot":
             try:
-                series, svg, plot_grid = evaluate_plot_region(region, _eval_helper, env)
+                if plot_time_used > 5.0:
+                    region.result = EvalResult(ok=False, error="Worksheet plot rendering exceeded 5.0s cumulative budget")
+                    continue
+                t0_plot = time.monotonic()
+                per_plot_limit = min(2.5, max(0.4, 5.0 - plot_time_used))
+
+                def _plot_eval_helper(raw_expr: str, custom_env: dict[str, Any]) -> Any:
+                    if (time.monotonic() - t0_plot) > per_plot_limit:
+                        raise RuntimeError("Plot evaluation exceeded time budget")
+                    return _eval_helper(raw_expr, custom_env)
+
+                try:
+                    series, svg, plot_grid = evaluate_plot_region(region, _plot_eval_helper, env)
+                finally:
+                    plot_time_used += time.monotonic() - t0_plot
                 disp = (
                     f"{region.plot_type} grid"
                     if plot_grid is not None

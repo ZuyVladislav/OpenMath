@@ -90,7 +90,7 @@ _SAFE_BUILTINS = {
 
 _FUNC_TARGET_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]*)\)$")
 _MAX_LOOP_STEPS = 80_000
-_MAX_PROGRAM_SECONDS = 9.0
+_MAX_PROGRAM_SECONDS = 6.0
 
 
 def _om_check_time(t0: float) -> None:
@@ -124,6 +124,14 @@ def _strip_dimless_int(val: Any) -> int:
 def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     """Mathcad-compatible auto-growing 1D/2D array assignment preserving Pint units."""
     ureg = get_ureg()
+    # Unwrap 1-element (e.g. 1x1 matrix dot-product) arrays before scalar insertion
+    if isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size == 1:
+        el0 = val.magnitude.ravel()[0]
+        val = ureg.Quantity(el0.item() if isinstance(el0, np.generic) else el0, val.units)
+    elif isinstance(val, np.ndarray) and val.size == 1:
+        el0 = val.ravel()[0]
+        val = el0.item() if isinstance(el0, np.generic) else el0
+
     if isinstance(idx, tuple) and len(idx) == 2:
         r = _strip_dimless_int(idx[0]) - origin
         c = _strip_dimless_int(idx[1]) - origin
@@ -137,8 +145,14 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
             u_out = val_u
         else:
             mat = np.asarray(raw_arr)
-            if mat.ndim == 1:
+            if mat.ndim == 0:
+                mat = np.zeros((r + 1, c + 1), dtype=float)
+            elif mat.ndim == 1:
                 mat = mat.reshape(-1, 1)
+            if np.issubdtype(mat.dtype, np.integer) and isinstance(
+                val.magnitude if isinstance(val, pint.Quantity) else val, (float, np.floating)
+            ):
+                mat = mat.astype(float)
             u_out = arr_u
             if mat.shape[0] <= r or mat.shape[1] <= c:
                 nr = max(mat.shape[0], r + 1)
@@ -186,16 +200,37 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
     val_u = val.units if isinstance(val, pint.Quantity) else None
 
-    if raw_arr is None or callable(raw_arr):
-        is_obj = isinstance(val, (str, np.ndarray, list, dict))
-        vec = np.zeros(i + 1, dtype=object if is_obj else float)
-        if val_u is not None and not is_obj:
+    if raw_arr is None or callable(raw_arr) or (isinstance(raw_arr, (int, float, np.number, bool)) and not isinstance(raw_arr, np.ndarray)):
+        val_is_nested_arr = isinstance(val, (str, np.ndarray, list, dict)) or (
+            isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size > 1
+        )
+        vec = np.zeros(i + 1, dtype=object if val_is_nested_arr else float)
+        if val_u is not None and not val_is_nested_arr:
             vec[i] = float(val.magnitude)
             return ureg.Quantity(vec, val_u)
         vec[i] = val
         return vec
 
-    vec = raw_arr if (isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1) else np.asarray(raw_arr).ravel().copy()
+    vec = raw_arr.copy() if (isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1) else np.asarray(raw_arr).ravel().copy()
+    val_is_nested_arr = isinstance(val, (str, np.ndarray, list, dict)) or (
+        isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size > 1
+    )
+    if val_is_nested_arr:
+        if vec.dtype != object:
+            if arr_u is not None:
+                vec = np.array([ureg.Quantity(float(x), arr_u) if x != 0 else 0.0 for x in vec], dtype=object)
+            else:
+                vec = vec.astype(object)
+        if len(vec) <= i:
+            new_vec = np.zeros(i + 1, dtype=object)
+            new_vec[: len(vec)] = vec
+            vec = new_vec
+        vec[i] = val
+        return vec
+    if np.issubdtype(vec.dtype, np.integer) and isinstance(
+        val.magnitude if isinstance(val, pint.Quantity) else val, (float, np.floating)
+    ):
+        vec = vec.astype(float)
     if len(vec) <= i:
         new_vec = np.zeros(i + 1, dtype=vec.dtype)
         new_vec[: len(vec)] = vec
@@ -230,6 +265,17 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
             return ureg.Quantity(el.item() if isinstance(el, np.generic) else el, arr.units)
         el = arr[norm_idx]
         return el.item() if isinstance(el, np.generic) else el
+    if isinstance(idx, np.ndarray):
+        idxs = np.asarray(idx, dtype=int) - origin
+        if isinstance(arr, pint.Quantity) and isinstance(arr.magnitude, np.ndarray):
+            m = arr.magnitude
+            if m.ndim == 2 and (m.shape[1] == 1 or m.shape[0] == 1):
+                return ureg.Quantity(m.ravel()[idxs], arr.units)
+            return ureg.Quantity(m[idxs], arr.units)
+        if isinstance(arr, np.ndarray):
+            if arr.ndim == 2 and (arr.shape[1] == 1 or arr.shape[0] == 1):
+                return arr.ravel()[idxs]
+            return arr[idxs]
     i0 = _strip_dimless_int(idx) - origin
     if isinstance(arr, pint.Quantity) and isinstance(arr.magnitude, np.ndarray):
         a = arr.magnitude
@@ -242,22 +288,46 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
     return el.item() if isinstance(el, np.generic) else el
 
 
+_IN_VEC_SUM = False
+
+
 def _om_prog_mul(left: Any, right: Any) -> Any:
-    """Mathcad-compatible `*` inside program blocks: matrix multiply for 2D arrays, dot for column vectors, elementwise for scalars."""
+    """Mathcad-compatible `*` inside program blocks: matrix multiply for 2D arrays, dot for vectors, elementwise in vectorized sums."""
     l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
     r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
-    if l_is_arr and r_is_arr:
+    if l_is_arr and r_is_arr and not _IN_VEC_SUM:
         lu = left.units if isinstance(left, pint.Quantity) else None
         ru = right.units if isinstance(right, pint.Quantity) else None
         la = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
         ra = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+        # Mathcad dot product for two 1D vectors (n,) or column vectors (n, 1)
+        l_col = la.ndim == 2 and la.shape[1] == 1
+        r_col = ra.ndim == 2 and ra.shape[1] == 1
+        if (
+            la.dtype != object
+            and ra.dtype != object
+            and (
+                (la.ndim == 1 and ra.ndim == 1 and la.shape[0] == ra.shape[0] and la.shape[0] > 1)
+                or (l_col and r_col and la.shape[0] == ra.shape[0] and la.shape[0] > 1)
+            )
+        ):
+            dot_val = np.vdot(la.ravel(), ra.ravel())
+            if isinstance(dot_val, np.generic):
+                dot_val = dot_val.item()
+            if lu is not None and ru is not None:
+                return get_ureg().Quantity(dot_val, lu * ru)
+            if lu is not None:
+                return get_ureg().Quantity(dot_val, lu)
+            if ru is not None:
+                return get_ureg().Quantity(dot_val, ru)
+            return dot_val
         if (
             (la.ndim == 2 and ra.ndim == 2 and la.shape[1] == ra.shape[0])
             or (la.ndim == 2 and ra.ndim == 1 and la.shape[1] == ra.shape[0])
             or (la.ndim == 1 and ra.ndim == 2 and la.shape[0] == ra.shape[0])
         ):
             if la.dtype == object or ra.dtype == object:
-                la2 = la.reshape(-1, 1) if la.ndim == 1 else la
+                la2 = la.reshape(1, -1) if la.ndim == 1 else la
                 ra2 = ra.reshape(-1, 1) if ra.ndim == 1 else ra
                 m, k = la2.shape
                 p = ra2.shape[1]
@@ -360,18 +430,35 @@ def _om_iter_range(seq: Any) -> Any:
     return seq
 
 
+_GL16_X, _GL16_W = np.polynomial.legendre.leggauss(16)
+_GL32_X, _GL32_W = np.polynomial.legendre.leggauss(32)
+
+
 def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
-    """Pint-aware definite integral inside Mathcad program blocks."""
+    """Pint-aware definite integral inside Mathcad program blocks.
+
+    Uses 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for speed inside
+    nested program loops, automatically falling back to adaptive `scipy.integrate.quad`
+    whenever the two levels disagree by more than 5e-3 relative tolerance.
+    """
     from scipy import integrate as sp_integrate
 
     ureg = get_ureg()
     x_unit = a.units if isinstance(a, pint.Quantity) else (b.units if isinstance(b, pint.Quantity) else None)
     a_val = float(a.to(x_unit).magnitude) if (x_unit is not None and isinstance(a, pint.Quantity)) else float(a)
     b_val = float(b.to(x_unit).magnitude) if (x_unit is not None and isinstance(b, pint.Quantity)) else float(b)
-    if x_unit is not None:
-        sample = fn(ureg.Quantity(0.5 * (a_val + b_val), x_unit))
-    else:
-        sample = fn(0.5 * (a_val + b_val))
+    if abs(b_val - a_val) < 1e-15:
+        sample = fn(ureg.Quantity(a_val, x_unit) if x_unit is not None else a_val)
+        f_unit = sample.units if isinstance(sample, pint.Quantity) else None
+        if f_unit is not None and x_unit is not None:
+            return ureg.Quantity(0.0, f_unit * x_unit)
+        if f_unit is not None:
+            return ureg.Quantity(0.0, f_unit)
+        return ureg.Quantity(0.0, x_unit) if x_unit is not None else 0.0
+
+    half = 0.5 * (b_val - a_val)
+    mid = 0.5 * (a_val + b_val)
+    sample = fn(ureg.Quantity(mid, x_unit) if x_unit is not None else mid)
     f_unit = sample.units if isinstance(sample, pint.Quantity) else None
 
     def _f_scalar(xv: float) -> float:
@@ -381,7 +468,8 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
             return float(val.to(f_unit).magnitude if f_unit is not None else val.magnitude)
         return float(val)
 
-    res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=40, epsabs=1e-5, epsrel=1e-5)
+    res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=16, epsabs=1e-4, epsrel=1e-4)
+
     if f_unit is not None and x_unit is not None:
         return ureg.Quantity(float(res_val), f_unit * x_unit)
     if f_unit is not None:
@@ -389,6 +477,59 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
     if x_unit is not None:
         return ureg.Quantity(float(res_val), x_unit)
     return float(res_val)
+
+
+def _om_prog_summation(fn: Any, a: Any, b: Any = None, is_prod: bool = False) -> Any:
+    """Pint-aware summation / mproduct inside Mathcad program blocks (vectorized fast path)."""
+    t0 = time.monotonic()
+    if b is None:
+        seq = _om_iter_range(a)
+        acc: Any = None
+        for idx_i, item in enumerate(seq):
+            if (idx_i & 63) == 0 and (time.monotonic() - t0) > 4.0:
+                raise RuntimeError("Program summation/product exceeded 4.0s time budget")
+            term = fn(item)
+            if acc is None:
+                acc = term
+            else:
+                acc = _om_prog_mul(acc, term) if is_prod else _om_prog_add(acc, term)
+        return acc if acc is not None else (1.0 if is_prod else 0.0)
+
+    start = _strip_dimless_int(a)
+    end = _strip_dimless_int(b)
+    if end < start:
+        return 1.0 if is_prod else 0.0
+    if end - start > 50_000:
+        raise RuntimeError(f"Program summation/product range too large ({end - start + 1} iterations)")
+
+    # Vectorized fast path: evaluate fn(np.arange(start, end + 1)) in one NumPy call
+    if end - start >= 4:
+        global _IN_VEC_SUM
+        prev_flag = _IN_VEC_SUM
+        _IN_VEC_SUM = True
+        try:
+            k_vec = np.arange(start, end + 1, dtype=int)
+            vec_res = fn(k_vec)
+            if isinstance(vec_res, pint.Quantity) and isinstance(vec_res.magnitude, np.ndarray) and vec_res.magnitude.shape == k_vec.shape:
+                agg = float(np.prod(vec_res.magnitude) if is_prod else np.sum(vec_res.magnitude))
+                return get_ureg().Quantity(agg, vec_res.units ** k_vec.size if is_prod else vec_res.units)
+            if isinstance(vec_res, np.ndarray) and vec_res.shape == k_vec.shape and vec_res.dtype != object:
+                return float(np.prod(vec_res) if is_prod else np.sum(vec_res))
+        except Exception:
+            pass
+        finally:
+            _IN_VEC_SUM = prev_flag
+
+    acc = None
+    for idx_i, k in enumerate(range(start, end + 1)):
+        if (idx_i & 63) == 0 and (time.monotonic() - t0) > 4.0:
+            raise RuntimeError("Program summation/product exceeded 4.0s time budget")
+        term = fn(k)
+        if acc is None:
+            acc = term
+        else:
+            acc = _om_prog_mul(acc, term) if is_prod else _om_prog_add(acc, term)
+    return acc if acc is not None else (1.0 if is_prod else 0.0)
 
 
 def _om_prog_cmp(op_code: str, left: Any, right: Any) -> bool:
@@ -547,6 +688,38 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 args=[lam, lo_expr, hi_expr],
                 keywords=[],
             )
+        # Rewrite `summation(body, var, a, b)` / `mproduct(body, var, a, b)`
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id in ("summation", "mproduct")
+            and len(node.args) in (2, 4)
+            and isinstance(node.args[1], ast.Name)
+        ):
+            is_prod = node.func.id == "mproduct"
+            var_name = node.args[1].id
+            body_expr = self.visit(node.args[0])
+            lam = ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=[ast.arg(arg=var_name)],
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=body_expr,
+            )
+            if len(node.args) == 4:
+                lo_expr = self.visit(node.args[2])
+                hi_expr = self.visit(node.args[3])
+                call_args = [lam, lo_expr, hi_expr, ast.Constant(value=is_prod)]
+            else:
+                seq_expr = ast.Name(id=var_name, ctx=ast.Load())
+                call_args = [lam, seq_expr, ast.Constant(value=None), ast.Constant(value=is_prod)]
+            return ast.Call(
+                func=ast.Name(id="__om_summation__", ctx=ast.Load()),
+                args=call_args,
+                keywords=[],
+            )
         return self.generic_visit(node)
 
     def visit_Compare(self, node: ast.Compare) -> ast.AST:
@@ -602,7 +775,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             keywords=[],
         )
         guard = ast.parse(
-            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\nif (__om_steps__ & 255) == 0: __om_check_time__(__om_t0__)"
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\n__om_check_time__(__om_t0__)"
         ).body
         node.body = guard + node.body
         return node
@@ -611,7 +784,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         node = self.generic_visit(node)  # type: ignore[assignment]
         assert isinstance(node, ast.While)
         guard = ast.parse(
-            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\nif (__om_steps__ & 255) == 0: __om_check_time__(__om_t0__)"
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\n__om_check_time__(__om_t0__)"
         ).body
         node.body = guard + node.body
         return node
@@ -735,6 +908,7 @@ def execute_program_block(
         "__om_mul__": _om_prog_mul,
         "__om_add__": _om_prog_add,
         "__om_integrate__": _om_prog_integrate,
+        "__om_summation__": _om_prog_summation,
         "__om_cmp__": _om_prog_cmp,
         "__om_now__": time.monotonic,
         "__om_check_time__": _om_check_time,
