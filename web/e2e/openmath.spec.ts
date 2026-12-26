@@ -2454,4 +2454,82 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W35: ISO 286 Fits Calculator with SVG tolerance diagram & insert, VariablesDrawer units filter + CSV download, and 200+ Handbook functions", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open ISO 286 Fits Calculator -> verify Ø50 H7/g6 SVG tolerance zone diagram & exact table values -> Insert on Sheet
+    const countBeforeFit = await page.locator(".om-region").count();
+    await page.getByRole("button", { name: "Ø Посадки" }).click();
+    const fitsDialog = page.getByRole("dialog", { name: "Посадки и допуски ГОСТ 25346 / ISO 286" });
+    await expect(fitsDialog).toBeVisible();
+    await expect(fitsDialog).toHaveAttribute("aria-modal", "true");
+    await expect(fitsDialog.getByTestId("fits-svg-diagram").locator("svg rect")).toHaveCount(2);
+    await expect(fitsDialog.getByTestId("fits-summary-table")).toContainText("ES = +25 мкм");
+    await expect(fitsDialog.getByTestId("fits-summary-table")).toContainText("es = -9 мкм");
+    await expect(fitsDialog.getByTestId("fits-summary-table")).toContainText("S_max = +50 мкм");
+
+    // Switch shaft to p6 (interference fit) -> verify N_max updates
+    await fitsDialog.getByLabel("Поле допуска вала").selectOption("p6");
+    await expect(fitsDialog).toContainText("Посадка с натягом");
+    await fitsDialog.getByLabel("Поле допуска вала").selectOption("g6");
+
+    await fitsDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(fitsDialog).toHaveCount(0);
+    await expect(page.locator(".om-region")).toHaveCount(countBeforeFit + 1, { timeout: 8_000 });
+
+    // 2. Open VariablesDrawer -> test "С единицами" filter, search, and ↓ CSV download
+    await page.getByRole("button", { name: /Переменные \(\d+\)/ }).click();
+    const varsDrawer = page.getByLabel("Переменные листа");
+    await expect(varsDrawer).toBeVisible();
+    await varsDrawer.getByRole("button", { name: /С единицами/ }).click();
+    await varsDrawer.locator(".om-fn-search-input").fill("sigma");
+    await expect(varsDrawer).toContainText("152.7");
+
+    const csvDlPromise = page.waitForEvent("download");
+    await varsDrawer.getByRole("button", { name: "↓ CSV" }).click();
+    const csvDl = await csvDlPromise;
+    expect(csvDl.suggestedFilename().toLowerCase()).toMatch(/\.csv$/);
+    await varsDrawer.getByRole("button", { name: "✕" }).click();
+
+    // 3. Verify 200+ functions milestone (204) & W29/W40 entries in HandbookModal
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    await expect(hbDialog).toContainText(/Всего функций:\s*20[4-9]|Всего функций:\s*2[1-9]\d/);
+
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "iso286_fit",
+      "battery_pack_design",
+      "fem_truss_3d",
+      "lqr_gain",
+      "kalman_filter_1d",
+      "freqz_response",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
