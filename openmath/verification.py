@@ -11,7 +11,6 @@ from __future__ import annotations
 import math
 import pathlib
 import platform
-import re
 import time
 from typing import Any
 
@@ -46,31 +45,8 @@ class VerificationBookReport(BaseModel):
     cases: list[VerificationCaseResult] = Field(default_factory=list)
 
 
-def _extract_numeric_field_from_repr(text: str, field: str) -> float:
-    """Safely extract a scalar numeric field from a dict repr string (NumPy 1.x/2.x & Pint Quantity safe)."""
-    pattern = re.compile(
-        rf"""['"]{re.escape(field)}['"]\s*:\s*"""
-        r"""(?:<Quantity\(\s*)?"""
-        r"""(?:(?:np\.|numpy\.)?(?:float\d*|int\d*)\(\s*)?"""
-        r"""([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"""
-    )
-    m = pattern.search(text)
-    if not m:
-        raise KeyError(f"Numeric field '{field}' not found in result repr")
-    return float(m.group(1))
-
-
 def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
     sheet.evaluate()
-    if "." in var_name:
-        base, field = var_name.split(".", 1)
-        val = sheet[base]
-        if isinstance(val, dict) and field in val:
-            raw = val[field]
-            return float(raw.magnitude if hasattr(raw, "magnitude") else raw)
-        if isinstance(val, str):
-            return _extract_numeric_field_from_repr(val, field)
-        raise KeyError(f"Field '{field}' not found in '{base}'")
     return float(sheet[var_name])
 
 
@@ -589,8 +565,9 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define("mass := 10 kg")
             .define("k_stiff := 1000 N/m")
             .define(f"f_vec := [{', '.join(['1000'] * 400)}]")
-            .define_eval("dyn := newmark_beta_sdof(mass, 0, k_stiff, f_vec, 0.002 s)"),
-            "dyn.u_max",
+            .define("dyn := newmark_beta_sdof(mass, 0, k_stiff, f_vec, 0.002 s)")
+            .define_eval("res := newmark_u_max(dyn)", unit="m"),
+            "res",
         ),
         # 37. 2D Truss Linear Buckling FEM: pinned vertical strut with top horizontal elastic brace
         (
@@ -637,8 +614,11 @@ def run_verification_benchmarks() -> VerificationBookReport:
             "MPa",
             130.0,
             0.01,
-            Sheet("VB39").define_eval("st := principal_stresses_3d(120 MPa, 40 MPa, 0 MPa, 30 MPa, 0 MPa, 0 MPa)"),
-            "st.sigma1",
+            Sheet("VB39").define_eval(
+                "res := principal_stresses_3d(120 MPa, 40 MPa, 0 MPa, 30 MPa, 0 MPa, 0 MPa, 'sigma1')",
+                unit="MPa",
+            ),
+            "res",
         ),
         # 40. Arbitrary Polygon Section Properties by Green's theorem (10x20 cm rectangle -> Ix = b*h^3/12)
         (
@@ -649,8 +629,10 @@ def run_verification_benchmarks() -> VerificationBookReport:
             "cm^4",
             10.0 * (20.0 ** 3) / 12.0,
             0.01,
-            Sheet("VB40").define_eval("sec := polygon_section_props([[0, 0], [10, 0], [10, 20], [0, 20]])"),
-            "sec.Ix",
+            Sheet("VB40").define_eval(
+                "res := polygon_section_props([[0, 0], [10, 0], [10, 20], [0, 20]], 'Ix')"
+            ),
+            "res",
         ),
     ]
 
