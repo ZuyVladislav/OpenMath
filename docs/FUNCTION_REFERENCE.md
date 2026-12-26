@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **38**
-- **Canonical engineering functions:** **187** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **39**
+- **Canonical engineering functions:** **190** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -46,6 +46,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 36. Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка) (3)
 37. Инфраструктура, подпорные стены Рэнкина, дороги СП 34 и гидроудар Жуковского (4)
 38. Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами (3)
+39. Нефтегаз (API 5C3, газопроводы Веймута) и свайные фундаменты СП 24.13330 (3)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -423,6 +424,14 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `cryo_boiloff_rate(area: 'Any', thickness: 'Any', k_ins: 'Any', T_amb: 'Any', T_cryo: 'Any', h_vap: 'Any' = 199.0, mass_fluid: 'Any' = 1000.0, prop: 'str' = 'BOR_pct_day') -> 'pint.Quantity \| float'` | `крио_испаряемость` | Compute cryogenic storage tank heat ingress, daily boil-off mass, and Boil-Off Rate (BOR %/day). |
 | `radiation_heat_transfer(T1: 'Any', T2: 'Any', area: 'Any', eps1: 'Any' = 0.85, eps2: 'Any' = 0.85, n_shields: 'Any' = 0, prop: 'str' = 'Q_rad') -> 'pint.Quantity \| float'` | `лучистый_теплообмен` | Compute radiative heat transfer between parallel gray surfaces with N thermal radiation shields. |
 | `vessel_stability_gm(V_disp: 'Any', I_wp: 'Any', KB: 'Any', KG: 'Any', rho_water: 'Any' = 1025.0, prop: 'str' = 'GM') -> 'pint.Quantity \| bool'` | `остойчивость_судна` | Compute vessel metacentric radius BM, metacentric height GM, displacement mass, and initial stability. |
+
+## 39. Нефтегаз (API 5C3, газопроводы Веймута) и свайные фундаменты СП 24.13330
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `casing_burst_collapse(D_out: 'Any', wall: 'Any', Sy: 'Any', SF_burst: 'Any' = 1.1, prop: 'str' = 'P_burst') -> 'pint.Quantity \| float'` | `обсадная_труба` | Compute oilfield casing internal yield (burst), allowable pressure, elastic collapse, and D/t (API 5C3 / GOST 632). |
+| `gas_pipeline_weymouth(P1: 'Any', P2: 'Any', D_in: 'Any', L_pipe: 'Any', T_gas: 'Any' = 288.0, Z_comp: 'Any' = 0.9, SG_gas: 'Any' = 0.6, prop: 'str' = 'Q_std_m3_h') -> 'pint.Quantity \| float'` | `газопровод_веймут` | Compute high-pressure gas transmission pipeline flow rate and mean gas velocity via Weymouth equation. |
+| `sp24_driven_pile_capacity(side_or_d: 'Any', L_embed: 'Any', R_tip: 'Any', f_side: 'Any', gamma_c: 'Any' = 1.0, gamma_cr: 'Any' = 1.0, gamma_cf: 'Any' = 1.0, shape: 'str' = 'square', prop: 'str' = 'N_allow') -> 'pint.Quantity'` | `сп24_свая` | Compute driven pile tip, shaft, ultimate (F_d), and allowable (N_allow) capacity per SP 24.13330.2021. |
 
 ## Regenerating
 
