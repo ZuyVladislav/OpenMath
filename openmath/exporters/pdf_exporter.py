@@ -1398,6 +1398,72 @@ def _draw_gost_title_page(
     c.restoreState()
 
 
+def _draw_integrity_stamp(
+    c: canvas.Canvas,
+    worksheet: Worksheet,
+    x: float,
+    y_bottom: float,
+    width: float,
+    height: float,
+) -> None:
+    """Draw a strict monochrome SHA-256 verification stamp with vector barcode (0 color fills)."""
+    from openmath.signoff import build_integrity_stamp_summary, sha256_barcode_bits
+
+    info = build_integrity_stamp_summary(worksheet)
+    digest = info["combined_sha256"]
+    bits = sha256_barcode_bits(digest, max_bytes=14)
+
+    c.saveState()
+    c.setFillColor(colors.white)
+    c.setStrokeColor(colors.black)
+    c.setLineWidth(0.8)
+    c.rect(x, y_bottom, width, height, stroke=1, fill=1)
+
+    pad = 2.6 * mm
+    bc_w = min(56 * mm, width * 0.34)
+    bc_x = x + width - pad - bc_w
+    bc_y = y_bottom + 5.2 * mm
+    bc_h = height - 9.2 * mm
+
+    # Pure-Python monochrome vector SHA-256 barcode
+    if bits:
+        bar_w = bc_w / len(bits)
+        c.setFillColor(colors.black)
+        for idx, bit in enumerate(bits):
+            if bit:
+                c.rect(bc_x + idx * bar_w, bc_y, bar_w * 0.92, bc_h, stroke=0, fill=1)
+    c.setFillColor(colors.black)
+    c.setFont(_FONT_MONO, 6.2)
+    c.drawCentredString(bc_x + bc_w / 2.0, y_bottom + 2.0 * mm, digest[:16].upper())
+
+    # Left metadata text column
+    tx = x + pad
+    ty = y_bottom + height - 4.4 * mm
+    c.setFont(_FONT_BOLD, 7.6)
+    c.drawString(tx, ty, "ШТАМП ПОДЛИННОСТИ И ВЕРИФИКАЦИИ РАСЧЁТА (SHA-256)")
+
+    c.setFont(_FONT_MONO, 6.6)
+    c.drawString(tx, ty - 4.2 * mm, f"SHA-256: {digest[:32]}")
+    c.drawString(tx, ty - 7.6 * mm, f"         {digest[32:]}")
+
+    chk_txt = (
+        f"{'PASS' if info['checks_ok'] else 'FAIL'} ({info['checks_passed']}/{info['checks_total']})"
+        if info["checks_total"] > 0
+        else "нет проверок"
+    )
+    c.setFont(_FONT_REGULAR, 7.0)
+    c.drawString(
+        tx,
+        ty - 11.4 * mm,
+        f"Проверки: {chk_txt} | Аудит: Grade {info['audit_grade']} ({info['audit_score']}/100)",
+    )
+    meta_tail = f"Дата: {info['signed_at_utc']}"
+    if info["author"]:
+        meta_tail += f" | Автор: {info['author'][:28]}"
+    c.drawString(tx, ty - 15.0 * mm, meta_tail)
+    c.restoreState()
+
+
 def _render_pdf_pass(
     worksheet: Worksheet,
     dst: pathlib.Path,
@@ -1406,6 +1472,7 @@ def _render_pdf_pass(
     existing_canvas: canvas.Canvas | None = None,
     bookmark_prefix: str = "",
     finalize: bool = True,
+    signed: bool = False,
 ) -> int:
     ps: PageSettings = worksheet.page_settings
     base_size = LETTER if ps.paper_size == "Letter" else A4
@@ -1728,6 +1795,12 @@ def _render_pdf_pass(
             _draw_vector_plot(c, region, left_margin, y, usable_w, plot_h)
             y -= plot_h + 6 * mm
 
+    if signed:
+        stamp_h = 22 * mm
+        _ensure_space(stamp_h + 4 * mm)
+        stamp_y = max(bottom_limit, y - stamp_h - 2 * mm)
+        _draw_integrity_stamp(c, worksheet, left_margin, stamp_y, usable_w, stamp_h)
+
     if finalize:
         c.save()
     else:
@@ -1735,16 +1808,26 @@ def _render_pdf_pass(
     return pages_drawn
 
 
-def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
-    """Export an evaluated OpenMath `Worksheet` into a vector 2D-math PDF (A4/Letter, headers/footers, optional GOST frame)."""
+def export_pdf(
+    worksheet: Worksheet,
+    out_path: str | pathlib.Path,
+    *,
+    signed: bool = False,
+) -> pathlib.Path:
+    """Export an evaluated OpenMath `Worksheet` into a vector 2D-math PDF (A4/Letter, optional GOST frame & SHA-256 stamp)."""
     _register_unicode_fonts()
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
 
     # Two-pass render whenever document has >1 page so `Лист X из Y` is exact on every page
-    pages = _render_pdf_pass(worksheet, dst, total_pages_hint=1)
-    if pages > 1:
-        _render_pdf_pass(worksheet, dst, total_pages_hint=pages)
+    if signed:
+        pages = _render_pdf_pass(worksheet, dst, total_pages_hint=1, signed=True)
+        if pages > 1:
+            _render_pdf_pass(worksheet, dst, total_pages_hint=pages, signed=True)
+    else:
+        pages = _render_pdf_pass(worksheet, dst, total_pages_hint=1)
+        if pages > 1:
+            _render_pdf_pass(worksheet, dst, total_pages_hint=pages)
     return dst
 
 

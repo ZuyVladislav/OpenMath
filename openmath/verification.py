@@ -664,6 +664,57 @@ def run_verification_benchmarks() -> VerificationBookReport:
             ),
             "res",
         ),
+        # 43. Hertzian sphere-on-flat contact peak pressure p_max (F=1000 N, R=10 mm, E=210 GPa, nu=0.3)
+        (
+            "VB-43",
+            "Контактная механика (Герц)",
+            "Макс. контактное давление шара R=10мм на плоскость (F=1000Н, E=210ГПа)",
+            "Hertz: p_max = 3*F / (2*pi*a^2)",
+            "MPa",
+            (3.0 * 1000.0)
+            / (
+                2.0
+                * math.pi
+                * (((3.0 * 1000.0 * 0.01) / (4.0 * (210e9 / (2.0 * (1.0 - 0.3 ** 2))))) ** (2.0 / 3.0))
+            )
+            * 1e-6,
+            0.01,
+            Sheet("VB43")
+            .define("hs := hertz_contact_sphere(1000 N, 10 mm, 0, 210 GPa, 0.3, 210 GPa, 0.3)")
+            .define_eval("res := hertz_p_max(hs)", unit="MPa"),
+            "res",
+        ),
+        # 44. Linear elastic fracture mechanics: Mode-I SIF for center crack (Feddersen)
+        (
+            "VB-44",
+            "Механика разрушения (КИН K_I)",
+            "Коэффициент интенсивности напряжений K_I центральной трещины (a=10мм, W=200мм, s=200МПа)",
+            "Feddersen: K_I = sigma * sqrt(pi*a / cos(pi*a/W))",
+            "MPa*m^0.5",
+            200.0 * (1.0 / math.sqrt(math.cos(math.pi * 10.0 / 200.0))) * math.sqrt(math.pi * 0.01),
+            0.01,
+            Sheet("VB44")
+            .define("sc := sif_mode1_plate(200 MPa, 10 mm, 200 mm, 'center', 60)")
+            .define_eval("res := sif_K_I(sc)"),
+            "res",
+        ),
+        # 45. 1D transient heat conduction PDE (Crank-Nicolson, 1st Fourier sine mode)
+        (
+            "VB-45",
+            "1D УрЧП теплопроводности (Кранк-Николсон)",
+            "Температура центра стержня L=1м при T(x,0)=sin(pi*x/L), alpha=0.01, t=5с",
+            "Fourier: T(L/2, t) = exp(-alpha * (pi/L)^2 * t)",
+            "-",
+            math.exp(-0.01 * ((math.pi / 1.0) ** 2) * 5.0),
+            0.5,
+            Sheet("VB45")
+            .define(
+                f"T0 := [{', '.join(f'{math.sin(math.pi * i / 40.0):.8f}' for i in range(41))}]"
+            )
+            .define("ht := pde_heat_1d(1 m, 0.01 m^2/s, T0, 0, 0, 5 s, 40, 80)")
+            .define_eval("res := pde_heat_T_center(ht)"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

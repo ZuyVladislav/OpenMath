@@ -495,12 +495,12 @@ def create_app() -> FastAPI:
             tmp_path.unlink(missing_ok=True)
 
     @app.post("/api/export/pdf")
-    def api_export_pdf(worksheet: Worksheet) -> Response:
+    def api_export_pdf(worksheet: Worksheet, signed: bool = False) -> Response:
         ws_eval = evaluate_worksheet(worksheet)
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
             tmp_path = pathlib.Path(tf.name)
         try:
-            export_pdf(ws_eval, tmp_path)
+            export_pdf(ws_eval, tmp_path, signed=signed)
             return Response(
                 content=tmp_path.read_bytes(),
                 media_type="application/pdf",
@@ -546,8 +546,8 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/api/export/html")
-    def api_export_html(worksheet: Worksheet) -> Response:
-        html_src = worksheet_to_html(worksheet, auto_evaluate=True)
+    def api_export_html(worksheet: Worksheet, signed: bool = False) -> Response:
+        html_src = worksheet_to_html(worksheet, auto_evaluate=True, signed=signed)
         return Response(
             content=html_src.encode("utf-8"),
             media_type="text/html; charset=utf-8",

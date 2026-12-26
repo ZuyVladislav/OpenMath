@@ -238,6 +238,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=LATEX_TEMPLATES,
         help="LaTeX publication template when exporting to .tex: article, gost, ieee (default: article)",
     )
+    p_exp.add_argument(
+        "--signed",
+        action="store_true",
+        help="Append monochrome SHA-256 integrity & verification barcode stamp to exported .pdf or .html",
+    )
 
     # convert
     p_conv = sub.add_parser(
@@ -260,6 +265,11 @@ def main(argv: list[str] | None = None) -> int:
         default="article",
         choices=LATEX_TEMPLATES,
         help="LaTeX publication template when converting to .tex: article, gost, ieee (default: article)",
+    )
+    p_conv.add_argument(
+        "--signed",
+        action="store_true",
+        help="Append monochrome SHA-256 integrity & verification barcode stamp when converting to .pdf or .html",
     )
 
     # convert-dir (recursive parallel directory migrator)
@@ -565,7 +575,7 @@ def main(argv: list[str] | None = None) -> int:
         if suf == ".mcdx":
             write_mcdx(ws, out)
         elif suf == ".pdf":
-            export_pdf(ws, out)
+            export_pdf(ws, out, signed=bool(args.signed))
         elif suf == ".docx":
             export_docx(ws, out)
         elif suf == ".xlsx":
@@ -575,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
         elif suf == ".md":
             export_markdown(ws, out)
         elif suf in (".html", ".htm"):
-            export_html(ws, out)
+            export_html(ws, out, signed=bool(args.signed))
         elif suf == ".py":
             export_python(ws, out)
         elif suf == ".ipynb":
@@ -605,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
         if suf == ".mcdx":
             write_mcdx(ws, out)
         elif suf == ".pdf":
-            export_pdf(ws, out)
+            export_pdf(ws, out, signed=bool(args.signed))
         elif suf == ".docx":
             export_docx(ws, out)
         elif suf == ".xlsx":
@@ -615,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
         elif suf == ".md":
             export_markdown(ws, out)
         elif suf in (".html", ".htm"):
-            export_html(ws, out)
+            export_html(ws, out, signed=bool(args.signed))
         elif suf == ".py":
             export_python(ws, out)
         elif suf == ".ipynb":
