@@ -76,12 +76,12 @@ def test_handbook_30_domains_and_verification_book_18_cases():
 
     rep = run_verification_benchmarks()
     assert rep.ok is True
-    assert rep.total_cases == 18
-    assert rep.passed_cases == 18
+    assert rep.total_cases >= 18
+    assert rep.passed_cases == rep.total_cases
     assert rep.max_rel_error_pct < 0.05
 
     vb_txt = (REPO_ROOT / "docs" / "VERIFICATION_BOOK.md").read_text(encoding="utf-8")
-    assert "VB-16" in vb_txt and "VB-17" in vb_txt and "VB-18" in vb_txt and "18/18 PASSED" in vb_txt
+    assert "VB-16" in vb_txt and "VB-17" in vb_txt and "VB-18" in vb_txt and f"{rep.total_cases}/{rep.total_cases} PASSED" in vb_txt
 
     hb_txt = (REPO_ROOT / "docs" / "FUNCTION_REFERENCE.md").read_text(encoding="utf-8")
     assert "ballscrew_calc" in hb_txt and "dh_transform" in hb_txt
