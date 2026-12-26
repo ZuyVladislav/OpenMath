@@ -46,6 +46,7 @@ import { FunctionCatalogDropdown, type FunctionEntry } from "./components/Functi
 import { GearWizardModal } from "./components/GearWizardModal";
 import { SpringWizardModal } from "./components/SpringWizardModal";
 import { PipeFlowWizardModal } from "./components/PipeFlowWizardModal";
+import { BearingWizardModal } from "./components/BearingWizardModal";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { JointWizardModal } from "./components/JointWizardModal";
@@ -314,6 +315,7 @@ export const App: React.FC = () => {
   const [showGearWizard, setShowGearWizard] = useState(false);
   const [showSpringWizard, setShowSpringWizard] = useState(false);
   const [showPipeWizard, setShowPipeWizard] = useState(false);
+  const [showBearingWizard, setShowBearingWizard] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1426,6 +1428,10 @@ export const App: React.FC = () => {
           setShowPipeWizard(false);
           return;
         }
+        if (showBearingWizard) {
+          setShowBearingWizard(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1575,6 +1581,7 @@ export const App: React.FC = () => {
     showGearWizard,
     showSpringWizard,
     showPipeWizard,
+    showBearingWizard,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -2526,6 +2533,13 @@ export const App: React.FC = () => {
         labelEn: "Pipe Flow Hydraulics Calculator (Darcy-Weisbach)...",
         keywords: "pipe flow darcy weisbach reynolds pressure drop head loss труба гидравлика дарси напор давление",
         run: () => setShowPipeWizard(true),
+      },
+      {
+        id: "bearing_wizard",
+        labelRu: "Калькулятор подшипников ГОСТ 8338 / ISO 281 (◎ Подшипник)...",
+        labelEn: "Rolling Bearing Life Calculator (GOST 8338 / ISO 281)...",
+        keywords: "bearing iso 281 gost 8338 l10 life radial axial подшипник ресурс шариковый гост",
+        run: () => setShowBearingWizard(true),
       },
       {
         id: "import_csv",
@@ -3519,6 +3533,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowPipeWizard(true)}
               >
                 {t("math.pipeWizard")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный калькулятор долговечности подшипников качения ГОСТ 8338 / ISO 281"
+                onClick={() => setShowBearingWizard(true)}
+              >
+                {t("math.bearingWizard")}
               </button>
               <button
                 type="button"
@@ -4691,6 +4713,15 @@ export const App: React.FC = () => {
             showToast("Формула перепада давления Дарси–Вейсбаха вставлена на лист");
           }}
           onClose={() => setShowPipeWizard(false)}
+        />
+      )}
+      {showBearingWizard && (
+        <BearingWizardModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула ресурса подшипника ISO 281 вставлена на лист");
+          }}
+          onClose={() => setShowBearingWizard(false)}
         />
       )}
       {showSheetTests && (

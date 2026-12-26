@@ -63,6 +63,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.gearWizard": { ru: "⚙ Передача", en: "⚙ Gears" },
   "math.springWizard": { ru: "〰 Пружина", en: "〰 Spring" },
   "math.pipeWizard": { ru: "≋ Труба", en: "≋ Pipe" },
+  "math.bearingWizard": { ru: "◎ Подшипник", en: "◎ Bearing" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -677,6 +678,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Pipe Flow Hydraulics Calculator (Darcy-Weisbach)",
   },
   "pipe.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // GOST 8338 / ISO 281 Bearing Life Wizard Modal (W49)
+  "bearing.title": {
+    ru: "Калькулятор подшипников качения (ГОСТ 8338 / ISO 281)",
+    en: "Rolling Bearing Life Calculator (GOST 8338 / ISO 281)",
+  },
+  "bearing.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

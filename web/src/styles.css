@@ -43,19 +43,18 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 6px 8px;
+  padding: 5px 12px;
   border-bottom: 1px solid #eef0f3;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .om-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 195px;
-  flex: 1 1 220px;
+  min-width: 175px;
+  flex: 1 1 200px;
 }
 
 .om-logo {
@@ -92,8 +91,8 @@ body,
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  flex-shrink: 1;
 }
 
 .om-top-actions .om-select {
@@ -143,8 +142,7 @@ body,
   padding: 0 12px;
   background: #f3f4f6;
   border-bottom: 1px solid var(--border-subtle);
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .om-tab {
@@ -178,8 +176,8 @@ body,
   align-items: center;
   gap: 3px;
   padding: 3px 0;
-  flex-shrink: 0;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  flex-shrink: 1;
 }
 
 .om-tabs-right .om-tool {
@@ -199,17 +197,23 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 14px;
+  padding: 5px 12px;
   background: #fafafa;
-  gap: 10px;
+  gap: 6px 8px;
   flex-wrap: wrap;
 }
 
 .om-tool-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
+}
+
+.om-ribbon-bar .om-tool {
+  font-size: 12px;
+  padding: 4px 8px;
+  white-space: nowrap;
 }
 
 .om-tool-active {
@@ -4955,6 +4959,23 @@ body,
 }
 
 .om-pipe-svg-wrap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: #ffffff;
+  padding: 4px 6px;
+}
+
+/* GOST 8338 / ISO 281 Rolling Bearing Wizard Modal (W49) */
+.om-bearing-modal {
+  width: min(840px, 95vw);
+  max-height: 92vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-bearing-svg-wrap {
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
   background: #ffffff;
