@@ -60,7 +60,7 @@ class TestXlsxWorksheetExporter:
 
             wb_root = etree.fromstring(zf.read("xl/workbook.xml"))
             sheet_titles = [el.get("name") for el in wb_root.findall(".//{*}sheet")]
-            assert sheet_titles == ["Исходные данные", "Результаты расчета", "Таблицы"]
+            assert sheet_titles == ["Исходные данные", "Результаты расчета", "Таблицы", "Проверки"]
 
             # Classic monochrome business style: no colored solid fills
             styles_xml = zf.read("xl/styles.xml").decode("utf-8")
