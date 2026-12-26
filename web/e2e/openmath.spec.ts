@@ -1308,4 +1308,84 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W21: Command Palette (Ctrl+K), Engineering Unit Converter modal, and W18-W22 Function Catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Command Palette with Ctrl+K -> search function, search action, launch Unit Converter
+    await page.keyboard.press("Control+k");
+    const cmdDialog = page.getByRole("dialog", { name: "Командная палитра" });
+    await expect(cmdDialog).toBeVisible();
+    const cmdInput = cmdDialog.getByLabel("Поиск в командной палитре");
+    await cmdInput.fill("weibull_mttf");
+    await expect(cmdDialog).toContainText("weibull_mttf(beta, eta)");
+    await cmdInput.fill("конвертер");
+    await expect(cmdDialog).toContainText("Конвертер инженерных единиц");
+    await page.keyboard.press("Enter");
+    await expect(cmdDialog).toHaveCount(0);
+
+    // 2. Unit Converter modal -> verify 240 MPa -> ksi, preset 50 м3/ч -> L/s, and insert on sheet
+    const unitsDialog = page.getByRole("dialog", { name: "Конвертер инженерных единиц" });
+    await expect(unitsDialog).toBeVisible();
+    const resultBox = unitsDialog.getByTestId("unit-convert-result");
+    await expect(resultBox).toContainText("34.8", { timeout: 10_000 });
+    await expect(resultBox).toContainText("ksi");
+
+    await unitsDialog.getByRole("button", { name: /Расход: 50 м3\/ч/ }).click();
+    await expect(resultBox).toContainText("13.8", { timeout: 10_000 });
+    await expect(resultBox).toContainText(/l\/s/i);
+
+    await unitsDialog.getByRole("button", { name: /Температура: 100 degC/ }).click();
+    await expect(resultBox).toContainText("212", { timeout: 10_000 });
+
+    const countBefore = await page.locator(".om-region").count();
+    await unitsDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(unitsDialog).toHaveCount(0);
+    await expect(page.locator(".om-region")).toHaveCount(countBefore + 1);
+    await expect(page.locator(".om-error-banner")).toHaveCount(0);
+
+    // 3. W18-W22 engineering functions present in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    await expect(catDialog).toContainText("ОВиК, трубы и тепло");
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "sn_cycles",
+      "paris_crack_life",
+      "psychro_dewpoint",
+      "heat_plate_2d",
+      "pipe_wall_thickness",
+      "duct_pressure_drop",
+      "minimize_constrained",
+      "svd_decomp",
+      "npv_cashflow",
+      "weibull_mttf",
+      "weld_fillet_capacity",
+      "spring_stiffness",
+      "sp64_timber",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

@@ -7,6 +7,7 @@ export type FunctionCategoryId =
   | "materials"
   | "fem"
   | "electrical"
+  | "hvac"
   | "uncertainty"
   | "control"
   | "solvers"
@@ -28,13 +29,14 @@ const CATEGORY_KEYS: Record<FunctionCategoryId, string> = {
   materials: "fn.catMaterials",
   fem: "fn.catFem",
   electrical: "fn.catElectrical",
+  hvac: "fn.catHvac",
   uncertainty: "fn.catUncertainty",
   control: "fn.catControl",
   solvers: "fn.catSolvers",
   data: "fn.catData",
 };
 
-const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
+export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
   // ГОСТ / Детали машин
   {
     name: "gost_ibeam",
@@ -83,6 +85,30 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "L_10h := bearing_life_l10h(32.5 kN, 4.2 kN, 1500 rpm, 3)",
     descriptionRu: "Долговечность подшипника L10h по ISO 281 в часах",
     descriptionEn: "Bearing rating life L10h per ISO 281 in hours",
+  },
+  {
+    name: "weld_fillet_capacity",
+    category: "gost",
+    signature: "weld_fillet_capacity(kf, lw, Rwf, beta_f)",
+    snippet: "N_weld := weld_fillet_capacity(8 mm, 120 mm, 180 MPa, 0.7)",
+    descriptionRu: "Несущая способность углового сварного шва СП 16.13330 (кН)",
+    descriptionEn: "SP 16 fillet weld shear capacity (kN)",
+  },
+  {
+    name: "spring_stiffness",
+    category: "gost",
+    signature: "spring_stiffness(G, d, D, n)",
+    snippet: "c_spr := spring_stiffness(78.5 GPa, 4 mm, 32 mm, 8)",
+    descriptionRu: "Жёсткость винтовой пружины сжатия ГОСТ 13765 (Н/мм)",
+    descriptionEn: "GOST 13765 helical compression spring stiffness (N/mm)",
+  },
+  {
+    name: "sp64_timber",
+    category: "gost",
+    signature: 'sp64_timber("сосна_2", "Ru")',
+    snippet: 'R_timb := sp64_timber("сосна_2", "Ru")',
+    descriptionRu: "Расчётные характеристики древесины СП 64.13330 (Ru, Rc, E0, rho)",
+    descriptionEn: "SP 64 timber structural properties (Ru, Rc, E0, rho)",
   },
   {
     name: "gost_thread",
@@ -372,6 +398,96 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Характеристики замкнутого коробчатого сечения (A, Ix, Wx, ix)",
     descriptionEn: "Hollow rectangular box section properties (A, Ix, Wx, ix)",
   },
+  {
+    name: "sn_cycles",
+    category: "fem",
+    signature: "sn_cycles(sigma_a, sigma_e, N0, m)",
+    snippet: "N_fat := sn_cycles(180 MPa, 120 MPa, 2000000, 9)",
+    descriptionRu: "Долговечность по кривой усталости Велера (число циклов)",
+    descriptionEn: "Wohler S-N fatigue life (cycles)",
+  },
+  {
+    name: "miner_damage",
+    category: "fem",
+    signature: "miner_damage(n_vec, N_vec)",
+    snippet: "D_min := miner_damage(vector(50000, 100000), vector(200000, 500000))",
+    descriptionRu: "Суммарное усталостное повреждение по Пальмгрену–Майнеру",
+    descriptionEn: "Palmgren-Miner cumulative fatigue damage ratio",
+  },
+  {
+    name: "goodman_safety",
+    category: "fem",
+    signature: "goodman_safety(sigma_a, sigma_m, sigma_e, sigma_u)",
+    snippet: "k_good := goodman_safety(80 MPa, 120 MPa, 210 MPa, 520 MPa)",
+    descriptionRu: "Коэффициент запаса усталостной прочности по Гудману",
+    descriptionEn: "Modified Goodman fatigue safety factor",
+  },
+  {
+    name: "paris_crack_life",
+    category: "fem",
+    signature: "paris_crack_life(a0, ac, dsigma, C, m, Y)",
+    snippet: "N_crk := paris_crack_life(1 mm, 12 mm, 120 MPa, 1e-11, 3, 1.12)",
+    descriptionRu: "Число циклов роста трещины по закону Пэриса",
+    descriptionEn: "Paris law fatigue crack propagation life (cycles)",
+  },
+
+  // ОВиК, трубопроводы и теплообмен
+  {
+    name: "psychro_dewpoint",
+    category: "hvac",
+    signature: "psychro_dewpoint(T, RH)",
+    snippet: "T_dp := psychro_dewpoint(25 degC, 60)",
+    descriptionRu: "Точка росы влажного воздуха (ASHRAE, °C)",
+    descriptionEn: "Moist air dew point temperature (ASHRAE, degC)",
+  },
+  {
+    name: "psychro_enthalpy",
+    category: "hvac",
+    signature: "psychro_enthalpy(T, RH, P)",
+    snippet: "h_air := psychro_enthalpy(25 degC, 50, 101.325 kPa)",
+    descriptionRu: "Удельная энтальпия влажного воздуха (кДж/кг)",
+    descriptionEn: "Moist air specific enthalpy (kJ/kg)",
+  },
+  {
+    name: "heat_plate_2d",
+    category: "hvac",
+    signature: "heat_plate_2d(Lx, Ly, nx, ny, Tl, Tr, Tb, Tt, q, k)",
+    snippet: "T_2d := heat_plate_2d(1 m, 1 m, 15, 15, 100, 20, 20, 20, 0, 50)",
+    descriptionRu: "2D стационарное поле температур пластины (МКР spsolve)",
+    descriptionEn: "2D steady-state heat conduction field on plate (FDM spsolve)",
+  },
+  {
+    name: "pipe_wall_thickness",
+    category: "hvac",
+    signature: "pipe_wall_thickness(P, D_out, sigma_adm, phi_w, c)",
+    snippet: "s_pipe := pipe_wall_thickness(4 MPa, 219 mm, 130 MPa, 1.0, 1.5 mm)",
+    descriptionRu: "Толщина стенки трубопровода по ГОСТ 32388 / ASME B31.3 (мм)",
+    descriptionEn: "Pipe wall thickness per GOST 32388 / ASME B31.3 (mm)",
+  },
+  {
+    name: "pipe_heat_loss_per_m",
+    category: "hvac",
+    signature: "pipe_heat_loss_per_m(D_in, t_ins, k_ins, T_in, T_amb)",
+    snippet: "q_hl := pipe_heat_loss_per_m(150 mm, 50 mm, 0.04 W/(m*K), 90 degC, 20 degC)",
+    descriptionRu: "Линейные теплопотери изолированного трубопровода (Вт/м)",
+    descriptionEn: "Insulated cylindrical pipe linear heat loss (W/m)",
+  },
+  {
+    name: "duct_pressure_drop",
+    category: "hvac",
+    signature: "duct_pressure_drop(L, D_eq, v, roughness, rho)",
+    snippet: "dP_d := duct_pressure_drop(25 m, 315 mm, 6 m/s, 0.15 mm, 1.2 kg/m^3)",
+    descriptionRu: "Потери давления в воздуховоде по трению СП 60 (Па)",
+    descriptionEn: "HVAC duct friction pressure drop (Pa)",
+  },
+  {
+    name: "fan_power",
+    category: "hvac",
+    signature: "fan_power(Q, dP, eta)",
+    snippet: "N_fan := fan_power(3600 m^3/h, 650 Pa, 0.65)",
+    descriptionRu: "Потребляемая мощность вентилятора ОВиК (кВт)",
+    descriptionEn: "HVAC fan shaft power (kW)",
+  },
 
   // Монте-Карло и анализ чувствительности
   {
@@ -397,6 +513,30 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "T_sens := sensitivity_tornado(f_lim, names, nominal, 10)",
     descriptionRu: "Матрица чувствительности параметров для торнадо-диаграммы",
     descriptionEn: "Parameter sensitivity matrix for two-sided Tornado chart",
+  },
+  {
+    name: "npv_cashflow",
+    category: "uncertainty",
+    signature: "npv_cashflow(rate, cashflows)",
+    snippet: "NPV_p := npv_cashflow(0.12, vector(-1000, 350, 420, 480, 520))",
+    descriptionRu: "Чистая приведённая стоимость проекта NPV (ТЭО)",
+    descriptionEn: "Net Present Value (NPV) of engineering cashflows",
+  },
+  {
+    name: "irr_cashflow",
+    category: "uncertainty",
+    signature: "irr_cashflow(cashflows)",
+    snippet: "IRR_p := irr_cashflow(vector(-1000, 350, 420, 480, 520))",
+    descriptionRu: "Внутренняя норма доходности проекта IRR",
+    descriptionEn: "Internal Rate of Return (IRR) of project cashflows",
+  },
+  {
+    name: "weibull_mttf",
+    category: "uncertainty",
+    signature: "weibull_mttf(beta, eta)",
+    snippet: "MTTF_w := weibull_mttf(2.2, 5000 hour)",
+    descriptionRu: "Средняя наработка до отказа по Вейбуллу ГОСТ 27.002",
+    descriptionEn: "Weibull Mean Time To Failure (MTTF) with Pint time units",
   },
 
   // ТАУ и ЦОС
@@ -521,6 +661,62 @@ const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "lp_res := linprog_solve(c_vec, A_ub, b_ub)",
     descriptionRu: "Линейное программирование (SciPy HiGHS: раскрой, сметы, транспорт)",
     descriptionEn: "Linear programming optimizer via SciPy HiGHS",
+  },
+  {
+    name: "minimize_constrained",
+    category: "solvers",
+    signature: "minimize_constrained(fn, x0, lb, ub, ineq_fn)",
+    snippet: "x_opt := minimize_constrained(f_obj, vector(1, 1), vector(0, 0), vector(10, 10))",
+    descriptionRu: "Нелинейная оптимизация с ограничениями (SLSQP / L-BFGS-B)",
+    descriptionEn: "Constrained nonlinear optimization (SLSQP / L-BFGS-B)",
+  },
+  {
+    name: "global_minimize",
+    category: "solvers",
+    signature: "global_minimize(fn, lb, ub, seed)",
+    snippet: "x_glob := global_minimize(f_obj, vector(-5, -5), vector(5, 5), 42)",
+    descriptionRu: "Глобальная оптимизация (differential_evolution, детерминированный seed)",
+    descriptionEn: "Global optimization via differential evolution",
+  },
+  {
+    name: "root_brent",
+    category: "solvers",
+    signature: "root_brent(fn, a, b)",
+    snippet: "x_r := root_brent(f_eq, 0, 5)",
+    descriptionRu: "Гарантированный поиск корня на отрезке [a, b] (метод Брента)",
+    descriptionEn: "Bracketed root finding on [a, b] via Brent method",
+  },
+  {
+    name: "pareto_front",
+    category: "solvers",
+    signature: "pareto_front(M)",
+    snippet: "P_opt := pareto_front(matrix([[10, 5], [8, 7], [12, 6], [6, 9]]))",
+    descriptionRu: "Выделение Парето-оптимальных решений по 2+ критериям",
+    descriptionEn: "Multi-objective Pareto-optimal front extraction",
+  },
+  {
+    name: "svd_decomp",
+    category: "solvers",
+    signature: "svd_decomp(A)",
+    snippet: "S_svd := svd_decomp(matrix([[3, 1], [1, 3]]))",
+    descriptionRu: "Сингулярное разложение матрицы SVD [U, s, Vt]",
+    descriptionEn: "Singular Value Decomposition [U, s, Vt]",
+  },
+  {
+    name: "expm_mat",
+    category: "solvers",
+    signature: "expm_mat(A)",
+    snippet: "E_mat := expm_mat(matrix([[0, 1], [-1, 0]]))",
+    descriptionRu: "Матричная экспонента exp(A) для систем линейных ОДУ",
+    descriptionEn: "Matrix exponential exp(A) for linear ODE systems",
+  },
+  {
+    name: "interp2d_grid",
+    category: "solvers",
+    signature: 'interp2d_grid(vx, vy, Z, xq, yq, "cubic")',
+    snippet: 'z_q := interp2d_grid(vector(0, 1), vector(0, 1), matrix([[1, 2], [3, 4]]), 0.5, 0.5, "linear")',
+    descriptionRu: "2D-интерполяция поверхностей и таблиц КПД на сетке",
+    descriptionEn: "2D grid surface interpolation (cubic / linear, Pint-aware)",
   },
   {
     name: "curve_fit_stats",

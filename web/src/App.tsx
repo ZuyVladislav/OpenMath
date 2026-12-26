@@ -14,6 +14,7 @@ import {
 import { BatchModal } from "./components/BatchModal";
 import { CadSyncModal } from "./components/CadSyncModal";
 import { ChecksDrawer } from "./components/ChecksDrawer";
+import { CommandPalette, type CommandActionItem } from "./components/CommandPalette";
 import {
   ContextMenu,
   type ContextInsertKind,
@@ -27,6 +28,7 @@ import { NewSheetModal } from "./components/NewSheetModal";
 import { PdfSplitPane } from "./components/PdfSplitPane";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SignoffModal } from "./components/SignoffModal";
+import { UnitConverterModal } from "./components/UnitConverterModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
 import { I18nContext, loadSavedLang, saveLang, translate, type Lang } from "./i18n";
@@ -228,6 +230,8 @@ export const App: React.FC = () => {
   const [showSignoff, setShowSignoff] = useState(false);
   const [showNewSheet, setShowNewSheet] = useState(false);
   const [showSensitivity, setShowSensitivity] = useState(false);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [showUnitConverter, setShowUnitConverter] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
@@ -853,6 +857,12 @@ export const App: React.FC = () => {
       const ctrl = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
+      if (ctrl && !e.shiftKey && !e.altKey && key === "k") {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+        return;
+      }
+
       if (ctrl && !e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         setSearchOpen(true);
@@ -875,6 +885,14 @@ export const App: React.FC = () => {
         return;
       }
       if (e.key === "Escape") {
+        if (showCommandPalette) {
+          setShowCommandPalette(false);
+          return;
+        }
+        if (showUnitConverter) {
+          setShowUnitConverter(false);
+          return;
+        }
         if (showHotkeys) {
           setShowHotkeys(false);
           return;
@@ -992,6 +1010,8 @@ export const App: React.FC = () => {
     showErrorsPanel,
     showHotkeys,
     showHistory,
+    showCommandPalette,
+    showUnitConverter,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -1321,6 +1341,188 @@ export const App: React.FC = () => {
       setStatus(`Вставлен график Торнадо (${payload.targetName})`);
     },
     [worksheet.regions, minPages, commitWorksheet]
+  );
+
+  const handleInsertConvertedUnit = useCallback(
+    (expr: string, resultUnit: string) => {
+      const targetPage = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+      const samePage = worksheet.regions.filter((r) => (r.page || 1) === targetPage);
+      const maxBottom = samePage.length
+        ? Math.max(...samePage.map((r) => r.y + estimateRegionHeightMm(r)))
+        : 18;
+      const needsNextPage = maxBottom + 20 > 265;
+      const insPage = needsNextPage ? targetPage + 1 : targetPage;
+      const baseY = needsNextPage ? 20 : Math.ceil((maxBottom + 6) / 5) * 5;
+      const reg: Region = {
+        ...makeBlankRegion("math", baseY, insPage, expr),
+        operator: "define_eval",
+        result_unit: resultUnit,
+      };
+      if (insPage > minPages) setMinPages(insPage);
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: [...prev.regions, reg],
+      }));
+      setSelectedIds([reg.id]);
+      setCurrentPage(insPage);
+      setStatus(`Вставлен перевод единиц (${resultUnit})`);
+    },
+    [worksheet.regions, minPages, commitWorksheet]
+  );
+
+  const handleLoadExampleById = useCallback(
+    async (exampleId: string) => {
+      if (!exampleId) return;
+      setStatus("Загрузка примера...");
+      const ws = await loadExample(exampleId);
+      setPast((h) => [...h.slice(-49), worksheet]);
+      setWorksheet(ws);
+      setSelectedIds([]);
+      setCurrentPage(1);
+      setStatus("Готов");
+    },
+    [worksheet]
+  );
+
+  const commandActions = useMemo<CommandActionItem[]>(
+    () => [
+      {
+        id: "new_sheet",
+        labelRu: "Новый расчёт (мастер ГОСТ-шаблонов)",
+        labelEn: "New Sheet Wizard (GOST Templates)",
+        keywords: "new sheet template wizard новый шаблон",
+        run: () => setShowNewSheet(true),
+      },
+      {
+        id: "unit_converter",
+        labelRu: "Конвертер инженерных единиц (СИ / ГОСТ / USCS)",
+        labelEn: "Engineering Unit Converter (SI / GOST / USCS)",
+        keywords: "units convert mpa ksi degc единицы перевод конвертер",
+        run: () => setShowUnitConverter(true),
+      },
+      {
+        id: "design_checks",
+        labelRu: "Открыть панель нормативных проверок (Checks)",
+        labelEn: "Toggle Design Checks Drawer",
+        keywords: "checks pass fail utilization проверки запас",
+        run: () => {
+          setShowChecks((v) => !v);
+          setShowVariables(false);
+          setSplitPdf(false);
+        },
+      },
+      {
+        id: "sensitivity_tornado",
+        labelRu: "Анализ чувствительности и допусков (Торнадо / Риск)",
+        labelEn: "Sensitivity & Tolerance Explorer (Tornado / Risk)",
+        keywords: "tornado risk sensitivity tolerance торнадо риск допуск",
+        run: () => setShowSensitivity(true),
+      },
+      {
+        id: "lint_sheet",
+        labelRu: "Запустить инженерный линтер листа (Lint)",
+        labelEn: "Run Engineering Sheet Linter",
+        keywords: "lint check errors warnings линтер проверка",
+        run: () => void handleRunLint(),
+      },
+      {
+        id: "export_pdf",
+        labelRu: "Экспорт расчёта в PDF (A4 / ГОСТ)",
+        labelEn: "Export Worksheet to PDF (A4 / GOST)",
+        keywords: "export pdf print экспорт пдф",
+        run: () => void handleExportFormat("pdf"),
+      },
+      {
+        id: "export_docx",
+        labelRu: "Экспорт расчёта в Word DOCX (нативный OMML)",
+        labelEn: "Export Worksheet to Word DOCX (Native OMML)",
+        keywords: "export docx word omml экспорт ворд",
+        run: () => void handleExportFormat("docx"),
+      },
+      {
+        id: "export_xlsx",
+        labelRu: "Экспорт расчёта в Excel (.xlsx)",
+        labelEn: "Export Worksheet to Excel (.xlsx)",
+        keywords: "export xlsx excel spreadsheet экспорт эксель",
+        run: () => void handleExportFormat("xlsx"),
+      },
+      {
+        id: "export_html",
+        labelRu: "Экспорт расчёта в HTML",
+        labelEn: "Export Worksheet to HTML",
+        keywords: "export html web экспорт",
+        run: () => void handleExportFormat("html"),
+      },
+      {
+        id: "export_latex",
+        labelRu: "Экспорт расчёта в LaTeX (.tex)",
+        labelEn: "Export Worksheet to LaTeX (.tex)",
+        keywords: "export latex tex экспорт",
+        run: () => void handleExportFormat("latex"),
+      },
+      {
+        id: "cad_3d",
+        labelRu: "Открыть CAD 3D (STL, FreeCAD, SolidWorks, КОМПАС)",
+        labelEn: "Open CAD 3D Bridge (STL, FreeCAD, SolidWorks)",
+        keywords: "cad 3d stl freecad solidworks kompas сапр",
+        run: () => setShowCad(true),
+      },
+      {
+        id: "batch_variants",
+        labelRu: "Пакет вариантов (Batch XLSX / ZIP)",
+        labelEn: "Batch Variants Generator (XLSX / ZIP)",
+        keywords: "batch variants excel zip пакет вариантов",
+        run: () => setShowBatch(true),
+      },
+      {
+        id: "diff_revisions",
+        labelRu: "Сравнить ревизии расчёта (Semantic Diff)",
+        labelEn: "Compare Worksheet Revisions (Semantic Diff)",
+        keywords: "diff compare revision сравнить ревизии",
+        run: () => setShowDiff(true),
+      },
+      {
+        id: "signoff_sha256",
+        labelRu: "Утвердить лист контрольным штампом SHA-256",
+        labelEn: "Sign-off & Verify Sheet (SHA-256)",
+        keywords: "signoff verify sha256 подпись штамп",
+        run: () => setShowSignoff(true),
+      },
+      {
+        id: "report_mode",
+        labelRu: "Переключить режим чистого отчёта / печати A4",
+        labelEn: "Toggle Report / Clean A4 Print Mode",
+        keywords: "report print a4 вид отчета печать",
+        run: () => {
+          setReportMode((v) => !v);
+          setSelectedIds([]);
+          setCursor(null);
+        },
+      },
+      {
+        id: "dark_theme",
+        labelRu: "Переключить светлую / тёмную тему интерфейса",
+        labelEn: "Toggle Light / Dark UI Chrome Theme",
+        keywords: "theme dark light тема темная светлая",
+        run: toggleTheme,
+      },
+      {
+        id: "toggle_lang",
+        labelRu: "Переключить язык интерфейса (RU / EN)",
+        labelEn: "Switch Interface Language (RU / EN)",
+        keywords: "language ru en язык русский английский",
+        run: () => setLang(lang === "ru" ? "en" : "ru"),
+      },
+      {
+        id: "hotkeys",
+        labelRu: "Показать шпаргалку горячих клавиш",
+        labelEn: "Show Keyboard Shortcuts Cheatsheet",
+        keywords: "hotkeys shortcuts help клавиши справка",
+        shortcut: "F1",
+        run: () => setShowHotkeys(true),
+      },
+    ],
+    [handleRunLint, toggleTheme, setLang, lang]
   );
 
   return (
@@ -1752,6 +1954,22 @@ export const App: React.FC = () => {
               </button>
               <button type="button" className="om-tool" onClick={() => triggerEvaluate(worksheet)}>
                 {t("math.recalc")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Инженерный конвертер единиц СИ / ГОСТ / USCS (MPa→ksi, м3/ч→L/s, °C→°F)"
+                onClick={() => setShowUnitConverter(true)}
+              >
+                {t("math.unitsConverter")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
+                onClick={() => setShowCommandPalette(true)}
+              >
+                {t("math.cmdPalette")}
               </button>
             </div>
           )}
@@ -2643,6 +2861,21 @@ export const App: React.FC = () => {
           worksheet={worksheet}
           onInsertTornadoPlot={handleInsertTornadoPlot}
           onClose={() => setShowSensitivity(false)}
+        />
+      )}
+      {showUnitConverter && (
+        <UnitConverterModal
+          onInsertExpression={handleInsertConvertedUnit}
+          onClose={() => setShowUnitConverter(false)}
+        />
+      )}
+      {showCommandPalette && (
+        <CommandPalette
+          actions={commandActions}
+          examples={examples}
+          onLoadExample={(exId) => void handleLoadExampleById(exId)}
+          onPickFunction={handlePickCatalogFunction}
+          onClose={() => setShowCommandPalette(false)}
         />
       )}
       {contextMenu && (
