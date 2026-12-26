@@ -604,8 +604,10 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       {region.result?.plot_svg && (
         <div className="om-plot-toolbar" onMouseDown={(e) => e.stopPropagation()}>
           <span className="om-plot-type-tag">
-            {ptype === "truss2d"
-              ? "FEM Truss 2D"
+            {ptype === "mesh2d"
+              ? "FEM Mesh 2D"
+              : ptype === "truss2d"
+                ? "FEM Truss 2D"
               : ptype === "tornado"
                 ? "Tornado"
                 : ptype === "polar"
@@ -687,12 +689,15 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   | "polar"
                   | "histogram"
                   | "truss2d"
+                  | "mesh2d"
                   | "tornado"
                   | "contour"
                   | "surface3d"
                   | "quiver";
                 const updates: Partial<Region> = { plot_type: nextType };
-                if (nextType === "truss2d") {
+                if (nextType === "mesh2d") {
+                  updates.plot_title = region.plot_title || "2D МКЭ сетка (напряжения фон Мизеса)";
+                } else if (nextType === "truss2d") {
                   updates.plot_exprs = [];
                   updates.plot_title = region.plot_title || "2D МКЭ-ферма";
                 } else if (nextType === "tornado") {
@@ -737,6 +742,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               <option value="polar">Полярный r(θ)</option>
               <option value="histogram">Гистограмма</option>
               <option value="truss2d">МКЭ Ферма 2D</option>
+              <option value="mesh2d">2D МКЭ сетка (напряжения Мизеса)</option>
               <option value="tornado">Торнадо чувствительности</option>
               <option value="quiver">Векторное поле (Quiver)</option>
               <option value="contour">Контур (Contour)</option>

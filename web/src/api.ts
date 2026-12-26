@@ -1,4 +1,6 @@
 import type {
+  AuditFinding,
+  AuditReport,
   BatchSummaryRow,
   BatchVariantItem,
   CadDoctorReport,
@@ -97,8 +99,16 @@ export async function importIpynbFile(file: File): Promise<Worksheet> {
 }
 
 export async function fetchScaffoldTemplates(): Promise<ScaffoldTemplateInfo[]> {
-  const res = await fetch(`${API_BASE}/api/scaffold/templates`);
-  return handleJson<ScaffoldTemplateInfo[]>(res);
+  try {
+    const res = await fetch(`${API_BASE}/api/scaffold/templates`);
+    if (res.ok) {
+      return (await res.json()) as ScaffoldTemplateInfo[];
+    }
+  } catch {
+    // fallback below
+  }
+  const res2 = await fetch(`${API_BASE}/api/templates`);
+  return handleJson<ScaffoldTemplateInfo[]>(res2);
 }
 
 export async function createScaffoldSheet(payload: {
@@ -113,7 +123,15 @@ export async function createScaffoldSheet(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return handleJson<Worksheet>(res);
+  if (res.ok || payload.template === "blank") {
+    return handleJson<Worksheet>(res);
+  }
+  const res2 = await fetch(`${API_BASE}/api/templates/${encodeURIComponent(payload.template)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<Worksheet>(res2);
 }
 
 export async function importTableFile(file: File): Promise<{
@@ -741,4 +759,131 @@ export async function fetchDoctorReport(): Promise<DoctorReport> {
     engine_selftest_ok: health.status === "ok",
     fallback: true,
   };
+}
+
+export async function runAuditApi(worksheet: Worksheet): Promise<AuditReport> {
+  try {
+    const res = await fetch(`${API_BASE}/api/audit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(worksheet),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as AuditReport;
+      return { ...data, fallback: false };
+    }
+  } catch {
+    // fallback to /api/lint + /api/checks
+  }
+  const [lintRep, chkWrap] = await Promise.all([
+    lintWorksheetApi(worksheet, false),
+    fetchDesignChecks(worksheet),
+  ]);
+  const chkRep = chkWrap.report;
+  const findings: AuditFinding[] = [];
+  const recommendations: string[] = [];
+  let score = 100;
+  let mathErrors = 0;
+  let lintWarnings = 0;
+
+  for (const iss of lintRep.issues) {
+    if (iss.severity === "error") {
+      mathErrors += 1;
+      score -= 25;
+      findings.push({
+        category: iss.code.toLowerCase().includes("eval") ? "math" : "layout",
+        severity: "error",
+        code: iss.code,
+        message: iss.message,
+        region_id: iss.region_id,
+      });
+    } else {
+      lintWarnings += 1;
+      score -= 5;
+      findings.push({
+        category: "layout",
+        severity: "warning",
+        code: iss.code,
+        message: iss.message,
+        region_id: iss.region_id,
+      });
+    }
+  }
+  for (const c of chkRep.checks) {
+    if (c.status === "FAIL") {
+      score -= 20;
+      findings.push({
+        category: "checks",
+        severity: "error",
+        code: "CHECK_FAIL",
+        message: `${c.label}: ${c.message || "Проверка не пройдена"}`,
+        region_id: c.id,
+      });
+    }
+  }
+  const hasTextNotes = worksheet.regions.some((r) => r.kind === "text");
+  const hasVisuals = worksheet.regions.some((r) => r.kind === "plot" || r.kind === "table");
+  const stamp = worksheet.page_settings.gost_stamp;
+  const gostReady = Boolean(stamp.organization && stamp.author && stamp.document_code);
+  if (!hasTextNotes) {
+    score -= 8;
+    recommendations.push("Добавьте текстовые заголовки и пояснения к разделам расчёта.");
+  }
+  if (!hasVisuals) {
+    score -= 5;
+    recommendations.push("Добавьте график или сводную таблицу для наглядности отчёта.");
+  }
+  if (!gostReady) {
+    score -= 5;
+    recommendations.push("Заполните реквизиты ГОСТ-штампа (Организация, Автор, Шифр).");
+  }
+  score = Math.max(0, Math.min(100, score));
+  const grade: AuditReport["grade"] =
+    score >= 90 ? "A" : score >= 75 ? "B" : score >= 55 ? "C" : "D";
+  return {
+    ok: mathErrors === 0 && chkRep.failed === 0,
+    title: worksheet.title || "Расчёт",
+    score,
+    grade,
+    regions_total: worksheet.regions.length,
+    math_errors: mathErrors,
+    lint_warnings: lintWarnings,
+    checks_total: chkRep.total_checks,
+    checks_passed: chkRep.passed,
+    checks_failed: chkRep.failed,
+    has_text_notes: hasTextNotes,
+    has_visuals: hasVisuals,
+    gost_ready: gostReady,
+    findings,
+    recommendations,
+    fallback: true,
+  };
+}
+
+export async function downloadCadStepMacro(
+  worksheet: Worksheet,
+  kind: string
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/cad/export/step-macro`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worksheet, kind }),
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      `Эндпоинт /api/cad/export/step-macro доступен после обновления сервера (CLI: openmath cad step-macro ${kind} --sheet calc.omath.json -o build_step.FCMacro)`
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const fname = `OpenMath ${kind} STEP.FCMacro`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
 }

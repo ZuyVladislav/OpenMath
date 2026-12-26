@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   downloadCadDxf,
   downloadCadOpenScad,
+  downloadCadStepMacro,
   downloadCadTable,
   exportWorksheetToCad,
   fetchCadDoctor,
@@ -409,6 +410,19 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     setStatusMsg(`Скачана 3D-сетка STL (${triCnt} треуг.): ${outName}`);
   };
 
+  const handleDownloadStepMacro = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const fname = await downloadCadStepMacro(filteredWorksheetForCad, selectedTplKind || "shaft");
+      setStatusMsg(`Сгенерирован FreeCAD STEP AP214 макрос: ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDownloadCommercialTable = async (
     cadFormat: "solidworks" | "inventor" | "tflex",
     fileFormat: "txt" | "xlsx" | "xml" | "auto"
@@ -792,6 +806,15 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                     onClick={handleDownloadDxf}
                   >
                     Скачать 2D DXF сечение
+                  </button>
+                  <button
+                    type="button"
+                    className="om-btn"
+                    disabled={busy}
+                    title="Скачать FreeCAD макрос для генерации 3D STEP AP214 (ISO 10303)"
+                    onClick={() => void handleDownloadStepMacro()}
+                  >
+                    ↓ STEP AP214 (.FCMacro)
                   </button>
                 </div>
 

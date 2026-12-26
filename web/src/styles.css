@@ -3719,3 +3719,132 @@ body,
   border-radius: 3px;
   cursor: pointer;
 }
+
+/* Calculation Quality Audit Modal (W28) */
+.om-audit-modal {
+  width: min(700px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.om-audit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.om-audit-hero {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.om-audit-grade {
+  width: 72px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 1.5px solid #111827;
+  border-radius: 4px;
+  padding: 6px;
+}
+
+.om-audit-grade span {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.om-audit-grade strong {
+  font-size: 28px;
+  line-height: 1;
+}
+
+.om-audit-grade-A {
+  border-color: #166534;
+}
+
+.om-audit-grade-B {
+  border-color: #1d4ed8;
+}
+
+.om-audit-grade-C {
+  border-color: #b45309;
+}
+
+.om-audit-grade-D {
+  border-color: #b91c1c;
+}
+
+.om-audit-score-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.om-audit-score-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.om-audit-bar-track {
+  width: 100%;
+  height: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.om-audit-bar-fill {
+  height: 100%;
+  background: #111827;
+}
+
+.om-dark .om-audit-bar-fill {
+  background: #e5e7eb;
+}
+
+.om-audit-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.om-audit-kpis strong {
+  color: var(--text-main);
+}
+
+.om-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.om-audit-recs {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
