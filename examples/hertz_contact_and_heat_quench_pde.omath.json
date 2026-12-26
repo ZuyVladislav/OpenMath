@@ -1,0 +1,341 @@
+{
+  "schema_version": "1.0",
+  "title": "Контактная прочность по Герцу, механика разрушения (K_Ic) и закалка плиты (УрЧП)",
+  "author": "Инженер-конструктор",
+  "description": "Комплексный расчет подшипникового узла из стали ШХ15: контактное давление шарика по Герцу (hertz_contact_sphere), оценка коэффициента интенсивности напряжений и критической краевой трещины (sif_mode1_plate) и нестационарное моделирование закалки стальной плиты по схеме Кранка-Николсона (pde_heat_1d) с графиком температурного профиля T(x).",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "width_mm": 210.0,
+    "height_mm": 297.0,
+    "margin_top_mm": 18.0,
+    "margin_bottom_mm": 18.0,
+    "margin_left_mm": 20.0,
+    "margin_right_mm": 10.0,
+    "show_grid": true,
+    "grid_step_mm": 5.0,
+    "gost_frame": false,
+    "gost_stamp": {
+      "document_code": "ОМ-КОНТ-37",
+      "title": "Контакт Герца, трещина K_Ic и закалка плиты (УрЧП)",
+      "organization": "КБ Трибологии и Термообработки",
+      "author": "Инженер-расчетчик",
+      "checker": "Гл. специалист",
+      "sheet_number": 1,
+      "sheets_total": 2
+    },
+    "precision": 4,
+    "origin": 0,
+    "header_text": "Контакт Герца, механика разрушения K_Ic и нестационарная закалка (УрЧП)",
+    "footer_text": "КБ Трибологии и Термообработки · Расчетная записка",
+    "header_date": "2026",
+    "show_page_numbers": true
+  },
+  "regions": [
+    {
+      "id": "r_h1",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 14.0,
+      "width": 170.0,
+      "text": "1. Исходные данные контакта (сталь ШХ15), трещины и режима закалки",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_F",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 28.0,
+      "width": 78.0,
+      "expression": "F_ball := 1.5 kN",
+      "operator": "define"
+    },
+    {
+      "id": "r_R",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 28.0,
+      "width": 82.0,
+      "expression": "R_ball := 12 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_E",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 42.0,
+      "width": 78.0,
+      "expression": "E_st := 210 GPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_nu",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 42.0,
+      "width": 82.0,
+      "expression": "nu_st := 0.30",
+      "operator": "define"
+    },
+    {
+      "id": "r_padm",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 56.0,
+      "width": 78.0,
+      "expression": "p_adm := 3400 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_sig",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 56.0,
+      "width": 82.0,
+      "expression": "sigma_nom := 220 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_acrk",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 70.0,
+      "width": 78.0,
+      "expression": "a_crack := 3.5 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_kic",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 70.0,
+      "width": 82.0,
+      "expression": "K_Ic := 55",
+      "operator": "define"
+    },
+    {
+      "id": "r_L",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 84.0,
+      "width": 78.0,
+      "expression": "L_slab := 40 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_Tms",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 84.0,
+      "width": 82.0,
+      "expression": "T_ms := 240",
+      "operator": "define"
+    },
+    {
+      "id": "r_h2",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 102.0,
+      "width": 170.0,
+      "text": "2. Контакт Герца, коэффициент интенсивности K_I и 1D УрЧП закалки (Кранк-Николсон)",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_hz",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 116.0,
+      "width": 170.0,
+      "expression": "hz := hertz_contact_sphere(F_ball, R_ball, 0, E_st, nu_st, E_st, nu_st)",
+      "operator": "define"
+    },
+    {
+      "id": "r_sif",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 130.0,
+      "width": 170.0,
+      "expression": "sf := sif_mode1_plate(sigma_nom, a_crack, 80 mm, \"edge\", K_Ic)",
+      "operator": "define"
+    },
+    {
+      "id": "r_ht",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 144.0,
+      "width": 170.0,
+      "expression": "ht := pde_heat_1d(L_slab, 0.000012 m^2/s, 850, 25, 25, 25 s, 40, 80)",
+      "operator": "define"
+    },
+    {
+      "id": "r_pmax",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 162.0,
+      "width": 78.0,
+      "expression": "p_contact := hertz_p_max(hz)",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_arad",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 162.0,
+      "width": 82.0,
+      "expression": "a_spot := hertz_a_radius(hz)",
+      "operator": "define_eval",
+      "result_unit": "mm",
+      "show_substitution": false
+    },
+    {
+      "id": "r_ki",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 184.0,
+      "width": 78.0,
+      "expression": "K_I_val := sif_K_I(sf)",
+      "operator": "define_eval",
+      "result_unit": "MPa*m^0.5",
+      "show_substitution": false
+    },
+    {
+      "id": "r_acrit",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 184.0,
+      "width": 82.0,
+      "expression": "a_crit := sif_a_crit(sf)",
+      "operator": "define_eval",
+      "result_unit": "mm",
+      "show_substitution": false
+    },
+    {
+      "id": "r_tcen",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 206.0,
+      "width": 78.0,
+      "expression": "T_center := pde_heat_T_center(ht)",
+      "operator": "define_eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk1",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 206.0,
+      "width": 82.0,
+      "expression": "p_contact <= p_adm",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk2",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 236.0,
+      "width": 78.0,
+      "expression": "a_crack <= a_crit",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk3",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 236.0,
+      "width": 82.0,
+      "expression": "T_center <= T_ms",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_p2_h1",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 16.0,
+      "width": 170.0,
+      "text": "3. Температурный профиль T(x) по толщине плиты через 25 с закалки",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_xvec",
+      "kind": "math",
+      "page": 2,
+      "x": 20.0,
+      "y": 30.0,
+      "width": 78.0,
+      "expression": "x_mm := pde_heat_x_mm(ht)",
+      "operator": "define"
+    },
+    {
+      "id": "r_tprof",
+      "kind": "math",
+      "page": 2,
+      "x": 108.0,
+      "y": 30.0,
+      "width": 82.0,
+      "expression": "T_prof := pde_heat_T_final(ht)",
+      "operator": "define"
+    },
+    {
+      "id": "r_plot_T",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 48.0,
+      "width": 170.0,
+      "height": 115.0,
+      "plot_type": "xy",
+      "plot_title": "Профиль температуры по толщине стальной плиты при закалке T(x) [°C]",
+      "plot_exprs": [
+        "linterp(x_mm, T_prof, x)"
+      ],
+      "plot_markers": [
+        "T_ms"
+      ],
+      "plot_var": "x",
+      "x_min": "0",
+      "x_max": "40",
+      "x_label": "Координата x [мм]",
+      "y_label": "Температура T [°C]",
+      "samples": 80
+    },
+    {
+      "id": "r_p2_out",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 176.0,
+      "width": 170.0,
+      "text": "Вывод: пиковое контактное давление Герца составляет 2993 МПа (ниже допуска 3400 МПа для закаленной стали ШХ15), краевая трещина 3.5 мм имеет более чем трехкратный запас до критической длины 12.3 мм (K_I = 26.0 МПа·√м), а за 25 с закалки в воде температура сердцевины плиты падает до 190.1 °C ниже порога мартенситного превращения 240 °C.",
+      "text_style": "body"
+    }
+  ]
+}
