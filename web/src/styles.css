@@ -3848,3 +3848,103 @@ body,
   gap: 4px;
   font-size: 12px;
 }
+
+/* Batch Variants Wizard Modal & Clipboard Toast (W29) */
+.om-batch-wizard-modal {
+  width: min(860px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.om-batch-var-bar,
+.om-batch-sweep-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-batch-bar-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.om-batch-tsv-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.om-batch-grid-wrap {
+  max-height: 185px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.om-batch-edit-table td,
+.om-batch-edit-table th {
+  padding: 3px 5px;
+}
+
+.om-batch-grid-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.om-batch-json-details {
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 4px 8px;
+}
+
+.om-batch-json-details summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.om-batch-json-compact {
+  min-height: 54px;
+  max-height: 76px;
+}
+
+.om-nowrap {
+  white-space: nowrap;
+}
+
+.om-w-80 {
+  width: 80px;
+}
+
+.om-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 34px;
+  z-index: 1200;
+  padding: 7px 12px;
+  border: 1px solid #111827;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #111827;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+
+.om-dark .om-toast {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #64748b;
+}

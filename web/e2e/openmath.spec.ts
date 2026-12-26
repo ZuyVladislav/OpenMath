@@ -1957,4 +1957,90 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W29: Batch Variants Wizard (sweep, live summary, CSV download, apply to sheet), ContextMenu copy LaTeX/value toast, and W33 catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Batch Variants Wizard from Math ribbon tab -> generate 5-variant sweep -> compute -> CSV download -> Apply row 5
+    await page.getByRole("button", { name: "⊞ Варианты" }).click();
+    const batchDialog = page.getByRole("dialog", { name: "Пакетный расчёт вариантов" });
+    await expect(batchDialog).toBeVisible();
+    await expect(batchDialog).toHaveAttribute("aria-modal", "true");
+
+    await batchDialog.getByLabel("От").fill("10");
+    await batchDialog.getByLabel("До").fill("20");
+    await batchDialog.getByLabel("Шаг").fill("2.5");
+    await batchDialog.getByRole("button", { name: "+ Сгенерировать серию" }).click();
+    await expect(batchDialog).toContainText("Сгенерировано вариантов: 5");
+
+    await batchDialog.getByRole("button", { name: "Рассчитать варианты" }).click();
+    const resTable = batchDialog.getByTestId("batch-results-table");
+    await expect(resTable).toBeVisible({ timeout: 10_000 });
+    await expect(resTable).toContainText("Вариант 01");
+    await expect(resTable).toContainText("Вариант 05");
+    await expect(resTable).toContainText("50.6");
+
+    // Download summary CSV
+    const csvDlPromise = page.waitForEvent("download");
+    await batchDialog.getByRole("button", { name: "↓ Скачать сводку CSV" }).click();
+    const csvDl = await csvDlPromise;
+    expect(csvDl.suggestedFilename().toLowerCase()).toMatch(/\.csv$/);
+
+    // Apply Variant 05 (q = 20 kN/m) directly to the worksheet -> M_max updates to 50.62/50.63 kN*m
+    await resTable.getByRole("button", { name: "Применить к листу" }).nth(4).click();
+    await expect(batchDialog).toHaveCount(0);
+    await expect(page.getByTestId("om-toast")).toContainText("Применён вариант: Вариант 05");
+    await expect(page.locator(".om-res-tex", { hasText: /50\.6[23]/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 2. ContextMenu on math region -> Copy as LaTeX & Copy Result Value with confirmation toast
+    const mCard = page.locator('.om-region[data-region-id="r_M"]');
+    await mCard.click({ button: "right", position: { x: 40, y: 18 } });
+    const ctxMenu = page.getByRole("menu", { name: "Контекстное меню" });
+    await expect(ctxMenu).toBeVisible();
+    await ctxMenu.getByRole("menuitem", { name: "Копировать как LaTeX" }).click();
+    await expect(page.getByTestId("om-toast")).toContainText("Скопировано как LaTeX");
+
+    await mCard.click({ button: "right", position: { x: 40, y: 18 } });
+    await expect(ctxMenu).toBeVisible();
+    await ctxMenu.getByRole("menuitem", { name: "Копировать значение" }).click();
+    await expect(page.getByTestId("om-toast")).toContainText("Скопировано значение");
+
+    // 3. Verify W33 Machine Elements & Hydraulics functions in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "shaft_equivalent_diameter",
+      "shaft_critical_rpm",
+      "spline_gost1139_bearing",
+      "hydraulic_cylinder_calc",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
