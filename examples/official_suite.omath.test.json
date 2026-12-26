@@ -1,5 +1,5 @@
 {
-  "suite": "OpenMath Official Engineering Regression Suite (12 Cross-Domain Benchmarks)",
+  "suite": "OpenMath Official Engineering Regression Suite (16 Cross-Domain Benchmarks)",
   "cases": [
     {
       "name": "Steel I-Beam Bending (GOST 8239 / Sopromat)",
@@ -131,6 +131,53 @@
       "assertions": [
         { "var": "BOR_day", "min": 0.1, "max": 1.0 },
         { "var": "k_sh", "expected": 0.111111, "rel_tol": 0.005 }
+      ]
+    },
+    {
+      "name": "3D Spatial Frame FEM — Industrial Gantry Crane Portal",
+      "sheet": "fem_frame_3d_gantry_crane.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "u_max", "expected": 11.2656, "unit": "mm", "rel_tol": 0.01 },
+        { "var": "M_max", "expected": 21.2897, "unit": "kN*m", "rel_tol": 0.01 },
+        { "var": "T_max", "expected": 11.1142, "unit": "kN*m", "rel_tol": 0.01 }
+      ]
+    },
+    {
+      "name": "3D Spatial Truss FEM — Tripod Steel Communication Tower",
+      "sheet": "fem_truss_3d_tripod_tower.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "sigma_max", "expected": 58.5705, "unit": "MPa", "rel_tol": 0.01 },
+        { "var": "u_max", "expected": 2.9606, "unit": "mm", "rel_tol": 0.01 }
+      ]
+    },
+    {
+      "name": "SLM Laser Additive Manufacturing & Steel Weldability (IIW)",
+      "sheet": "slm_laser_additive_and_weldability.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "E_v", "expected": 86.2745, "unit": "J/mm^3", "rel_tol": 0.01 },
+        { "var": "CEV_iiw", "expected": 0.4233, "rel_tol": 0.01 },
+        { "var": "Rm_est", "expected": 728.0, "unit": "MPa", "rel_tol": 0.01 }
+      ]
+    },
+    {
+      "name": "Pressure Vessel Cylindrical Shell & Elliptical Head (GOST 34233.2)",
+      "sheet": "pressure_vessel_gost34233.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "s_shell", "expected": 6.524, "unit": "mm", "rel_tol": 0.01 },
+        { "var": "P_mawp", "expected": 2.8212, "unit": "MPa", "rel_tol": 0.01 },
+        { "var": "k_safety_P", "min": 1.5, "max": 2.5 }
       ]
     }
   ]

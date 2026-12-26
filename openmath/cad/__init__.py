@@ -23,10 +23,17 @@ from openmath.cad.commercial_tables import (
     export_commercial_cad_table,
 )
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
-from openmath.cad.dxf_profile import (
+from openmath.cad.dxf_exporter import (
     DXF_PROFILE_KINDS,
+    DXF_STANDARD_LAYERS,
+    build_beam_elevation_dxf,
+    build_dxf_drawing,
+    build_flange_drawing_dxf,
     build_gost_profile_dxf,
+    export_beam_elevation_dxf,
+    export_flange_drawing_dxf,
     export_gost_profile_dxf,
+    list_dxf_layers,
 )
 from openmath.cad.stl_export import (
     STL_PART_KINDS,
@@ -79,6 +86,7 @@ __all__ = [
     "CAD_MANIFEST_SCHEMA",
     "COMMERCIAL_TABLE_FORMATS",
     "DXF_PROFILE_KINDS",
+    "DXF_STANDARD_LAYERS",
     "FREECAD_PARTDESIGN_PROPS",
     "FREECAD_PROPERTY_UNITS",
     "FREECAD_SKETCH_CONSTRAINT_TYPES",
@@ -102,6 +110,9 @@ __all__ = [
     "Win32KompasAdapter",
     "batch_cad_variants",
     "batch_cad_variants_zip_bytes",
+    "build_beam_elevation_dxf",
+    "build_dxf_drawing",
+    "build_flange_drawing_dxf",
     "build_gost_part_stl",
     "build_gost_profile_dxf",
     "build_inventor_parameters_xml",
@@ -112,10 +123,13 @@ __all__ = [
     "create_fcstd_template",
     "detect_cad_bridge",
     "export_commercial_cad_table",
+    "export_beam_elevation_dxf",
+    "export_flange_drawing_dxf",
     "export_freecad_step_macro",
     "export_gost_part_stl",
     "export_gost_profile_dxf",
     "export_worksheet_to_cad",
+    "list_dxf_layers",
     "extract_unit_from_comment",
     "extract_worksheet_cad_parameters",
     "format_cad_doctor_text",

@@ -82,7 +82,7 @@ class CadTemplateRequest(BaseModel):
 
 
 class CadDxfRequest(BaseModel):
-    kind: Literal["ibeam", "channel", "angle", "flange", "pipe", "box"]
+    kind: Literal["ibeam", "channel", "angle", "flange", "pipe", "box", "flange_drawing", "beam_elevation"]
     profile: str | int | float | None = None
     params: dict[str, float] | None = None
     include_axes: bool = True

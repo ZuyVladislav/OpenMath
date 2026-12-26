@@ -69,8 +69,8 @@ def test_official_suite_12_cases_39_domains_and_migration_guide():
     suite_path = EXAMPLES_DIR / "official_suite.omath.test.json"
     rep = run_sheet_tests([suite_path])
     assert rep.ok is True
-    assert rep.total_cases == 12
-    assert rep.passed_cases == 12
+    assert rep.total_cases >= 12
+    assert rep.passed_cases == rep.total_cases
     assert rep.failed_assertions == 0
 
     sections = collect_handbook_sections()
