@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from openmath import __version__
+from openmath.audit_sheet import AuditReport, audit_worksheet
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
 from openmath.checks import DesignChecksReport, extract_design_checks
@@ -156,6 +157,10 @@ def create_app() -> FastAPI:
     @app.post("/api/checks", response_model=DesignChecksReport)
     def api_checks(worksheet: Worksheet) -> DesignChecksReport:
         return extract_design_checks(worksheet, auto_evaluate=True)
+
+    @app.post("/api/audit", response_model=AuditReport)
+    def api_audit(worksheet: Worksheet) -> AuditReport:
+        return audit_worksheet(worksheet)
 
     @app.get("/api/units/catalog")
     def api_units_catalog() -> dict[str, Any]:

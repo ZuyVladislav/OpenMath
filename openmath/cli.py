@@ -8,6 +8,7 @@ import pathlib
 import sys
 
 from openmath import __version__
+from openmath.audit_sheet import audit_worksheet, format_audit_text
 from openmath.batch import batch_variants, load_template
 from openmath.cad.cli import handle_cad_command, register_cad_subparser
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
@@ -131,6 +132,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_doc.add_argument("--json", dest="as_json", action="store_true", help="Output diagnostics report as JSON")
 
+    # audit (comprehensive calculation readiness quality audit)
+    p_aud = sub.add_parser(
+        "audit",
+        help="Run comprehensive engineering readiness audit (lint + checks + docs + GOST stamp -> score 0..100 & grade A..D)",
+    )
+    p_aud.add_argument("input", help="Path to .omath.json or .mcdx calculation sheet")
+    p_aud.add_argument("--json", dest="as_json", action="store_true", help="Output audit report as JSON")
+
     # lint
     p_lint = sub.add_parser("lint", help="Lint an .omath.json or .mcdx calculation sheet for engineering/layout issues")
     p_lint.add_argument("input", help="Path to .omath.json or .mcdx")
@@ -193,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         "template",
         nargs="?",
         choices=tuple(SCAFFOLD_CATALOG.keys()),
-        help="Template name: gost-report, sopromat-beam, cad-part, batch-study",
+        help="Template name: gost-report, sopromat-beam, cad-part, batch-study, fem, control, thermal, optimization",
     )
     p_new.add_argument("-o", "--output", help="Output .omath.json path or target directory")
     p_new.add_argument("--title", default=None, help="Custom calculation title")
@@ -447,6 +456,14 @@ def main(argv: list[str] | None = None) -> int:
             print(rep.model_dump_json(indent=2))
         else:
             print(format_doctor_text(rep))
+        return 0 if rep.ok else 1
+
+    if args.command == "audit":
+        rep = audit_worksheet(args.input)
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_audit_text(rep))
         return 0 if rep.ok else 1
 
     if args.command == "lint":
