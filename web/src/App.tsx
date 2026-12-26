@@ -41,10 +41,12 @@ import { OptimizeModal } from "./components/OptimizeModal";
 import { OutlineDrawer } from "./components/OutlineDrawer";
 import { PdfSplitPane } from "./components/PdfSplitPane";
 import { PortfolioModal } from "./components/PortfolioModal";
+import { QuickUnitsPopover, type QuickUnitMode } from "./components/QuickUnitsPopover";
 import { ReportSettingsModal } from "./components/ReportSettingsModal";
 import { SearchReplaceBar } from "./components/SearchReplaceBar";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SheetTabsBar } from "./components/SheetTabsBar";
+import { SheetTestModal } from "./components/SheetTestModal";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
@@ -287,6 +289,9 @@ export const App: React.FC = () => {
   const [showMatrixEditor, setShowMatrixEditor] = useState(false);
   const [showSymbolsPalette, setShowSymbolsPalette] = useState(false);
   const [showFitsCalc, setShowFitsCalc] = useState(false);
+  const [showSheetTests, setShowSheetTests] = useState(false);
+  const [showQuickUnits, setShowQuickUnits] = useState(false);
+  const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
     label: string;
@@ -388,7 +393,7 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const triggerEvaluate = useCallback((ws: Worksheet) => {
+  const triggerEvaluate = useCallback((ws: Worksheet, immediate = false) => {
     if (evalTimerRef.current) {
       window.clearTimeout(evalTimerRef.current);
     }
@@ -396,19 +401,26 @@ export const App: React.FC = () => {
       evalAbortRef.current.abort();
     }
     setStatus("Пересчёт...");
-    const delayMs = ws.regions.length > 80 ? 450 : 220;
-    evalTimerRef.current = window.setTimeout(async () => {
+    const runNow = async () => {
       const ctrl = new AbortController();
       evalAbortRef.current = ctrl;
+      const t0 = performance.now();
       try {
         const evaluated = await evaluateWorksheet(ws, ctrl.signal);
+        setLastEvalMs(Math.max(1, Math.round(performance.now() - t0)));
         setWorksheet(evaluated);
         setStatus("Пересчитано");
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setStatus(`Ошибка API: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, delayMs);
+    };
+    if (immediate) {
+      void runNow();
+      return;
+    }
+    const delayMs = ws.regions.length > 80 ? 450 : 220;
+    evalTimerRef.current = window.setTimeout(() => void runNow(), delayMs);
   }, []);
 
   const commitWorksheet = useCallback(
@@ -1157,7 +1169,7 @@ export const App: React.FC = () => {
 
       if (e.key === "F9") {
         e.preventDefault();
-        triggerEvaluate(worksheet);
+        triggerEvaluate(worksheet, true);
         return;
       }
       if (e.key === "Escape") {
@@ -1202,6 +1214,14 @@ export const App: React.FC = () => {
         }
         if (showFitsCalc) {
           setShowFitsCalc(false);
+          return;
+        }
+        if (showSheetTests) {
+          setShowSheetTests(false);
+          return;
+        }
+        if (showQuickUnits) {
+          setShowQuickUnits(false);
           return;
         }
         if (showBatch) {
@@ -1336,6 +1356,8 @@ export const App: React.FC = () => {
     showMatrixEditor,
     showSymbolsPalette,
     showFitsCalc,
+    showSheetTests,
+    showQuickUnits,
     showBatch,
   ]);
 
@@ -1379,6 +1401,55 @@ export const App: React.FC = () => {
 
       addRegion("math", item.isConst ? item.expr : item.label);
       showToast(`Вставлено: ${item.label}`);
+    },
+    [selectedId, worksheet.regions, commitWorksheet, addRegion, showToast]
+  );
+
+  const handleInsertQuickUnit = useCallback(
+    (unit: string, mode: QuickUnitMode) => {
+      if (mode === "output" && selectedId) {
+        const target = worksheet.regions.find((r) => r.id === selectedId);
+        if (target && target.kind === "math") {
+          commitWorksheet((prev) => ({
+            ...prev,
+            regions: prev.regions.map((r) =>
+              r.id === target.id ? { ...r, result_unit: unit } : r
+            ),
+          }));
+          showToast(`Единица вывода: ${unit}`);
+          return;
+        }
+      }
+
+      const mf = activeMathFieldRef.current;
+      const focusedInsideMath =
+        mf &&
+        typeof document !== "undefined" &&
+        (document.activeElement === mf || mf.contains(document.activeElement));
+      if (focusedInsideMath && mf) {
+        mf.focus();
+        mf.executeCommand(["insert", `\\,${unit}`]);
+        showToast(`Вставлена единица: ${unit}`);
+        return;
+      }
+
+      if (selectedId) {
+        const target = worksheet.regions.find((r) => r.id === selectedId);
+        if (target && target.kind === "math") {
+          const nextExpr = `${(target.expression || "").trim()} ${unit}`.trim();
+          commitWorksheet((prev) => ({
+            ...prev,
+            regions: prev.regions.map((r) =>
+              r.id === target.id ? { ...r, expression: nextExpr, latex: "" } : r
+            ),
+          }));
+          showToast(`Добавлена единица: ${unit}`);
+          return;
+        }
+      }
+
+      addRegion("math", `x := 1 ${unit}`);
+      showToast(`Вставлена единица: ${unit}`);
     },
     [selectedId, worksheet.regions, commitWorksheet, addRegion, showToast]
   );
@@ -1700,7 +1771,7 @@ export const App: React.FC = () => {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
       if (/(heatsink|thermal_2d|радиатор)/.test(key)) {
         groups[2].items.push(ex);
-      } else if (/(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|truss|von_mises|cfrp|composite|wing_spar|балк|сопромат|землян|ферм|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит)/.test(key)) {
+      } else if (/(beam|rc_beam|sp63|sp14|sp16|column|baseplate|seismic|enir|eurocode|fem_|truss|tripod|von_mises|cfrp|composite|wing_spar|retaining_wall|water_hammer|балк|сопромат|землян|ферм|мачт|ж\/б|сейсм|пластин|композит|углепласт|колонн|плит|подпорн|гидроудар)/.test(key)) {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(key)) {
         groups[1].items.push(ex);
@@ -2067,6 +2138,13 @@ export const App: React.FC = () => {
         run: () => setShowSymbolsPalette((v) => !v),
       },
       {
+        id: "quick_units",
+        labelRu: "Быстрая палитра вставки единиц измерения (📏 Вставить ед.)",
+        labelEn: "Quick Engineering Units Picker",
+        keywords: "units insert mpa kpa mm kn единицы вставить палитра",
+        run: () => setShowQuickUnits((v) => !v),
+      },
+      {
         id: "iso286_fits",
         labelRu: "Посадки и допуски ГОСТ 25346 / ISO 286 (схема полей)...",
         labelEn: "ISO 286 / GOST 25346 Limits & Fits Calculator...",
@@ -2151,6 +2229,13 @@ export const App: React.FC = () => {
         labelEn: "Calculation Quality Audit (Grade A/B/C/D & Score 0–100)",
         keywords: "audit quality grade score экспертиза оценка аудит качество",
         run: () => setShowAudit(true),
+      },
+      {
+        id: "sheet_tests",
+        labelRu: "Автотесты расчёта (.omath.test.json / CI-регрессии)...",
+        labelEn: "Sheet Regression Tests (.omath.test.json / CI)...",
+        keywords: "test regression junit omath.test.json автотесты регрессия эталоны",
+        run: () => setShowSheetTests(true),
       },
       {
         id: "export_pdf",
@@ -2880,9 +2965,23 @@ export const App: React.FC = () => {
                 type="button"
                 className={`om-tool ${showSymbolsPalette ? "om-tool-active" : ""}`}
                 title="Палитра греческих букв, математических операторов и физических констант"
-                onClick={() => setShowSymbolsPalette((v) => !v)}
+                onClick={() => {
+                  setShowSymbolsPalette((v) => !v);
+                  setShowQuickUnits(false);
+                }}
               >
                 {t("math.symbolsPalette")}
+              </button>
+              <button
+                type="button"
+                className={`om-tool ${showQuickUnits ? "om-tool-active" : ""}`}
+                title="Быстрая палитра вставки инженерных единиц (в формулу или в единицу вывода)"
+                onClick={() => {
+                  setShowQuickUnits((v) => !v);
+                  setShowSymbolsPalette(false);
+                }}
+              >
+                {t("math.quickUnits")}
               </button>
               <button
                 type="button"
@@ -3290,6 +3389,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowAudit(true)}
               >
                 {t("doc.audit")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Конструктор и запуск инженерных автотестов расчёта (.omath.test.json)"
+                onClick={() => setShowSheetTests(true)}
+              >
+                {t("doc.sheetTests")}
               </button>
               <select
                 className="om-select"
@@ -3773,7 +3880,31 @@ export const App: React.FC = () => {
               {worksheet.regions.length} {lang === "en" ? "blocks" : "блоков"}
             </span>
             <span>·</span>
+            <span data-testid="eval-telemetry">
+              {lastEvalMs !== null ? `${lastEvalMs} ms · ` : ""}
+              {worksheet.regions.filter((r) => r.kind === "math").length}{" "}
+              {lang === "en" ? "eqs" : "формул"}
+            </span>
+            <span>·</span>
             <span>{Math.round(zoom * 100)}%</span>
+            <button
+              type="button"
+              className="om-statusbar-btn"
+              aria-label="Переключить зум По ширине A4 / 100%"
+              title="Переключить масштаб: По ширине листа A4 / 100%"
+              onClick={() => {
+                if (Math.abs(zoom - 1.0) > 0.02) {
+                  setZoom(1.0);
+                } else {
+                  const scroller = document.querySelector(".om-canvas-scroll");
+                  const avail = scroller ? scroller.clientWidth - 72 : window.innerWidth - 280;
+                  const target = Math.max(0.75, Math.min(1.4, Number((avail / 794).toFixed(2))));
+                  setZoom(Math.abs(target - 1.0) < 0.03 ? 1.15 : target);
+                }
+              }}
+            >
+              {Math.abs(zoom - 1.0) > 0.02 ? "100%" : t("nav.fitWidth")}
+            </button>
             <span>·</span>
             <span>{displayStatus}</span>
             <span>·</span>
@@ -3863,6 +3994,15 @@ export const App: React.FC = () => {
           onClose={() => setShowSymbolsPalette(false)}
         />
       )}
+      {showQuickUnits && !reportMode && (
+        <QuickUnitsPopover
+          hasSelectedMath={Boolean(
+            selectedId && worksheet.regions.some((r) => r.id === selectedId && r.kind === "math")
+          )}
+          onInsertUnit={handleInsertQuickUnit}
+          onClose={() => setShowQuickUnits(false)}
+        />
+      )}
       {showFitsCalc && (
         <FitsCalculatorModal
           onInsertExpression={(expr) => {
@@ -3871,6 +4011,9 @@ export const App: React.FC = () => {
           }}
           onClose={() => setShowFitsCalc(false)}
         />
+      )}
+      {showSheetTests && (
+        <SheetTestModal worksheet={worksheet} onClose={() => setShowSheetTests(false)} />
       )}
       {showDoctor && (
         <DoctorModal

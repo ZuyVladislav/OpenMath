@@ -117,7 +117,7 @@ export interface Region {
   rows: Array<Array<string | number>>;
   column_units: string[];
 
-  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado" | "mesh2d";
+  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "truss3d" | "tornado" | "mesh2d";
   plot_title: string;
   plot_exprs: string[];
   plot_secondary_exprs?: string[];
