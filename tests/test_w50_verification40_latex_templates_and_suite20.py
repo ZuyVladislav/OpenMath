@@ -15,7 +15,7 @@ from openmath.exporters import LATEX_TEMPLATES, export_latex, worksheet_to_latex
 from openmath.models import Worksheet
 from openmath.server import create_app
 from openmath.sheet_tester import run_sheet_tests
-from openmath.verification import run_verification_benchmarks
+from openmath.verification import _extract_numeric_field_from_repr, run_verification_benchmarks
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXAMPLES_DIR = REPO_ROOT / "examples"
@@ -41,7 +41,19 @@ class TestVerificationBook40:
 
         doc = (REPO_ROOT / "docs" / "VERIFICATION_BOOK.md").read_text(encoding="utf-8")
         assert "VB-39" in doc and "VB-40" in doc
-        assert "40/40 PASSED" in doc
+        assert f"{rep.passed_cases}/{rep.total_cases} PASSED" in doc
+
+    def test_numpy2_repr_field_extractor_without_literal_eval(self) -> None:
+        np2_repr = (
+            "{'kind': 'principal_stresses_3d', "
+            "'sigma1': <Quantity(np.float64(130.0), 'megapascal')>, "
+            "'Ix': np.float64(6666.666666666667), "
+            "'u_max': np.float64(1.9999985), "
+            "'vectors': array([[1.0, 0.0], [0.0, 1.0]])}"
+        )
+        assert _extract_numeric_field_from_repr(np2_repr, "sigma1") == pytest.approx(130.0)
+        assert _extract_numeric_field_from_repr(np2_repr, "Ix") == pytest.approx(6666.6666667, rel=1e-6)
+        assert _extract_numeric_field_from_repr(np2_repr, "u_max") == pytest.approx(1.9999985, rel=1e-6)
 
 
 class TestLatexPublicationTemplates:

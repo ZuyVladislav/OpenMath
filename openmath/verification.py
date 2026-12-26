@@ -8,7 +8,6 @@ Zero external or GPL dependencies.
 
 from __future__ import annotations
 
-import ast
 import math
 import pathlib
 import platform
@@ -47,7 +46,18 @@ class VerificationBookReport(BaseModel):
     cases: list[VerificationCaseResult] = Field(default_factory=list)
 
 
-_QTY_REPR_RE = re.compile(r"<Quantity\(\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,[^>]+>\)?")
+def _extract_numeric_field_from_repr(text: str, field: str) -> float:
+    """Safely extract a scalar numeric field from a dict repr string (NumPy 1.x/2.x & Pint Quantity safe)."""
+    pattern = re.compile(
+        rf"""['"]{re.escape(field)}['"]\s*:\s*"""
+        r"""(?:<Quantity\(\s*)?"""
+        r"""(?:(?:np\.|numpy\.)?(?:float\d*|int\d*)\(\s*)?"""
+        r"""([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"""
+    )
+    m = pattern.search(text)
+    if not m:
+        raise KeyError(f"Numeric field '{field}' not found in result repr")
+    return float(m.group(1))
 
 
 def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
@@ -55,12 +65,11 @@ def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
     if "." in var_name:
         base, field = var_name.split(".", 1)
         val = sheet[base]
-        if isinstance(val, str) and val.startswith("{"):
-            sanitized = _QTY_REPR_RE.sub(r"\1", val)
-            val = ast.literal_eval(sanitized)
         if isinstance(val, dict) and field in val:
             raw = val[field]
             return float(raw.magnitude if hasattr(raw, "magnitude") else raw)
+        if isinstance(val, str):
+            return _extract_numeric_field_from_repr(val, field)
         raise KeyError(f"Field '{field}' not found in '{base}'")
     return float(sheet[var_name])
 
