@@ -28,9 +28,11 @@ import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
 import { NewSheetModal } from "./components/NewSheetModal";
 import { OptimizeModal } from "./components/OptimizeModal";
+import { OutlineDrawer } from "./components/OutlineDrawer";
 import { PdfSplitPane } from "./components/PdfSplitPane";
 import { PortfolioModal } from "./components/PortfolioModal";
 import { ReportSettingsModal } from "./components/ReportSettingsModal";
+import { SearchReplaceBar } from "./components/SearchReplaceBar";
 import { SensitivityModal, type TornadoItem } from "./components/SensitivityModal";
 import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
@@ -246,6 +248,7 @@ export const App: React.FC = () => {
   const [reportMode, setReportMode] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
+  const [showOutline, setShowOutline] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [splitPdf, setSplitPdf] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
@@ -294,6 +297,10 @@ export const App: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIdx, setSearchIdx] = useState(0);
+  const [searchReplaceOpen, setSearchReplaceOpen] = useState(false);
+  const [searchReplaceValue, setSearchReplaceValue] = useState("");
+  const [searchMatchCase, setSearchMatchCase] = useState(false);
+  const [searchReplaceNote, setSearchReplaceNote] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [recoveryBanner, setRecoveryBanner] = useState<{
     title: string;
@@ -760,8 +767,9 @@ export const App: React.FC = () => {
   }, [worksheet.regions]);
 
   const searchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
+    const rawQ = searchQuery.trim();
+    if (!rawQ) return [];
+    const needle = searchMatchCase ? rawQ : rawQ.toLowerCase();
     const sorted = [...worksheet.regions].sort(
       (a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x
     );
@@ -785,9 +793,125 @@ export const App: React.FC = () => {
         r.result?.unit || "",
         r.result?.error || "",
       ];
-      return hayParts.join(" ").toLowerCase().includes(q);
+      const hay = hayParts.join(" ");
+      return (searchMatchCase ? hay : hay.toLowerCase()).includes(needle);
     });
-  }, [worksheet.regions, searchQuery]);
+  }, [worksheet.regions, searchQuery, searchMatchCase]);
+
+  const replaceTextInString = useCallback(
+    (src: string, needle: string, repl: string): { next: string; count: number } => {
+      if (!src || !needle) return { next: src, count: 0 };
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(escaped, searchMatchCase ? "g" : "gi");
+      let count = 0;
+      const next = src.replace(re, () => {
+        count += 1;
+        return repl;
+      });
+      return { next, count };
+    },
+    [searchMatchCase]
+  );
+
+  const applyReplaceOnRegion = useCallback(
+    (r: Region, needle: string, repl: string): { updated: Region; replaced: number } => {
+      let total = 0;
+      let nextRegion: Region = r;
+      const patchStr = (val: string) => {
+        const { next, count } = replaceTextInString(val, needle, repl);
+        total += count;
+        return next;
+      };
+      if (r.kind === "math" && r.expression) {
+        const nextExpr = patchStr(r.expression);
+        if (nextExpr !== r.expression) {
+          nextRegion = { ...nextRegion, expression: nextExpr, latex: "" };
+        }
+      }
+      if (r.kind === "text" && r.text) {
+        const nextText = patchStr(r.text);
+        if (nextText !== r.text) nextRegion = { ...nextRegion, text: nextText };
+      }
+      if (r.kind === "area" && r.area_title) {
+        const nextTitle = patchStr(r.area_title);
+        if (nextTitle !== r.area_title) nextRegion = { ...nextRegion, area_title: nextTitle };
+      }
+      if (r.kind === "plot") {
+        const nextTitle = r.plot_title ? patchStr(r.plot_title) : r.plot_title;
+        const nextExprs = (r.plot_exprs || []).map((ex) => patchStr(ex));
+        if (nextTitle !== r.plot_title || nextExprs.some((ex, i) => ex !== r.plot_exprs[i])) {
+          nextRegion = { ...nextRegion, plot_title: nextTitle, plot_exprs: nextExprs };
+        }
+      }
+      if (r.kind === "program" && r.program_code) {
+        const nextCode = patchStr(r.program_code);
+        if (nextCode !== r.program_code) nextRegion = { ...nextRegion, program_code: nextCode };
+      }
+      return { updated: nextRegion, replaced: total };
+    },
+    [replaceTextInString]
+  );
+
+  const handleReplaceOne = useCallback(() => {
+    const needle = searchQuery.trim();
+    if (!needle || searchMatches.length === 0) return;
+    const target = searchMatches[Math.min(searchIdx, searchMatches.length - 1)];
+    if (!target) return;
+    const { updated, replaced } = applyReplaceOnRegion(target, needle, searchReplaceValue);
+    if (replaced === 0) {
+      setSearchReplaceNote("Нет замен в текущем блоке");
+      return;
+    }
+    commitWorksheet((prev) => ({
+      ...prev,
+      regions: prev.regions.map((r) => (r.id === target.id ? updated : r)),
+    }));
+    setSearchReplaceNote(`Заменено: ${replaced}`);
+    setStatus(`Заменено вхождений: ${replaced}`);
+  }, [searchQuery, searchMatches, searchIdx, applyReplaceOnRegion, searchReplaceValue, commitWorksheet]);
+
+  const handleReplaceAll = useCallback(() => {
+    const needle = searchQuery.trim();
+    if (!needle || searchMatches.length === 0) return;
+    let totalReplaced = 0;
+    let touchedRegions = 0;
+    const nextRegions = worksheet.regions.map((r) => {
+      const { updated, replaced } = applyReplaceOnRegion(r, needle, searchReplaceValue);
+      if (replaced > 0) {
+        totalReplaced += replaced;
+        touchedRegions += 1;
+        return updated;
+      }
+      return r;
+    });
+    if (totalReplaced === 0) {
+      setSearchReplaceNote("Совпадений для замены не найдено");
+      return;
+    }
+    commitWorksheet((prev) => ({ ...prev, regions: nextRegions }));
+    setSearchReplaceNote(`Заменено: ${totalReplaced} (в ${touchedRegions} бл.)`);
+    setStatus(`Заменено ${totalReplaced} вхождений`);
+  }, [searchQuery, searchMatches, worksheet.regions, applyReplaceOnRegion, searchReplaceValue, commitWorksheet]);
+
+  const handleSetAllAreasCollapsed = useCallback(
+    (collapsed: boolean) => {
+      commitWorksheet((prev) => ({
+        ...prev,
+        regions: prev.regions.map((r) =>
+          r.kind === "area" ? { ...r, area_collapsed: collapsed } : r
+        ),
+      }));
+      setStatus(collapsed ? "Все области свёрнуты" : "Все области развёрнуты");
+    },
+    [commitWorksheet]
+  );
+
+  const handleToggleAreaCollapsed = useCallback(
+    (areaRegion: Region) => {
+      handleUpdateRegion({ ...areaRegion, area_collapsed: !areaRegion.area_collapsed }, true);
+    },
+    [handleUpdateRegion]
+  );
 
   const searchMatchIds = useMemo(() => searchMatches.map((r) => r.id), [searchMatches]);
 
@@ -875,6 +999,19 @@ export const App: React.FC = () => {
       if (ctrl && !e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         setSearchOpen(true);
+        setSearchReplaceNote(null);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 20);
+        return;
+      }
+
+      if (ctrl && !e.shiftKey && !e.altKey && key === "h") {
+        e.preventDefault();
+        setSearchOpen(true);
+        setSearchReplaceOpen(true);
+        setSearchReplaceNote(null);
         window.setTimeout(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
@@ -1293,9 +1430,9 @@ export const App: React.FC = () => {
     ];
     for (const ex of examples) {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
-      if (/(beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм)/.test(key)) {
+      if (/(beam|rc_beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм|ж\/б)/.test(key)) {
         groups[0].items.push(ex);
-      } else if (/(shaft|gear|flange|bearing|vessel|pressure|gost34233|вал|зубч|фланц|подшип|сосуд)/.test(key)) {
+      } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|вал|зубч|редуктор|фланц|подшип|сосуд|устал)/.test(key)) {
         groups[1].items.push(ex);
       } else if (/(hydraul|thermal|water|air|гидрав|тепло)/.test(key)) {
         groups[2].items.push(ex);
@@ -1437,7 +1574,33 @@ export const App: React.FC = () => {
         run: () => {
           setShowChecks((v) => !v);
           setShowVariables(false);
+          setShowOutline(false);
           setSplitPdf(false);
+        },
+      },
+      {
+        id: "document_outline",
+        labelRu: "Открыть структуру и оглавление листа (Outline)",
+        labelEn: "Toggle Document Outline Drawer",
+        keywords: "outline toc structure sections areas структура оглавление дерево",
+        run: () => {
+          setShowOutline((v) => !v);
+          setShowVariables(false);
+          setShowChecks(false);
+          setSplitPdf(false);
+        },
+      },
+      {
+        id: "search_replace",
+        labelRu: "Поиск и замена по листу (Ctrl+H)",
+        labelEn: "Search & Replace in Sheet (Ctrl+H)",
+        keywords: "search replace find ctrl+h ctrl+f поиск замена",
+        shortcut: "Ctrl+H",
+        run: () => {
+          setSearchOpen(true);
+          setSearchReplaceOpen(true);
+          setSearchReplaceNote(null);
+          window.setTimeout(() => searchInputRef.current?.focus(), 20);
         },
       },
       {
@@ -1800,6 +1963,7 @@ export const App: React.FC = () => {
                   if (next) {
                     setShowVariables(false);
                     setShowChecks(false);
+                    setShowOutline(false);
                   }
                   return next;
                 });
@@ -1816,6 +1980,7 @@ export const App: React.FC = () => {
                   const next = !v;
                   if (next) {
                     setShowVariables(false);
+                    setShowOutline(false);
                     setSplitPdf(false);
                   }
                   return next;
@@ -1860,12 +2025,31 @@ export const App: React.FC = () => {
                   if (next) {
                     setSplitPdf(false);
                     setShowChecks(false);
+                    setShowOutline(false);
                   }
                   return next;
                 });
               }}
             >
               {t("ctrl.variables")} ({totalVarsCount})
+            </button>
+            <button
+              type="button"
+              className={`om-tool ${showOutline ? "om-tool-active" : ""}`}
+              title="Структура и оглавление листа (заголовки, области, графики, таблицы, ошибки)"
+              onClick={() => {
+                setShowOutline((v) => {
+                  const next = !v;
+                  if (next) {
+                    setShowVariables(false);
+                    setShowChecks(false);
+                    setSplitPdf(false);
+                  }
+                  return next;
+                });
+              }}
+            >
+              {t("ctrl.outline")}
             </button>
             <button
               type="button"
@@ -2597,65 +2781,33 @@ export const App: React.FC = () => {
       )}
 
       {searchOpen && (
-        <div className="om-search-bar" role="search" aria-label="Поиск по листу">
-          <input
-            ref={searchInputRef}
-            type="text"
-            className="om-search-input"
-            placeholder={t("search.placeholder")}
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setSearchIdx(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                jumpToSearchMatch(e.shiftKey ? searchIdx - 1 : searchIdx + 1);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setSearchOpen(false);
-                setSearchQuery("");
-              }
-            }}
-          />
-          <span className="om-search-count">
-            {searchQuery.trim()
-              ? searchMatches.length > 0
-                ? `${Math.min(searchIdx + 1, searchMatches.length)} / ${searchMatches.length}`
-                : t("search.noMatches")
-              : t("search.enterQuery")}
-          </span>
-          <button
-            type="button"
-            className="om-mini-btn"
-            disabled={searchMatches.length === 0}
-            title="Предыдущее совпадение (Shift+Enter)"
-            onClick={() => jumpToSearchMatch(searchIdx - 1)}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="om-mini-btn"
-            disabled={searchMatches.length === 0}
-            title="Следующее совпадение (Enter)"
-            onClick={() => jumpToSearchMatch(searchIdx + 1)}
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            className="om-mini-btn"
-            title="Закрыть поиск (Esc)"
-            onClick={() => {
-              setSearchOpen(false);
-              setSearchQuery("");
-            }}
-          >
-            ✕
-          </button>
-        </div>
+        <SearchReplaceBar
+          inputRef={searchInputRef}
+          query={searchQuery}
+          replaceValue={searchReplaceValue}
+          showReplace={searchReplaceOpen}
+          matchCase={searchMatchCase}
+          matchCount={searchMatches.length}
+          activeIdx={searchIdx}
+          replaceNote={searchReplaceNote}
+          onQueryChange={(q) => {
+            setSearchQuery(q);
+            setSearchIdx(0);
+            setSearchReplaceNote(null);
+          }}
+          onReplaceChange={setSearchReplaceValue}
+          onToggleReplace={() => setSearchReplaceOpen((v) => !v)}
+          onToggleMatchCase={() => setSearchMatchCase((v) => !v)}
+          onPrev={() => jumpToSearchMatch(searchIdx - 1)}
+          onNext={() => jumpToSearchMatch(searchIdx + 1)}
+          onReplaceOne={handleReplaceOne}
+          onReplaceAll={handleReplaceAll}
+          onClose={() => {
+            setSearchOpen(false);
+            setSearchQuery("");
+            setSearchReplaceNote(null);
+          }}
+        />
       )}
 
       {showErrorsPanel && errorRegions.length > 0 && (
@@ -2837,6 +2989,16 @@ export const App: React.FC = () => {
             selectedId={selectedId}
             onSelectRegion={focusAndScrollToRegion}
             onClose={() => setShowChecks(false)}
+          />
+        )}
+        {showOutline && !reportMode && (
+          <OutlineDrawer
+            regions={worksheet.regions}
+            selectedId={selectedId}
+            onSelectRegion={focusAndScrollToRegion}
+            onToggleArea={handleToggleAreaCollapsed}
+            onSetAllAreasCollapsed={handleSetAllAreasCollapsed}
+            onClose={() => setShowOutline(false)}
           />
         )}
         {splitPdf && !reportMode && (
