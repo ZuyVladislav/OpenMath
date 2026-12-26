@@ -21,7 +21,9 @@ from openmath.exporters.html_exporter import export_html
 from openmath.exporters.latex_exporter import export_latex
 from openmath.exporters.markdown_exporter import export_markdown
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.exporters.python_exporter import export_python
 from openmath.exporters.xlsx_exporter import export_xlsx
+from openmath.importers.smath_reader import read_smath
 from openmath.linter import format_lint_report_text, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
@@ -69,17 +71,17 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--validate", action="store_true", help="Run XSD/OPC validation")
 
     # export
-    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.tex/.md/.html/.omath.json")
+    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.tex/.md/.html/.py/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
-    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .json)")
+    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .json)")
 
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx, .omath.json, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, or .scad",
+        help="Convert .mcdx, .omath.json, SMath .sm, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, or .scad",
     )
-    p_conv.add_argument("input", help="Input .omath.json, .mcdx, or Jupyter .ipynb")
-    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .scad)")
+    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, or Jupyter .ipynb")
+    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
     p_conv.add_argument(
@@ -270,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
             export_markdown(ws, out)
         elif suf in (".html", ".htm"):
             export_html(ws, out)
+        elif suf == ".py":
+            export_python(ws, out)
         elif suf == ".json":
             out.write_text(ws.to_json(indent=2), encoding="utf-8")
         else:
@@ -280,8 +284,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "convert":
         in_path = pathlib.Path(args.input)
-        if in_path.suffix.lower() == ".ipynb":
+        in_suf = in_path.suffix.lower()
+        if in_suf == ".ipynb":
             ws_raw = import_jupyter_notebook(in_path)
+        elif in_suf == ".sm":
+            ws_raw = read_smath(in_path)
         else:
             ws_raw = load_template(args.input)
         if args.lint:
@@ -307,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
             export_markdown(ws, out)
         elif suf in (".html", ".htm"):
             export_html(ws, out)
+        elif suf == ".py":
+            export_python(ws, out)
         elif suf == ".json":
             out.write_text(ws.to_json(indent=2), encoding="utf-8")
         elif suf == ".scad":

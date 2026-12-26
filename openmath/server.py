@@ -26,7 +26,9 @@ from openmath.exporters.html_exporter import worksheet_to_html
 from openmath.exporters.latex_exporter import worksheet_to_latex
 from openmath.exporters.markdown_exporter import worksheet_to_markdown
 from openmath.exporters.pdf_exporter import export_pdf
+from openmath.exporters.python_exporter import worksheet_to_python
 from openmath.exporters.xlsx_exporter import worksheet_to_xlsx_bytes
+from openmath.importers.smath_reader import parse_smath_xml
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
@@ -315,6 +317,16 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse table file: {exc}") from exc
 
+    @app.post("/api/import/smath", response_model=Worksheet)
+    async def api_import_smath(file: UploadFile = File(...)) -> Worksheet:
+        data = await file.read()
+        try:
+            stem = pathlib.Path(file.filename or "smath_sheet.sm").stem
+            ws = parse_smath_xml(data, title=stem)
+            return evaluate_worksheet(ws)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse SMath Studio .sm file: {exc}") from exc
+
     @app.post("/api/inspect/mcdx")
     async def api_inspect_mcdx(file: UploadFile = File(...)) -> dict[str, Any]:
         data = await file.read()
@@ -407,6 +419,15 @@ def create_app() -> FastAPI:
             content=xlsx_bytes,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": 'attachment; filename="OpenMath Report.xlsx"'},
+        )
+
+    @app.post("/api/export/python")
+    def api_export_python(worksheet: Worksheet) -> Response:
+        py_src = worksheet_to_python(worksheet)
+        return Response(
+            content=py_src.encode("utf-8"),
+            media_type="text/x-python; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="openmath_calc.py"'},
         )
 
     @app.post("/api/batch/zip")
