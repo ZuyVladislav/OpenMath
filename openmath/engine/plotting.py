@@ -1393,6 +1393,179 @@ def _force_color_hex(force_kn: float, max_abs_kn: float) -> str:
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
+def _vm_color_hex(val: float, vmin: float, vmax: float) -> str:
+    """Map von Mises stress in [vmin, vmax] to a clean 5-stop engineering colormap (blue->cyan->green->amber->red)."""
+    span = max(vmax - vmin, 1e-12)
+    t = max(0.0, min(1.0, (val - vmin) / span))
+    stops = [
+        (0.00, (29, 78, 216)),    # #1D4ED8 deep blue
+        (0.25, (14, 165, 233)),   # #0EA5E9 sky/cyan
+        (0.50, (16, 185, 129)),   # #10B981 emerald green
+        (0.75, (245, 158, 11)),   # #F59E0B amber
+        (1.00, (220, 38, 38)),    # #DC2626 crimson red
+    ]
+    for idx in range(len(stops) - 1):
+        t0, c0 = stops[idx]
+        t1, c1 = stops[idx + 1]
+        if t <= t1:
+            u = (t - t0) / max(t1 - t0, 1e-9)
+            r = int(round(c0[0] + u * (c1[0] - c0[0])))
+            g = int(round(c0[1] + u * (c1[1] - c0[1])))
+            b = int(round(c0[2] + u * (c1[2] - c0[2])))
+            return f"#{r:02X}{g:02X}{b:02X}"
+    return "#DC2626"
+
+
+def build_mesh2d_svg(
+    nodes: list[list[float]],
+    elements: list[list[int]],
+    ux_mm: list[float],
+    uy_mm: list[float],
+    von_mises_mpa: list[float],
+    scale: float,
+    u_max_mm: float,
+    vm_max_mpa: float,
+    title: str = "",
+    width: int = 560,
+    height: int = 330,
+) -> str:
+    """Render a 2D FEM CST continuum mesh colored by von Mises stress (MPa) with colorbar."""
+    if len(nodes) < 3 or not elements:
+        return build_plot_svg([], title=title, x_label="x [m]", y_label="y [m]", width=width, height=height)
+
+    def_nodes = [
+        [
+            nodes[i][0] + ((ux_mm[i] * 1e-3) * scale if i < len(ux_mm) else 0.0),
+            nodes[i][1] + ((uy_mm[i] * 1e-3) * scale if i < len(uy_mm) else 0.0),
+        ]
+        for i in range(len(nodes))
+    ]
+    all_x = [p[0] for p in nodes] + [p[0] for p in def_nodes]
+    all_y = [p[1] for p in nodes] + [p[1] for p in def_nodes]
+    xmin, xmax = min(all_x), max(all_x)
+    ymin, ymax = min(all_y), max(all_y)
+    xspan = max(xmax - xmin, 1e-6)
+    yspan = max(ymax - ymin, 1e-6)
+
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 8
+    pad_l, pad_r = 36.0, 96.0
+    pad_t = title_h + 26.0
+    pad_b = 34.0
+    eff_height = max(height, int(round(pad_t + pad_b + 190)))
+    avail_w = width - pad_l - pad_r
+    avail_h = eff_height - pad_t - pad_b
+
+    px_per_m = min(avail_w / (xspan * 1.08), avail_h / (yspan * 1.12))
+    cx_m = 0.5 * (xmin + xmax)
+    cy_m = 0.5 * (ymin + ymax)
+    cx_px = pad_l + avail_w / 2.0
+    cy_px = pad_t + avail_h / 2.0
+
+    def sx(xm: float) -> float:
+        return cx_px + (xm - cx_m) * px_per_m
+
+    def sy(ym: float) -> float:
+        return cy_px - (ym - cy_m) * px_per_m
+
+    finite_vm = [v for v in von_mises_mpa if math.isfinite(v)]
+    vmin = min(finite_vm) if finite_vm else 0.0
+    vmax = max(finite_vm) if finite_vm else max(vm_max_mpa, 1.0)
+    if vmax - vmin < 1e-6:
+        vmin = max(0.0, vmax * 0.9)
+        if vmax <= 1e-6:
+            vmax = 1.0
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+
+    ty_cur = 17.0
+    for tline in title_lines:
+        lines.append(
+            f'<text x="{width / 2:.1f}" y="{ty_cur:.1f}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs:.1f}" font-weight="bold" fill="#000000">'
+            f"{html.escape(tline)}</text>"
+        )
+        ty_cur += title_fs + 3.5
+
+    sub_txt = (
+        f"max σ_vm = {_fmt_tick(vm_max_mpa)} MPa · "
+        f"max |u| = {_fmt_tick(u_max_mm)} mm · масштаб ×{_fmt_tick(scale)}"
+    )
+    lines.append(
+        f'<text x="{width / 2:.1f}" y="{title_h + 14:.1f}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.5" fill="#444444">{html.escape(sub_txt)}</text>'
+    )
+
+    # 1) Undeformed bounding contour (dashed gray)
+    ox_min = min(p[0] for p in nodes)
+    ox_max = max(p[0] for p in nodes)
+    oy_min = min(p[1] for p in nodes)
+    oy_max = max(p[1] for p in nodes)
+    lines.append(
+        f'<rect x="{sx(ox_min):.2f}" y="{sy(oy_max):.2f}" '
+        f'width="{max(1.0, sx(ox_max) - sx(ox_min)):.2f}" height="{max(1.0, sy(oy_min) - sy(oy_max)):.2f}" '
+        f'fill="none" stroke="#9CA3AF" stroke-width="1.0" stroke-dasharray="4,3" data-mesh2d-orig="1"/>'
+    )
+
+    # 2) Deformed CST triangles filled by von Mises stress
+    for e_idx, conn in enumerate(elements):
+        if len(conn) < 3:
+            continue
+        i0, i1, i2 = int(conn[0]), int(conn[1]), int(conn[2])
+        if not (0 <= i0 < len(def_nodes) and 0 <= i1 < len(def_nodes) and 0 <= i2 < len(def_nodes)):
+            continue
+        vm = von_mises_mpa[e_idx] if e_idx < len(von_mises_mpa) else 0.0
+        col = _vm_color_hex(vm, vmin, vmax)
+        pts = (
+            f"{sx(def_nodes[i0][0]):.2f},{sy(def_nodes[i0][1]):.2f} "
+            f"{sx(def_nodes[i1][0]):.2f},{sy(def_nodes[i1][1]):.2f} "
+            f"{sx(def_nodes[i2][0]):.2f},{sy(def_nodes[i2][1]):.2f}"
+        )
+        lines.append(
+            f'<polygon points="{pts}" fill="{col}" fill-opacity="0.92" '
+            f'stroke="#1F2937" stroke-width="0.45" data-mesh2d-elem="{e_idx}"/>'
+        )
+
+    # 3) Vertical colorbar for sigma_vm [MPa]
+    cb_x = width - pad_r + 22.0
+    cb_y = pad_t + 12.0
+    cb_w = 14.0
+    cb_h = max(80.0, avail_h - 24.0)
+    n_steps = 24
+    seg_h = cb_h / n_steps
+    for s_i in range(n_steps):
+        frac = 1.0 - (s_i + 0.5) / n_steps
+        c_hex = _vm_color_hex(vmin + frac * (vmax - vmin), vmin, vmax)
+        lines.append(
+            f'<rect x="{cb_x:.1f}" y="{cb_y + s_i * seg_h:.2f}" width="{cb_w:.1f}" height="{seg_h + 0.6:.2f}" fill="{c_hex}"/>'
+        )
+    lines.append(
+        f'<rect x="{cb_x:.1f}" y="{cb_y:.1f}" width="{cb_w:.1f}" height="{cb_h:.1f}" fill="none" stroke="#111111" stroke-width="0.8"/>'
+    )
+    lines.append(
+        f'<text x="{cb_x + cb_w / 2:.1f}" y="{cb_y - 6:.1f}" text-anchor="middle" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#111111">σ_vm [MPa]</text>'
+    )
+    for frac, y_pos in ((1.0, cb_y + 4.0), (0.5, cb_y + cb_h / 2.0 + 3.0), (0.0, cb_y + cb_h)):
+        val_t = vmin + frac * (vmax - vmin)
+        lines.append(
+            f'<text x="{cb_x + cb_w + 5:.1f}" y="{y_pos:.1f}" text-anchor="start" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222">{html.escape(_fmt_tick(val_t))}</text>'
+        )
+
+    # Footer mesh statistics
+    lines.append(
+        f'<text x="{pad_l:.1f}" y="{eff_height - 10:.1f}" text-anchor="start" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="8.5" fill="#555555">'
+        f"Узлов: {len(nodes)} · Элементов CST: {len(elements)}</text>"
+    )
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
 def build_truss2d_svg(
     nodes: list[list[float]],
     elements: list[list[int]],
@@ -1732,6 +1905,75 @@ def evaluate_plot_region(
     """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Polar, Histogram, Contour, or 3D Surface plots."""
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
+
+    # --- 2D FEM Continuum Mesh plot (von Mises stress colormap + deformed CST mesh) ---
+    if ptype == "mesh2d":
+        exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()]
+        res_obj: dict[str, Any] | None = None
+        for ex in exprs:
+            try:
+                val = eval_expr(ex, env)
+            except Exception:
+                continue
+            if isinstance(val, dict) and "nodes" in val and "elements" in val and "von_mises" in val:
+                res_obj = val
+                break
+        if res_obj is None:
+            for v in env.values():
+                if isinstance(v, dict) and v.get("kind") == "fem_plane_stress":
+                    res_obj = v
+                    break
+
+        if res_obj is not None:
+            nodes_m = [[float(p[0]), float(p[1])] for p in res_obj.get("nodes", [])]
+            elems_idx = [[int(e[0]), int(e[1]), int(e[2])] for e in res_obj.get("elements", [])]
+            ux_mm = [float(v) for v in res_obj.get("ux", [])]
+            uy_mm = [float(v) for v in res_obj.get("uy", [])]
+            vm_mpa = [float(v) for v in res_obj.get("von_mises", [])]
+            u_max_mm = float(res_obj.get("u_max", max((math.hypot(a, b) for a, b in zip(ux_mm, uy_mm)), default=0.0)))
+            vm_max_mpa = float(res_obj.get("vm_max", max(vm_mpa, default=0.0)))
+        else:
+            # Built-in demo 2D plate when user adds mesh2d plot before running fem_plane_stress
+            nodes_m = [[0.0, 0.0], [0.2, 0.0], [0.2, 0.05], [0.0, 0.05]]
+            elems_idx = [[0, 1, 2], [0, 2, 3]]
+            ux_mm = [0.0, 0.095, 0.095, 0.0]
+            uy_mm = [0.0, 0.0, -0.007, -0.007]
+            vm_mpa = [100.0, 100.0]
+            u_max_mm = 0.095
+            vm_max_mpa = 100.0
+
+        xs_n = [p[0] for p in nodes_m]
+        ys_n = [p[1] for p in nodes_m]
+        char_len = max(max(xs_n) - min(xs_n), max(ys_n) - min(ys_n), 1e-3)
+        u_max_m = u_max_mm * 1e-3
+        scale_eff = (0.12 * char_len / u_max_m) if u_max_m > 1e-12 else 1.0
+        if scale_eff > 10.0:
+            scale_eff = round(scale_eff / 10.0) * 10.0
+        elif scale_eff > 1.0:
+            scale_eff = round(scale_eff, 1)
+        else:
+            scale_eff = round(scale_eff, 2)
+
+        svg = build_mesh2d_svg(
+            nodes_m,
+            elems_idx,
+            ux_mm,
+            uy_mm,
+            vm_mpa,
+            scale=scale_eff,
+            u_max_mm=u_max_mm,
+            vm_max_mpa=vm_max_mpa,
+            title=region.plot_title or "2D МКЭ: эквивалентные напряжения фон Мизеса σ_vm [MPa]",
+        )
+        grid_payload = {
+            "type": "mesh2d",
+            "n_nodes": len(nodes_m),
+            "n_elems": len(elems_idx),
+            "scale": scale_eff,
+            "u_max_mm": round(u_max_mm, 4),
+            "vm_max_mpa": round(vm_max_mpa, 3),
+        }
+        return [], svg, grid_payload
 
     # --- 2D FEM Truss plot (undeformed + scaled deformed + axial force colors) ---
     if ptype == "truss2d":

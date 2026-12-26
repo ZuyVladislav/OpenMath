@@ -521,11 +521,40 @@ def _augment_fn(*args):
     return np.hstack(arrs)
 
 
+def _flatten_1d_with_unit(arr: Any) -> tuple[np.ndarray, Any]:
+    """Flatten a 1D or column (N, 1) vector (including Quantity or object arrays of Quantities) to 1D float64 + unit."""
+    if isinstance(arr, pint.Quantity):
+        return np.asarray(arr.magnitude, dtype=float).ravel(), arr.units
+    raw = np.asarray(arr, dtype=object) if isinstance(arr, (list, tuple)) else np.asarray(arr)
+    if raw.dtype == object:
+        items = list(raw.ravel())
+        # Unwrap nested 1-element lists/arrays if present
+        flat: list[Any] = []
+        for it in items:
+            if isinstance(it, (list, tuple, np.ndarray)) and not isinstance(it, pint.Quantity):
+                sub = np.asarray(it, dtype=object).ravel()
+                flat.extend(list(sub))
+            else:
+                flat.append(it)
+        first_q = next((it for it in flat if isinstance(it, pint.Quantity)), None)
+        if first_q is not None:
+            u = first_q.units
+            vals = [
+                float(it.to(u).magnitude) if isinstance(it, pint.Quantity) else float(it)
+                for it in flat
+            ]
+            return np.asarray(vals, dtype=float), u
+        return np.asarray([float(it) for it in flat], dtype=float), None
+    return np.asarray(raw, dtype=float).ravel(), None
+
+
 def _linterp_fn(xs, ys, xq):
-    x_arr = np.asarray(xs.magnitude if isinstance(xs, pint.Quantity) else xs, dtype=float)
-    y_arr = np.asarray(ys.magnitude if isinstance(ys, pint.Quantity) else ys, dtype=float)
-    x_u = xs.units if isinstance(xs, pint.Quantity) else None
-    y_u = ys.units if isinstance(ys, pint.Quantity) else None
+    x_arr, x_u = _flatten_1d_with_unit(xs)
+    y_arr, y_u = _flatten_1d_with_unit(ys)
+    if x_arr.size > 1 and np.any(np.diff(x_arr) < 0):
+        order = np.argsort(x_arr)
+        x_arr = x_arr[order]
+        y_arr = y_arr[order]
     if isinstance(xq, pint.Quantity) and x_u is not None:
         x_val = float(xq.to(x_u).magnitude)
     else:
@@ -535,10 +564,12 @@ def _linterp_fn(xs, ys, xq):
 
 
 def _cspline_fn(xs, ys, xq):
-    x_arr = np.asarray(xs.magnitude if isinstance(xs, pint.Quantity) else xs, dtype=float)
-    y_arr = np.asarray(ys.magnitude if isinstance(ys, pint.Quantity) else ys, dtype=float)
-    x_u = xs.units if isinstance(xs, pint.Quantity) else None
-    y_u = ys.units if isinstance(ys, pint.Quantity) else None
+    x_arr, x_u = _flatten_1d_with_unit(xs)
+    y_arr, y_u = _flatten_1d_with_unit(ys)
+    if x_arr.size > 1 and np.any(np.diff(x_arr) < 0):
+        order = np.argsort(x_arr)
+        x_arr = x_arr[order]
+        y_arr = y_arr[order]
     if isinstance(xq, pint.Quantity) and x_u is not None:
         x_val = float(xq.to(x_u).magnitude)
     else:
@@ -1243,6 +1274,8 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
     local_ns = {
         "pi": sp.pi,
         "e": sp.E,
+        "inf": sp.oo,
+        "oo": sp.oo,
         "Q": sp.Symbol("Q"),
         "S": sp.Symbol("S"),
         "N": sp.Symbol("N"),
@@ -1265,6 +1298,11 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "abs": sp.Abs,
         "Φ": sp.Heaviside,
         "Heaviside": sp.Heaviside,
+        "summation": lambda expr_s_, var_s_, a_s_, b_s_: sp.Sum(expr_s_, (var_s_, a_s_, b_s_)).doit(),
+        "mproduct": lambda expr_s_, var_s_, a_s_, b_s_: sp.Product(expr_s_, (var_s_, a_s_, b_s_)).doit(),
+        "integrate": lambda expr_s_, var_s_, a_s_=None, b_s_=None: (
+            sp.integrate(expr_s_, var_s_) if a_s_ is None else sp.integrate(expr_s_, (var_s_, a_s_, b_s_))
+        ),
     }
     if "==" in s:
         l_part, r_part = s.split("==", 1)
@@ -1272,16 +1310,14 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
     return sp.sympify(s, locals=local_ns)
 
 
-def _eval_symbolic(
+def _eval_symbolic_full(
     expr_str: str,
     env: dict[str, Any],
     *,
     implicit_solve_var: str = "",
-) -> tuple[str, str, Any]:
-    """Run SymPy symbolic operations: 'expr -> simplify', 'eq -> solve, x, substitute, a == b', etc.
-
-    Returns (display_str, latex_str, optional_numeric_value).
-    """
+    skip_vars: set[str] | None = None,
+) -> tuple[str, str, Any, Any]:
+    """Run SymPy symbolic operations and return (display_str, latex_str, optional_numeric_value, raw_sympy_obj)."""
     if "->" in expr_str:
         lhs, rhs = expr_str.split("->", 1)
     else:
@@ -1352,7 +1388,7 @@ def _eval_symbolic(
             sym_obj = sym_obj.subs(subs_map)
 
     # Identify target solve variables (never substitute numeric env values for them!)
-    solve_vars: set[str] = set()
+    solve_vars: set[str] = set(skip_vars or ())
     for op_name, op_args in other_ops:
         if op_name == "solve":
             solve_vars.update(a.strip() for a in op_args if a.strip())
@@ -1474,7 +1510,17 @@ def _eval_symbolic(
     if float_prec is not None and isinstance(res, sp.Basic):
         res = res.evalf(float_prec)
 
-    return str(res), sp.latex(res), num_val
+    return str(res), sp.latex(res), num_val, res
+
+
+def _eval_symbolic(
+    expr_str: str,
+    env: dict[str, Any],
+    *,
+    implicit_solve_var: str = "",
+) -> tuple[str, str, Any]:
+    s, tex, num, _ = _eval_symbolic_full(expr_str, env, implicit_solve_var=implicit_solve_var)
+    return s, tex, num
 
 
 def _format_scalar(mag: float, precision: int) -> str:
@@ -1844,14 +1890,49 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                         )
                         continue
 
-                    sym_str, sym_tex, sym_num = _eval_symbolic(
+                    fn_sym_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs_assign)
+                    fn_sym_params = (
+                        [unicodedata.normalize("NFKC", p.strip()) for p in fn_sym_m.group(2).split(",") if p.strip()]
+                        if fn_sym_m
+                        else []
+                    )
+                    sym_str, sym_tex, sym_num, sym_raw = _eval_symbolic_full(
                         sym_input,
                         env,
                         implicit_solve_var=lhs_assign if (lhs_assign and "[" not in lhs_assign and "(" not in lhs_assign) else "",
+                        skip_vars=set(fn_sym_params),
                     )
                     out_val: Any = sym_str
                     out_disp = sym_str
                     out_unit = ""
+                    if fn_sym_m and isinstance(sym_raw, sp.Basic):
+                        fn_name_s = fn_sym_m.group(1)
+
+                        def _make_sym_fn(expr_obj: sp.Basic, p_names: list[str]):
+                            p_syms = [sp.Symbol(p) for p in p_names]
+
+                            def _sym_callable(*call_args: Any) -> Any:
+                                sub_d: dict[sp.Symbol, Any] = {}
+                                for ps, av in zip(p_syms, call_args):
+                                    if isinstance(av, pint.Quantity):
+                                        sub_d[ps] = sp.Float(float(av.to_base_units().magnitude))
+                                    elif isinstance(av, complex):
+                                        sub_d[ps] = sp.sympify(av)
+                                    else:
+                                        sub_d[ps] = sp.Float(float(av))
+                                ev_s = expr_obj.subs(sub_d)
+                                if ev_s.has(sp.Heaviside):
+                                    ev_s = ev_s.replace(
+                                        sp.Heaviside,
+                                        lambda arg, *rest: sp.Integer(1) if arg == 0 else sp.Heaviside(arg, 1),
+                                    )
+                                c = complex(ev_s.evalf())
+                                return float(c.real) if abs(c.imag) < 1e-10 else c
+
+                            return _sym_callable
+
+                        env[fn_name_s] = _make_sym_fn(sym_raw, fn_sym_params)
+                        defined_vars.add(fn_name_s)
                     if sym_num is not None:
                         stored_v: Any = sym_num
                         # Convert dimensionless radian solution to deg if unitOverride requests angle unit
