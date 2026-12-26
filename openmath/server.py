@@ -19,6 +19,7 @@ from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
 from openmath.checks import DesignChecksReport, extract_design_checks
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets
+from openmath.doctor import DoctorReport, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.bom_exporter import bom_to_csv, bom_to_xlsx_bytes, extract_bom
@@ -117,6 +118,10 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/api/doctor", response_model=DoctorReport)
+    def api_doctor() -> DoctorReport:
+        return run_doctor()
 
     initial_file_holder: dict[str, str | None] = {
         "path": os.environ.get("OPENMATH_INITIAL_FILE") or None
