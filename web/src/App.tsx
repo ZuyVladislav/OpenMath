@@ -24,6 +24,7 @@ import {
 } from "./components/ContextMenu";
 import { DependencyGraphModal } from "./components/DependencyGraphModal";
 import { DiffModal } from "./components/DiffModal";
+import { DoctorModal } from "./components/DoctorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
@@ -244,6 +245,12 @@ export const App: React.FC = () => {
   const [showReportSettings, setShowReportSettings] = useState(false);
   const [showOptimize, setShowOptimize] = useState(false);
   const [showDepGraph, setShowDepGraph] = useState(false);
+  const [showDoctor, setShowDoctor] = useState(false);
+  const [snapshotBaseline, setSnapshotBaseline] = useState<{
+    worksheet: Worksheet;
+    savedAt: string;
+  } | null>(null);
+  const [diffUsesSnapshot, setDiffUsesSnapshot] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
@@ -1041,6 +1048,15 @@ export const App: React.FC = () => {
           setShowUnitConverter(false);
           return;
         }
+        if (showDiff) {
+          setShowDiff(false);
+          setDiffUsesSnapshot(false);
+          return;
+        }
+        if (showDoctor) {
+          setShowDoctor(false);
+          return;
+        }
         if (showHotkeys) {
           setShowHotkeys(false);
           return;
@@ -1160,6 +1176,8 @@ export const App: React.FC = () => {
     showHistory,
     showCommandPalette,
     showUnitConverter,
+    showDiff,
+    showDoctor,
   ]);
 
   const handleInsertLatex = (snippet: string) => {
@@ -1436,7 +1454,7 @@ export const App: React.FC = () => {
         groups[0].items.push(ex);
       } else if (/(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|вал|зубч|редуктор|фланц|подшип|сосуд|устал)/.test(key)) {
         groups[1].items.push(ex);
-      } else if (/(hydraul|thermal|water|air|гидрав|тепло)/.test(key)) {
+      } else if (/(hydraul|thermal|water|air|heat_exchanger|shell_tube|гидрав|тепло|теплообмен)/.test(key)) {
         groups[2].items.push(ex);
       } else if (/(elec|cable|pue|rlc|электр|кабел|пуэ)/.test(key)) {
         groups[3].items.push(ex);
@@ -1551,6 +1569,19 @@ export const App: React.FC = () => {
     },
     [worksheet]
   );
+
+  const handleTakeSnapshot = useCallback(() => {
+    const clone = JSON.parse(JSON.stringify(worksheet)) as Worksheet;
+    const savedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    setSnapshotBaseline({ worksheet: clone, savedAt });
+    setStatus(`Снимок зафиксирован (${savedAt})`);
+  }, [worksheet]);
+
+  const handleOpenSnapshotDiff = useCallback(() => {
+    if (!snapshotBaseline) return;
+    setDiffUsesSnapshot(true);
+    setShowDiff(true);
+  }, [snapshotBaseline]);
 
   const commandActions = useMemo<CommandActionItem[]>(
     () => [
@@ -1722,7 +1753,38 @@ export const App: React.FC = () => {
         labelRu: "Сравнить ревизии расчёта (Semantic Diff)",
         labelEn: "Compare Worksheet Revisions (Semantic Diff)",
         keywords: "diff compare revision сравнить ревизии",
-        run: () => setShowDiff(true),
+        run: () => {
+          setDiffUsesSnapshot(false);
+          setShowDiff(true);
+        },
+      },
+      {
+        id: "take_snapshot",
+        labelRu: "Сделать снимок листа (Вариант А для быстрого Diff)",
+        labelEn: "Take Sheet Snapshot (Baseline A for Instant Diff)",
+        keywords: "snapshot baseline variant a снимок вариант эталон",
+        run: handleTakeSnapshot,
+      },
+      {
+        id: "diff_snapshot",
+        labelRu: "Сравнить текущий лист со снимком (Вариант А vs Б)",
+        labelEn: "Compare Current Sheet Against Snapshot",
+        keywords: "diff snapshot compare сравнить снимок",
+        run: () => {
+          if (snapshotBaseline) {
+            setDiffUsesSnapshot(true);
+            setShowDiff(true);
+          } else {
+            handleTakeSnapshot();
+          }
+        },
+      },
+      {
+        id: "system_doctor",
+        labelRu: "Диагностика системы / О программе (Doctor)",
+        labelEn: "System Doctor / About OpenMath",
+        keywords: "doctor about health version packages диагностика о программе версия",
+        run: () => setShowDoctor(true),
       },
       {
         id: "signoff_sha256",
@@ -1765,7 +1827,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline]
   );
 
   return (
@@ -2018,7 +2080,10 @@ export const App: React.FC = () => {
               type="button"
               className={`om-tool ${showDiff ? "om-tool-active" : ""}`}
               title="Сравнить текущий расчёт с базовой ревизией или примером (Semantic Diff)"
-              onClick={() => setShowDiff(true)}
+              onClick={() => {
+                setDiffUsesSnapshot(false);
+                setShowDiff(true);
+              }}
             >
               {t("ctrl.diff")}
             </button>
@@ -2251,6 +2316,28 @@ export const App: React.FC = () => {
               >
                 {t("math.depGraph")}
               </button>
+              <button
+                type="button"
+                className={`om-tool ${snapshotBaseline ? "om-tool-active" : ""}`}
+                title={
+                  snapshotBaseline
+                    ? `Обновить снимок Варианта А (зафиксирован в ${snapshotBaseline.savedAt})`
+                    : "Зафиксировать текущее состояние листа как эталон (Вариант А) для сравнения в 1 клик"
+                }
+                onClick={handleTakeSnapshot}
+              >
+                {snapshotBaseline ? `${t("ctrl.snapshot")} (${snapshotBaseline.savedAt})` : t("ctrl.snapshot")}
+              </button>
+              {snapshotBaseline && (
+                <button
+                  type="button"
+                  className="om-tool"
+                  title="Сравнить текущий лист с зафиксированным снимком (Вариант А → Б)"
+                  onClick={handleOpenSnapshotDiff}
+                >
+                  {t("ctrl.diffSnapshot")}
+                </button>
+              )}
               <button
                 type="button"
                 className="om-tool"
@@ -3078,6 +3165,16 @@ export const App: React.FC = () => {
             <span>{Math.round(zoom * 100)}%</span>
             <span>·</span>
             <span>{displayStatus}</span>
+            <span>·</span>
+            <button
+              type="button"
+              className="om-statusbar-btn"
+              aria-label="Диагностика системы / О программе"
+              title={t("doctor.statusBtn")}
+              onClick={() => setShowDoctor(true)}
+            >
+              ⚙ {t("doctor.statusBtn")}
+            </button>
           </div>
         </footer>
       )}
@@ -3102,9 +3199,21 @@ export const App: React.FC = () => {
         <DiffModal
           worksheet={worksheet}
           examples={examples}
-          onClose={() => setShowDiff(false)}
+          initialBaseline={
+            diffUsesSnapshot && snapshotBaseline
+              ? {
+                  worksheet: snapshotBaseline.worksheet,
+                  label: `Снимок Вариант А (${snapshotBaseline.savedAt})`,
+                }
+              : null
+          }
+          onClose={() => {
+            setShowDiff(false);
+            setDiffUsesSnapshot(false);
+          }}
         />
       )}
+      {showDoctor && <DoctorModal onClose={() => setShowDoctor(false)} />}
       {showSignoff && (
         <SignoffModal
           worksheet={worksheet}

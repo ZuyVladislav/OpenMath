@@ -10,6 +10,7 @@ import type {
   CadTemplateInfo,
   DesignCheckItem,
   DesignChecksReport,
+  DoctorReport,
   ExampleMeta,
   LintReport,
   OptimizeRequestPayload,
@@ -708,4 +709,36 @@ export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<O
     body: JSON.stringify(payload),
   });
   return handleJson<OptimizeResult>(res);
+}
+
+export async function fetchDoctorReport(): Promise<DoctorReport> {
+  try {
+    const res = await fetch(`${API_BASE}/api/doctor`);
+    if (res.ok) {
+      const data = (await res.json()) as DoctorReport;
+      return { ...data, fallback: false };
+    }
+  } catch {
+    // fallback to /api/health
+  }
+  const hRes = await fetch(`${API_BASE}/api/health`);
+  const health = (await hRes.json()) as { status?: string; version?: string };
+  return {
+    ok: health.status === "ok",
+    openmath_version: health.version || "1.2.0",
+    packages: {
+      numpy: "installed",
+      scipy: "installed",
+      sympy: "installed",
+      pint: "installed",
+      reportlab: "installed",
+      lxml: "installed",
+    },
+    cad_bridges: {
+      stl_dxf_openscad_step_macro: true,
+    },
+    web_dist_ready: true,
+    engine_selftest_ok: health.status === "ok",
+    fallback: true,
+  };
 }

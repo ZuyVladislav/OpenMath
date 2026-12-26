@@ -472,3 +472,23 @@ export interface OptimizeResult {
   message: string;
   optimized_worksheet?: Worksheet | null;
 }
+
+export interface DoctorReport {
+  ok: boolean;
+  openmath_version?: string;
+  version?: string;
+  python_version?: string;
+  os?: string;
+  packages?: Record<string, string | boolean | null>;
+  cad_bridges?: Record<string, boolean | string>;
+  cad_backends?: Record<string, boolean | string>;
+  web_dist_ready?: boolean;
+  examples_count?: number;
+  project_config_found?: boolean;
+  plugins_count?: number;
+  plugins?: string[];
+  engine_selftest_ok?: boolean;
+  engine_selftest_ms?: number;
+  checks?: Array<{ name: string; ok: boolean; detail: string }>;
+  fallback?: boolean;
+}

@@ -1771,4 +1771,93 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W27: 1-click Snapshot & Compare Diff, System Doctor modal, CAD var picker & STEP hint, and Heat Exchanger catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. 1-click Snapshot -> modify load 14 kN/m -> 20 kN/m -> 1-click Compare with Snapshot -> live /api/diff deltas
+    await page.getByRole("button", { name: "Снимок", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Сравнить со снимком" })).toBeVisible();
+
+    await page.keyboard.press("Control+h");
+    const searchBar = page.getByRole("search", { name: "Поиск по листу" });
+    await searchBar.locator(".om-search-input").first().fill("14 kN/m");
+    await searchBar.getByLabel("Заменить на").fill("20 kN/m");
+    await searchBar.getByRole("button", { name: "Заменить", exact: true }).click();
+    await expect(page.locator(".om-res-tex", { hasText: /50\.6[23]/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Сравнить со снимком" }).click();
+    const diffDialog = page.getByRole("dialog", { name: "Сравнение ревизий расчёта" });
+    await expect(diffDialog).toBeVisible();
+    await expect(diffDialog).toHaveAttribute("aria-modal", "true");
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("M_max", {
+      timeout: 10_000,
+    });
+    await expect(diffDialog.locator(".om-diff-table")).toContainText("+42.86%");
+    await page.keyboard.press("Escape");
+    await expect(diffDialog).toHaveCount(0);
+
+    // 2. Open System Doctor modal from bottom status bar -> verify version & packages
+    await page.getByRole("button", { name: "Диагностика системы / О программе" }).click();
+    const docDialog = page.getByRole("dialog", { name: "Диагностика системы и о программе" });
+    await expect(docDialog).toBeVisible();
+    await expect(docDialog).toHaveAttribute("aria-modal", "true");
+    await expect(docDialog.getByTestId("doctor-report")).toContainText("SYSTEM OK", {
+      timeout: 10_000,
+    });
+    await expect(docDialog).toContainText("numpy");
+    await expect(docDialog).toContainText("pint");
+    await page.keyboard.press("Escape");
+    await expect(docDialog).toHaveCount(0);
+
+    // 3. CAD 3D Templates tab: verify STEP AP214 CLI hint and parameter checkboxes
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await expect(cadDialog).toBeVisible();
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+    await expect(cadDialog).toContainText("openmath cad step-macro", { timeout: 10_000 });
+    await expect(cadDialog.getByLabel("Выбор параметров листа для CAD")).toBeVisible();
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+
+    // 4. Heat Exchanger functions in Function Catalog
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "lmtd_counterflow",
+      "lmtd_parallel",
+      "hx_ntu_effectiveness",
+      "nusselt_pipe_turbulent",
+      "hx_overall_U",
+      "hx_area_required",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
