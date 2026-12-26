@@ -22,6 +22,7 @@ from openmath.exporters.bom_exporter import export_bom, extract_bom
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.gallery_exporter import build_gallery_html
 from openmath.exporters.html_exporter import export_html
+from openmath.exporters.ipynb_exporter import export_ipynb
 from openmath.exporters.latex_exporter import export_latex
 from openmath.exporters.markdown_exporter import export_markdown
 from openmath.exporters.matlab_exporter import export_matlab
@@ -94,17 +95,17 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--validate", action="store_true", help="Run XSD/OPC validation")
 
     # export
-    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.tex/.md/.html/.py/.m/.omath.json")
+    p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.ipynb/.tex/.md/.html/.py/.m/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
-    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, .json)")
+    p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, .json)")
 
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, or .scad",
+        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, or .scad",
     )
     p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb")
-    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .tex, .md, .html, .py, .m, .scad)")
+    p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
     p_conv.add_argument(
@@ -387,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
             export_html(ws, out)
         elif suf == ".py":
             export_python(ws, out)
+        elif suf == ".ipynb":
+            export_ipynb(ws, out, auto_evaluate=False)
         elif suf == ".m":
             export_matlab(ws, out, auto_evaluate=False)
         elif suf == ".json":
@@ -435,6 +438,8 @@ def main(argv: list[str] | None = None) -> int:
             export_html(ws, out)
         elif suf == ".py":
             export_python(ws, out)
+        elif suf == ".ipynb":
+            export_ipynb(ws, out, auto_evaluate=False)
         elif suf == ".m":
             export_matlab(ws, out, auto_evaluate=False)
         elif suf == ".json":

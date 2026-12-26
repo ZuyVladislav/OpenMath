@@ -26,6 +26,7 @@ from typing import Any, Literal
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.html_exporter import export_html, worksheet_to_html
+from openmath.exporters.ipynb_exporter import export_ipynb, worksheet_to_ipynb
 from openmath.exporters.latex_exporter import export_latex, worksheet_to_latex
 from openmath.exporters.markdown_exporter import export_markdown, worksheet_to_markdown
 from openmath.exporters.matlab_exporter import export_matlab, worksheet_to_matlab
@@ -548,6 +549,13 @@ class Sheet:
             return worksheet_to_matlab(self._ws, auto_evaluate=False)
         return export_matlab(self._ws, path, auto_evaluate=False)
 
+    def to_ipynb(self, path: str | pathlib.Path | None = None) -> str | pathlib.Path:
+        """Export evaluated worksheet to a Jupyter Notebook `.ipynb` (nbformat 4.5) JSON string or file."""
+        self._ensure_evaluated()
+        if path is None:
+            return worksheet_to_ipynb(self._ws, auto_evaluate=False)
+        return export_ipynb(self._ws, path, auto_evaluate=False)
+
     def _repr_html_(self) -> str:
         """Rich HTML representation for native rendering inside Jupyter Notebook / JupyterLab."""
         self._ensure_evaluated()
@@ -566,12 +574,27 @@ class Sheet:
         return full_html
 
 
+_Q_CALL_RE = re.compile(
+    r"""Q\(\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,\s*['"]([^'"]+)['"]\s*\)"""
+)
+_TO_UNIT_CALL_RE = re.compile(r"""^_to_unit\(\s*(.+?)\s*,\s*['"]([^'"]+)['"]\s*\)$""")
+
+
 def _py_expr_to_openmath(expr_src: str) -> str:
-    """Convert basic Python arithmetic syntax (`**`, `math.sqrt`, `np.pi`) to OpenMath notation."""
+    """Convert Python arithmetic syntax (`**`, `Q(val, 'unit')`, `math.sqrt`, `np.pi`) to OpenMath notation."""
     out = expr_src.strip()
+    m_to = _TO_UNIT_CALL_RE.match(out)
+    if m_to:
+        out = m_to.group(1).strip()
+    out = _Q_CALL_RE.sub(lambda m: f"{m.group(1)} {m.group(2).replace('**', '^')}", out)
     out = _MATH_MOD_RE.sub("", out)
     out = out.replace("**", "^")
     return out
+
+
+def _extract_to_unit_hint(expr_src: str) -> str:
+    m_to = _TO_UNIT_CALL_RE.match((expr_src or "").strip())
+    return m_to.group(2).replace("**", "^").strip() if m_to else ""
 
 
 def _is_pure_literal_or_unary_number(node: ast.AST) -> bool:
@@ -602,9 +625,18 @@ def import_jupyter_notebook(
 
     nb = json.loads(p.read_text(encoding="utf-8"))
     cells = nb.get("cells") or []
+    nb_om_meta = (nb.get("metadata") or {}).get("openmath") or {}
 
-    inferred_title = title or p.stem.replace("_", " ")
+    inferred_title = title or nb_om_meta.get("title") or p.stem.replace("_", " ")
+    inferred_author = str(nb_om_meta.get("author") or "")
+    inferred_desc = ""
     for cell in cells:
+        om_cell_meta = (cell.get("metadata") or {}).get("openmath") or {}
+        if om_cell_meta.get("role") == "header":
+            inferred_title = title or om_cell_meta.get("title") or inferred_title
+            inferred_author = str(om_cell_meta.get("author") or inferred_author)
+            inferred_desc = str(om_cell_meta.get("description") or "")
+            break
         if cell.get("cell_type") == "markdown":
             src = "".join(cell.get("source") or [])
             for line in src.splitlines():
@@ -614,13 +646,61 @@ def import_jupyter_notebook(
                     break
             break
 
-    sheet = Sheet(title=inferred_title, gost_frame=gost_frame)
+    sheet = Sheet(
+        title=inferred_title,
+        author=inferred_author,
+        description=inferred_desc,
+        gost_frame=gost_frame,
+    )
     seen_title = False
 
     for cell in cells:
         ctype = cell.get("cell_type")
         source_raw = cell.get("source") or []
         source_text = "".join(source_raw) if isinstance(source_raw, list) else str(source_raw)
+        om_meta = (cell.get("metadata") or {}).get("openmath") or {}
+        om_role = str(om_meta.get("role") or "")
+
+        # Skip OpenMath scaffolding/summary cells on round-trip
+        if om_role in ("header", "setup", "summary", "plot", "program", "solve"):
+            continue
+
+        if om_role == "text" and om_meta.get("text"):
+            t_style = om_meta.get("text_style") or "body"
+            if t_style in ("title", "heading", "body", "note"):
+                sheet.heading(str(om_meta["text"]), style=t_style)
+                continue
+
+        if om_role == "area" and om_meta.get("area_title"):
+            sheet.area(str(om_meta["area_title"]))
+            continue
+
+        if om_role == "table" and isinstance(om_meta.get("headers"), list):
+            sheet.table(
+                str(om_meta.get("table_name") or ""),
+                om_meta.get("headers") or [],
+                om_meta.get("rows") or [],
+                column_units=om_meta.get("column_units") or [],
+            )
+            continue
+
+        if om_role == "math" and isinstance(om_meta.get("regions"), list):
+            for rmeta in om_meta["regions"]:
+                expr = str(rmeta.get("expression") or "").strip()
+                if not expr:
+                    continue
+                op = str(rmeta.get("operator") or "define")
+                ru = str(rmeta.get("result_unit") or "")
+                al = rmeta.get("alias")
+                al_role = rmeta.get("alias_role")
+                show_sub = bool(rmeta.get("show_substitution", False))
+                if op == "define":
+                    sheet.define(expr, alias=al, role=al_role)
+                elif op == "define_eval":
+                    sheet.define_eval(expr, unit=ru, alias=al, role=al_role, show_substitution=show_sub)
+                else:
+                    sheet.eval(expr, unit=ru)
+            continue
 
         if ctype == "markdown":
             for raw_line in source_text.splitlines():
@@ -651,7 +731,18 @@ def import_jupyter_notebook(
                 continue
 
             for stmt in tree.body:
-                if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                if isinstance(stmt, (ast.Import, ast.ImportFrom, ast.Try)):
+                    continue
+                if isinstance(stmt, ast.FunctionDef):
+                    if (
+                        stmt.name not in ("Q", "ln", "if_cond", "_to_unit", "_fmt")
+                        and len(stmt.body) == 1
+                        and isinstance(stmt.body[0], ast.Return)
+                        and stmt.body[0].value is not None
+                    ):
+                        args_str = ", ".join(a.arg for a in stmt.args.args)
+                        ret_src = ast.get_source_segment(source_text, stmt.body[0].value) or ast.unparse(stmt.body[0].value)
+                        sheet.define(f"{stmt.name}({args_str}) := {_py_expr_to_openmath(ret_src)}", alias=None, role=None)
                     continue
                 lineno = getattr(stmt, "lineno", 1)
                 raw_line = lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
@@ -660,12 +751,18 @@ def import_jupyter_notebook(
 
                 if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
                     var_name = stmt.targets[0].id
+                    if var_name in ("ureg", "results"):
+                        continue
                     rhs_src = ast.get_source_segment(source_text, stmt.value) or ast.unparse(stmt.value)
+                    if not hint_unit:
+                        hint_unit = _extract_to_unit_hint(rhs_src)
                     om_rhs = _py_expr_to_openmath(rhs_src)
 
                     if _is_pure_literal_or_unary_number(stmt.value):
                         expr = f"{var_name} := {om_rhs} {hint_unit}".strip() if hint_unit else f"{var_name} := {om_rhs}"
                         sheet.define(expr, alias=var_name, role="input")
+                    elif _Q_CALL_RE.fullmatch(rhs_src.strip()):
+                        sheet.define(f"{var_name} := {om_rhs}", alias=var_name, role="input")
                     else:
                         sheet.define_eval(
                             f"{var_name} := {om_rhs}",
@@ -685,6 +782,8 @@ def import_jupyter_notebook(
                     ):
                         continue
                     expr_src = ast.get_source_segment(source_text, stmt.value) or ast.unparse(stmt.value)
+                    if not hint_unit:
+                        hint_unit = _extract_to_unit_hint(expr_src)
                     sheet.eval(_py_expr_to_openmath(expr_src), unit=hint_unit)
 
     return sheet.worksheet

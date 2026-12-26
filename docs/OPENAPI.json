@@ -1308,6 +1308,42 @@
         }
       }
     },
+    "/api/export/ipynb": {
+      "post": {
+        "summary": "Api Export Ipynb",
+        "operationId": "api_export_ipynb_api_export_ipynb_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Worksheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/export/matlab": {
       "post": {
         "summary": "Api Export Matlab",
