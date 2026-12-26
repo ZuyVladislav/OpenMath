@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from openmath.standards.acoustics_sp51 import (
+    sabine_reverb_time,
+    sound_attenuation_distance,
+    sound_insulation_mass_law,
+)
 from openmath.standards.concrete_sp63 import (
     sp63_beam_rebar_area,
     sp63_concrete,
@@ -81,6 +86,11 @@ from openmath.standards.sections import (
     section_circle,
     section_rect,
     section_tbeam,
+)
+from openmath.standards.seismic_sp14 import (
+    sp14_beta,
+    sp14_response_spectrum,
+    sp14_seismic_force,
 )
 from openmath.standards.thermophysics import air_prop, water_prop
 from openmath.standards.timber_sp64 import sp64_timber
@@ -255,6 +265,20 @@ def make_standards_builtins() -> dict[str, Any]:
         "ремень_клин": belt_v_drive,
         "motor_air_pick": motor_air_pick,
         "двигатель_аир": motor_air_pick,
+        # Seismic design (SP 14.13330)
+        "sp14_beta": sp14_beta,
+        "сп14_бета": sp14_beta,
+        "sp14_seismic_force": sp14_seismic_force,
+        "сп14_сейсмика": sp14_seismic_force,
+        "sp14_response_spectrum": sp14_response_spectrum,
+        "сп14_спектр": sp14_response_spectrum,
+        # Architectural & industrial acoustics (SP 51.13330)
+        "sound_attenuation_distance": sound_attenuation_distance,
+        "затухание_шума": sound_attenuation_distance,
+        "sound_insulation_mass_law": sound_insulation_mass_law,
+        "звукоизоляция_масса": sound_insulation_mass_law,
+        "sabine_reverb_time": sabine_reverb_time,
+        "реверберация_сэбин": sabine_reverb_time,
     }
 
 
@@ -300,11 +324,17 @@ __all__ = [
     "rankine_kp",
     "rlc_impedance",
     "rlc_resonance",
+    "sabine_reverb_time",
     "section_annulus",
     "section_box",
     "section_circle",
     "section_rect",
     "section_tbeam",
+    "sound_attenuation_distance",
+    "sound_insulation_mass_law",
+    "sp14_beta",
+    "sp14_response_spectrum",
+    "sp14_seismic_force",
     "sp20_city_loads",
     "sp20_snow_load",
     "sp20_wind_k",

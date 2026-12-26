@@ -21,6 +21,7 @@ from openmath.checks import DesignChecksReport, extract_design_checks
 from openmath.diff import diff_to_html, diff_to_markdown, diff_worksheets
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
+from openmath.exporters.bom_exporter import bom_to_csv, bom_to_xlsx_bytes, extract_bom
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.html_exporter import worksheet_to_html
 from openmath.exporters.latex_exporter import worksheet_to_latex
@@ -467,6 +468,27 @@ def create_app() -> FastAPI:
             media_type="text/plain; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="openmath_calc.m"'},
         )
+
+    @app.post("/api/export/bom")
+    def api_export_bom(worksheet: Worksheet, format: str = "xlsx") -> Response:
+        fmt = (format or "xlsx").strip().lower()
+        rep = extract_bom(worksheet, auto_evaluate=True)
+        if fmt == "json":
+            return JSONResponse(content=rep.model_dump())
+        if fmt == "csv":
+            csv_bytes = ("\ufeff" + bom_to_csv(rep)).encode("utf-8")
+            return Response(
+                content=csv_bytes,
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath BOM.csv"'},
+            )
+        if fmt == "xlsx":
+            return Response(
+                content=bom_to_xlsx_bytes(rep),
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers={"Content-Disposition": 'attachment; filename="OpenMath BOM.xlsx"'},
+            )
+        raise HTTPException(status_code=400, detail=f"Unsupported BOM format '{format}'. Expected 'xlsx', 'csv', or 'json'.")
 
     @app.post("/api/batch/zip")
     def api_batch_zip(req: BatchRequest) -> Response:
