@@ -380,6 +380,34 @@ export async function downloadLatexTemplate(
   URL.revokeObjectURL(url);
 }
 
+export async function downloadBomDocx(ws: Worksheet): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/bom?format=docx`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      "Экспорт спецификации BOM в Word (.docx) будет доступен после обновления сервера (W51)."
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (ws.title || "OpenMath Sheet")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 22);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"} BOM.docx`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function previewBatch(
   worksheet: Worksheet,
   variants: BatchVariantItem[],
@@ -509,6 +537,7 @@ export async function downloadCadDxf(payload: {
   kind: CadDxfKind;
   profile?: string | null;
   params?: Record<string, number> | null;
+  include_gost_frame?: boolean;
 }): Promise<string> {
   const res = await fetch(`${API_BASE}/api/cad/dxf`, {
     method: "POST",
@@ -519,6 +548,7 @@ export async function downloadCadDxf(payload: {
       params: payload.params && Object.keys(payload.params).length > 0 ? payload.params : null,
       include_axes: true,
       include_label: true,
+      include_gost_frame: Boolean(payload.include_gost_frame),
       response_format: "dxf",
     }),
   });
