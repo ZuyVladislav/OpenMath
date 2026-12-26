@@ -536,6 +536,55 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     URL.revokeObjectURL(url);
   };
 
+  const handleExportPng = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const rawSvg = region.result?.plot_svg;
+    if (!rawSvg) return;
+    const base = (region.plot_title || "OpenMath Plot")
+      .replace(/[\\/:*?"<>|_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 28);
+    const vbMatch = rawSvg.match(/viewBox=["']\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
+    const w = vbMatch ? Math.max(200, Math.round(Number(vbMatch[1]))) : 560;
+    const h = vbMatch ? Math.max(150, Math.round(Number(vbMatch[2]))) : 320;
+    let svgXml = rawSvg.trim();
+    if (!/xmlns=/.test(svgXml)) {
+      svgXml = svgXml.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = w * scale;
+      canvas.height = h * scale;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const triggerDownload = (href: string, revoke: boolean) => {
+        const a = document.createElement("a");
+        a.href = href;
+        a.download = `${base || "Plot"}.png`;
+        a.click();
+        if (revoke) URL.revokeObjectURL(href);
+      };
+      if (canvas.toBlob) {
+        canvas.toBlob((blob) => {
+          if (blob) {
+            triggerDownload(URL.createObjectURL(blob), true);
+          } else {
+            triggerDownload(canvas.toDataURL("image/png"), false);
+          }
+        }, "image/png");
+      } else {
+        triggerDownload(canvas.toDataURL("image/png"), false);
+      }
+    };
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgXml)}`;
+  };
+
   return (
     <div className="om-plot-card">
       {region.result?.plot_svg && (
@@ -559,15 +608,26 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                             ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
                             : "2D XY"}
           </span>
-          <button
-            type="button"
-            className="om-mini-btn"
-            aria-label="Экспорт графика в SVG"
-            title="Скачать чистый векторный график (.svg)"
-            onClick={handleExportSvg}
-          >
-            ↓ SVG
-          </button>
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              type="button"
+              className="om-mini-btn"
+              aria-label="Экспорт графика в SVG"
+              title="Скачать чистый векторный график (.svg)"
+              onClick={handleExportSvg}
+            >
+              ↓ SVG
+            </button>
+            <button
+              type="button"
+              className="om-mini-btn"
+              aria-label="Экспорт графика в PNG 2x"
+              title="Скачать растровый график 2x HiDPI (.png) для Word / презентаций"
+              onClick={handleExportPng}
+            >
+              ↓ PNG
+            </button>
+          </div>
         </div>
       )}
       {region.result?.plot_svg ? (

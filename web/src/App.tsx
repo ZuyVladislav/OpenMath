@@ -6,6 +6,7 @@ import {
   fetchInitialFile,
   importIpynbFile,
   importMcdxFile,
+  importSmathFile,
   lintWorksheetApi,
   listExamples,
   loadExample,
@@ -1041,6 +1042,13 @@ export const App: React.FC = () => {
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован Jupyter ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".sm")) {
+          const ws = await importSmathFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован SMath ${file.name} (${ws.regions.length} блоков)`);
         } else {
           const txt = await file.text();
           const parsed = JSON.parse(txt) as Worksheet;
@@ -1090,12 +1098,13 @@ export const App: React.FC = () => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
-    // Intercept worksheet & notebook files (.mcdx / .omath.json / .json / .ipynb); leave .xlsx/.csv/.fcstd to cards/modals
+    // Intercept worksheet & notebook files (.mcdx / .omath.json / .json / .ipynb / .sm); leave .xlsx/.csv/.fcstd to cards/modals
     if (
       lower.endsWith(".mcdx") ||
       lower.endsWith(".omath.json") ||
       lower.endsWith(".json") ||
-      lower.endsWith(".ipynb")
+      lower.endsWith(".ipynb") ||
+      lower.endsWith(".sm")
     ) {
       e.preventDefault();
       await openWorksheetFile(file);
@@ -1262,18 +1271,21 @@ export const App: React.FC = () => {
       { id: "structural", label: t("exGroup.structural"), items: [] },
       { id: "mechanical", label: t("exGroup.mechanical"), items: [] },
       { id: "thermalFluid", label: t("exGroup.thermalFluid"), items: [] },
+      { id: "electrical", label: t("exGroup.electrical"), items: [] },
       { id: "controlPlots", label: t("exGroup.controlPlots"), items: [] },
     ];
     for (const ex of examples) {
       const key = `${ex.id} ${ex.title}`.toLowerCase();
       if (/(beam|sp63|enir|eurocode|fem_|truss|балк|сопромат|землян|ферм)/.test(key)) {
         groups[0].items.push(ex);
-      } else if (/(shaft|gear|flange|bearing|вал|зубч|фланц|подшип)/.test(key)) {
+      } else if (/(shaft|gear|flange|bearing|vessel|pressure|gost34233|вал|зубч|фланц|подшип|сосуд)/.test(key)) {
         groups[1].items.push(ex);
       } else if (/(hydraul|thermal|water|air|гидрав|тепло)/.test(key)) {
         groups[2].items.push(ex);
-      } else {
+      } else if (/(elec|cable|pue|rlc|электр|кабел|пуэ)/.test(key)) {
         groups[3].items.push(ex);
+      } else {
+        groups[4].items.push(ex);
       }
     }
     return groups.filter((g) => g.items.length > 0);
@@ -1461,6 +1473,13 @@ export const App: React.FC = () => {
         run: () => void handleExportFormat("latex"),
       },
       {
+        id: "export_python",
+        labelRu: "Экспорт расчёта в Python-скрипт (.py)",
+        labelEn: "Export Worksheet to Python Script (.py)",
+        keywords: "export python py script код экспорт",
+        run: () => void handleExportFormat("python"),
+      },
+      {
         id: "cad_3d",
         labelRu: "Открыть CAD 3D (STL, FreeCAD, SolidWorks, КОМПАС)",
         labelEn: "Open CAD 3D Bridge (STL, FreeCAD, SolidWorks)",
@@ -1597,7 +1616,7 @@ export const App: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".mcdx,.json,.omath.json,.ipynb"
+              accept=".mcdx,.json,.omath.json,.ipynb,.sm"
               style={{ display: "none" }}
               onChange={handleFileOpen}
             />
@@ -1634,6 +1653,7 @@ export const App: React.FC = () => {
               <option value="latex">LaTeX (.tex)</option>
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (ГОСТ A4)</option>
+              <option value="python">Python (.py)</option>
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
               CAD 3D
