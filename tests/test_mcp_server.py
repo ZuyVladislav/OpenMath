@@ -102,6 +102,9 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         "design_checks",
         "sign_and_verify",
         "search_standards",
+        "optimize_worksheet",
+        "export_bom",
+        "system_doctor",
     }
 
     # math_open_mcdx on real io.mcdx

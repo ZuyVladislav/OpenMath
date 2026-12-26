@@ -315,6 +315,71 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "optimize_worksheet",
+        "description": (
+            "Optimize numeric input parameters of an OpenMath (.omath.json) or Mathcad Prime (.mcdx) sheet "
+            "to minimize or maximize an output variable subject to inequality constraints with Pint units."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .omath.json or .mcdx file."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+                "objective": {"type": "string", "description": "Target output variable name."},
+                "sense": {"type": "string", "enum": ["minimize", "maximize"], "default": "minimize"},
+                "variables": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "low": {"type": "number"},
+                            "high": {"type": "number"},
+                            "initial": {"type": "number"},
+                            "unit": {"type": "string"},
+                        },
+                        "required": ["name", "low", "high"],
+                    },
+                },
+                "constraints": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Inequality constraint strings, e.g. ['util_M <= 0.95'].",
+                },
+                "method": {"type": "string", "enum": ["auto", "slsqp", "nelder-mead", "differential_evolution"], "default": "auto"},
+                "max_iter": {"type": "integer", "default": 80},
+                "save_path": {"type": "string", "description": "Optional path to save optimized .omath.json."},
+            },
+            "required": ["objective", "variables"],
+        },
+    },
+    {
+        "name": "export_bom",
+        "description": (
+            "Extract a GOST Bill of Materials / Specification from a calculation sheet and optionally "
+            "write it to .csv, .xlsx, or .json."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .omath.json or .mcdx file."},
+                "worksheet": {"type": "object", "description": "Inline OpenMath worksheet object."},
+                "out_path": {"type": "string", "description": "Optional output path (.csv, .xlsx, or .json)."},
+            },
+        },
+    },
+    {
+        "name": "system_doctor",
+        "description": (
+            "Run OpenMath environment diagnostics: core scientific packages, web bundle, official examples, "
+            "project config, plugins, CAD bridges, and live Pint engine self-test."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
 ]
 
 
@@ -597,6 +662,67 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             if len(matches) >= limit:
                 break
         return {"ok": True, "query": q, "count": len(matches), "results": matches}
+
+    if name == "optimize_worksheet":
+        from openmath.optimize_sheet import OptimizeConstraintSpec, OptimizeVarSpec, optimize_worksheet
+
+        ws_obj = args.get("worksheet")
+        src_opt: Worksheet | str
+        if ws_obj is not None:
+            src_opt = Worksheet.model_validate(ws_obj)
+        elif args.get("path"):
+            src_opt = str(args["path"])
+        else:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+
+        var_specs = [OptimizeVarSpec.model_validate(v) for v in (args.get("variables") or [])]
+        raw_cons = args.get("constraints") or []
+        con_specs = [
+            OptimizeConstraintSpec(expr=c["expr"] if isinstance(c, dict) else str(c))
+            for c in raw_cons
+        ]
+        res = optimize_worksheet(
+            src_opt,
+            objective=str(args["objective"]),
+            variables=var_specs,
+            sense=args.get("sense", "minimize"),
+            constraints=con_specs,
+            method=args.get("method", "auto"),
+            max_iter=int(args.get("max_iter", 80)),
+        )
+        saved_path = None
+        if args.get("save_path") and res.optimized_worksheet is not None:
+            out_p = pathlib.Path(str(args["save_path"])).resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(res.optimized_worksheet.to_json(indent=2), encoding="utf-8", newline="\n")
+            saved_path = str(out_p)
+        payload = res.model_dump(exclude={"optimized_worksheet"})
+        if saved_path:
+            payload["saved_path"] = saved_path
+        return payload
+
+    if name == "export_bom":
+        from openmath.exporters.bom_exporter import export_bom as _export_bom
+        from openmath.exporters.bom_exporter import extract_bom as _extract_bom
+
+        ws_obj = args.get("worksheet")
+        if ws_obj is not None:
+            ws_bom = Worksheet.model_validate(ws_obj)
+        elif args.get("path"):
+            ws_bom = load_template(args["path"])
+        else:
+            raise ValueError("Provide either 'path' or 'worksheet'.")
+
+        if args.get("out_path"):
+            out_p, rep = _export_bom(ws_bom, args["out_path"], auto_evaluate=True)
+            return {"ok": True, "output_path": str(out_p), "report": rep.model_dump()}
+        rep = _extract_bom(ws_bom, auto_evaluate=True)
+        return {"ok": True, "report": rep.model_dump()}
+
+    if name == "system_doctor":
+        from openmath.doctor import run_doctor
+
+        return run_doctor().model_dump()
 
     raise KeyError(f"Unknown tool: {name}")
 

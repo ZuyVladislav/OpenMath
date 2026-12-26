@@ -16,10 +16,22 @@ Complete reference for the OpenMath command-line interface (`openmath`), HTTP RE
 
 | Command | Description |
 |---|---|
-| `openmath export <input> -o <out>` | Export evaluated sheet to `.mcdx`, `.pdf`, `.docx`, `.xlsx`, `.tex`, `.md`, `.html`, or `.json`. |
-| `openmath convert <input> <output> [--lint] [--strict] [--scad-template ...]` | Universal converter supporting `.omath.json`, `.mcdx`, and Jupyter `.ipynb` inputs into `.omath.json`, `.mcdx`, `.pdf`, `.docx`, `.xlsx`, `.tex`, `.md`, `.html`, or `.scad`. |
-| `openmath batch <template> --variants <file.json\|.csv\|.xlsx> --out-dir <dir> [--formats omath,mcdx,pdf,docx] [--outputs a,b]` | Recalculate N parametric variants and generate deliverables + `summary.csv`, `summary.json`, `summary.xlsx`. |
+| `openmath export <input> -o <out>` | Export evaluated sheet to `.mcdx`, `.pdf`, `.docx`, `.xlsx`, `.tex`, `.md`, `.html`, `.py`, `.m`, or `.json`. |
+| `openmath convert <input> <output> [--lint] [--strict] [--scad-template ...]` | Universal converter supporting `.omath.json`, `.mcdx`, SMath `.sm`, MATLAB/Octave `.m`, and Jupyter `.ipynb` inputs into `.omath.json`, `.mcdx`, `.pdf`, `.docx`, `.xlsx`, `.tex`, `.md`, `.html`, `.py`, `.m`, or `.scad`. |
+| `openmath batch <template> --variants <file.json\|.csv\|.xlsx> --out-dir <dir> [--formats omath,mcdx,pdf,docx] [--outputs a,b] [--workers N] [--merge-pdf]` | Recalculate N parametric variants (single- or multi-threaded) and generate deliverables, optional combined `Batch Album.pdf`, and `summary.csv` / `summary.json` / `summary.xlsx`. |
 | `openmath watch <sheet> --to <out1> [--to <out2>] [--lint] [--strict] [--interval 0.5] [--once]` | Watch a calculation sheet for changes and auto-rebuild PDF, DOCX, HTML, XLSX, MCDX, LaTeX, or Markdown outputs. |
+| `openmath bundle <inputs...> -o <dir\|out.zip> [--pdf] [--strict] [--title "..."]` | Assemble multiple calculation sheets into a signed project deliverable portfolio (`index.html`, `summary.xlsx`, `project_manifest.json`, optional PDFs). |
+
+### Optimization, Bill of Materials, Units & Diagnostics
+
+| Command | Description |
+|---|---|
+| `openmath optimize <input> --var name=low:high [--minimize obj \| --maximize obj] [--constraint "expr <= val"] [--method auto\|slsqp\|nelder-mead\|differential_evolution] [-o out.omath.json] [--json]` | Optimize numeric input variables of a calculation sheet subject to inequality constraints while preserving Pint physical units. |
+| `openmath bom <input> [-o spec.csv\|spec.xlsx\|spec.json] [--json]` | Extract a GOST Bill of Materials / Specification from catalog calls, BOM tables, and mass outputs. |
+| `openmath units "<expr>" --to <unit> [--catalog] [--json]` | Convert physical quantities across SI, GOST, and USCS engineering units. |
+| `openmath doctor [--json]` | Diagnose Python packages, `web/dist`, official examples, `openmath.toml`, plugins, CAD bridges, and run an engine self-test. |
+| `openmath init [--dir .] [--org "..."] [--author "..."] [--checker "..."] [--title-page] [--force]` | Create a project-level `openmath.toml` defaults file. |
+| `openmath checks <input> [--strict] [--json]` | Extract normative Design Checks (inequalities, utilization %, safety factors PASS/FAIL). |
 
 ### Quality Assurance, Diff & Integrity Sign-Off
 
@@ -59,10 +71,18 @@ Complete reference for the OpenMath command-line interface (`openmath`), HTTP RE
 | Method & Path | Purpose |
 |---|---|
 | `GET /api/health` | Service status, version, and engine readiness. |
+| `GET /api/doctor` | Full environment, package, CAD bridge, plugin, and engine self-test diagnostics. |
 | `POST /api/evaluate` | Evaluate an inline `Worksheet` JSON payload and return results + SVG plots. |
+| `POST /api/checks` | Extract automatic normative Design Checks (utilization %, safety factors, inequalities). |
+| `POST /api/optimize` | Run constrained parameter optimization (`OptimizeRequest` -> `OptimizeResult` with convergence history). |
+| `GET /api/units/catalog` | Return categorized SI, GOST, and USCS engineering units catalog. |
+| `POST /api/units/convert` | Convert a physical quantity string into a target engineering unit. |
 | `GET /api/examples` | List all shipped official calculation examples. |
 | `GET /api/examples/{example_id}` | Load and evaluate an official example worksheet. |
 | `POST /api/import/mcdx` | Upload and parse a Mathcad Prime `.mcdx` archive into OpenMath JSON. |
+| `POST /api/import/smath` | Upload and parse an SMath Studio `.sm` XML worksheet into OpenMath JSON. |
+| `POST /api/import/matlab` | Upload and parse a MATLAB / GNU Octave `.m` script into OpenMath JSON. |
+| `POST /api/import/ipynb` | Upload and parse a Jupyter Notebook `.ipynb` into OpenMath JSON. |
 | `POST /api/import/table` | Upload a `.csv` or `.xlsx` file as a structured `TableRegion`. |
 | `POST /api/inspect/mcdx` | Inspect `.mcdx` metadata and OPC/XSD structure. |
 | `POST /api/export/mcdx` | Export `Worksheet` to `.mcdx`. |
@@ -72,6 +92,10 @@ Complete reference for the OpenMath command-line interface (`openmath`), HTTP RE
 | `POST /api/export/latex` | Export `Worksheet` to standalone LaTeX `.tex`. |
 | `POST /api/export/markdown` | Export `Worksheet` to Markdown `.md` with embedded SVG plots. |
 | `POST /api/export/html` | Export `Worksheet` to offline standalone `.html` with Presentation MathML. |
+| `POST /api/export/python` | Export `Worksheet` to a runnable standalone Python `.py` script. |
+| `POST /api/export/matlab` | Export `Worksheet` to a MATLAB / GNU Octave `.m` script. |
+| `POST /api/export/bom` | Export GOST Bill of Materials / Specification (`?format=xlsx\|csv\|json`). |
+| `POST /api/portfolio/bundle` | Bundle multiple worksheets into a project deliverable ZIP (`index.html`, `summary.xlsx`, PDFs). |
 | `POST /api/batch/preview` | Preview recalculated outputs for a batch of input variants. |
 | `POST /api/batch/zip` | Download a `.zip` bundle with variant deliverables and `summary.xlsx`. |
 | `POST /api/lint` | Run the engineering linter on a `Worksheet`. |
@@ -108,4 +132,9 @@ OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) wit
 - `lint_worksheet` — run engineering & A4/GOST layout diagnostics.
 - `diff_worksheets` — compute semantic revision diffs between two calculation versions.
 - `cad_sync_variables` — inspect, export, or import parameters with KOMPAS-3D, FreeCAD, or JSON manifests.
-- `batch_cad_variants` — generate parametric CAD model families from calculation variants.
+- `design_checks` — extract normative Design Checks (utilization %, safety factors, PASS/FAIL inequalities).
+- `sign_and_verify` — create or verify canonical SHA-256 integrity sign-off stamps.
+- `search_standards` — search built-in GOST, SP, Eurocode 3, and physics/solver functions by keyword.
+- `optimize_worksheet` — optimize numeric sheet inputs subject to inequality constraints with Pint units.
+- `export_bom` — extract GOST Bill of Materials / Specification to JSON, CSV, or XLSX.
+- `system_doctor` — run environment, package, CAD bridge, plugin, and engine self-test diagnostics.
