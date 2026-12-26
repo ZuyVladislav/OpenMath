@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import pathlib
 import sys
+import time
+from typing import Any
 
 from openmath import __version__
 from openmath.audit_sheet import audit_worksheet, format_audit_text
@@ -35,6 +38,7 @@ from openmath.handbook_gen import (
     generate_function_reference_markdown,
     write_function_reference,
 )
+from openmath.importers.csv_reader import read_csv
 from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
 from openmath.importers.xlsx_reader import read_xlsx
@@ -65,6 +69,134 @@ from openmath.verification import (
     write_verification_book_doc,
 )
 from openmath.watcher import watch_worksheet
+
+_CONVERT_DIR_EXTS = (".mcdx", ".sm", ".m", ".xlsx", ".ipynb", ".csv", ".tsv", ".omath.json")
+_CONVERT_DIR_TARGET_EXT: dict[str, str] = {
+    "omath": ".omath.json",
+    "pdf": ".pdf",
+    "docx": ".docx",
+    "html": ".html",
+    "mcdx": ".mcdx",
+    "ipynb": ".ipynb",
+}
+
+
+def _load_any_supported_sheet(in_path: pathlib.Path) -> Any:
+    in_suf = in_path.suffix.lower()
+    if in_suf == ".ipynb":
+        return import_jupyter_notebook(in_path)
+    if in_suf == ".sm":
+        return read_smath(in_path)
+    if in_suf == ".m":
+        return read_matlab(in_path)
+    if in_suf == ".xlsx":
+        return read_xlsx(in_path)
+    if in_suf in (".csv", ".tsv"):
+        return read_csv(in_path)
+    return load_template(in_path)
+
+
+def _strip_sheet_suffix(rel_path: pathlib.Path) -> pathlib.Path:
+    name = rel_path.name
+    if name.lower().endswith(".omath.json"):
+        return rel_path.with_name(name[:-11])
+    return rel_path.with_suffix("")
+
+
+def convert_directory(
+    src_dir: str | pathlib.Path,
+    out_dir: str | pathlib.Path,
+    *,
+    to_format: str = "omath",
+    workers: int = 1,
+) -> dict[str, Any]:
+    """Recursively batch-convert a directory of engineering calculation/data files into target format."""
+    t0 = time.perf_counter()
+    src_root = pathlib.Path(src_dir).resolve()
+    out_root = pathlib.Path(out_dir).resolve()
+    if not src_root.is_dir():
+        raise FileNotFoundError(f"Source directory not found: {src_root}")
+
+    fmt = (to_format or "omath").strip().lower()
+    if fmt not in _CONVERT_DIR_TARGET_EXT:
+        raise ValueError(
+            f"Unsupported target format '{to_format}'. Expected one of: {', '.join(_CONVERT_DIR_TARGET_EXT)}."
+        )
+    target_ext = _CONVERT_DIR_TARGET_EXT[fmt]
+
+    sources: list[pathlib.Path] = []
+    for p in sorted(src_root.rglob("*")):
+        if not p.is_file():
+            continue
+        low = p.name.lower()
+        if low.endswith(".omath.test.json"):
+            continue
+        if any(low.endswith(ext) for ext in _CONVERT_DIR_EXTS):
+            sources.append(p)
+
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    def _convert_one(src_path: pathlib.Path) -> dict[str, Any]:
+        rel = src_path.relative_to(src_root)
+        stem_rel = _strip_sheet_suffix(rel)
+        dst = out_root / f"{stem_rel.as_posix()}{target_ext}"
+        t_item = time.perf_counter()
+        try:
+            ws = evaluate_worksheet(_load_any_supported_sheet(src_path))
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if fmt == "omath":
+                dst.write_text(ws.to_json(indent=2), encoding="utf-8", newline="\n")
+            elif fmt == "pdf":
+                export_pdf(ws, dst)
+            elif fmt == "docx":
+                export_docx(ws, dst)
+            elif fmt == "html":
+                export_html(ws, dst)
+            elif fmt == "mcdx":
+                write_mcdx(ws, dst)
+            elif fmt == "ipynb":
+                export_ipynb(ws, dst, auto_evaluate=False)
+            return {
+                "source": rel.as_posix(),
+                "output": dst.relative_to(out_root).as_posix(),
+                "ok": True,
+                "error": "",
+                "elapsed_ms": round((time.perf_counter() - t_item) * 1000.0, 2),
+            }
+        except Exception as exc:
+            return {
+                "source": rel.as_posix(),
+                "output": "",
+                "ok": False,
+                "error": str(exc),
+                "elapsed_ms": round((time.perf_counter() - t_item) * 1000.0, 2),
+            }
+
+    n_workers = max(1, int(workers))
+    items: list[dict[str, Any]] = []
+    if n_workers == 1 or len(sources) <= 1:
+        items = [_convert_one(s) for s in sources]
+    else:
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            futs = [pool.submit(_convert_one, s) for s in sources]
+            for fut in as_completed(futs):
+                items.append(fut.result())
+        items.sort(key=lambda r: r["source"])
+
+    converted_n = sum(1 for it in items if it["ok"])
+    failed_n = len(items) - converted_n
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "source_dir": str(src_root),
+        "output_dir": str(out_root),
+        "target_format": fmt,
+        "workers": n_workers,
+        "total": len(items),
+        "converted": converted_n,
+        "failed": failed_n,
+        "elapsed_ms": elapsed_ms,
+        "files": items,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -103,9 +235,9 @@ def main(argv: list[str] | None = None) -> int:
     # convert
     p_conv = sub.add_parser(
         "convert",
-        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, or .scad",
+        help="Convert .mcdx, .omath.json, SMath .sm, MATLAB .m, Excel .xlsx, CSV/TSV, or Jupyter .ipynb into .omath.json, .mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, or .scad",
     )
-    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, MATLAB .m, Excel .xlsx, or Jupyter .ipynb")
+    p_conv.add_argument("input", help="Input .omath.json, .mcdx, SMath .sm, MATLAB .m, Excel .xlsx, CSV/TSV, or Jupyter .ipynb")
     p_conv.add_argument("output", help="Output path (.omath.json, .json, .mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, .scad)")
     p_conv.add_argument("--lint", action="store_true", help="Run engineering linter before converting")
     p_conv.add_argument("--strict", action="store_true", help="With --lint, fail conversion on warnings as well")
@@ -115,6 +247,23 @@ def main(argv: list[str] | None = None) -> int:
         choices=("generic", "shaft", "flange", "ibeam", "plate"),
         help="OpenSCAD geometry template when converting to .scad (default: generic)",
     )
+
+    # convert-dir (recursive parallel directory migrator)
+    p_cdir = sub.add_parser(
+        "convert-dir",
+        help="Recursively convert a directory of .mcdx/.sm/.m/.xlsx/.ipynb/.csv/.omath.json files in parallel",
+    )
+    p_cdir.add_argument("src_dir", help="Source directory to scan recursively")
+    p_cdir.add_argument("out_dir", help="Output directory for converted files")
+    p_cdir.add_argument(
+        "--to",
+        dest="to_format",
+        default="omath",
+        choices=tuple(_CONVERT_DIR_TARGET_EXT.keys()),
+        help="Target output format: omath, pdf, docx, html, mcdx, ipynb (default: omath)",
+    )
+    p_cdir.add_argument("--workers", type=int, default=4, help="Number of parallel worker threads (default: 4)")
+    p_cdir.add_argument("--json", dest="as_json", action="store_true", help="Print migration summary as JSON")
 
     # batch
     p_batch = sub.add_parser(
@@ -422,17 +571,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "convert":
         in_path = pathlib.Path(args.input)
-        in_suf = in_path.suffix.lower()
-        if in_suf == ".ipynb":
-            ws_raw = import_jupyter_notebook(in_path)
-        elif in_suf == ".sm":
-            ws_raw = read_smath(in_path)
-        elif in_suf == ".m":
-            ws_raw = read_matlab(in_path)
-        elif in_suf == ".xlsx":
-            ws_raw = read_xlsx(in_path)
-        else:
-            ws_raw = load_template(args.input)
+        ws_raw = _load_any_supported_sheet(in_path)
         if args.lint:
             report = lint_worksheet(ws_raw, source=str(args.input), strict=bool(args.strict))
             print(format_lint_report_text(report))
@@ -474,6 +613,29 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"Converted: {out.resolve()}")
         return 0
+
+    if args.command == "convert-dir":
+        try:
+            rep = convert_directory(
+                args.src_dir,
+                args.out_dir,
+                to_format=args.to_format,
+                workers=int(args.workers),
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"convert-dir error: {exc}", file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"Converted {rep['converted']}/{rep['total']} files -> {rep['target_format']} "
+                f"(failed: {rep['failed']}, {rep['elapsed_ms']:.1f} ms) in {rep['output_dir']}"
+            )
+            for item in rep["files"]:
+                st = "OK" if item["ok"] else f"FAIL: {item['error']}"
+                print(f"  [{st}] {item['source']} -> {item['output']} ({item['elapsed_ms']:.1f} ms)")
+        return 0 if rep["failed"] == 0 else 1
 
     if args.command == "batch":
         tpl_path = args.template_opt or args.template_pos

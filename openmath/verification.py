@@ -8,6 +8,7 @@ Zero external or GPL dependencies.
 
 from __future__ import annotations
 
+import ast
 import math
 import pathlib
 import platform
@@ -47,6 +48,14 @@ class VerificationBookReport(BaseModel):
 
 def _eval_sheet_var(sheet: Sheet, var_name: str) -> float:
     sheet.evaluate()
+    if "." in var_name:
+        base, field = var_name.split(".", 1)
+        val = sheet[base]
+        if isinstance(val, str) and val.startswith("{"):
+            val = ast.literal_eval(val)
+        if isinstance(val, dict) and field in val:
+            return float(val[field])
+        raise KeyError(f"Field '{field}' not found in '{base}'")
     return float(sheet[var_name])
 
 
@@ -550,6 +559,58 @@ def run_verification_benchmarks() -> VerificationBookReport:
             6.0,
             0.01,
             Sheet("VB35").define_eval("res := wire_rope_safety_gost(100 kN, 4, 150 kN, 'M5', 1.0, 'Z_p')"),
+            "res",
+        ),
+        # 36. Direct Structural Dynamics: Newmark-beta SDOF undamped step load DAF = 2.00
+        (
+            "VB-36",
+            "Динамика конструкций (Ньюмарк-β)",
+            "Коэффициент динамичности SDOF при ступенчатой нагрузке (c=0, beta=0.25, gamma=0.5)",
+            "DAF = u_max / (F0 / k) = 2.000 (Chopra Eq. 4.3.2)",
+            "-",
+            2.0,
+            0.2,
+            Sheet("VB36")
+            .define("mass := 10 kg")
+            .define("k_stiff := 1000 N/m")
+            .define(f"f_vec := [{', '.join(['1000'] * 400)}]")
+            .define_eval("dyn := newmark_beta_sdof(mass, 0, k_stiff, f_vec, 0.002 s)"),
+            "dyn.u_max",
+        ),
+        # 37. 2D Truss Linear Buckling FEM: pinned vertical strut with top horizontal elastic brace
+        (
+            "VB-37",
+            "МКЭ устойчивость (2D ферма)",
+            "Критическая нагрузка стойки L=3м с упругой связью (P_cr = k_b * L = 15 МН, lambda=150)",
+            "lambda_cr = (E*A_b/L_b) * L / P = 150.000",
+            "-",
+            150.0,
+            0.1,
+            Sheet("VB37")
+            .define("nodes := [[0, 0], [0, 3], [2, 3]]")
+            .define("mems := [[0, 1, 20 cm^2], [1, 2, 0.5 cm^2]]")
+            .define("sup := [[0, 1, 1], [2, 1, 1]]")
+            .define("lds := [[1, 0 kN, -100 kN]]")
+            .define("bk := fem_truss_buckling_2d(nodes, mems, 200 GPa, 20 cm^2, sup, lds, 2)")
+            .define_eval("res := fem_buckling_factor(bk)"),
+            "res",
+        ),
+        # 38. 3D Space Frame FEM: cantilever under transverse tip load + torsion (Euler-Bernoulli exact)
+        (
+            "VB-38",
+            "МКЭ 3D-рама (изгиб + кручение)",
+            "Прогиб 3D-консоли L=3м (E=200ГПа, Iy=1000см4, Fz=-10кН, Mx=5кН·м)",
+            "delta = F*L^3 / (3*E*Iy) = 45.000 mm",
+            "mm",
+            45.0,
+            0.1,
+            Sheet("VB38")
+            .define("nodes := [[0, 0, 0], [3, 0, 0]]")
+            .define("mems := [[0, 1]]")
+            .define("sup := [[0, 1, 1, 1, 1, 1, 1]]")
+            .define("lds := [[1, 0 kN, 0 kN, -10 kN, 5 kN*m, 0 kN*m, 0 kN*m]]")
+            .define("fr := fem_frame_3d(nodes, mems, 200 GPa, 80 GPa, 20 cm^2, 1000 cm^4, 1000 cm^4, 2000 cm^4, sup, lds)")
+            .define_eval("res := fem_frame3d_max_disp(fr)", unit="mm"),
             "res",
         ),
     ]

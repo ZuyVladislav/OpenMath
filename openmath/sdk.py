@@ -33,6 +33,7 @@ from openmath.exporters.matlab_exporter import export_matlab, worksheet_to_matla
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.exporters.python_exporter import export_python, worksheet_to_python
 from openmath.exporters.xlsx_exporter import export_xlsx
+from openmath.importers.csv_reader import read_csv
 from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
 from openmath.importers.xlsx_reader import read_xlsx
@@ -117,7 +118,7 @@ class Sheet:
 
     @classmethod
     def from_file(cls, path: str | pathlib.Path) -> Sheet:
-        """Load a ``Sheet`` from ``.omath.json``, ``.mcdx``, SMath ``.sm``, MATLAB ``.m``, Excel ``.xlsx``, or Jupyter ``.ipynb``."""
+        """Load a ``Sheet`` from ``.omath.json``, ``.mcdx``, SMath ``.sm``, MATLAB ``.m``, Excel ``.xlsx``, CSV/TSV, or Jupyter ``.ipynb``."""
         p = pathlib.Path(path).resolve()
         suf = p.suffix.lower()
         if suf == ".ipynb":
@@ -128,6 +129,8 @@ class Sheet:
             return cls.from_worksheet(read_matlab(p))
         if suf == ".xlsx":
             return cls.from_worksheet(read_xlsx(p))
+        if suf in (".csv", ".tsv"):
+            return cls.from_worksheet(read_csv(p))
         if suf == ".mcdx":
             return cls.from_worksheet(read_mcdx(p))
         raw = json.loads(p.read_text(encoding="utf-8"))
