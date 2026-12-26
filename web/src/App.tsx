@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { MathfieldElement } from "mathlive";
 import {
   downloadExport,
+  downloadGalleryHtml,
   evaluateWorksheet,
   fetchInitialFile,
   importIpynbFile,
@@ -32,6 +33,7 @@ import { FunctionCatalogDropdown, type FunctionEntry } from "./components/Functi
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { MathCanvas, type CanvasCursor } from "./components/MathCanvas";
+import { MathSymbolsPalette, type SymbolInsertItem } from "./components/MathSymbolsPalette";
 import { MatrixEditorModal } from "./components/MatrixEditorModal";
 import { NewSheetModal } from "./components/NewSheetModal";
 import { OptimizeModal } from "./components/OptimizeModal";
@@ -282,6 +284,7 @@ export const App: React.FC = () => {
   const [showCalculator, setShowCalculator] = useState(false);
   const [showHandbook, setShowHandbook] = useState(false);
   const [showMatrixEditor, setShowMatrixEditor] = useState(false);
+  const [showSymbolsPalette, setShowSymbolsPalette] = useState(false);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
     label: string;
@@ -789,7 +792,8 @@ export const App: React.FC = () => {
         const copy: Region = {
           ...src,
           id: `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-          y: Math.min(260, src.y + 18),
+          x: Math.min(185, src.x + 7),
+          y: Math.min(260, src.y + 7),
           alias: null,
         };
         let nextRegions = [...prev.regions, copy];
@@ -802,6 +806,37 @@ export const App: React.FC = () => {
     },
     [autoReflow, commitWorksheet]
   );
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    if (selectedIds.length === 1) {
+      handleDuplicateRegion(selectedIds[0]);
+      setStatus("Блок продублирован (Ctrl+D)");
+      return;
+    }
+    const selSet = new Set(selectedIds);
+    const now = Date.now().toString(36);
+    const createdIds: string[] = [];
+    commitWorksheet((prev) => {
+      const clones: Region[] = prev.regions
+        .filter((r) => selSet.has(r.id))
+        .map((src, idx) => {
+          const nid = `r_${now}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+          createdIds.push(nid);
+          return {
+            ...src,
+            id: nid,
+            x: Math.min(185, src.x + 7),
+            y: Math.min(260, src.y + 7),
+            alias: null,
+          };
+        });
+      if (clones.length === 0) return prev;
+      return { ...prev, regions: [...prev.regions, ...clones] };
+    });
+    if (createdIds.length > 0) setSelectedIds(createdIds);
+    setStatus(`Дублировано блоков: ${createdIds.length} (Ctrl+D)`);
+  }, [selectedIds, handleDuplicateRegion, commitWorksheet]);
 
   const handleCreateAt = useCallback(
     (page: number, x: number, y: number, kind: "math" | "text" = "math", initialExpr = "") => {
@@ -1159,6 +1194,10 @@ export const App: React.FC = () => {
           setShowMatrixEditor(false);
           return;
         }
+        if (showSymbolsPalette) {
+          setShowSymbolsPalette(false);
+          return;
+        }
         if (showBatch) {
           setShowBatch(false);
           return;
@@ -1227,9 +1266,9 @@ export const App: React.FC = () => {
         } else if (ctrl && key === "v") {
           e.preventDefault();
           handlePasteBlocks();
-        } else if (ctrl && key === "d" && selectedId) {
+        } else if (ctrl && key === "d" && selectedIds.length > 0) {
           e.preventDefault();
-          handleDuplicateRegion(selectedId);
+          handleDuplicateSelected();
         } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
           e.preventDefault();
           handleDeleteSelected();
@@ -1265,6 +1304,7 @@ export const App: React.FC = () => {
     handleUndo,
     handleRedo,
     handleDuplicateRegion,
+    handleDuplicateSelected,
     handleCopySelected,
     handlePasteBlocks,
     handleDeleteSelected,
@@ -1288,6 +1328,7 @@ export const App: React.FC = () => {
     showCalculator,
     showHandbook,
     showMatrixEditor,
+    showSymbolsPalette,
     showBatch,
   ]);
 
@@ -1298,6 +1339,53 @@ export const App: React.FC = () => {
       mf.executeCommand(["insert", snippet]);
     }
   };
+
+  const handleInsertMathSymbol = useCallback(
+    (item: SymbolInsertItem) => {
+      const mf = activeMathFieldRef.current;
+      const focusedInsideMath =
+        mf &&
+        typeof document !== "undefined" &&
+        (document.activeElement === mf || mf.contains(document.activeElement));
+
+      if (focusedInsideMath && !item.isConst && mf) {
+        mf.focus();
+        mf.executeCommand(["insert", item.latex]);
+        showToast(`Вставлено: ${item.label}`);
+        return;
+      }
+
+      if (selectedId && !item.isConst) {
+        const target = worksheet.regions.find((r) => r.id === selectedId);
+        if (target && target.kind === "math") {
+          const nextExpr = `${target.expression || ""}${item.expr}`;
+          commitWorksheet((prev) => ({
+            ...prev,
+            regions: prev.regions.map((r) =>
+              r.id === target.id ? { ...r, expression: nextExpr, latex: "" } : r
+            ),
+          }));
+          showToast(`Вставлено: ${item.label}`);
+          return;
+        }
+      }
+
+      addRegion("math", item.isConst ? item.expr : item.label);
+      showToast(`Вставлено: ${item.label}`);
+    },
+    [selectedId, worksheet.regions, commitWorksheet, addRegion, showToast]
+  );
+
+  const handleDownloadGallery = useCallback(async () => {
+    setStatus("Генерация HTML-галереи расчётов...");
+    try {
+      await downloadGalleryHtml();
+      setStatus("HTML-галерея расчётов скачана");
+      showToast("Скачана галерея расчётов (HTML)");
+    } catch (err) {
+      setStatus(`Ошибка галереи: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [showToast]);
 
   const openWorksheetFile = useCallback(
     async (file: File) => {
@@ -1965,6 +2053,20 @@ export const App: React.FC = () => {
         run: () => setShowMatrixEditor(true),
       },
       {
+        id: "symbols_palette",
+        labelRu: "Палитра греческих букв, операторов и констант (Σ Символы)",
+        labelEn: "Greek Letters, Operators & Constants Palette",
+        keywords: "symbols greek sigma alpha operators constants символы греческие операторы константы",
+        run: () => setShowSymbolsPalette((v) => !v),
+      },
+      {
+        id: "gallery_html",
+        labelRu: "Галерея расчётов (автономный HTML-каталог)...",
+        labelEn: "Calculation Gallery (Offline HTML Portal)...",
+        keywords: "gallery html portal catalog галерея каталог портал",
+        run: () => void handleDownloadGallery(),
+      },
+      {
         id: "import_xlsx",
         labelRu: "Импорт расчёта из Excel (.xlsx) / .mcdx / .sm / .m...",
         labelEn: "Import Calculation from Excel (.xlsx) / .mcdx / .sm / .m...",
@@ -2233,7 +2335,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery]
   );
 
   return (
@@ -2339,6 +2441,8 @@ export const App: React.FC = () => {
                 if (!val) return;
                 if (val === "__portfolio__") {
                   setShowPortfolio(true);
+                } else if (val === "__gallery__") {
+                  void handleDownloadGallery();
                 } else {
                   void handleExportFormat(val as ExportFormat);
                 }
@@ -2356,6 +2460,7 @@ export const App: React.FC = () => {
               <option value="matlab">MATLAB / Octave (.m)</option>
               <option value="bom">Спецификация BOM (XLSX)</option>
               <option value="__portfolio__">Пакет проекта (ZIP)...</option>
+              <option value="__gallery__">Галерея расчётов (HTML)...</option>
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
               CAD 3D
@@ -2756,6 +2861,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowMatrixEditor(true)}
               >
                 {t("math.matrixEditor")}
+              </button>
+              <button
+                type="button"
+                className={`om-tool ${showSymbolsPalette ? "om-tool-active" : ""}`}
+                title="Палитра греческих букв, математических операторов и физических констант"
+                onClick={() => setShowSymbolsPalette((v) => !v)}
+              >
+                {t("math.symbolsPalette")}
               </button>
               <button
                 type="button"
@@ -3720,6 +3833,12 @@ export const App: React.FC = () => {
             showToast("Матрица вставлена на лист");
           }}
           onClose={() => setShowMatrixEditor(false)}
+        />
+      )}
+      {showSymbolsPalette && !reportMode && (
+        <MathSymbolsPalette
+          onInsert={handleInsertMathSymbol}
+          onClose={() => setShowSymbolsPalette(false)}
         />
       )}
       {showDoctor && (

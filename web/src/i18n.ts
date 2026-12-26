@@ -52,6 +52,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.calculator": { ru: "🖩 Калькулятор", en: "🖩 Calculator" },
   "math.handbook": { ru: "📖 Справочник", en: "📖 Handbook" },
   "math.matrixEditor": { ru: "⊞ Матрица", en: "⊞ Matrix" },
+  "math.symbolsPalette": { ru: "Σ Символы", en: "Σ Symbols" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -558,6 +559,12 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "align.left": { ru: "⇤ По левому краю", en: "⇤ Align Left" },
   "align.top": { ru: "⇡ По верхнему краю", en: "⇡ Align Top" },
   "align.snapGrid": { ru: "⊞ Привязать к сетке", en: "⊞ Snap to Grid" },
+
+  // Math Symbols Palette (W34)
+  "sym.title": { ru: "Палитра символов, операторов и констант", en: "Symbols, Operators & Constants" },
+  "sym.tabGreek": { ru: "Греческие", en: "Greek" },
+  "sym.tabOps": { ru: "Операторы", en: "Operators" },
+  "sym.tabConsts": { ru: "Константы", en: "Constants" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

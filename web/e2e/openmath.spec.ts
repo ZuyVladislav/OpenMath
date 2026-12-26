@@ -2384,4 +2384,74 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W34: MathSymbolsPalette (Greek/Operators/Constants insert), Ctrl+D duplicate + Undo, Gallery HTML option, and W39 MEP catalog", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open MathSymbolsPalette -> click σ (sigma) with no block selected -> inserts math block with σ
+    const countBeforeSym = await page.locator(".om-region").count();
+    await page.getByRole("button", { name: "Σ Символы" }).click();
+    const symDialog = page.getByRole("dialog", { name: "Палитра математических символов" });
+    await expect(symDialog).toBeVisible();
+    await symDialog.getByRole("button", { name: /^σ —/ }).click();
+    await expect(page.locator(".om-region")).toHaveCount(countBeforeSym + 1, { timeout: 8_000 });
+    await expect(page.getByTestId("om-toast")).toContainText("Вставлено: σ");
+
+    // Check Operators & Constants tabs inside palette, then close via Escape
+    await symDialog.getByRole("tab", { name: "Операторы" }).click();
+    await expect(symDialog.getByTestId("symbols-palette-grid")).toContainText("d/dx");
+    await symDialog.getByRole("tab", { name: "Константы" }).click();
+    await expect(symDialog.getByTestId("symbols-palette-consts")).toContainText("R_gas");
+    await page.keyboard.press("Escape");
+    await expect(symDialog).toHaveCount(0);
+
+    // 2. Ctrl+D fast duplicate of selected block -> region count +1 -> Ctrl+Z Undo restores count
+    const countBeforeDup = await page.locator(".om-region").count();
+    const qCard = page.locator('.om-region[data-region-id="r_q"]');
+    await qCard.click({ position: { x: 4, y: 12 } });
+    await expect(qCard).toHaveClass(/om-region-selected/);
+    await page.keyboard.press("Control+d");
+    await expect(page.locator(".om-region")).toHaveCount(countBeforeDup + 1, { timeout: 8_000 });
+    await page.keyboard.press("Control+z");
+    await expect(page.locator(".om-region")).toHaveCount(countBeforeDup, { timeout: 8_000 });
+
+    // 3. Verify Gallery HTML option in Publish dropdown & W39 MEP functions in HandbookModal
+    await expect(
+      page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__gallery__"]')
+    ).toHaveText("Галерея расчётов (HTML)...");
+
+    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
+    await expect(hbDialog).toBeVisible();
+    const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
+    for (const fnName of [
+      "lighting_lumen_method",
+      "sprinkler_flow_calc",
+      "manning_open_channel",
+    ]) {
+      await hbSearch.fill(fnName);
+      await expect(hbDialog.getByTestId("handbook-list")).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
