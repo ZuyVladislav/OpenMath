@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MathfieldElement } from "mathlive";
 import {
+  downloadBomDocx,
   downloadExport,
   downloadGalleryHtml,
   downloadIpynb,
@@ -41,6 +42,7 @@ import {
 } from "./components/ExamplesGalleryModal";
 import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
+import { GearWizardModal } from "./components/GearWizardModal";
 import { HandbookModal } from "./components/HandbookModal";
 import { HotkeysModal } from "./components/HotkeysModal";
 import { JointWizardModal } from "./components/JointWizardModal";
@@ -306,6 +308,7 @@ export const App: React.FC = () => {
   const [showSectionCalc, setShowSectionCalc] = useState(false);
   const [showBeamWizard, setShowBeamWizard] = useState(false);
   const [showJointWizard, setShowJointWizard] = useState(false);
+  const [showGearWizard, setShowGearWizard] = useState(false);
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
@@ -1406,6 +1409,10 @@ export const App: React.FC = () => {
           setShowJointWizard(false);
           return;
         }
+        if (showGearWizard) {
+          setShowGearWizard(false);
+          return;
+        }
         if (showSheetTests) {
           setShowSheetTests(false);
           return;
@@ -1552,6 +1559,7 @@ export const App: React.FC = () => {
     showSectionCalc,
     showBeamWizard,
     showJointWizard,
+    showGearWizard,
     showSheetTests,
     showQuickUnits,
     showBatch,
@@ -1833,6 +1841,19 @@ export const App: React.FC = () => {
     },
     [worksheet, showToast]
   );
+
+  const handleExportBomDocx = useCallback(async () => {
+    setStatus("Экспорт BOM (.docx)...");
+    try {
+      await downloadBomDocx(worksheet);
+      setStatus("Экспортирована спецификация BOM (.docx)");
+      showToast("Скачана спецификация BOM (Word .docx)");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Экспорт BOM (.docx): ${msg}`);
+      showToast(msg);
+    }
+  }, [worksheet, showToast]);
 
   const updatePageSettings = (patch: Partial<Worksheet["page_settings"]>, recalc = false) => {
     setWorksheet((prev) => {
@@ -2458,6 +2479,13 @@ export const App: React.FC = () => {
         run: () => setShowJointWizard(true),
       },
       {
+        id: "gear_wizard",
+        labelRu: "Калькулятор зубчатой передачи ГОСТ 21354 (⚙ Передача)...",
+        labelEn: "Gear Pair Calculator (GOST 21354)...",
+        keywords: "gear pinion wheel gost 21354 module teeth передача шестерня колесо модуль зубья редуктор",
+        run: () => setShowGearWizard(true),
+      },
+      {
         id: "import_csv",
         labelRu: "Импорт экспериментальных данных CSV / TSV (.csv / .tsv)...",
         labelEn: "Import Experimental CSV / TSV Data (.csv / .tsv)...",
@@ -2635,6 +2663,13 @@ export const App: React.FC = () => {
         run: () => void handleExportFormat("bom"),
       },
       {
+        id: "export_bom_docx",
+        labelRu: "Экспорт спецификации материалов BOM (Word .docx)",
+        labelEn: "Export Bill of Materials / BOM (Word .docx)",
+        keywords: "bom specification docx word спецификация ведомость материалов гост",
+        run: () => void handleExportBomDocx(),
+      },
+      {
         id: "dep_graph",
         labelRu: "Граф зависимостей формул листа",
         labelEn: "Formula Dependency Graph",
@@ -2799,7 +2834,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb, handleExportLatexProfile]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb, handleExportLatexProfile, handleExportBomDocx]
   );
 
   return (
@@ -2922,6 +2957,8 @@ export const App: React.FC = () => {
                   void handleExportLatexProfile("gost");
                 } else if (val === "__latex_ieee__") {
                   void handleExportLatexProfile("ieee");
+                } else if (val === "__bom_docx__") {
+                  void handleExportBomDocx();
                 } else {
                   void handleExportFormat(val as ExportFormat);
                 }
@@ -2941,6 +2978,7 @@ export const App: React.FC = () => {
               <option value="matlab">MATLAB / Octave (.m)</option>
               <option value="__ipynb__">Jupyter Notebook (.ipynb)</option>
               <option value="bom">Спецификация BOM (XLSX)</option>
+              <option value="__bom_docx__">Спецификация BOM (Word .docx)</option>
               <option value="__portfolio__">Пакет проекта (ZIP)...</option>
               <option value="__gallery__">Галерея расчётов (HTML)...</option>
             </select>
@@ -3405,6 +3443,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowJointWizard(true)}
               >
                 {t("math.jointWizard")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный калькулятор цилиндрической зубчатой передачи ГОСТ 21354"
+                onClick={() => setShowGearWizard(true)}
+              >
+                {t("math.gearWizard")}
               </button>
               <button
                 type="button"
@@ -4550,6 +4596,15 @@ export const App: React.FC = () => {
             showToast("Формула соединения СП 16 вставлена на лист");
           }}
           onClose={() => setShowJointWizard(false)}
+        />
+      )}
+      {showGearWizard && (
+        <GearWizardModal
+          onInsertExpression={(expr) => {
+            addRegion("math", expr);
+            showToast("Формула межосевого расстояния передачи вставлена на лист");
+          }}
+          onClose={() => setShowGearWizard(false)}
         />
       )}
       {showSheetTests && (

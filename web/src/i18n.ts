@@ -60,6 +60,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.sectionCalc": { ru: "⌶ Сечения", en: "⌶ Sections" },
   "math.beamWizard": { ru: "⏥ Балка", en: "⏥ Beam" },
   "math.jointWizard": { ru: "🔩 Узлы", en: "🔩 Joints" },
+  "math.gearWizard": { ru: "⚙ Передача", en: "⚙ Gears" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -649,6 +650,17 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "joint.tabBolts": { ru: "Болтовой стык (СП 16)", en: "Bolted Joint (SP 16)" },
   "joint.tabWeld": { ru: "Угловой сварной шов (СП 16)", en: "Fillet Weld (SP 16)" },
   "joint.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+
+  // GOST 21354 Gear Pair Wizard & DXF GOST 2.104 Frame (W46)
+  "gear.title": {
+    ru: "Калькулятор зубчатой передачи (ГОСТ 21354-87)",
+    en: "Spur / Helical Gear Pair Calculator (GOST 21354)",
+  },
+  "gear.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
+  "cad.dxfGostFrame": {
+    ru: "Рамка и основная надпись ГОСТ 2.104",
+    en: "GOST 2.104 Frame & Title Block",
+  },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

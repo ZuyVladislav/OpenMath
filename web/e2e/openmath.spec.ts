@@ -3258,4 +3258,65 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W46: Interactive GearWizardModal (GOST 21354 a_w=120 + SVG mesh + insert), DXF GOST 2.104 frame checkbox, and BOM Word .docx publish option", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        failedHttp.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open GearWizardModal -> verify a_w = 120.00 mm (m=3, z1=20, z2=60) & SVG mesh -> "+ Вставить на лист"
+    await page.getByRole("button", { name: "⚙ Передача" }).click();
+    const gearDialog = page.getByRole("dialog", {
+      name: "Калькулятор зубчатой передачи (ГОСТ 21354-87)",
+    });
+    await expect(gearDialog).toBeVisible();
+    await expect(gearDialog.getByTestId("gear-svg")).toBeVisible();
+    const resTable = gearDialog.getByTestId("gear-results");
+    await expect(resTable).toContainText("120.00");
+    await expect(resTable).toContainText("3.00");
+
+    await gearDialog.getByRole("button", { name: "+ Вставить на лист" }).click();
+    await expect(gearDialog).toHaveCount(0);
+    await expect(page.locator(".om-res-tex", { hasText: /120/ }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
+
+    // 2. Verify "Рамка и основная надпись ГОСТ 2.104" checkbox in CadSyncModal DXF section
+    await page.getByRole("button", { name: "CAD 3D" }).click();
+    const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
+    await expect(cadDialog).toBeVisible();
+    await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
+    const gostFrameChk = cadDialog.getByLabel("Рамка и основная надпись ГОСТ 2.104");
+    await expect(gostFrameChk).toBeVisible({ timeout: 10_000 });
+    await gostFrameChk.check();
+    await expect(gostFrameChk).toBeChecked();
+    await cadDialog.getByRole("button", { name: "✕" }).click();
+    await expect(cadDialog).toHaveCount(0);
+
+    // 3. Verify "Спецификация BOM (Word .docx)" option in Publication dropdown
+    await expect(
+      page.locator(
+        'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__bom_docx__"]'
+      )
+    ).toHaveText("Спецификация BOM (Word .docx)");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });
