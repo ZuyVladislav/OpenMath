@@ -27,6 +27,11 @@ from openmath.exporters.matlab_exporter import export_matlab
 from openmath.exporters.pdf_exporter import export_pdf
 from openmath.exporters.python_exporter import export_python
 from openmath.exporters.xlsx_exporter import export_xlsx
+from openmath.handbook_gen import (
+    collect_handbook_sections,
+    generate_function_reference_markdown,
+    write_function_reference,
+)
 from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
 from openmath.linter import format_lint_report_text, lint_worksheet
@@ -192,6 +197,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_vb.add_argument("--json", dest="as_json", action="store_true", help="Output verification results as JSON")
     p_vb.add_argument("--write-doc", dest="write_doc", default="", help="Optional path to write Markdown Verification Book")
+
+    # handbook (auto-generate Engineering Function Reference)
+    p_hb = sub.add_parser(
+        "handbook",
+        help="Generate the categorized OpenMath Engineering Function Reference (docs/FUNCTION_REFERENCE.md)",
+    )
+    p_hb.add_argument("--write-doc", dest="write_doc", default="", help="Write Markdown handbook to target file path")
+    p_hb.add_argument("--json", dest="as_json", action="store_true", help="Output structured sections catalog as JSON")
 
     # init (create openmath.toml project configuration)
     p_init = sub.add_parser(
@@ -547,6 +560,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_verification_text(rep))
         return 0 if rep.ok else 1
+
+    if args.command == "handbook":
+        if args.write_doc:
+            info = write_function_reference(args.write_doc)
+            if args.as_json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"Generated handbook ({info['sections']} domains, {info['functions']} functions): {args.write_doc}")
+            return 0
+        if args.as_json:
+            print(json.dumps({"sections": collect_handbook_sections()}, ensure_ascii=False, indent=2))
+        else:
+            print(generate_function_reference_markdown())
+        return 0
 
     if args.command == "init":
         try:
