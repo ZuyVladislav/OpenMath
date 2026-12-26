@@ -27,7 +27,7 @@ from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.gallery_exporter import build_gallery_html
 from openmath.exporters.html_exporter import export_html
 from openmath.exporters.ipynb_exporter import export_ipynb
-from openmath.exporters.latex_exporter import export_latex
+from openmath.exporters.latex_exporter import LATEX_TEMPLATES, export_latex
 from openmath.exporters.markdown_exporter import export_markdown
 from openmath.exporters.matlab_exporter import export_matlab
 from openmath.exporters.pdf_exporter import export_pdf
@@ -231,6 +231,13 @@ def main(argv: list[str] | None = None) -> int:
     p_exp = sub.add_parser("export", help="Export an .omath.json or .mcdx sheet to .mcdx/.pdf/.docx/.xlsx/.ipynb/.tex/.md/.html/.py/.m/.omath.json")
     p_exp.add_argument("input", help="Input .omath.json or .mcdx")
     p_exp.add_argument("-o", "--output", required=True, help="Output file path (.mcdx, .pdf, .docx, .xlsx, .ipynb, .tex, .md, .html, .py, .m, .json)")
+    p_exp.add_argument(
+        "--latex-template",
+        dest="latex_template",
+        default="article",
+        choices=LATEX_TEMPLATES,
+        help="LaTeX publication template when exporting to .tex: article, gost, ieee (default: article)",
+    )
 
     # convert
     p_conv = sub.add_parser(
@@ -246,6 +253,13 @@ def main(argv: list[str] | None = None) -> int:
         default="generic",
         choices=("generic", "shaft", "flange", "ibeam", "plate"),
         help="OpenSCAD geometry template when converting to .scad (default: generic)",
+    )
+    p_conv.add_argument(
+        "--latex-template",
+        dest="latex_template",
+        default="article",
+        choices=LATEX_TEMPLATES,
+        help="LaTeX publication template when converting to .tex: article, gost, ieee (default: article)",
     )
 
     # convert-dir (recursive parallel directory migrator)
@@ -550,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
         elif suf == ".xlsx":
             export_xlsx(ws, out, auto_evaluate=False)
         elif suf == ".tex":
-            export_latex(ws, out)
+            export_latex(ws, out, template=args.latex_template)
         elif suf == ".md":
             export_markdown(ws, out)
         elif suf in (".html", ".htm"):
@@ -590,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
         elif suf == ".xlsx":
             export_xlsx(ws, out, auto_evaluate=False)
         elif suf == ".tex":
-            export_latex(ws, out)
+            export_latex(ws, out, template=args.latex_template)
         elif suf == ".md":
             export_markdown(ws, out)
         elif suf in (".html", ".htm"):

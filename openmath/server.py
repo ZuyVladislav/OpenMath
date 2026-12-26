@@ -525,8 +525,11 @@ def create_app() -> FastAPI:
             tmp_path.unlink(missing_ok=True)
 
     @app.post("/api/export/latex")
-    def api_export_latex(worksheet: Worksheet) -> Response:
-        tex_src, _figs = worksheet_to_latex(worksheet, auto_evaluate=True)
+    def api_export_latex(worksheet: Worksheet, template: str = "article") -> Response:
+        try:
+            tex_src, _figs = worksheet_to_latex(worksheet, template=template, auto_evaluate=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return Response(
             content=tex_src.encode("utf-8"),
             media_type="application/x-tex; charset=utf-8",
