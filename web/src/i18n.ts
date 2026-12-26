@@ -123,6 +123,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "doc.distributeY": { ru: "↕ Распределить по Y", en: "↕ Distribute Y" },
   "doc.gostFrame": { ru: "ГОСТ-рамка", en: "GOST Frame" },
   "doc.titlePage": { ru: "Титульный лист ГОСТ", en: "GOST Title Page" },
+  "doc.reportSettings": { ru: "⚙ Отчёт и ГОСТ...", en: "⚙ Report & GOST..." },
   "doc.portrait": { ru: "A4 Книжная", en: "A4 Portrait" },
   "doc.landscape": { ru: "A4 Альбомная", en: "A4 Landscape" },
   "doc.precision": { ru: "Знаков:", en: "Digits:" },
@@ -335,6 +336,43 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "units.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
   "units.presets": { ru: "Быстрые пресеты:", en: "Quick presets:" },
   "units.catalogTitle": { ru: "Справочник единиц (клик — выбрать целевую):", en: "Units catalog (click to set target):" },
+
+  // Project Portfolio Bundle Modal (W23)
+  "portfolio.title": { ru: "Сборка проектного пакета расчётов (ZIP)", en: "Project Calculation Portfolio Bundle (ZIP)" },
+  "portfolio.projectTitle": { ru: "Название проекта", en: "Project Title" },
+  "portfolio.projectCode": { ru: "Шифр проекта", en: "Project Code" },
+  "portfolio.includePdf": { ru: "Включить PDF-копии всех листов", en: "Include PDF copies of all sheets" },
+  "portfolio.strict": { ru: "Строгий режим проверок (strict)", en: "Strict verification mode" },
+  "portfolio.dropHint": {
+    ru: "Перетащите .omath.json / .mcdx / .sm сюда или выберите файлы:",
+    en: "Drop .omath.json / .mcdx / .sm files here or browse:",
+  },
+  "portfolio.addFiles": { ru: "+ Добавить листы", en: "+ Add Sheets" },
+  "portfolio.buildBtn": { ru: "↓ Собрать и скачать ZIP", en: "↓ Build & Download ZIP" },
+  "portfolio.building": { ru: "Сборка пакета...", en: "Building bundle..." },
+  "portfolio.close": { ru: "Закрыть", en: "Close" },
+
+  // Report & GOST Stamp Settings Modal (W23)
+  "reportCfg.title": {
+    ru: "Конструктор отчёта, титульного листа и ГОСТ-штампа",
+    en: "Report, Title Page & GOST Stamp Designer",
+  },
+  "reportCfg.secLayout": { ru: "Структура документа A4", en: "A4 Document Structure" },
+  "reportCfg.titlePageToc": { ru: "Титульный лист ГОСТ + авто-оглавление", en: "GOST Title Page + Auto-TOC" },
+  "reportCfg.secStamp": { ru: "Реквизиты и ГОСТ-штамп", en: "Metadata & GOST Title Block" },
+  "reportCfg.org": { ru: "Организация", en: "Organization" },
+  "reportCfg.docCode": { ru: "Шифр документа", en: "Document Code" },
+  "reportCfg.author": { ru: "Разработал (автор)", en: "Author" },
+  "reportCfg.checker": { ru: "Проверил", en: "Checker" },
+  "reportCfg.stampTitle": { ru: "Наименование в штампе", en: "Title Block Heading" },
+  "reportCfg.date": { ru: "Дата", en: "Date" },
+  "reportCfg.secHeaders": { ru: "Колонтитулы страниц", en: "Page Headers & Footers" },
+  "reportCfg.headerText": { ru: "Верхний колонтитул", en: "Header Text" },
+  "reportCfg.footerText": { ru: "Нижний колонтитул", en: "Footer Text" },
+  "reportCfg.tokens": { ru: "Вставить токен:", en: "Insert token:" },
+  "reportCfg.secNumbers": { ru: "Форматирование чисел", en: "Number Formatting" },
+  "reportCfg.preview": { ru: "Живое мини-превью A4", en: "Live A4 Mini-Preview" },
+  "reportCfg.apply": { ru: "Применить к листу", en: "Apply to Sheet" },
 
   // Split PDF Preview
   "splitPdf.title": { ru: "Предпросмотр PDF A4", en: "Live PDF A4 Preview" },
