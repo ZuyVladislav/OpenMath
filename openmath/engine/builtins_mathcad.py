@@ -20,6 +20,7 @@ from scipy import interpolate as sp_interp
 from scipy import optimize as sp_opt
 from scipy import stats as sp_stats
 
+from openmath.engine.bvp_and_nonlinear import make_bvp_and_nonlinear_builtins
 from openmath.engine.control_dsp import make_control_dsp_builtins
 from openmath.engine.engineering_econ import make_engineering_econ_builtins
 from openmath.engine.excel_io import make_excel_builtins
@@ -1579,6 +1580,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_thermal_2d_builtins(origin=origin),
         **make_fem_truss_3d_builtins(origin=origin),
         **make_ode_signals_pro_builtins(),
+        **make_bvp_and_nonlinear_builtins(),
         **make_state_space_kalman_builtins(),
         **make_numerical_pro_builtins(),
         **make_control_dsp_builtins(),
