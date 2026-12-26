@@ -46,7 +46,7 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: "Ctrl + Колесо мыши", desc: "Плавное масштабирование полотна A4" },
       { keys: "Рамка мышью / Shift+клик", desc: "Выделение нескольких блоков (marquee)" },
       { keys: "Ctrl + C / X / V", desc: "Копировать / вырезать / вставить выделенные блоки" },
-      { keys: "Ctrl + D", desc: "Дублировать выделенный блок" },
+      { keys: "Ctrl + D", desc: "Дублировать выделенный блок / блоки со сдвигом (с Undo)" },
       { keys: "Del / Backspace", desc: "Удалить выделенные блоки" },
       { keys: "Esc", desc: "Снять выделение или закрыть активную панель" },
     ],
@@ -55,7 +55,7 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
     title: "Отчёт, печать и файлы",
     items: [
       { keys: "Ctrl + P", desc: "Печать чистого документа A4 / ГОСТ (@media print)" },
-      { keys: "Drag & Drop", desc: "Перетащить .mcdx, .omath.json, .ipynb, .sm или .m на окно" },
+      { keys: "Drag & Drop", desc: "Перетащить .mcdx, .omath.json, .ipynb, .sm, .m или .xlsx на окно" },
       { keys: "F1 или ?", desc: "Открыть / закрыть эту шпаргалку горячих клавиш" },
     ],
   },
