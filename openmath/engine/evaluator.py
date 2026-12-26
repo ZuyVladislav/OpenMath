@@ -29,7 +29,7 @@ from scipy import interpolate as sp_interp
 from openmath.engine.builtins_mathcad import make_mathcad_builtins
 from openmath.engine.latex_parser import expr_to_latex, identifier_to_latex, latex_to_expr
 from openmath.engine.plotting import evaluate_plot_region
-from openmath.engine.program import _om_prog_setitem, execute_program_block
+from openmath.engine.program import _om_prog_setcol, _om_prog_setitem, _om_prog_setrow, execute_program_block
 from openmath.engine.solver import execute_solve_block
 from openmath.models import EvalResult, Region, Worksheet
 from openmath.units import (
@@ -839,26 +839,47 @@ def _eval_calculus_calls(
                 x_unit = at_val.units if isinstance(at_val, pint.Quantity) else None
                 x0 = float(at_val.magnitude) if isinstance(at_val, pint.Quantity) else float(at_val)
                 if order == 2:
-                    h = max(1e-4, abs(x0) * 1e-4)
-                    le_p, le_0, le_m = dict(env), dict(env), dict(env)
-                    le_p[var_name] = ureg.Quantity(x0 + h, x_unit) if x_unit is not None else (x0 + h)
-                    le_0[var_name] = ureg.Quantity(x0, x_unit) if x_unit is not None else x0
-                    le_m[var_name] = ureg.Quantity(x0 - h, x_unit) if x_unit is not None else (x0 - h)
-                    yp = _eval_ast_expr(body_src, le_p, defined_vars | {var_name})
-                    y0 = _eval_ast_expr(body_src, le_0, defined_vars | {var_name})
-                    ym = _eval_ast_expr(body_src, le_m, defined_vars | {var_name})
-                    denom = ureg.Quantity(h * h, x_unit ** 2) if x_unit is not None else (h * h)
-                    res = (yp - 2.0 * y0 + ym) / denom
+                    h = max(2e-3, abs(x0) * 2e-3)
+                    le_p2, le_p1, le_0, le_m1, le_m2 = dict(env), dict(env), dict(env), dict(env), dict(env)
+                    for le_k, dx in ((le_p2, 2 * h), (le_p1, h), (le_0, 0.0), (le_m1, -h), (le_m2, -2 * h)):
+                        le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
+                    dv_d = defined_vars | {var_name}
+                    yp2 = _eval_ast_expr(body_src, le_p2, dv_d)
+                    yp1 = _eval_ast_expr(body_src, le_p1, dv_d)
+                    y0 = _eval_ast_expr(body_src, le_0, dv_d)
+                    ym1 = _eval_ast_expr(body_src, le_m1, dv_d)
+                    ym2 = _eval_ast_expr(body_src, le_m2, dv_d)
+                    denom = ureg.Quantity(12.0 * h * h, x_unit ** 2) if x_unit is not None else (12.0 * h * h)
+                    res = (-yp2 + 16.0 * yp1 - 30.0 * y0 + 16.0 * ym1 - ym2) / denom
                     return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
-                h = max(1e-6, abs(x0) * 1e-6)
-                le_p = dict(env)
-                le_m = dict(env)
-                le_p[var_name] = ureg.Quantity(x0 + h, x_unit) if x_unit is not None else (x0 + h)
-                le_m[var_name] = ureg.Quantity(x0 - h, x_unit) if x_unit is not None else (x0 - h)
-                yp = _eval_ast_expr(body_src, le_p, defined_vars | {var_name})
-                ym = _eval_ast_expr(body_src, le_m, defined_vars | {var_name})
-                denom = ureg.Quantity(2.0 * h, x_unit) if x_unit is not None else (2.0 * h)
-                res = (yp - ym) / denom
+                if order >= 3:
+                    h = max(1.0, abs(x0)) * (2.22e-16 ** (1.0 / (order + 2)))
+                    dv_d = defined_vars | {var_name}
+                    acc: Any = None
+                    for k_i in range(order + 1):
+                        coeff = ((-1) ** k_i) * math.comb(order, k_i)
+                        dx = (0.5 * order - k_i) * h
+                        le_k = dict(env)
+                        le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
+                        yk = _eval_ast_expr(body_src, le_k, dv_d)
+                        term = coeff * yk
+                        acc = term if acc is None else (acc + term)
+                    denom = ureg.Quantity(h ** order, x_unit ** order) if x_unit is not None else (h ** order)
+                    res = acc / denom
+                    return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
+                # 4-point O(h^4) central difference: accurate to ~1e-11 for 1st derivative AND
+                # resilient to nested higher-order differentiation f1 -> f2 -> f3 -> f4 (h^4 >> eps_mach)
+                h = max(2e-3, abs(x0) * 2e-3)
+                dv_d = defined_vars | {var_name}
+                le_p2, le_p1, le_m1, le_m2 = dict(env), dict(env), dict(env), dict(env)
+                for le_k, dx in ((le_p2, 2 * h), (le_p1, h), (le_m1, -h), (le_m2, -2 * h)):
+                    le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
+                yp2 = _eval_ast_expr(body_src, le_p2, dv_d)
+                yp1 = _eval_ast_expr(body_src, le_p1, dv_d)
+                ym1 = _eval_ast_expr(body_src, le_m1, dv_d)
+                ym2 = _eval_ast_expr(body_src, le_m2, dv_d)
+                denom = ureg.Quantity(12.0 * h, x_unit) if x_unit is not None else (12.0 * h)
+                res = (-yp2 + 8.0 * yp1 - 8.0 * ym1 + ym2) / denom
                 return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
             else:
                 sym_x = sp.Symbol(var_name)
@@ -1988,6 +2009,49 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                             env[vname] = get_ureg().Quantity(el, rhs_u) if rhs_u is not None else el
                                             defined_vars.add(vname)
                         jval, disp, u_short, res_tex = _format_value(rhs_val, region.result_unit, precision, env)
+                        region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                        continue
+
+                    # Column/row slice definition: matcol(M, k) := expr or matrow(M, k) := expr (scalar or range k)
+                    mc_m = re.match(
+                        r"^(matcol|matrow)\s*\(\s*([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*,\s*([^)]+)\)$",
+                        lhs,
+                    )
+                    if mc_m:
+                        slice_kind = mc_m.group(1)
+                        arr_name = mc_m.group(2)
+                        idx_expr = mc_m.group(3).strip()
+                        orig = int(env.get("ORIGIN", 0))
+                        setter = _om_prog_setcol if slice_kind == "matcol" else _om_prog_setrow
+                        ivar = None
+                        if idx_expr in env and isinstance(env[idx_expr], (np.ndarray, list, tuple)):
+                            ivar = idx_expr
+                        else:
+                            for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", idx_expr):
+                                if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
+                                    ivar = tok
+                                    break
+                        if ivar is not None:
+                            rng_vals = list(np.asarray(env[ivar]).ravel())
+                            cur_arr = env.get(arr_name)
+                            pre_idx = preprocess_expression(idx_expr, defined_vars | {ivar})
+                            pre_rhs = preprocess_expression(rhs, defined_vars | {ivar, arr_name})
+                            for rv in rng_vals:
+                                le = dict(env)
+                                le[ivar] = rv
+                                if cur_arr is not None:
+                                    le[arr_name] = cur_arr
+                                pos_v = _eval_ast_expr(pre_idx, le, defined_vars | {ivar})
+                                val_k = _eval_ast_expr(pre_rhs, le, defined_vars | {ivar, arr_name})
+                                cur_arr = setter(cur_arr, pos_v, val_k, orig)
+                            env[arr_name] = cur_arr
+                            defined_vars.add(arr_name)
+                        else:
+                            pos_v = _eval_ast_expr(preprocess_expression(idx_expr, defined_vars), env, defined_vars)
+                            val_k = _eval_ast_expr(preprocess_expression(rhs, defined_vars | {arr_name}), env, defined_vars | {arr_name})
+                            env[arr_name] = setter(env.get(arr_name), pos_v, val_k, orig)
+                            defined_vars.add(arr_name)
+                        jval, disp, u_short, res_tex = _format_value(env[arr_name], region.result_unit, precision, env)
                         region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                         continue
 
