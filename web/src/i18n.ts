@@ -25,6 +25,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "ctrl.print": { ru: "Печать (Ctrl+P)", en: "Print (Ctrl+P)" },
   "ctrl.splitPdf": { ru: "PDF Split", en: "PDF Split" },
   "ctrl.diff": { ru: "Сравнить (Diff)", en: "Compare (Diff)" },
+  "ctrl.snapshot": { ru: "Снимок", en: "Snapshot" },
+  "ctrl.diffSnapshot": { ru: "Сравнить со снимком", en: "Diff Snapshot" },
   "ctrl.tornado": { ru: "Торнадо / Риск", en: "Tornado / Risk" },
   "ctrl.checks": { ru: "Проверки", en: "Checks" },
   "ctrl.signoff": { ru: "Утвердить (SHA-256)", en: "Sign-off (SHA-256)" },
@@ -423,6 +425,26 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "depGraph.hint": {
     ru: "Клик по узлу — подсветить цепочку предков (синий) и потомков (красный) · Двойной клик — перейти к формуле",
     en: "Click a node to highlight ancestors (blue) and descendants (red) · Double-click to jump to formula",
+  },
+
+  // System Doctor Modal & CAD STEP hint (W27)
+  "doctor.title": { ru: "Диагностика системы OpenMath / О программе", en: "OpenMath System Doctor / About" },
+  "doctor.packages": { ru: "Научное ядро и зависимости", en: "Scientific Engine & Packages" },
+  "doctor.cad": { ru: "CAD 3D интеграции", en: "CAD 3D Integrations" },
+  "doctor.copyReport": { ru: "Копировать отчёт", en: "Copy Report" },
+  "doctor.copied": { ru: "✓ Скопировано", en: "✓ Copied" },
+  "doctor.fallbackHint": {
+    ru: "Базовый режим (сервер без /api/doctor, данные из /api/health)",
+    en: "Basic mode (server without /api/doctor, using /api/health)",
+  },
+  "doctor.statusBtn": { ru: "Диагностика / О программе", en: "System Doctor / About" },
+  "cad.stepCliHint": {
+    ru: "CLI генерация STEP AP214 (ISO 10303) через FreeCADCmd:",
+    en: "CLI STEP AP214 (ISO 10303) macro via FreeCADCmd:",
+  },
+  "cad.pickVars": {
+    ru: "Параметры листа для экспорта в CAD",
+    en: "Sheet parameters to export to CAD",
   },
 
   // Split PDF Preview

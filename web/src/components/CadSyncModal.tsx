@@ -88,6 +88,16 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
   const [tplMacro, setTplMacro] = useState<string | null>(null);
   const [stlPreview, setStlPreview] = useState<CadStlPreviewResponse | null>(null);
   const [stlLoading, setStlLoading] = useState<boolean>(false);
+  const [selectedExportVars, setSelectedExportVars] = useState<Set<string>>(() => {
+    const names = new Set<string>();
+    for (const r of worksheet.regions) {
+      if (r.kind !== "math") continue;
+      const lhs = (r.alias || r.expression.split(":=")[0] || "").trim();
+      if (lhs) names.add(lhs);
+    }
+    return names;
+  });
+  const [stepCmdCopied, setStepCmdCopied] = useState(false);
 
   // Auto-load live 3D STL preview for the active GOST part using current worksheet dimensions
   useEffect(() => {
@@ -170,6 +180,24 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     () => templates.find((t) => t.kind === selectedTplKind) || templates[0] || null,
     [templates, selectedTplKind]
   );
+
+  const allSheetVarNames = useMemo(() => Array.from(sheetVarMap.keys()), [sheetVarMap]);
+
+  const filteredWorksheetForCad = useMemo<Worksheet>(() => {
+    if (selectedExportVars.size === 0 || selectedExportVars.size === allSheetVarNames.length) {
+      return worksheet;
+    }
+    return {
+      ...worksheet,
+      regions: worksheet.regions.filter((r) => {
+        if (r.kind !== "math") return true;
+        const lhs = (r.alias || r.expression.split(":=")[0] || "").trim();
+        return !lhs || selectedExportVars.has(lhs);
+      }),
+    };
+  }, [worksheet, selectedExportVars, allSheetVarNames.length]);
+
+  const stepCliCommand = `openmath cad step-macro ${selectedTplKind || "shaft"} --sheet calc.omath.json -o build_step.FCMacro`;
 
   const matchedTemplateOverrides = useMemo(() => {
     const out: Record<string, unknown> = {};
@@ -388,7 +416,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     setError(null);
     setBusy(true);
     try {
-      const fname = await downloadCadTable(worksheet, cadFormat, fileFormat);
+      const fname = await downloadCadTable(filteredWorksheetForCad, cadFormat, fileFormat);
       setStatusMsg(`Сформирована параметрическая таблица САПР: ${fname}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -402,6 +430,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
       <div
         className="om-modal om-cad-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Синхронизация с CAD 3D"
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -765,6 +794,74 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                     Скачать 2D DXF сечение
                   </button>
                 </div>
+
+                <div className="om-cad-step-box">
+                  <span className="om-units-presets-label">{t("cad.stepCliHint")}</span>
+                  <div className="om-cad-step-row">
+                    <code>{stepCliCommand}</code>
+                    <button
+                      type="button"
+                      className="om-mini-btn"
+                      onClick={() => {
+                        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                          void navigator.clipboard.writeText(stepCliCommand).catch(() => {});
+                        }
+                        setStepCmdCopied(true);
+                        window.setTimeout(() => setStepCmdCopied(false), 1600);
+                      }}
+                    >
+                      {stepCmdCopied ? "✓ Скопировано" : "Копировать"}
+                    </button>
+                  </div>
+                </div>
+
+                {allSheetVarNames.length > 0 && (
+                  <div className="om-cad-var-picker" aria-label="Выбор параметров листа для CAD">
+                    <div className="om-cad-var-picker-head">
+                      <span>
+                        {t("cad.pickVars")} ({selectedExportVars.size}/{allSheetVarNames.length})
+                      </span>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        <button
+                          type="button"
+                          className="om-mini-btn"
+                          onClick={() => setSelectedExportVars(new Set(allSheetVarNames))}
+                        >
+                          Все
+                        </button>
+                        <button
+                          type="button"
+                          className="om-mini-btn"
+                          onClick={() => setSelectedExportVars(new Set())}
+                        >
+                          Сбросить
+                        </button>
+                      </div>
+                    </div>
+                    <div className="om-cad-var-chips">
+                      {allSheetVarNames.map((vn) => {
+                        const checked = selectedExportVars.has(vn);
+                        return (
+                          <label key={vn} className="om-cad-var-chip">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedExportVars((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(vn)) next.delete(vn);
+                                  else next.add(vn);
+                                  return next;
+                                })
+                              }
+                            />
+                            <code>{vn}</code>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {statusMsg && <div className="om-cad-status">{statusMsg}</div>}
                 {error && <div className="om-error-banner">{error}</div>}

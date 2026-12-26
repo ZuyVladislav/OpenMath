@@ -11,14 +11,22 @@ import type { ExampleMeta, Worksheet, WorksheetDiffReport } from "../types";
 interface DiffModalProps {
   worksheet: Worksheet;
   examples: ExampleMeta[];
+  initialBaseline?: { worksheet: Worksheet; label: string } | null;
   onClose: () => void;
 }
 
-export const DiffModal: React.FC<DiffModalProps> = ({ worksheet, examples, onClose }) => {
+export const DiffModal: React.FC<DiffModalProps> = ({
+  worksheet,
+  examples,
+  initialBaseline = null,
+  onClose,
+}) => {
   const { t } = useI18n();
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [oldSheet, setOldSheet] = useState<Worksheet | null>(null);
-  const [oldLabel, setOldLabel] = useState<string>("");
+  const [oldSheet, setOldSheet] = useState<Worksheet | null>(
+    () => initialBaseline?.worksheet ?? null
+  );
+  const [oldLabel, setOldLabel] = useState<string>(() => initialBaseline?.label ?? "");
   const [includeUnchanged, setIncludeUnchanged] = useState<boolean>(false);
   const [report, setReport] = useState<WorksheetDiffReport | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
@@ -45,6 +53,17 @@ export const DiffModal: React.FC<DiffModalProps> = ({ worksheet, examples, onClo
       void runDiff(oldSheet, includeUnchanged);
     }
   }, [oldSheet, includeUnchanged, runDiff]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
 
   const handleLoadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -102,6 +121,7 @@ export const DiffModal: React.FC<DiffModalProps> = ({ worksheet, examples, onClo
       <div
         className="om-modal om-diff-modal"
         role="dialog"
+        aria-modal="true"
         aria-label="Сравнение ревизий расчёта"
         onMouseDown={(e) => e.stopPropagation()}
       >
