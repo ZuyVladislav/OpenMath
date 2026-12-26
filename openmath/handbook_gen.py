@@ -47,6 +47,7 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.standards.robotics_mechatronics": (30, "Робототехника, ЧПУ (ШВП) и сервоприводы"),
     "openmath.standards.turbomachinery": (31, "Турбомашины, компрессоры, насосы и цикл Брайтона"),
     "openmath.standards.composites_hvac_pro": (32, "Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv)"),
+    "openmath.standards.connections_sp16": (33, "Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330"),
 }
 
 

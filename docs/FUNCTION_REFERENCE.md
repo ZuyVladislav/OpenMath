@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.2.0`
-- **Domains covered:** **32**
-- **Canonical engineering functions:** **168** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **33**
+- **Canonical engineering functions:** **172** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -40,6 +40,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 30. Робототехника, ЧПУ (ШВП) и сервоприводы (5)
 31. Турбомашины, компрессоры, насосы и цикл Брайтона (4)
 32. Композиты (CLT), тепловые насосы и регулирующая арматура (Kv/Cv) (3)
+33. Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330 (4)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -368,6 +369,15 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `clt_laminate_analysis(E1: 'Any', E2: 'Any', G12: 'Any', nu12: 'Any', ply_angles_deg: 'Any', ply_thickness: 'Any', Nx: 'Any' = 0.0, Ny: 'Any' = 0.0, Nxy: 'Any' = 0.0, prop: 'str' = 'Ex_eff', Xt: 'Any' = 1500.0, Xc: 'Any' = 1200.0, Yt: 'Any' = 50.0, Yc: 'Any' = 250.0, S12: 'Any' = 70.0) -> 'pint.Quantity \| np.ndarray \| float'` | `композит_clt` | Classical Lamination Theory (CLT) stiffness (A/B/D), effective moduli, strains, and Tsai-Hill safety factor. |
 | `heat_pump_cop(T_evap: 'Any', T_cond: 'Any', eta_carnot: 'Any' = 0.52, Q_heat: 'Any' = 10.0, prop: 'str' = 'COP_real') -> 'pint.Quantity \| float'` | `тепловой_насос` | Compute Carnot and real heat pump / refrigeration COP, compressor power, evaporator load, and EER. |
 | `valve_kv_cv(Q_vol: 'Any', dP: 'Any', rho: 'Any' = 1000.0, prop: 'str' = 'Kv') -> 'float'` | `клапан_kv` | Compute liquid control valve flow coefficients Kv (metric, IEC 60534) and Cv (US gpm / psi^0.5). |
+
+## 33. Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `column_baseplate_check(N_axial: 'Any', M_moment: 'Any', B_plate: 'Any', L_plate: 'Any', concrete: 'str' = 'B25', steel_Ry: 'Any' = 240.0, prop: 'str' = 'util') -> 'pint.Quantity \| float \| bool'` | `база_колонны` | Check steel column baseplate bearing stress on concrete footing and required plate thickness. |
+| `sp16_bolt_group_check(N_shear: 'Any', n_bolts: 'Any', d_bolt: 'Any', bolt_class: 'str' = '8.8', t_min: 'Any' = 10.0, steel_Ry: 'Any' = 240.0, n_planes: 'Any' = 1, prop: 'str' = 'util') -> 'pint.Quantity \| float \| bool'` | `сп16_болты` | Check steel bolted connection in shear and bearing per SP 16.13330.2017 Section 14.2. |
+| `sp16_buckling_phi(lambda_bar: 'Any', curve: 'str' = 'b') -> 'float'` | `сп16_фи` | Compute axial buckling stability factor phi(lambda_bar) per SP 16.13330.2017 Section 7.1.3 & Table D.1. |
+| `sp16_column_stability(N_axial: 'Any', A: 'Any', i_min: 'Any', L_ef: 'Any', steel_Ry: 'Any' = 240.0, curve: 'str' = 'b', E: 'Any' = 206000.0, prop: 'str' = 'util') -> 'pint.Quantity \| float \| bool'` | `сп16_колонна` | Check axially compressed steel column stability per SP 16.13330.2017 Section 7.1.3. |
 
 ## Regenerating
 

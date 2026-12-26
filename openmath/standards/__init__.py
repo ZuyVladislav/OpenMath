@@ -21,6 +21,12 @@ from openmath.standards.concrete_sp63 import (
     sp63_pick_rebar,
     sp63_rebar,
 )
+from openmath.standards.connections_sp16 import (
+    column_baseplate_check,
+    sp16_bolt_group_check,
+    sp16_buckling_phi,
+    sp16_column_stability,
+)
 from openmath.standards.electrical import (
     elec_3ph_current,
     elec_voltage_drop,
@@ -456,6 +462,15 @@ def make_standards_builtins() -> dict[str, Any]:
         "тепловой_насос": heat_pump_cop,
         "valve_kv_cv": valve_kv_cv,
         "клапан_kv": valve_kv_cv,
+        # Steel connections, bolted joints, column baseplates & stability (SP 16.13330)
+        "sp16_bolt_group_check": sp16_bolt_group_check,
+        "сп16_болты": sp16_bolt_group_check,
+        "column_baseplate_check": column_baseplate_check,
+        "база_колонны": column_baseplate_check,
+        "sp16_buckling_phi": sp16_buckling_phi,
+        "сп16_фи": sp16_buckling_phi,
+        "sp16_column_stability": sp16_column_stability,
+        "сп16_колонна": sp16_column_stability,
     }
 
 
@@ -469,6 +484,7 @@ __all__ = [
     "belt_v_drive",
     "brayton_cycle_efficiency",
     "clt_laminate_analysis",
+    "column_baseplate_check",
     "compressor_isentropic",
     "corrosion_allowance",
     "db_sum",
@@ -553,6 +569,9 @@ __all__ = [
     "sp14_beta",
     "sp14_response_spectrum",
     "sp14_seismic_force",
+    "sp16_bolt_group_check",
+    "sp16_buckling_phi",
+    "sp16_column_stability",
     "sp20_city_loads",
     "sp20_snow_load",
     "sp20_wind_k",
