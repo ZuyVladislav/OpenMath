@@ -27,6 +27,7 @@ from openmath.engine.engineering_econ import make_engineering_econ_builtins
 from openmath.engine.excel_io import make_excel_builtins
 from openmath.engine.fatigue_fracture import make_fatigue_fracture_builtins
 from openmath.engine.fem_buckling_2d import make_fem_buckling_2d_builtins
+from openmath.engine.fem_dynamics_newmark import make_fem_dynamics_newmark_builtins
 from openmath.engine.fem_frame_3d import make_fem_frame_3d_builtins
 from openmath.engine.fem_frame_modal import make_fem_frame_modal_builtins
 from openmath.engine.fem_modal_2d import make_fem_modal_2d_builtins
@@ -1588,6 +1589,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_frame_3d_builtins(origin=origin),
         **make_fem_modal_2d_builtins(origin=origin),
         **make_fem_buckling_2d_builtins(origin=origin),
+        **make_fem_dynamics_newmark_builtins(),
         **make_ode_signals_pro_builtins(),
         **make_bvp_and_nonlinear_builtins(),
         **make_doe_rsm_builtins(),
