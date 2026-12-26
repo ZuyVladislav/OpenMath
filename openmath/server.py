@@ -45,6 +45,7 @@ from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaf
 from openmath.sdk import import_jupyter_notebook
 from openmath.signoff import sign_worksheet, verify_worksheet
 from openmath.unit_converter import convert_unit_expression, get_units_catalog
+from openmath.verification import VerificationBookReport, run_verification_benchmarks
 
 ROOT_DIR = (
     pathlib.Path(getattr(sys, "_MEIPASS"))
@@ -123,6 +124,10 @@ def create_app() -> FastAPI:
     @app.get("/api/doctor", response_model=DoctorReport)
     def api_doctor() -> DoctorReport:
         return run_doctor()
+
+    @app.get("/api/verify-benchmarks", response_model=VerificationBookReport)
+    def api_verify_benchmarks() -> VerificationBookReport:
+        return run_verification_benchmarks()
 
     initial_file_holder: dict[str, str | None] = {
         "path": os.environ.get("OPENMATH_INITIAL_FILE") or None

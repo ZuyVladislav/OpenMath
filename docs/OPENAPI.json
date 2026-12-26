@@ -44,6 +44,24 @@
         }
       }
     },
+    "/api/verify-benchmarks": {
+      "get": {
+        "summary": "Api Verify Benchmarks",
+        "operationId": "api_verify_benchmarks_api_verify_benchmarks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationBookReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/initial-file": {
       "get": {
         "summary": "Api Initial File",
@@ -4444,6 +4462,119 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerificationBookReport": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "openmath_version": {
+            "type": "string",
+            "title": "Openmath Version"
+          },
+          "python_version": {
+            "type": "string",
+            "title": "Python Version"
+          },
+          "total_cases": {
+            "type": "integer",
+            "title": "Total Cases"
+          },
+          "passed_cases": {
+            "type": "integer",
+            "title": "Passed Cases"
+          },
+          "failed_cases": {
+            "type": "integer",
+            "title": "Failed Cases"
+          },
+          "max_rel_error_pct": {
+            "type": "number",
+            "title": "Max Rel Error Pct"
+          },
+          "elapsed_ms": {
+            "type": "number",
+            "title": "Elapsed Ms"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/VerificationCaseResult"
+            },
+            "type": "array",
+            "title": "Cases"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "openmath_version",
+          "python_version",
+          "total_cases",
+          "passed_cases",
+          "failed_cases",
+          "max_rel_error_pct",
+          "elapsed_ms"
+        ],
+        "title": "VerificationBookReport"
+      },
+      "VerificationCaseResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "reference_source": {
+            "type": "string",
+            "title": "Reference Source"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "expected": {
+            "type": "number",
+            "title": "Expected"
+          },
+          "computed": {
+            "type": "number",
+            "title": "Computed"
+          },
+          "rel_error_pct": {
+            "type": "number",
+            "title": "Rel Error Pct"
+          },
+          "tolerance_pct": {
+            "type": "number",
+            "title": "Tolerance Pct"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "domain",
+          "title",
+          "reference_source",
+          "unit",
+          "expected",
+          "computed",
+          "rel_error_pct",
+          "tolerance_pct",
+          "passed"
+        ],
+        "title": "VerificationCaseResult"
       },
       "VerifyRequest": {
         "properties": {
