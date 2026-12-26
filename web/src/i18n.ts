@@ -53,6 +53,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.handbook": { ru: "📖 Справочник", en: "📖 Handbook" },
   "math.matrixEditor": { ru: "⊞ Матрица", en: "⊞ Matrix" },
   "math.symbolsPalette": { ru: "Σ Символы", en: "Σ Symbols" },
+  "math.fitsCalc": { ru: "Ø Посадки", en: "Ø ISO Fits" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -317,6 +318,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
     en: "Filter by name, value, unit...",
   },
   "vars.all": { ru: "Все", en: "All" },
+  "vars.withUnits": { ru: "С единицами", en: "With Units" },
   "vars.errors": { ru: "Ошибки", en: "Errors" },
   "vars.empty": { ru: "Переменные не найдены", en: "No variables found" },
   "vars.colName": { ru: "Имя", en: "Name" },
@@ -565,6 +567,15 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "sym.tabGreek": { ru: "Греческие", en: "Greek" },
   "sym.tabOps": { ru: "Операторы", en: "Operators" },
   "sym.tabConsts": { ru: "Константы", en: "Constants" },
+
+  // ISO 286 / GOST 25346 Fits Calculator Modal (W35)
+  "fits.title": { ru: "Посадки и допуски ГОСТ 25346 / ISO 286", en: "ISO 286 / GOST 25346 Limits & Fits" },
+  "fits.nominal": { ru: "Номинал (мм)", en: "Nominal (mm)" },
+  "fits.hole": { ru: "Отверстие", en: "Hole" },
+  "fits.shaft": { ru: "Вал", en: "Shaft" },
+  "fits.typeClearance": { ru: "Посадка с зазором", en: "Clearance fit" },
+  "fits.typeTransition": { ru: "Переходная посадка", en: "Transition fit" },
+  "fits.typeInterference": { ru: "Посадка с натягом", en: "Interference fit" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

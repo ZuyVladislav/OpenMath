@@ -93,7 +93,7 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
 }) => {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | "IN" | "OUT" | "err">("all");
+  const [roleFilter, setRoleFilter] = useState<"all" | "IN" | "OUT" | "units" | "err">("all");
 
   const allVars = useMemo(() => extractWorksheetVariables(regions), [regions]);
 
@@ -102,6 +102,7 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
     return allVars.filter((row) => {
       if (roleFilter === "IN" && row.role !== "IN") return false;
       if (roleFilter === "OUT" && row.role !== "OUT") return false;
+      if (roleFilter === "units" && !row.unit) return false;
       if (roleFilter === "err" && !row.hasError) return false;
       if (!q) return true;
       return (
@@ -114,6 +115,27 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
 
   const inCount = allVars.filter((v) => v.role === "IN").length;
   const outCount = allVars.filter((v) => v.role === "OUT").length;
+  const unitsCount = allVars.filter((v) => Boolean(v.unit)).length;
+
+  const handleExportCsv = () => {
+    const esc = (s: string) => (/[;"\r\n,]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+    const lines: string[] = ["Имя;Роль;Значение;Единица;Стр."];
+    for (const v of filtered) {
+      const valStr = v.hasError
+        ? v.displayValue
+        : formatDisplayNumber(v.displayValue, numberFormat, precision).text;
+      lines.push([v.name, v.role, valStr, v.unit, String(v.page)].map(esc).join(";"));
+    }
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "OpenMath Variables.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <aside className="om-vars-drawer" aria-label="Переменные листа">
@@ -121,9 +143,20 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
         <strong>
           {t("vars.title")} ({allVars.length})
         </strong>
-        <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
-          ✕
-        </button>
+        <div className="om-vars-head-acts">
+          <button
+            type="button"
+            className="om-mini-btn"
+            disabled={filtered.length === 0}
+            title="Скачать список переменных в CSV (UTF-8 BOM)"
+            onClick={handleExportCsv}
+          >
+            ↓ CSV
+          </button>
+          <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
+            ✕
+          </button>
+        </div>
       </div>
       <div className="om-vars-controls">
         <input
@@ -154,6 +187,13 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
             onClick={() => setRoleFilter("OUT")}
           >
             OUT ({outCount})
+          </button>
+          <button
+            type="button"
+            className={`om-fn-cat-btn ${roleFilter === "units" ? "om-fn-cat-active" : ""}`}
+            onClick={() => setRoleFilter("units")}
+          >
+            {t("vars.withUnits")} ({unitsCount})
           </button>
           <button
             type="button"
