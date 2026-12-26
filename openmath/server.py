@@ -339,6 +339,8 @@ def create_app() -> FastAPI:
                 items.append({"id": p.stem.replace(".omath", ""), "title": ws.title, "description": ws.description})
             except Exception:
                 continue
+        # Keep the canonical starter sheet first regardless of alphabetical additions
+        items.sort(key=lambda item: (0 if item["id"] == "beam_bending_sopromat" else 1, item["id"]))
         return items
 
     @app.get("/api/examples/{example_id}", response_model=Worksheet)
