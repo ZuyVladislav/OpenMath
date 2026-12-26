@@ -245,6 +245,14 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionEn: "Centrally compressed steel column buckling stability check per SP 16.13330",
   },
   {
+    name: "iso286_fit",
+    category: "gost",
+    signature: 'iso286_fit(nominal_mm, "H7", "g6", "S_max")',
+    snippet: 'S_fit := iso286_fit(50, "H7", "g6", "S_max")',
+    descriptionRu: "Допуски и посадки ГОСТ 25346 / ISO 286 (ES, EI, es, ei, зазоры и натяги в мкм)",
+    descriptionEn: "ISO 286 / GOST 25346 engineering limits & fits (ES/EI, es/ei, clearance/interference)",
+  },
+  {
     name: "gost_flange_bolt_torque",
     category: "gost",
     signature: 'gost_flange_bolt_torque(100, 16, "11")',
@@ -722,6 +730,30 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionRu: "Максимальная плотность теплового потока в 2D тепловом МКЭ-поле (Вт/м²)",
     descriptionEn: "Maximum heat flux magnitude in 2D thermal FEM solution (W/m²)",
   },
+  {
+    name: "fem_truss_3d",
+    category: "fem",
+    signature: "fem_truss_3d(nodes_3d, members, E, A, supports_3d, loads_3d)",
+    snippet: "res_3d := fem_truss_3d(nodes_3d, members, 206 GPa, 10 cm^2, supports_3d, loads_3d)",
+    descriptionRu: "3D МКЭ пространственной фермы (3 DOF/узел: ux, uy, uz; осевые силы и напряжения)",
+    descriptionEn: "3D space-truss FEM solver (3 DOF/node: axial member forces, stresses & displacements)",
+  },
+  {
+    name: "fem_truss3d_max_disp",
+    category: "fem",
+    signature: "fem_truss3d_max_disp(res_3d)",
+    snippet: "u3d_max := fem_truss3d_max_disp(res_3d)",
+    descriptionRu: "Максимальное пространственное перемещение узлов 3D МКЭ-фермы (мм)",
+    descriptionEn: "Maximum resultant nodal displacement of 3D space truss (mm)",
+  },
+  {
+    name: "fem_truss3d_max_stress",
+    category: "fem",
+    signature: "fem_truss3d_max_stress(res_3d)",
+    snippet: "sig3d_max := fem_truss3d_max_stress(res_3d)",
+    descriptionRu: "Максимальное нормальное напряжение в стержнях 3D МКЭ-фермы (МПа)",
+    descriptionEn: "Peak axial member stress in 3D space truss FEM solution (MPa)",
+  },
 
   // Статистика, PCA и датчики (W24)
   {
@@ -1067,6 +1099,14 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     descriptionEn: "Power transformer losses, efficiency & optimal load factor",
   },
   {
+    name: "battery_pack_design",
+    category: "electrical",
+    signature: 'battery_pack_design(V_cell, Ah_cell, n_s, n_p, C_rate, m_cell_g, R_int_mOhm, "E_kWh")',
+    snippet: 'E_bat := battery_pack_design(3.7, 3.0, 14, 4, 1.0, 48, 20, "E_kWh")',
+    descriptionRu: "Расчёт аккумуляторной сборки (напряжение, энергоёмкость кВт·ч, масса, тепловыделение)",
+    descriptionEn: "Battery pack electrical & thermal design (V_pack, kWh, mass, heat dissipation)",
+  },
+  {
     name: "rlc_resonance",
     category: "electrical",
     signature: "rlc_resonance(L, C)",
@@ -1375,6 +1415,46 @@ export const ENGINEERING_FUNCTIONS: FunctionEntry[] = [
     snippet: "f_trk := stft_peak_track(x_sig, 1000 Hz, 64)",
     descriptionRu: "Кратковременное преобразование Фурье STFT: трекинг доминирующей частоты во времени",
     descriptionEn: "Short-Time Fourier Transform (STFT) dominant frequency tracking over time",
+  },
+  {
+    name: "ss_controllability",
+    category: "control",
+    signature: "ss_controllability(A, B)",
+    snippet: "ctrl_ok := ss_controllability(A_mat, B_mat)",
+    descriptionRu: "Проверка управляемости линейной системы в пространстве состояний (ранг Калмана)",
+    descriptionEn: "State-space controllability matrix rank & Kalman test",
+  },
+  {
+    name: "ss_observability",
+    category: "control",
+    signature: "ss_observability(A, C)",
+    snippet: "obs_ok := ss_observability(A_mat, C_mat)",
+    descriptionRu: "Проверка наблюдаемости линейной системы в пространстве состояний",
+    descriptionEn: "State-space observability matrix rank & Kalman test",
+  },
+  {
+    name: "lqr_gain",
+    category: "control",
+    signature: "lqr_gain(A, B, Q, R)",
+    snippet: "K_lqr := lqr_gain(A_mat, B_mat, Q_mat, R_mat)",
+    descriptionRu: "Синтез оптимального LQR-регулятора (решение уравнения Риккати CARE, матрица K, полюса)",
+    descriptionEn: "Continuous-time LQR optimal state-feedback gain K & closed-loop poles (CARE)",
+  },
+  {
+    name: "kalman_filter_1d",
+    category: "control",
+    signature: "kalman_filter_1d(z_meas, Q_proc, R_meas, x0, P0)",
+    snippet: "kf_res := kalman_filter_1d(z_meas, 0.01, 0.5, 0, 1)",
+    descriptionRu: "Дискретный 1D фильтр Калмана для сглаживания зашумлённых измерений датчика",
+    descriptionEn: "Discrete 1D Kalman filter for noisy sensor signal estimation (Pint-aware)",
+  },
+  {
+    name: "freqz_response",
+    category: "control",
+    signature: "freqz_response(b, a, fs, n_pts)",
+    snippet: "H_z := freqz_response(b_coef, a_coef, 1000 Hz, 128)",
+    descriptionRu: "АЧХ и ФЧХ цифрового IIR/FIR фильтра (частоты, дБ, фаза в градусах)",
+    descriptionEn: "Digital IIR/FIR filter frequency response (freqs, magnitude dB, phase deg)",
   },
 
   // ОДУ / УРЧП / Решатели
