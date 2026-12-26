@@ -516,6 +516,42 @@ def run_verification_benchmarks() -> VerificationBookReport:
             ),
             "res",
         ),
+        # 33. Thin lens imaging equation (f=100 mm, s_obj=300 mm -> s_img=150 mm)
+        (
+            "VB-33",
+            "Геометрическая оптика",
+            "Расстояние до изображения тонкой линзы (f=100 мм, s_obj=300 мм)",
+            "1/s_img = 1/f - 1/s_obj -> s_img = 150.0 mm",
+            "mm",
+            150.0,
+            0.01,
+            Sheet("VB33").define_eval("res := thin_lens_system(100 mm, 300 mm, 10 mm, 's_img')", unit="mm"),
+            "res",
+        ),
+        # 34. Gaussian laser beam Rayleigh range (w0=50 um, lambda=1000 nm -> z_R = 2.5*pi mm)
+        (
+            "VB-34",
+            "Лазерная фотоника",
+            "Рэлеевская длина гауссова пучка (w0=50 мкм, lambda=1000 нм)",
+            "z_R = pi * w0^2 / lambda = 2.5 * pi mm",
+            "mm",
+            2.5 * math.pi,
+            0.01,
+            Sheet("VB34").define_eval("res := gaussian_beam_waist(50 um, 1000 nm, 0 mm, 'z_R')", unit="mm"),
+            "res",
+        ),
+        # 35. Crane hoisting wire rope safety factor (GOST 33709 / ISO 4308-1)
+        (
+            "VB-35",
+            "Краны / ГПМ (ГОСТ 33709)",
+            "Коэффициент запаса прочности каната полиспаста (Q=100кН, 4 ветви, F_break=150кН)",
+            "Z_p = F_break / (Q / n_falls) = 6.000",
+            "-",
+            6.0,
+            0.01,
+            Sheet("VB35").define_eval("res := wire_rope_safety_gost(100 kN, 4, 150 kN, 'M5', 1.0, 'Z_p')"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

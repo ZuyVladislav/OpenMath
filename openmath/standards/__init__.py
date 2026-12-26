@@ -138,6 +138,11 @@ from openmath.standards.oil_gas_geo import (
     gas_pipeline_weymouth,
     sp24_driven_pile_capacity,
 )
+from openmath.standards.optics_photonics import (
+    fiber_link_budget,
+    gaussian_beam_waist,
+    thin_lens_system,
+)
 from openmath.standards.piping_hvac import (
     pipe_heat_loss_per_m,
     pipe_insulation_surface_temp,
@@ -164,6 +169,11 @@ from openmath.standards.process_energy import (
     ph_henderson,
     pv_array_output,
     wind_turbine_power,
+)
+from openmath.standards.rail_mining_cranes import (
+    crane_wheel_hertz_contact,
+    train_traction_davis,
+    wire_rope_safety_gost,
 )
 from openmath.standards.robotics_mechatronics import (
     ballscrew_calc,
@@ -558,6 +568,20 @@ def make_standards_builtins() -> dict[str, Any]:
         "углерод_эквивалент": steel_carbon_equivalent,
         "hardness_to_uts": hardness_to_uts,
         "твердость_предел": hardness_to_uts,
+        # Optics, laser photonics & fiber-optic links
+        "thin_lens_system": thin_lens_system,
+        "тонкая_линза": thin_lens_system,
+        "gaussian_beam_waist": gaussian_beam_waist,
+        "гауссов_пучок": gaussian_beam_waist,
+        "fiber_link_budget": fiber_link_budget,
+        "волс_бюджет": fiber_link_budget,
+        # Heavy machinery: cranes (GOST 33709), wheel-rail Hertz contact & rail traction (Davis)
+        "wire_rope_safety_gost": wire_rope_safety_gost,
+        "канат_запас": wire_rope_safety_gost,
+        "crane_wheel_hertz_contact": crane_wheel_hertz_contact,
+        "колесо_герц": crane_wheel_hertz_contact,
+        "train_traction_davis": train_traction_davis,
+        "тяга_поезда": train_traction_davis,
     }
 
 
@@ -578,6 +602,7 @@ __all__ = [
     "column_baseplate_check",
     "compressor_isentropic",
     "corrosion_allowance",
+    "crane_wheel_hertz_contact",
     "cryo_boiloff_rate",
     "db_sum",
     "dh_transform",
@@ -600,8 +625,10 @@ __all__ = [
     "eurocode_steel",
     "fan_power",
     "fdm_print_estimate",
+    "fiber_link_budget",
     "footing_edge_pressure",
     "gas_pipeline_weymouth",
+    "gaussian_beam_waist",
     "gear_bending_stress",
     "gear_contact_stress",
     "gear_spur_geometry",
@@ -701,6 +728,8 @@ __all__ = [
     "steam_sat_pressure",
     "steam_sat_temp",
     "steel_carbon_equivalent",
+    "thin_lens_system",
+    "train_traction_davis",
     "transformer_losses_efficiency",
     "tsiolkovsky_dv",
     "valve_kv_cv",
@@ -715,4 +744,5 @@ __all__ = [
     "weld_fillet_capacity",
     "weld_fillet_leg",
     "wind_turbine_power",
+    "wire_rope_safety_gost",
 ]

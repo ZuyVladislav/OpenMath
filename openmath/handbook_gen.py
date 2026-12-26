@@ -55,6 +55,8 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.standards.marine_cryo_shield": (38, "Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами"),
     "openmath.standards.oil_gas_geo": (39, "Нефтегаз (API 5C3, газопроводы Веймута) и свайные фундаменты СП 24.13330"),
     "openmath.standards.additive_metallurgy": (40, "Аддитивное производство (SLM/FDM) и металлургия/свариваемость (IIW/ASTM E140)"),
+    "openmath.standards.optics_photonics": (41, "Оптика, лазерная фотоника (гауссовы пучки) и ВОЛС"),
+    "openmath.standards.rail_mining_cranes": (42, "Грузоподъемные краны (ГОСТ 33709), контакт колесо-рельс и тяга поездов"),
 }
 
 

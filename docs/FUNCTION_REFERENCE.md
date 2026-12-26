@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **40**
-- **Canonical engineering functions:** **194** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **42**
+- **Canonical engineering functions:** **200** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -48,6 +48,8 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 38. Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами (3)
 39. Нефтегаз (API 5C3, газопроводы Веймута) и свайные фундаменты СП 24.13330 (3)
 40. Аддитивное производство (SLM/FDM) и металлургия/свариваемость (IIW/ASTM E140) (4)
+41. Оптика, лазерная фотоника (гауссовы пучки) и ВОЛС (3)
+42. Грузоподъемные краны (ГОСТ 33709), контакт колесо-рельс и тяга поездов (3)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -442,6 +444,22 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `hardness_to_uts(value: 'Any', scale: 'str' = 'HB', prop: 'str' = 'Rm') -> 'pint.Quantity \| float'` | `твердость_предел` | Convert steel hardness (HB, HV, HRC) and ultimate tensile strength Rm [MPa] per ASTM E140 / GOST 22761. |
 | `slm_energy_density(P_laser: 'Any', v_scan: 'Any', hatch: 'Any', layer: 'Any', prop: 'str' = 'E_v') -> 'pint.Quantity \| str'` | `слм_энергия` | Compute SLM/LPBF volumetric energy density E_v [J/mm^3], build rate [cm^3/h], and melt regime. |
 | `steel_carbon_equivalent(C: 'Any', Mn: 'Any' = 0.0, Cr: 'Any' = 0.0, Mo: 'Any' = 0.0, V: 'Any' = 0.0, Ni: 'Any' = 0.0, Cu: 'Any' = 0.0, prop: 'str' = 'CEV') -> 'float \| str'` | `углерод_эквивалент` | Compute steel weldability carbon equivalents (IIW CEV & Ito-Bessyo Pcm) and preheat temperature (EN 1011-2). |
+
+## 41. Оптика, лазерная фотоника (гауссовы пучки) и ВОЛС
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `fiber_link_budget(P_tx_dBm: 'Any', fiber_len_km: 'Any', alpha_dB_km: 'Any' = 0.22, n_connectors: 'Any' = 2, n_splices: 'Any' = 2, margin_dB: 'Any' = 3.0, rx_sens_dBm: 'Any' = -24.0, prop: 'str' = 'power_margin_dB') -> 'float \| bool'` | `волс_бюджет` | Compute optical fiber transmission link loss, received power, power margin, and feasibility. |
+| `gaussian_beam_waist(w0: 'Any', wavelength: 'Any', z: 'Any' = 0.0, prop: 'str' = 'w_z') -> 'pint.Quantity \| float'` | `гауссов_пучок` | Compute Gaussian laser beam spot radius w(z), Rayleigh length z_R, and half-angle divergence. |
+| `thin_lens_system(f: 'Any', s_obj: 'Any', h_obj: 'Any' = 10.0, prop: 'str' = 's_img') -> 'pint.Quantity \| float \| bool'` | `тонкая_линза` | Compute image distance, lateral magnification, image height, and real/virtual flag for a thin lens. |
+
+## 42. Грузоподъемные краны (ГОСТ 33709), контакт колесо-рельс и тяга поездов
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `crane_wheel_hertz_contact(F_wheel: 'Any', D_wheel: 'Any', b_rail: 'Any', E: 'Any' = 210000.0, prop: 'str' = 'sigma_H') -> 'pint.Quantity'` | `колесо_герц` | Compute Hertz line-contact stress sigma_H and contact half-width for a steel crane wheel on rail. |
+| `train_traction_davis(mass_t: 'Any', V_kmh: 'Any', grade_permille: 'Any' = 0.0, a_start: 'Any' = 0.0, prop: 'str' = 'F_tr') -> 'pint.Quantity'` | `тяга_поезда` | Compute railway train running resistance, tractive effort, and wheel-rim power via Davis formula. |
+| `wire_rope_safety_gost(Q_load: 'Any', n_falls: 'Any', F_break: 'Any', regime: 'str' = 'M5', pulley_eta: 'Any' = 0.98, prop: 'str' = 'Z_p') -> 'pint.Quantity \| float \| bool'` | `канат_запас` | Check crane wire rope maximum line pull and safety factor Z_p per GOST 33709.1 / ISO 4308-1. |
 
 ## Regenerating
 
