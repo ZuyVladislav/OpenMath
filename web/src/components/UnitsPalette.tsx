@@ -132,6 +132,304 @@ const BUILTIN_SNIPPETS: SnippetItem[] = [
       },
     ],
   },
+  {
+    id: "builtin_fem_plane_stress",
+    name: "2D МКЭ пластина Мизеса (fem_plane_stress)",
+    builtin: true,
+    blocks: [
+      {
+        dx: 0,
+        dy: 0,
+        region: {
+          kind: "text",
+          width: 165,
+          text: "2D МКЭ пластина (плоское напряжённое состояние, Мизес)",
+          text_style: "heading",
+        },
+      },
+      {
+        dx: 0,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "mesh_pl := fem_rect_mesh(0.6 m, 0.2 m, 6, 3)",
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 28,
+        region: {
+          kind: "math",
+          width: 165,
+          expression:
+            'res_pl := fem_plane_stress(fem_mesh_nodes(mesh_pl), fem_mesh_elements(mesh_pl), 206 GPa, 0.3, 10 mm, [["left", "fixed"]], [["right", 0, -20 kN]])',
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 46,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "sigma_vm_pl := fem_plate_max_vm(res_pl)",
+          operator: "define_eval",
+          result_unit: "MPa",
+          show_substitution: false,
+        },
+      },
+    ],
+  },
+  {
+    id: "builtin_fem_thermal_2d",
+    name: "2D Тепловой МКЭ (fem_thermal_2d)",
+    builtin: true,
+    blocks: [
+      {
+        dx: 0,
+        dy: 0,
+        region: {
+          kind: "text",
+          width: 165,
+          text: "2D Тепловой МКЭ (стационарная теплопроводность + конвекция)",
+          text_style: "heading",
+        },
+      },
+      {
+        dx: 0,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "mesh_th := fem_rect_mesh(0.1 m, 0.04 m, 6, 3)",
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 28,
+        region: {
+          kind: "math",
+          width: 165,
+          expression:
+            'res_th := fem_thermal_2d(fem_mesh_nodes(mesh_th), fem_mesh_elements(mesh_th), 200 W/(m*K), 5 mm, [["left", 85]], 0, [["right", 25, 25]])',
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 46,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "T_max_th := fem_thermal_t_max(res_th)",
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+    ],
+  },
+  {
+    id: "builtin_fem_truss_3d",
+    name: "3D Ферма (fem_truss_3d)",
+    builtin: true,
+    blocks: [
+      {
+        dx: 0,
+        dy: 0,
+        region: {
+          kind: "text",
+          width: 165,
+          text: "3D Пространственная ферма-тренога МКЭ (fem_truss_3d)",
+          text_style: "heading",
+        },
+      },
+      {
+        dx: 0,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "nodes_t3 := [[0, 0, 0], [2, 0, 0], [1, 1.732, 0], [1, 0.577, 2.5]]",
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 28,
+        region: {
+          kind: "math",
+          width: 165,
+          expression:
+            "res_t3 := fem_truss_3d(nodes_t3, [[0, 3], [1, 3], [2, 3]], 206 GPa, 10 cm^2, [[0, 1, 1, 1], [1, 1, 1, 1], [2, 1, 1, 1]], [[3, 0 kN, 0 kN, -30 kN]])",
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 46,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "sigma_t3 := fem_truss3d_max_stress(res_t3)",
+          operator: "define_eval",
+          result_unit: "MPa",
+          show_substitution: false,
+        },
+      },
+    ],
+  },
+  {
+    id: "builtin_lqr_kalman",
+    name: "LQR + Фильтр Калмана",
+    builtin: true,
+    blocks: [
+      {
+        dx: 0,
+        dy: 0,
+        region: {
+          kind: "text",
+          width: 165,
+          text: "Синтез LQR-регулятора и 1D фильтр Калмана",
+          text_style: "heading",
+        },
+      },
+      {
+        dx: 0,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "lqr_s := lqr_gain([[0, 1], [0, -0.5]], [[0], [1]], [[10, 0], [0, 1]], [[1]])",
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 28,
+        region: {
+          kind: "math",
+          width: 80,
+          expression: "K_lqr_s := lqr_K(lqr_s)",
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+      {
+        dx: 85,
+        dy: 28,
+        region: {
+          kind: "math",
+          width: 80,
+          expression: "kf_s := kalman_filter_1d([5.4, 4.7, 5.2, 4.9, 5.1], 0.02, 0.36, 5.0, 0.5)",
+          operator: "define",
+        },
+      },
+      {
+        dx: 0,
+        dy: 44,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: "x_kf_s := kalman_x_est(kf_s)",
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+    ],
+  },
+  {
+    id: "builtin_iso286_fit",
+    name: "Посадка ГОСТ 25346 (iso286_fit)",
+    builtin: true,
+    blocks: [
+      {
+        dx: 0,
+        dy: 0,
+        region: {
+          kind: "text",
+          width: 165,
+          text: "Расчёт посадки Ø50 H7/g6 по ГОСТ 25346 (ISO 286)",
+          text_style: "heading",
+        },
+      },
+      {
+        dx: 0,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 78,
+          expression: "d_fit_s := 50 mm",
+          operator: "define",
+        },
+      },
+      {
+        dx: 84,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 82,
+          expression: 'S_max_s := iso286_fit(d_fit_s, "H7", "g6", "S_max")',
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+      {
+        dx: 0,
+        dy: 30,
+        region: {
+          kind: "math",
+          width: 165,
+          expression: 'S_min_s := iso286_fit(d_fit_s, "H7", "g6", "S_min")',
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+    ],
+  },
+  {
+    id: "builtin_sp16_column",
+    name: "Устойчивость колонны СП 16 (sp16_column_stability)",
+    builtin: true,
+    blocks: [
+      {
+        dx: 0,
+        dy: 0,
+        region: {
+          kind: "text",
+          width: 165,
+          text: "Проверка устойчивости стальной колонны по СП 16.13330",
+          text_style: "heading",
+        },
+      },
+      {
+        dx: 0,
+        dy: 14,
+        region: {
+          kind: "math",
+          width: 165,
+          expression:
+            'phi_col_s := sp16_column_stability(1200 kN, 82 cm^2, 6.2 cm, 4.5 m, 240 MPa, "b", 206000 MPa, "phi")',
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+      {
+        dx: 0,
+        dy: 30,
+        region: {
+          kind: "math",
+          width: 165,
+          expression:
+            'util_col_s := sp16_column_stability(1200 kN, 82 cm^2, 6.2 cm, 4.5 m, 240 MPa, "b", 206000 MPa, "util")',
+          operator: "define_eval",
+          show_substitution: false,
+        },
+      },
+    ],
+  },
 ];
 
 function loadCustomSnippets(): SnippetItem[] {

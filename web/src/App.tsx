@@ -3,6 +3,7 @@ import type { MathfieldElement } from "mathlive";
 import {
   downloadExport,
   downloadGalleryHtml,
+  downloadIpynb,
   evaluateWorksheet,
   fetchInitialFile,
   importIpynbFile,
@@ -1260,6 +1261,47 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (ctrl && !e.shiftKey && !e.altKey && key === "s") {
+        e.preventDefault();
+        const blob = new Blob([JSON.stringify(worksheet, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${(worksheet.title || "OpenMath").slice(0, 26)}.omath.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        isDirtyRef.current = false;
+        setRecoveryBanner(null);
+        setStatus("Сохранено (.omath.json)");
+        showToast("Расчёт сохранён (.omath.json)");
+        return;
+      }
+
+      if (ctrl && !e.altKey && e.key === "0") {
+        e.preventDefault();
+        setZoom(1.0);
+        showToast("Масштаб: 100%");
+        return;
+      }
+
+      if (ctrl && !e.altKey && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        setZoom((z) => {
+          const next = Math.min(1.6, Math.round((z + 0.1) * 100) / 100);
+          return next;
+        });
+        return;
+      }
+
+      if (ctrl && !e.altKey && (e.key === "-" || e.key === "_")) {
+        e.preventDefault();
+        setZoom((z) => {
+          const next = Math.max(0.5, Math.round((z - 0.1) * 100) / 100);
+          return next;
+        });
+        return;
+      }
+
       if (ctrl && !e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         setSearchOpen(true);
@@ -1725,6 +1767,19 @@ export const App: React.FC = () => {
       setStatus(`Ошибка экспорта: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
+
+  const handleExportIpynb = useCallback(async () => {
+    setStatus("Экспорт .ipynb...");
+    try {
+      await downloadIpynb(worksheet);
+      setStatus("Экспортирован .ipynb");
+      showToast("Скачан Jupyter Notebook (.ipynb)");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Экспорт .ipynb: ${msg}`);
+      showToast(msg);
+    }
+  }, [worksheet, showToast]);
 
   const updatePageSettings = (patch: Partial<Worksheet["page_settings"]>, recalc = false) => {
     setWorksheet((prev) => {
@@ -2464,6 +2519,13 @@ export const App: React.FC = () => {
         run: () => void handleExportFormat("matlab"),
       },
       {
+        id: "export_ipynb",
+        labelRu: "Экспорт расчёта в Jupyter Notebook (.ipynb)",
+        labelEn: "Export Worksheet to Jupyter Notebook (.ipynb)",
+        keywords: "export jupyter notebook ipynb python код экспорт",
+        run: () => void handleExportIpynb(),
+      },
+      {
         id: "export_bom",
         labelRu: "Экспорт спецификации материалов BOM (XLSX)",
         labelEn: "Export Bill of Materials / BOM (XLSX)",
@@ -2635,7 +2697,7 @@ export const App: React.FC = () => {
         run: () => setShowHotkeys(true),
       },
     ],
-    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout]
+    [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb]
   );
 
   return (
@@ -2752,6 +2814,8 @@ export const App: React.FC = () => {
                   setShowPortfolio(true);
                 } else if (val === "__gallery__") {
                   void handleDownloadGallery();
+                } else if (val === "__ipynb__") {
+                  void handleExportIpynb();
                 } else {
                   void handleExportFormat(val as ExportFormat);
                 }
@@ -2767,6 +2831,7 @@ export const App: React.FC = () => {
               <option value="html">HTML (ГОСТ A4)</option>
               <option value="python">Python (.py)</option>
               <option value="matlab">MATLAB / Octave (.m)</option>
+              <option value="__ipynb__">Jupyter Notebook (.ipynb)</option>
               <option value="bom">Спецификация BOM (XLSX)</option>
               <option value="__portfolio__">Пакет проекта (ZIP)...</option>
               <option value="__gallery__">Галерея расчётов (HTML)...</option>

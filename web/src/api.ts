@@ -325,6 +325,34 @@ export async function downloadExport(ws: Worksheet, format: ExportFormat): Promi
   URL.revokeObjectURL(url);
 }
 
+export async function downloadIpynb(ws: Worksheet): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/ipynb`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ws),
+  });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new Error(
+      "Экспорт в Jupyter Notebook (.ipynb) через /api/export/ipynb будет доступен после обновления сервера (W47)."
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const baseName = (ws.title || "OpenMath Sheet")
+    .replace(/[\\/:*?"<>|_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 28);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName || "OpenMath"}.ipynb`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function previewBatch(
   worksheet: Worksheet,
   variants: BatchVariantItem[],
