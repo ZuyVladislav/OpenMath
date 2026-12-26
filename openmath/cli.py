@@ -54,6 +54,7 @@ from openmath.plugins import (
 from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffold_project
 from openmath.sdk import import_jupyter_notebook
+from openmath.sheet_tester import format_sheet_tests_text, run_sheet_tests, write_junit_xml
 from openmath.signoff import format_verify_report_text, sign_worksheet, verify_worksheet
 from openmath.unit_converter import convert_unit_expression, get_units_catalog
 from openmath.verification import (
@@ -328,6 +329,12 @@ def main(argv: list[str] | None = None) -> int:
     p_gal.add_argument("-o", "--output", required=True, help="Output standalone HTML file path")
     p_gal.add_argument("--title", default="OpenMath Engineering Calculations Gallery", help="Gallery portal title")
     p_gal.add_argument("--json", dest="as_json", action="store_true", help="Print gallery summary as JSON")
+
+    # test (engineering regression test runner for .omath.test.json specs)
+    p_tst = sub.add_parser("test", help="Run declarative .omath.test.json engineering regression tests (with JUnit XML)")
+    p_tst.add_argument("paths", nargs="*", help="Paths to .omath.test.json files or directories (default: current dir)")
+    p_tst.add_argument("--junit-xml", dest="junit_xml", help="Optional path to export JUnit XML report for CI/CD")
+    p_tst.add_argument("--json", dest="as_json", action="store_true", help="Print test suite report as JSON")
 
     # cad
     register_cad_subparser(sub)
@@ -730,6 +737,20 @@ def main(argv: list[str] | None = None) -> int:
                 f"{info['plots_count']} plots): {info['output_path']}"
             )
         return 0
+
+    if args.command == "test":
+        try:
+            rep = run_sheet_tests(args.paths)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"Test runner error: {exc}", file=sys.stderr)
+            return 2
+        if args.junit_xml:
+            write_junit_xml(rep, args.junit_xml)
+        if args.as_json:
+            print(rep.model_dump_json(indent=2))
+        else:
+            print(format_sheet_tests_text(rep))
+        return 0 if rep.ok else 1
 
     if args.command == "cad":
         return handle_cad_command(args)
