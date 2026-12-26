@@ -30,6 +30,7 @@ interface MathCanvasProps {
   worksheet: Worksheet;
   selectedIds: string[];
   searchMatchIds?: string[];
+  overlapIds?: string[];
   autoFocusId: string | null;
   cursor: CanvasCursor | null;
   zoom: number;
@@ -67,6 +68,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   worksheet,
   selectedIds,
   searchMatchIds = [],
+  overlapIds = [],
   autoFocusId,
   cursor,
   zoom,
@@ -98,6 +100,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   const pages = Array.from({ length: maxPage }, (_, i) => i + 1);
   const selectedSet = new Set(selectedIds);
   const searchHitSet = new Set(searchMatchIds);
+  const overlapSet = new Set(overlapIds);
 
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -514,6 +517,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const isSelected = selectedSet.has(region.id);
                 const isPrimarySelected = selectedIds.length === 1 && selectedIds[0] === region.id;
                 const isSearchHit = searchHitSet.has(region.id);
+                const isOverlap = overlapSet.has(region.id);
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
                 return (
@@ -523,8 +527,8 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
                       isSelected ? "om-region-selected" : ""
                     } ${isSearchHit ? "om-region-search-hit" : ""} ${
-                      hasError ? "om-region-has-error" : ""
-                    }`}
+                      isOverlap ? "om-region-overlap" : ""
+                    } ${hasError ? "om-region-has-error" : ""}`}
                     style={{
                       left: `${Math.round(region.x * PX_PER_MM)}px`,
                       top: `${Math.round(displayY * PX_PER_MM)}px`,

@@ -611,6 +611,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "stl.dimsTriangles": { ru: "треугольников", en: "triangles" },
   "doc.lockLayout": { ru: "🔒 Закрепить макет", en: "🔒 Lock Layout" },
   "doc.layoutLocked": { ru: "🔒 Макет закреплён", en: "🔒 Layout Locked" },
+
+  // A4 Layout Overlap Detector & Auto-Fixer (W40)
+  "doc.checkA4": { ru: "📐 Проверить A4", en: "📐 Check A4 Layout" },
+  "a4.cleanToast": { ru: "✓ Вёрстка A4 чиста: 0 наложений", en: "✓ A4 Layout Clean: 0 overlaps" },
+  "a4.foundPrefix": { ru: "Найдены наложения блоков на A4:", en: "Block overlaps detected on A4:" },
+  "a4.fixBtn": { ru: "Раздвинуть наложения", en: "Fix Overlaps" },
+  "a4.fixedToast": { ru: "✓ Наложения устранены: 0 наложений", en: "✓ Overlaps resolved: 0 overlaps" },
   "dnd.sub": {
     ru: "Лист откроется и пересчитается автоматически",
     en: "The calculation sheet will open and evaluate automatically",

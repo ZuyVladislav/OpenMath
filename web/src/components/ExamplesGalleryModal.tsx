@@ -38,7 +38,7 @@ export function classifyExampleGroup(ex: ExampleMeta): ExampleGroupId {
     return "structural";
   }
   if (
-    /(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво)/.test(
+    /(shaft|gear|gearbox|reducer|fatigue|weibull|flange|bearing|vessel|pressure|gost34233|gost21354|cnc|ballscrew|servo|slm_laser_additive_and_weldability|slm_laser|additive|weldab|вал|зубч|редуктор|фланц|подшип|сосуд|устал|чпу|швп|серво|лазер|свариваем)/.test(
       key
     )
   ) {
