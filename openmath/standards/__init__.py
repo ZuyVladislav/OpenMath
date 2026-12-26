@@ -121,6 +121,11 @@ from openmath.standards.manufacturing_cnc import (
     cnc_turning_params,
     sheet_metal_bending,
 )
+from openmath.standards.marine_cryo_shield import (
+    cryo_boiloff_rate,
+    radiation_heat_transfer,
+    vessel_stability_gm,
+)
 from openmath.standards.materials import material_prop
 from openmath.standards.piping_hvac import (
     pipe_heat_loss_per_m,
@@ -519,6 +524,13 @@ def make_standards_builtins() -> dict[str, Any]:
         "остановочный_путь": road_stopping_distance,
         "water_hammer_joukowsky": water_hammer_joukowsky,
         "гидроудар_жуковский": water_hammer_joukowsky,
+        # Marine vessel stability, cryogenic LNG boil-off & thermal radiation shields
+        "vessel_stability_gm": vessel_stability_gm,
+        "остойчивость_судна": vessel_stability_gm,
+        "cryo_boiloff_rate": cryo_boiloff_rate,
+        "крио_испаряемость": cryo_boiloff_rate,
+        "radiation_heat_transfer": radiation_heat_transfer,
+        "лучистый_теплообмен": radiation_heat_transfer,
     }
 
 
@@ -538,6 +550,7 @@ __all__ = [
     "column_baseplate_check",
     "compressor_isentropic",
     "corrosion_allowance",
+    "cryo_boiloff_rate",
     "db_sum",
     "dh_transform",
     "duct_dynamic_pressure",
@@ -601,6 +614,7 @@ __all__ = [
     "pump_specific_speed",
     "pv_array_output",
     "quaternion_mul",
+    "radiation_heat_transfer",
     "rankine_ka",
     "rankine_kp",
     "retaining_wall_rankine",
@@ -659,6 +673,7 @@ __all__ = [
     "vessel_head_thickness",
     "vessel_mawp",
     "vessel_shell_thickness",
+    "vessel_stability_gm",
     "vib_natural_freq",
     "vib_transmissibility",
     "water_hammer_joukowsky",

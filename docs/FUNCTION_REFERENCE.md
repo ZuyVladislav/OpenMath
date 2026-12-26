@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **37**
-- **Canonical engineering functions:** **184** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **38**
+- **Canonical engineering functions:** **187** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -45,6 +45,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 35. Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок (2)
 36. Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка) (3)
 37. Инфраструктура, подпорные стены Рэнкина, дороги СП 34 и гидроудар Жуковского (4)
+38. Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами (3)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -414,6 +415,14 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `road_curve_superelevation(V_kmh: 'Any', R_curve: 'Any', f_lat: 'Any' = 0.15, i_max: 'Any' = 0.06, prop: 'str' = 'i_req') -> 'pint.Quantity \| float \| bool'` | `вираж_дороги` | Compute required highway horizontal curve superelevation and minimum radius per SP 34.13330 / AASHTO. |
 | `road_stopping_distance(V_kmh: 'Any', grade_pct: 'Any' = 0.0, mu_tire: 'Any' = 0.4, t_react: 'Any' = 1.5) -> 'pint.Quantity'` | `остановочный_путь` | Compute highway stopping sight distance (reaction + braking distance) per SP 34.13330 / AASHTO. |
 | `water_hammer_joukowsky(v_flow: 'Any', c_wave: 'Any' = 1200.0, rho: 'Any' = 1000.0, L_pipe: 'Any' = 100.0, t_close: 'Any' = 0.1, prop: 'str' = 'dP_max') -> 'pint.Quantity \| bool'` | `гидроудар_жуковский` | Compute direct or indirect Joukowsky water hammer surge pressure and wave reflection phase. |
+
+## 38. Морская остойчивость, криогеника СПГ и лучистый теплообмен с экранами
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `cryo_boiloff_rate(area: 'Any', thickness: 'Any', k_ins: 'Any', T_amb: 'Any', T_cryo: 'Any', h_vap: 'Any' = 199.0, mass_fluid: 'Any' = 1000.0, prop: 'str' = 'BOR_pct_day') -> 'pint.Quantity \| float'` | `крио_испаряемость` | Compute cryogenic storage tank heat ingress, daily boil-off mass, and Boil-Off Rate (BOR %/day). |
+| `radiation_heat_transfer(T1: 'Any', T2: 'Any', area: 'Any', eps1: 'Any' = 0.85, eps2: 'Any' = 0.85, n_shields: 'Any' = 0, prop: 'str' = 'Q_rad') -> 'pint.Quantity \| float'` | `лучистый_теплообмен` | Compute radiative heat transfer between parallel gray surfaces with N thermal radiation shields. |
+| `vessel_stability_gm(V_disp: 'Any', I_wp: 'Any', KB: 'Any', KG: 'Any', rho_water: 'Any' = 1025.0, prop: 'str' = 'GM') -> 'pint.Quantity \| bool'` | `остойчивость_судна` | Compute vessel metacentric radius BM, metacentric height GM, displacement mass, and initial stability. |
 
 ## Regenerating
 
