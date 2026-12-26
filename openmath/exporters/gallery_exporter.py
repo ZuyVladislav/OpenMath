@@ -231,13 +231,12 @@ def _render_gallery_html(title: str, summary: dict[str, Any], items: list[dict[s
 """
 
 
-def build_gallery_html(
+def render_gallery_html_string(
     source_dir: str | pathlib.Path,
-    out_html: str | pathlib.Path,
     *,
     title: str = "OpenMath Engineering Calculations Gallery",
-) -> dict[str, Any]:
-    """Scan ``source_dir`` for ``*.omath.json`` worksheets and export a standalone offline HTML gallery."""
+) -> tuple[str, dict[str, Any]]:
+    """Scan ``source_dir`` for ``*.omath.json`` worksheets and return ``(html_str, summary_dict)``."""
     from openmath.audit_sheet import audit_worksheet
     from openmath.checks import extract_design_checks
     from openmath.engine.evaluator import evaluate_worksheet
@@ -290,13 +289,8 @@ def build_gallery_html(
     }
 
     html_doc = _render_gallery_html(title, summary, items)
-    out = pathlib.Path(out_html)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(html_doc, encoding="utf-8", newline="\n")
-
-    return {
+    meta = {
         **summary,
-        "output_path": str(out.resolve()),
         "sheets": [
             {
                 "filename": it["filename"],
@@ -311,3 +305,18 @@ def build_gallery_html(
             for it in items
         ],
     }
+    return html_doc, meta
+
+
+def build_gallery_html(
+    source_dir: str | pathlib.Path,
+    out_html: str | pathlib.Path,
+    *,
+    title: str = "OpenMath Engineering Calculations Gallery",
+) -> dict[str, Any]:
+    """Scan ``source_dir`` for ``*.omath.json`` worksheets and export a standalone offline HTML gallery."""
+    html_doc, meta = render_gallery_html_string(source_dir, title=title)
+    out = pathlib.Path(out_html)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html_doc, encoding="utf-8", newline="\n")
+    return {**meta, "output_path": str(out.resolve())}

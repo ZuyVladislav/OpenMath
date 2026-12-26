@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 20 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 22 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.3.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **20/20 PASSED** (max relative error `0.0006%`, total runtime `312.9 ms`)
+- **Result:** **22/22 PASSED** (max relative error `0.0006%`, total runtime `270.4 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -28,6 +28,8 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-18 | Робототехника (2R FK/IK) | Обратная кинематика 2R-манипулятора (угол th2) | `IK(FK(300, 250, 30 deg, 45 deg)) -> 45 deg` | deg | 45.0000 | 45.0000 | 0.0000% | 0.05% | **PASS** |
 | VB-19 | Турбомашины / Компрессоры | Температура нагнетания воздушного компрессора (P2/P1=6, eta=0.85) | `T1 + T1*(r^((k-1)/k) - 1)/eta_is` | K | 535.9449 | 535.9449 | 0.0000% | 0.05% | **PASS** |
 | VB-20 | Композиты (CLT) | Квазиизотропия углепластика [0/45/-45/90]_s (Ex_eff / Ey_eff) | `CLT quasi-isotropic symmetry: Ex_eff / Ey_eff = 1.0` | - | 1.0000 | 1.0000 | 0.0000% | 0.01% | **PASS** |
+| VB-21 | Стальные конструкции (СП 16) | Коэффициент устойчивости phi(lambda_bar=2.0, кривая b) | `SP 16.13330 Sec. 7.1.3 / Table D.1: 0.826` | - | 0.8261 | 0.8261 | 0.0001% | 0.05% | **PASS** |
+| VB-22 | Гидравлика каналов (Маннинг) | Расход в прямоугольном бетонном канале (b=2м, y=1м, S=0.001) | `Q = A * (1/n) * R_h^(2/3) * sqrt(S)` | m^3/s | 3.0648 | 3.0648 | 0.0002% | 0.05% | **PASS** |
 
 ## Reproducing
 

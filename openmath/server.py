@@ -25,6 +25,7 @@ from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import parse_uploaded_table
 from openmath.exporters.bom_exporter import bom_to_csv, bom_to_xlsx_bytes, extract_bom
 from openmath.exporters.docx_exporter import export_docx
+from openmath.exporters.gallery_exporter import render_gallery_html_string
 from openmath.exporters.html_exporter import worksheet_to_html
 from openmath.exporters.latex_exporter import worksheet_to_latex
 from openmath.exporters.markdown_exporter import worksheet_to_markdown
@@ -572,6 +573,17 @@ def create_app() -> FastAPI:
             formats=(),
         )
         return summary
+
+    @app.get("/api/gallery/html")
+    def api_gallery_html(title: str = "OpenMath Engineering Calculations Gallery") -> Response:
+        if not EXAMPLES_DIR.is_dir():
+            raise HTTPException(status_code=404, detail="Examples directory not found")
+        html_doc, _meta = render_gallery_html_string(EXAMPLES_DIR, title=title)
+        return Response(
+            content=html_doc.encode("utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": 'inline; filename="OpenMath Gallery.html"'},
+        )
 
     app.include_router(cad_router)
 
