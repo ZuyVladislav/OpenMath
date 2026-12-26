@@ -22,6 +22,7 @@ import {
   type ContextInsertKind,
   type ContextMenuState,
 } from "./components/ContextMenu";
+import { DependencyGraphModal } from "./components/DependencyGraphModal";
 import { DiffModal } from "./components/DiffModal";
 import { FunctionCatalogDropdown, type FunctionEntry } from "./components/FunctionCatalogDropdown";
 import { HotkeysModal } from "./components/HotkeysModal";
@@ -242,6 +243,7 @@ export const App: React.FC = () => {
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [showReportSettings, setShowReportSettings] = useState(false);
   const [showOptimize, setShowOptimize] = useState(false);
+  const [showDepGraph, setShowDepGraph] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [sliderRegionIds, setSliderRegionIds] = useState<Set<string>>(() => new Set());
@@ -1667,6 +1669,20 @@ export const App: React.FC = () => {
         run: () => void handleExportFormat("matlab"),
       },
       {
+        id: "export_bom",
+        labelRu: "Экспорт спецификации материалов BOM (XLSX)",
+        labelEn: "Export Bill of Materials / BOM (XLSX)",
+        keywords: "bom specification xlsx спецификация ведомость материалов",
+        run: () => void handleExportFormat("bom"),
+      },
+      {
+        id: "dep_graph",
+        labelRu: "Граф зависимостей формул листа",
+        labelEn: "Formula Dependency Graph",
+        keywords: "dependency graph variables links chain граф связей зависимости",
+        run: () => setShowDepGraph(true),
+      },
+      {
         id: "optimize_sheet",
         labelRu: "Оптимизация параметров конструкции...",
         labelEn: "Optimize Calculation Sheet Parameters...",
@@ -1867,6 +1883,7 @@ export const App: React.FC = () => {
               <option value="html">HTML (ГОСТ A4)</option>
               <option value="python">Python (.py)</option>
               <option value="matlab">MATLAB / Octave (.m)</option>
+              <option value="bom">Спецификация BOM (XLSX)</option>
               <option value="__portfolio__">Пакет проекта (ZIP)...</option>
             </select>
             <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
@@ -2225,6 +2242,14 @@ export const App: React.FC = () => {
                 onClick={() => setShowOptimize(true)}
               >
                 {t("math.optimize")}
+              </button>
+              <button
+                type="button"
+                className="om-tool"
+                title="Интерактивный граф зависимостей переменных и формул листа"
+                onClick={() => setShowDepGraph(true)}
+              >
+                {t("math.depGraph")}
               </button>
               <button
                 type="button"
@@ -3155,6 +3180,13 @@ export const App: React.FC = () => {
             setStatus(summary);
           }}
           onClose={() => setShowOptimize(false)}
+        />
+      )}
+      {showDepGraph && (
+        <DependencyGraphModal
+          worksheet={worksheet}
+          onJumpToRegion={focusAndScrollToRegion}
+          onClose={() => setShowDepGraph(false)}
         />
       )}
       {contextMenu && (

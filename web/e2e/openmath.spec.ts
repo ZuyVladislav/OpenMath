@@ -1679,4 +1679,96 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W26: Formula Dependency Graph modal, Excel TSV paste & +/- Row/Col table editor, and BOM / SP 14 / SP 51 hooks", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Open Formula Dependency Graph modal -> click node `sigma` -> verify ancestor/descendant chain -> jump to formula
+    await page.getByRole("button", { name: "☍ Граф связей" }).click();
+    const dgDialog = page.getByRole("dialog", { name: "Граф зависимостей формул листа" });
+    await expect(dgDialog).toBeVisible();
+    await expect(dgDialog).toHaveAttribute("aria-modal", "true");
+    const sigmaNode = dgDialog.locator('[data-dep-node="sigma"]');
+    await expect(sigmaNode).toBeVisible();
+    await sigmaNode.click();
+    const insp = dgDialog.getByTestId("depgraph-inspector");
+    await expect(insp).toBeVisible();
+    await expect(insp).toContainText("M_max");
+    await expect(insp).toContainText("k_zap");
+    await expect(dgDialog.locator('[data-dep-node="k_zap"]')).toHaveAttribute(
+      "data-dep-state",
+      "descendant"
+    );
+    await insp.getByRole("button", { name: "Перейти к формуле" }).click();
+    await expect(dgDialog).toHaveCount(0);
+    await expect(page.locator('.om-region[data-region-id="r_sigma"]')).toHaveClass(
+      /om-region-selected/
+    );
+
+    // 2. Table editor: load sheet with table -> + Строка / + Столбец / − Столбец / − Строка + Excel TSV clipboard paste
+    await page.getByLabel("Инженерные примеры").selectOption("gost_beam_and_3d_plate");
+    const tblCard = page.locator(".om-table-card").first();
+    await expect(tblCard).toBeVisible({ timeout: 10_000 });
+    const rowsBefore = await tblCard.locator("tbody tr").count();
+    const colsBefore = await tblCard.locator("thead tr").first().locator("th").count();
+
+    await tblCard.getByRole("button", { name: "Добавить строку" }).click();
+    await expect(tblCard.locator("tbody tr")).toHaveCount(rowsBefore + 1);
+    await tblCard.getByRole("button", { name: "Добавить столбец" }).click();
+    await expect(tblCard.locator("thead tr").first().locator("th")).toHaveCount(colsBefore + 1);
+    await tblCard.getByRole("button", { name: "Удалить столбец" }).click();
+    await expect(tblCard.locator("thead tr").first().locator("th")).toHaveCount(colsBefore);
+    await tblCard.getByRole("button", { name: "Удалить строку" }).click();
+    await expect(tblCard.locator("tbody tr")).toHaveCount(rowsBefore);
+
+    // Simulate Excel TSV paste into first body cell (auto-fills grid)
+    const firstCell = tblCard.locator("tbody tr").first().locator("input").first();
+    await firstCell.evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "Секция A\t12.5\t4.2\nСекция B\t18.0\t5.6");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect(firstCell).toHaveValue("Секция A");
+    await expect(tblCard.locator(".om-table-note")).toContainText("Вставлено из буфера: 2×3");
+
+    // 3. BOM option in Publish dropdown + SP 14 & SP 51 functions in Function Catalog
+    await expect(
+      page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="bom"]')
+    ).toHaveText("Спецификация BOM (XLSX)");
+    await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
+    const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
+    await expect(catDialog).toBeVisible();
+    const fnSearch = catDialog.locator(".om-fn-search-input");
+    for (const fnName of [
+      "sp14_beta",
+      "sp14_seismic_force",
+      "sp14_response_spectrum",
+      "db_sum",
+      "sound_attenuation_distance",
+      "sound_insulation_mass_law",
+      "sabine_reverb_time",
+    ]) {
+      await fnSearch.fill(fnName);
+      await expect(catDialog).toContainText(fnName);
+    }
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

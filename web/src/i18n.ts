@@ -45,6 +45,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "math.fnCatalog": { ru: "ƒx Функции ГОСТ / СП / ОДУ ▾", en: "ƒx GOST / SP / ODE Functions ▾" },
   "math.unitsConverter": { ru: "⇄ Единицы", en: "⇄ Units" },
   "math.optimize": { ru: "⚡ Оптимизация", en: "⚡ Optimize" },
+  "math.depGraph": { ru: "☍ Граф связей", en: "☍ Dep Graph" },
   "math.cmdPalette": { ru: "⌘ Ctrl+K", en: "⌘ Ctrl+K" },
   "math.duplicate": { ru: "⧉ Дублировать", en: "⧉ Duplicate" },
   "math.recalc": { ru: "↻ Пересчитать", en: "↻ Recalculate" },
@@ -406,6 +407,23 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "opt.convergence": { ru: "Сходимость целевой функции по итерациям", en: "Objective Convergence History" },
   "opt.feasibleOk": { ru: "Оптимум найден (ограничения выполнены)", en: "Optimum found (all constraints satisfied)" },
   "opt.feasibleFail": { ru: "Ограничения не полностью выполнены", en: "Constraints not fully satisfied" },
+
+  // Dependency Graph Modal (W26)
+  "depGraph.title": { ru: "Граф зависимостей формул листа", en: "Formula Dependency Graph" },
+  "depGraph.nodes": { ru: "Узлов", en: "Nodes" },
+  "depGraph.edges": { ru: "Связей", en: "Edges" },
+  "depGraph.legIn": { ru: "Входные (пунктир)", en: "Inputs (dashed)" },
+  "depGraph.legMid": { ru: "Промежуточные", en: "Intermediate" },
+  "depGraph.legOut": { ru: "Итоговые / Графики", en: "Outputs / Plots" },
+  "depGraph.reset": { ru: "Сбросить подсветку", en: "Reset highlight" },
+  "depGraph.empty": { ru: "На листе нет формул с переменными", en: "No formula variables found on sheet" },
+  "depGraph.dependsOn": { ru: "Зависит от", en: "Depends on" },
+  "depGraph.affects": { ru: "Влияет на", en: "Affects" },
+  "depGraph.jumpBtn": { ru: "Перейти к формуле", en: "Jump to Formula" },
+  "depGraph.hint": {
+    ru: "Клик по узлу — подсветить цепочку предков (синий) и потомков (красный) · Двойной клик — перейти к формуле",
+    en: "Click a node to highlight ancestors (blue) and descendants (red) · Double-click to jump to formula",
+  },
 
   // Split PDF Preview
   "splitPdf.title": { ru: "Предпросмотр PDF A4", en: "Live PDF A4 Preview" },
