@@ -43,6 +43,8 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: "Ctrl + H", desc: "Поиск и замена по листу (с Undo и пересчётом)" },
       { keys: "Ctrl + Z / Ctrl + Y", desc: "Отменить / повторить действие (+ меню истории ⏱)" },
       { keys: "↑ ↓ ← → / Shift+Стрелки", desc: "Сдвиг выделенных блоков на шаг сетки / 1 мм" },
+      { keys: "Ctrl + = / Ctrl + -", desc: "Увеличить / уменьшить масштаб полотна A4 на ±10%" },
+      { keys: "Ctrl + 0", desc: "Сбросить масштаб полотна A4 на 100%" },
       { keys: "Ctrl + Колесо мыши", desc: "Плавное масштабирование полотна A4" },
       { keys: "Рамка мышью / Shift+клик", desc: "Выделение нескольких блоков (marquee)" },
       { keys: "Ctrl + C / X / V", desc: "Копировать / вырезать / вставить выделенные блоки" },
@@ -54,6 +56,7 @@ const HOTKEY_GROUPS: HotkeyGroup[] = [
   {
     title: "Отчёт, печать и файлы",
     items: [
+      { keys: "Ctrl + S", desc: "Быстро сохранить расчёт в файл .omath.json" },
       { keys: "Ctrl + P", desc: "Печать чистого документа A4 / ГОСТ (@media print)" },
       { keys: "Drag & Drop", desc: "Перетащить .mcdx, .omath.json, .ipynb, .sm, .m или .xlsx на окно" },
       { keys: "F1 или ?", desc: "Открыть / закрыть эту шпаргалку горячих клавиш" },
