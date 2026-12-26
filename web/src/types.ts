@@ -519,3 +519,29 @@ export interface AuditReport {
   recommendations: string[];
   fallback?: boolean;
 }
+
+export interface VerificationCaseResult {
+  id: string;
+  domain: string;
+  title: string;
+  reference_source: string;
+  unit: string;
+  expected: number;
+  computed: number;
+  rel_error_pct: number;
+  tolerance_pct: number;
+  passed: boolean;
+}
+
+export interface VerificationBookReport {
+  ok: boolean;
+  openmath_version: string;
+  python_version: string;
+  total_cases: number;
+  passed_cases: number;
+  failed_cases: number;
+  max_rel_error_pct: number;
+  elapsed_ms: number;
+  cases: VerificationCaseResult[];
+  fallback?: boolean;
+}
