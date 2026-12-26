@@ -1,9 +1,10 @@
 """Multi-sheet Excel (.xlsx) calculation report exporter for OpenMath (pure OOXML, zero external/GPL deps).
 
-Produces a classic monochrome business workbook with 3 worksheets:
+Produces a classic monochrome business workbook with 4 worksheets:
 1. ``Исходные данные`` (input variables and definitions)
 2. ``Результаты расчета`` (all evaluated expressions, values, units, statuses)
 3. ``Таблицы`` (all ``TableRegion`` blocks in the calculation sheet)
+4. ``Проверки`` (Design Checks summary with live Excel ``=IF(...)``, ``=MAX(...)``, ``=MIN(...)``, ``=COUNTIF(...)`` formulas)
 
 Strict classic business styling: white background (0 colored fills), black text, bold headers,
 thin black borders on all cells, auto-computed column widths, and frozen header rows.
@@ -33,6 +34,23 @@ from openmath.models import Region, Worksheet
 
 _LHS_RE = re.compile(r"^\s*([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*)\s*(?::=|=)")
 
+_XLSX_CHECK_KIND_LABELS: dict[str, str] = {
+    "inequality": "Неравенство",
+    "verdict": "Условие",
+    "utilization": "Коэф. использования",
+    "safety_factor": "Коэф. запаса",
+}
+
+
+class _ExcelFormula:
+    """Represents a live OOXML `<f>` formula cell with its precomputed cached `<v>` value."""
+
+    __slots__ = ("formula", "cached")
+
+    def __init__(self, formula: str, cached: Any = "") -> None:
+        self.formula = formula.lstrip("=")
+        self.cached = cached
+
 
 def _extract_var_name(r: Region) -> str:
     if r.alias:
@@ -60,7 +78,10 @@ def _build_sheet_xml(
         for r in rows:
             if c_i < len(r):
                 v = r[c_i]
-                s = f"{v:.6g}" if isinstance(v, float) else str(v)
+                if isinstance(v, _ExcelFormula):
+                    s = str(v.cached)
+                else:
+                    s = f"{v:.6g}" if isinstance(v, float) else str(v)
                 max_len = max(max_len, len(s))
         col_widths.append(min(52.0, max(12.0, float(max_len) + 4.0)))
 
@@ -100,7 +121,21 @@ def _build_sheet_xml(
         for c_idx in range(num_cols):
             val = row[c_idx] if c_idx < len(row) else ""
             ref = f"{_index_to_col(c_idx)}{r_idx}"
-            if is_hdr:
+            if isinstance(val, _ExcelFormula):
+                cached = val.cached
+                if isinstance(cached, (int, float)) and not isinstance(cached, bool) and math.isfinite(float(cached)):
+                    c_el = etree.SubElement(row_el, f"{{{_SS_NS}}}c", r=ref, s="1" if is_hdr else "3")
+                    f_el = etree.SubElement(c_el, f"{{{_SS_NS}}}f")
+                    f_el.text = val.formula
+                    v_el = etree.SubElement(c_el, f"{{{_SS_NS}}}v")
+                    v_el.text = f"{float(cached):.12g}"
+                else:
+                    c_el = etree.SubElement(row_el, f"{{{_SS_NS}}}c", r=ref, t="str", s="1" if is_hdr else "2")
+                    f_el = etree.SubElement(c_el, f"{{{_SS_NS}}}f")
+                    f_el.text = val.formula
+                    v_el = etree.SubElement(c_el, f"{{{_SS_NS}}}v")
+                    v_el.text = "" if cached is None else str(cached)
+            elif is_hdr:
                 c_el = etree.SubElement(row_el, f"{{{_SS_NS}}}c", r=ref, t="inlineStr", s="1")
                 is_el = etree.SubElement(c_el, f"{{{_SS_NS}}}is")
                 t_el = etree.SubElement(is_el, f"{{{_SS_NS}}}t")
@@ -133,12 +168,81 @@ def _format_cell_value(r: Region) -> Any:
     return r.result.display_value or ("" if val is None else str(val))
 
 
+def _build_checks_sheet_rows(ws: Worksheet) -> tuple[list[list[Any]], set[int]]:
+    """Build the 4th worksheet ('Проверки') with live Excel =IF(...), =MAX(...), =MIN(...), =COUNTIF(...) formulas."""
+    from openmath.checks import extract_design_checks
+
+    rep = extract_design_checks(ws, auto_evaluate=False)
+    rows: list[list[Any]] = [
+        ["ID", "Проверка", "Тип", "Значение", "Использование, %", "Запас", "Статус"]
+    ]
+    header_rows: set[int] = {1}
+
+    if rep.total_checks <= 0:
+        rows.append(["—", "Нормативные проверки в расчёте не обнаружены", "", "", "", "", "N/A"])
+        return rows, header_rows
+
+    for idx, chk in enumerate(rep.checks, start=2):
+        kind_lbl = _XLSX_CHECK_KIND_LABELS.get(chk.kind, chk.kind)
+        raw_val: Any = chk.value
+        if isinstance(raw_val, bool):
+            cell_val: Any = 1.0 if raw_val else 0.0
+        elif isinstance(raw_val, (int, float)) and math.isfinite(float(raw_val)):
+            cell_val = float(raw_val)
+        else:
+            cell_val = chk.display_value or str(raw_val)
+
+        util_cell: Any = float(chk.utilization_pct) if chk.utilization_pct is not None else ""
+        margin_cell: Any = float(chk.margin) if chk.margin is not None else ""
+
+        if chk.utilization_pct is not None:
+            status_formula = _ExcelFormula(f'IF(E{idx}<=100,"PASS","FAIL")', chk.status)
+        elif chk.kind == "safety_factor" and isinstance(cell_val, (int, float)):
+            status_formula = _ExcelFormula(f'IF(D{idx}>=1,"PASS","FAIL")', chk.status)
+        elif chk.kind == "inequality" and isinstance(cell_val, (int, float)):
+            status_formula = _ExcelFormula(f'IF(D{idx}>0,"PASS","FAIL")', chk.status)
+        else:
+            status_formula = _ExcelFormula(f'IF(D{idx}<>"FAIL","PASS","FAIL")', chk.status)
+
+        rows.append([chk.id, chk.label, kind_lbl, cell_val, util_cell, margin_cell, status_formula])
+
+    last_row = len(rows)
+    tot_row = last_row + 1
+    header_rows.add(tot_row)
+    has_utils = any(chk.utilization_pct is not None for chk in rep.checks)
+    has_margins = any(chk.margin is not None for chk in rep.checks)
+    max_util_cell: Any = (
+        _ExcelFormula(f"MAX(E2:E{last_row})", float(rep.max_utilization_pct or 0.0)) if has_utils else ""
+    )
+    min_margin_val = min((chk.margin for chk in rep.checks if chk.margin is not None), default=0.0)
+    min_margin_cell: Any = (
+        _ExcelFormula(f"MIN(F2:F{last_row})", float(min_margin_val)) if has_margins else ""
+    )
+    overall_formula = _ExcelFormula(
+        f'IF(COUNTIF(G2:G{last_row},"FAIL")=0,"PASS","FAIL")',
+        "PASS" if rep.ok else "FAIL",
+    )
+    rows.append(
+        [
+            "ИТОГО",
+            f"Проверок: {rep.total_checks} (выполнено: {rep.passed}, нарушено: {rep.failed})",
+            "",
+            "",
+            max_util_cell,
+            min_margin_cell,
+            overall_formula,
+        ]
+    )
+    return rows, header_rows
+
+
 def worksheet_to_xlsx_bytes(
     worksheet: Worksheet,
     *,
     auto_evaluate: bool = True,
+    include_checks_sheet: bool = True,
 ) -> bytes:
-    """Export an OpenMath ``Worksheet`` into a 3-sheet business `.xlsx` workbook as bytes."""
+    """Export an OpenMath ``Worksheet`` into a 4-sheet business `.xlsx` workbook as bytes."""
     ws = evaluate_worksheet(worksheet) if auto_evaluate else worksheet
     regions = ws.sorted_regions()
 
@@ -220,6 +324,11 @@ def worksheet_to_xlsx_bytes(
         ("Результаты расчета", _build_sheet_xml(res_rows, freeze_top=True, add_autofilter=True)),
         ("Таблицы", _build_sheet_xml(tbl_rows, header_row_indices=tbl_headers, freeze_top=False, add_autofilter=False)),
     ]
+    if include_checks_sheet:
+        chk_rows, chk_headers = _build_checks_sheet_rows(ws)
+        sheets_spec.append(
+            ("Проверки", _build_sheet_xml(chk_rows, header_row_indices=chk_headers, freeze_top=True, add_autofilter=False))
+        )
 
     wb = etree.Element(f"{{{_SS_NS}}}workbook", nsmap={None: _SS_NS, "r": _R_NS})
     sheets_el = etree.SubElement(wb, f"{{{_SS_NS}}}sheets")
