@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `1.3.0`
-- **Domains covered:** **35**
-- **Canonical engineering functions:** **177** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **36**
+- **Canonical engineering functions:** **180** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -43,6 +43,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 33. Стальные узлы, болты, опорные плиты и устойчивость колонн СП 16.13330 (4)
 34. Инженерные сети зданий (освещение СП 52, спринклеры СП 485, каналы Маннинга) (3)
 35. Допуски и посадки ГОСТ 25346 / ISO 286 и проектирование АКБ-сборок (2)
+36. Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка) (3)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -395,6 +396,14 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 |---|---|---|
 | `battery_pack_design(V_cell: 'Any', Ah_cell: 'Any', n_series: 'Any', n_parallel: 'Any', C_rate: 'Any' = 1.0, mass_cell_g: 'Any' = 48.0, R_int_mOhm: 'Any' = 20.0, prop: 'str' = 'E_kWh') -> 'pint.Quantity \| float'` | `акб_сборка` | Compute series-parallel traction/industrial battery pack electrical, gravimetric & thermal parameters. |
 | `iso286_fit(nominal_mm: 'Any', hole_zone: 'str' = 'H7', shaft_zone: 'str' = 'g6', prop: 'str' = 'summary') -> 'pint.Quantity \| str'` | `посадка_исо286` | Compute ISO 286 / GOST 25346 hole/shaft limit deviations, clearances/interferences, and fit type. |
+
+## 36. Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка)
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `cnc_milling_params(D_tool: 'Any', z_teeth: 'Any', Vc: 'Any', fz: 'Any', ap: 'Any', ae: 'Any', kc: 'Any' = 1800.0, eta: 'Any' = 0.8, prop: 'str' = 'P_cut') -> 'pint.Quantity \| float'` | `чпу_фрезерование` | Compute CNC milling spindle speed, feed rate, MRR, cutting force, spindle power, and torque. |
+| `cnc_turning_params(D_part: 'Any', Vc: 'Any', f_rev: 'Any', ap: 'Any', kc: 'Any' = 1800.0, eta: 'Any' = 0.8, r_nose: 'Any' = 0.8, prop: 'str' = 'P_cut') -> 'pint.Quantity \| float'` | `чпу_точение` | Compute CNC turning spindle speed, MRR, tangential force, drive power, and theoretical Ra roughness. |
+| `sheet_metal_bending(thickness: 'Any', bend_radius: 'Any', angle_deg: 'Any', bend_length: 'Any', Rm: 'Any' = 400.0, V_die: 'Any' = 0.0, K_factor: 'Any' = 0.4, prop: 'str' = 'F_bend') -> 'pint.Quantity \| float'` | `гибка_листа` | Compute sheet-metal bend allowance (BA), bend deduction (BD), V-die width, and air-bending force. |
 
 ## Regenerating
 

@@ -1,0 +1,69 @@
+{
+  "suite": "OpenMath Official Engineering Regression Suite",
+  "cases": [
+    {
+      "name": "Steel I-Beam Bending (GOST 8239 / Sopromat)",
+      "sheet": "beam_bending_sopromat.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "assertions": [
+        { "var": "M_max", "expected": 35.4375, "unit": "kN*m", "rel_tol": 0.005 }
+      ]
+    },
+    {
+      "name": "Reinforced Concrete Beam (SP 63.13330 B25/A500)",
+      "sheet": "rc_beam_sp63_design.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "A_s_req", "min": 5.0, "max": 25.0, "unit": "cm^2" }
+      ]
+    },
+    {
+      "name": "CNC Axis Ballscrew & Servo Drive (GOST 8338)",
+      "sheet": "cnc_ballscrew_servo_drive.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "T_drive", "expected": 7.9577, "unit": "N*m", "rel_tol": 0.005 },
+        { "var": "v_rapid", "expected": 300.0, "unit": "mm/s", "rel_tol": 0.005 }
+      ]
+    },
+    {
+      "name": "CFRP Composite Wing Spar Panel (CLT [0/45/-45/90]_s)",
+      "sheet": "cfrp_composite_wing_spar.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "Ex_qi", "expected": 52.5, "unit": "GPa", "rel_tol": 0.05 },
+        { "var": "SF_th", "min": 1.5, "max": 5.0 }
+      ]
+    },
+    {
+      "name": "Steel Column, Bolted Splice & Baseplate (SP 16.13330)",
+      "sheet": "steel_column_baseplate_sp16.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "util_col", "min": 0.3, "max": 0.9 },
+        { "var": "N_bs", "expected": 361.91, "unit": "kN", "rel_tol": 0.005 }
+      ]
+    },
+    {
+      "name": "EV Battery Pack 14S4P & ISO 286 Ø50 H7/g6 Fit",
+      "sheet": "ev_battery_pack_and_cooling.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "E_pack", "expected": 1.008, "unit": "kWh", "rel_tol": 0.001 },
+        { "var": "P_heat", "expected": 100.8, "unit": "W", "rel_tol": 0.002 },
+        { "var": "S_max", "expected": 50.0, "unit": "um", "rel_tol": 0.001 }
+      ]
+    }
+  ]
+}

@@ -398,6 +398,36 @@ def run_verification_benchmarks() -> VerificationBookReport:
             Sheet("VB24").define_eval("res := battery_pack_design(3.6 V, 5.0, 14, 4, 1.0, 68 g, 18 mohm, 'E_kWh')", unit="kWh"),
             "res",
         ),
+        # 25. CNC milling spindle power (D=20 mm, z=4, Vc=150 m/min, fz=0.1 mm, ap=3, ae=10, kc=1800, eta=0.8)
+        (
+            "VB-25",
+            "Технология машиностроения (ЧПУ)",
+            "Мощность привода шпинделя при фрезеровании стали (kc=1800 МПа)",
+            "P_cut = (ap * ae * fz * z * n * kc) / (60e6 * eta)",
+            "kW",
+            (3.0 * 10.0 * (0.1 * 4.0 * (1000.0 * 150.0 / (math.pi * 20.0))) / 1000.0 * 1800.0) / (60000.0 * 0.80),
+            0.01,
+            Sheet("VB25").define_eval(
+                "res := cnc_milling_params(20 mm, 4, 150 m/min, 0.1 mm, 3 mm, 10 mm, 1800 MPa, 0.80, 'P_cut')",
+                unit="kW",
+            ),
+            "res",
+        ),
+        # 26. Sheet-metal 90-deg bend allowance (t=2 mm, R=3 mm, K=0.40)
+        (
+            "VB-26",
+            "Листовая штамповка (DIN 6935)",
+            "Припуск на гиб листа 90° (t=2 мм, R=3 мм, K=0.40)",
+            "BA = (pi/2) * (R + K * t) = 1.9 * pi mm",
+            "mm",
+            (math.pi / 2.0) * (3.0 + 0.40 * 2.0),
+            0.01,
+            Sheet("VB26").define_eval(
+                "res := sheet_metal_bending(2 mm, 3 mm, 90 deg, 1000 mm, 400 MPa, 16 mm, 0.40, 'BA')",
+                unit="mm",
+            ),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []
