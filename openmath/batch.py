@@ -7,6 +7,7 @@ recalculates every variant with full physical unit checking, and exports clean d
 
 from __future__ import annotations
 
+import concurrent.futures
 import copy
 import csv
 import io
@@ -19,7 +20,7 @@ from typing import Any
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.excel_io import load_variants_file, write_summary_xlsx
 from openmath.exporters.docx_exporter import export_docx
-from openmath.exporters.pdf_exporter import export_pdf
+from openmath.exporters.pdf_exporter import export_merged_pdf, export_pdf
 from openmath.mcdx.reader import read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.models import Worksheet
@@ -158,8 +159,14 @@ def batch_variants(
     *,
     write_xlsx_summary: bool = True,
     variants_sheet: str | int = "",
+    workers: int = 1,
+    merge_pdf: bool = False,
 ) -> list[dict[str, Any]]:
-    """Run batch recalculation across N variants and write deliverables + summary.csv/json/xlsx."""
+    """Run batch recalculation across N variants and write deliverables + summary.csv/json/xlsx.
+
+    Supports deterministic multi-threaded execution (`workers > 1`) and assembling
+    a combined multi-variant vector PDF album (`merge_pdf=True`, saved as `Batch Album.pdf`).
+    """
     ws_tpl = template if isinstance(template, Worksheet) else load_template(template)
     variant_list = (
         load_variants_file(variants, sheet=variants_sheet)
@@ -169,9 +176,10 @@ def batch_variants(
     out_root = pathlib.Path(out_dir).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     fmt_set = {f.lower().lstrip(".") for f in formats}
+    eff_workers = max(1, int(workers))
 
-    summary: list[dict[str, Any]] = []
-    for idx, item in enumerate(variant_list, 1):
+    def _run_one(idx_item: tuple[int, dict[str, Any]]) -> tuple[int, dict[str, Any], Worksheet]:
+        idx, item = idx_item
         label = str(item.get("name") or f"Вариант {idx}")
         inputs = dict(item.get("inputs") or {})
         ws_var = apply_inputs(ws_tpl, inputs)
@@ -197,14 +205,34 @@ def batch_variants(
             files_written["docx"] = p.name
 
         out_vals = extract_outputs(ws_eval, outputs)
-        summary.append(
-            {
-                "variant": label,
-                "inputs": inputs,
-                "outputs": out_vals,
-                "files": files_written,
-            }
+        row_entry = {
+            "variant": label,
+            "inputs": inputs,
+            "outputs": out_vals,
+            "files": files_written,
+        }
+        return idx, row_entry, ws_eval
+
+    indexed_items = list(enumerate(variant_list, 1))
+    if eff_workers > 1 and len(indexed_items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(eff_workers, len(indexed_items))) as pool:
+            completed = list(pool.map(_run_one, indexed_items))
+        completed.sort(key=lambda t: t[0])
+    else:
+        completed = [_run_one(pair) for pair in indexed_items]
+
+    summary: list[dict[str, Any]] = [row for _, row, _ in completed]
+    evaluated_sheets: list[Worksheet] = [ws_ev for _, _, ws_ev in completed]
+
+    if merge_pdf and evaluated_sheets:
+        album_path = out_root / "Batch Album.pdf"
+        export_merged_pdf(
+            evaluated_sheets,
+            album_path,
+            album_title=f"{ws_tpl.title or 'OpenMath Batch'} (Альбом вариантов)",
         )
+        for row in summary:
+            row["files"]["merged_pdf"] = album_path.name
 
     # Write summary.json
     (out_root / "summary.json").write_text(

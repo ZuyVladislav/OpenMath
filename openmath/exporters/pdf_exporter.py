@@ -1398,14 +1398,26 @@ def _draw_gost_title_page(
     c.restoreState()
 
 
-def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: int) -> int:
+def _render_pdf_pass(
+    worksheet: Worksheet,
+    dst: pathlib.Path,
+    total_pages_hint: int,
+    *,
+    existing_canvas: canvas.Canvas | None = None,
+    bookmark_prefix: str = "",
+    finalize: bool = True,
+) -> int:
     ps: PageSettings = worksheet.page_settings
     base_size = LETTER if ps.paper_size == "Letter" else A4
     page_w, page_h = landscape(base_size) if ps.orientation == "landscape" else base_size
 
-    c = canvas.Canvas(str(dst), pagesize=(page_w, page_h))
-    c.setTitle(worksheet.title or "OpenMath Calculation")
-    c.setAuthor(worksheet.author or "")
+    if existing_canvas is not None:
+        c = existing_canvas
+        c.setPageSize((page_w, page_h))
+    else:
+        c = canvas.Canvas(str(dst), pagesize=(page_w, page_h))
+        c.setTitle(worksheet.title or "OpenMath Calculation")
+        c.setAuthor(worksheet.author or "")
 
     math_renderer = PdfMathRenderer(_FONT_REGULAR, _FONT_ITALIC, _FONT_BOLD, base_size=10.5)
 
@@ -1454,8 +1466,8 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
 
     if ps.include_title_page:
         _draw_gost_title_page(c, page_w, page_h, worksheet, left_margin, right_margin)
-        c.bookmarkPage("openmath_title_page")
-        c.addOutlineEntry("Титульный лист", "openmath_title_page", level=0, closed=False)
+        c.bookmarkPage(f"{bookmark_prefix}openmath_title_page")
+        c.addOutlineEntry("Титульный лист", f"{bookmark_prefix}openmath_title_page", level=0, closed=False)
         c.showPage()
         pages_drawn += 1
 
@@ -1464,8 +1476,8 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
     # Document header + root outline bookmark
     has_root_bookmark = False
     if worksheet.title:
-        c.bookmarkPage("openmath_doc_root")
-        c.addOutlineEntry(worksheet.title, "openmath_doc_root", level=0, closed=False)
+        c.bookmarkPage(f"{bookmark_prefix}openmath_doc_root")
+        c.addOutlineEntry(worksheet.title, f"{bookmark_prefix}openmath_doc_root", level=0, closed=False)
         has_root_bookmark = True
         c.setFont(_FONT_BOLD, 14)
         c.setFillColor(colors.black)
@@ -1504,7 +1516,7 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
                 if hdr_h + next_h <= usable_page_h:
                     keep_h = hdr_h + next_h
             _ensure_space(keep_h)
-            bm_key = f"openmath_area_{r_idx}"
+            bm_key = f"{bookmark_prefix}openmath_area_{r_idx}"
             area_label = " ".join((region.area_title or "Область расчёта").split()).strip()
             c.bookmarkPage(bm_key)
             c.addOutlineEntry(area_label, bm_key, level=1 if has_root_bookmark else 0, closed=False)
@@ -1542,7 +1554,7 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             if is_hdr:
                 hdr_label = " ".join((region.text or "").split()).strip()
                 if hdr_label:
-                    bm_key = f"openmath_hdr_{r_idx}"
+                    bm_key = f"{bookmark_prefix}openmath_hdr_{r_idx}"
                     c.bookmarkPage(bm_key)
                     c.addOutlineEntry(hdr_label, bm_key, level=1 if has_root_bookmark else 0, closed=False)
             c.setFont(fname, fsize)
@@ -1716,7 +1728,10 @@ def _render_pdf_pass(worksheet: Worksheet, dst: pathlib.Path, total_pages_hint: 
             _draw_vector_plot(c, region, left_margin, y, usable_w, plot_h)
             y -= plot_h + 6 * mm
 
-    c.save()
+    if finalize:
+        c.save()
+    else:
+        c.showPage()
     return pages_drawn
 
 
@@ -1730,4 +1745,39 @@ def export_pdf(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
     pages = _render_pdf_pass(worksheet, dst, total_pages_hint=1)
     if pages > 1:
         _render_pdf_pass(worksheet, dst, total_pages_hint=pages)
+    return dst
+
+
+def export_merged_pdf(
+    worksheets: list[Worksheet],
+    out_path: str | pathlib.Path,
+    *,
+    album_title: str = "OpenMath Batch Album",
+) -> pathlib.Path:
+    """Assemble multiple evaluated OpenMath worksheets into a single vector PDF album with per-variant bookmarks."""
+    if not worksheets:
+        raise ValueError("worksheets list must not be empty for export_merged_pdf")
+    _register_unicode_fonts()
+    dst = pathlib.Path(out_path).resolve()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    first_ps = worksheets[0].page_settings
+    base_size = LETTER if first_ps.paper_size == "Letter" else A4
+    page_w, page_h = landscape(base_size) if first_ps.orientation == "landscape" else base_size
+
+    c = canvas.Canvas(str(dst), pagesize=(page_w, page_h))
+    c.setTitle(album_title or "OpenMath Batch Album")
+    c.setAuthor(worksheets[0].author or "")
+
+    for idx, ws in enumerate(worksheets, start=1):
+        _render_pdf_pass(
+            ws,
+            dst,
+            total_pages_hint=1,
+            existing_canvas=c,
+            bookmark_prefix=f"var{idx}_",
+            finalize=False,
+        )
+
+    c.save()
     return dst
