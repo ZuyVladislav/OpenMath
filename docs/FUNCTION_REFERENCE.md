@@ -2,7 +2,7 @@
 
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
-- **OpenMath version:** `1.3.0`
+- **OpenMath version:** `1.4.0`
 - **Domains covered:** **42**
 - **Canonical engineering functions:** **200** (plus Russian aliases, full Pint physical-unit support)
 
