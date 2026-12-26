@@ -989,6 +989,10 @@ def read_mcdx(path: str | pathlib.Path) -> Worksheet:
     _COLLIDING_SUB_IDS = set()
     try:
         return _read_mcdx_impl(path)
+    except (zipfile.BadZipFile, etree.XMLSyntaxError) as exc:
+        raise ValueError(f"Invalid .mcdx archive: {exc}") from exc
+    except KeyError as exc:
+        raise ValueError(f"Incomplete .mcdx archive (missing part): {exc}") from exc
     finally:
         _COLLIDING_SUB_IDS = prev_colliding
 

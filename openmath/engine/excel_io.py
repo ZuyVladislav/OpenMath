@@ -127,6 +127,19 @@ def read_xlsx_rows(
     cell_range: str = "",
 ) -> list[list[Any]]:
     """Read rows from an .xlsx workbook (pure OOXML via zipfile + lxml)."""
+    try:
+        return _read_xlsx_rows_impl(source, sheet=sheet, cell_range=cell_range)
+    except (zipfile.BadZipFile, etree.XMLSyntaxError) as exc:
+        raise ValueError(f"Invalid .xlsx archive: {exc}") from exc
+    except KeyError as exc:
+        raise ValueError(f"Incomplete .xlsx archive (missing part): {exc}") from exc
+
+
+def _read_xlsx_rows_impl(
+    source: str | pathlib.Path | bytes,
+    sheet: str | int = "",
+    cell_range: str = "",
+) -> list[list[Any]]:
     zf_arg: Any = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else pathlib.Path(source)
     with zipfile.ZipFile(zf_arg, "r") as zf:
         # 1. Shared strings table (optional)
