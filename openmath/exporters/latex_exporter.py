@@ -16,6 +16,15 @@ from openmath.engine.latex_parser import expr_to_latex
 from openmath.models import Region, Worksheet
 from openmath.units import unit_to_latex
 
+LATEX_TEMPLATES: tuple[str, ...] = ("article", "gost", "ieee")
+
+_CHECK_KIND_TEX: dict[str, str] = {
+    "inequality": "Неравенство",
+    "verdict": "Условие",
+    "utilization": "Коэф. использования",
+    "safety_factor": "Коэф. запаса",
+}
+
 _TEX_ESCAPE_MAP = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -105,39 +114,140 @@ def _render_table_latex(region: Region) -> str:
     return "\n".join(lines)
 
 
+def _render_gost_checks_table_latex(ws: Worksheet) -> str:
+    """Build a booktabs GOST Design Checks summary table when worksheet contains checks."""
+    from openmath.checks import extract_design_checks
+
+    rep = extract_design_checks(ws, auto_evaluate=False)
+    if rep.total_checks <= 0:
+        return ""
+    lines = [
+        r"\section{Ведомость проверок расчёта (ГОСТ)}",
+        r"\begin{table}[htbp]",
+        r"\centering",
+        r"\caption{Ведомость проверок расчёта (ГОСТ)}",
+        r"\begin{tabular}{llrrl}",
+        r"\toprule",
+        r"\textbf{Проверка} & \textbf{Тип} & \textbf{Значение} & \textbf{Исп. / Запас} & \textbf{Статус} \\",
+        r"\midrule",
+    ]
+    for chk in rep.checks:
+        kind_lbl = _CHECK_KIND_TEX.get(chk.kind, chk.kind)
+        val_txt = chk.display_value or str(chk.value)
+        if chk.unit:
+            val_txt = f"{val_txt} {chk.unit}"
+        metric_parts: list[str] = []
+        if chk.utilization_pct is not None:
+            metric_parts.append(f"{chk.utilization_pct:.1f}%")
+        if chk.margin is not None:
+            metric_parts.append(f"{chk.margin:+.3g}")
+        metric_txt = " / ".join(metric_parts) if metric_parts else "-"
+        st_txt = r"\textbf{PASS}" if chk.status == "PASS" else r"\textbf{FAIL}"
+        lines.append(
+            f"{escape_latex(chk.label)} & {escape_latex(kind_lbl)} & "
+            f"{escape_latex(val_txt)} & {escape_latex(metric_txt)} & {st_txt} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
+    overall = "PASS" if rep.ok else "FAIL"
+    lines.append(
+        rf"Итого проверок: {rep.total_checks}, выполнено: {rep.passed}, нарушено: {rep.failed}. "
+        rf"Статус: \textbf{{{overall}}}."
+    )
+    return "\n".join(lines)
+
+
 def worksheet_to_latex(
     worksheet: Worksheet,
     *,
     document_class: str = "article",
+    template: str = "article",
     figure_rel_dir: str = "figures",
     auto_evaluate: bool = True,
 ) -> tuple[str, list[tuple[str, str]]]:
-    """Convert an OpenMath Worksheet to LaTeX source and a list of `(rel_svg_path, svg_content)`."""
+    """Convert an OpenMath Worksheet to LaTeX source (`article`, `gost`, or `ieee`) and SVG figures."""
+    tpl = (template or "article").strip().lower()
+    if tpl not in LATEX_TEMPLATES:
+        raise ValueError(f"Unsupported LaTeX template '{template}'. Expected one of: {', '.join(LATEX_TEMPLATES)}.")
+
     ws = evaluate_worksheet(worksheet) if auto_evaluate else worksheet
     figures: list[tuple[str, str]] = []
     fig_counter = 0
 
-    lines: list[str] = [
-        rf"\documentclass[12pt,a4paper]{{{document_class}}}",
-        r"\usepackage[utf8]{inputenc}",
-        r"\usepackage[T2A]{fontenc}",
-        r"\usepackage[russian,english]{babel}",
-        r"\usepackage{amsmath,amssymb}",
-        r"\usepackage{booktabs}",
-        r"\usepackage{graphicx}",
-        r"\usepackage[a4paper,left=20mm,right=15mm,top=20mm,bottom=20mm]{geometry}",
-        "",
-        rf"\title{{{escape_latex(ws.title or 'Engineering Calculation Report')}}}",
-    ]
-    if ws.author:
-        lines.append(rf"\author{{{escape_latex(ws.author)}}}")
+    title_tex = escape_latex(ws.title or "Engineering Calculation Report")
+    author_tex = escape_latex(ws.author) if ws.author else ""
+
+    if tpl == "gost":
+        lines: list[str] = [
+            r"\documentclass[14pt,a4paper]{extarticle}",
+            r"\usepackage[utf8]{inputenc}",
+            r"\usepackage[T2A]{fontenc}",
+            r"\usepackage[russian]{babel}",
+            r"\usepackage{amsmath,amssymb}",
+            r"\usepackage{booktabs}",
+            r"\usepackage{graphicx}",
+            r"\usepackage{setspace}",
+            r"\usepackage{indentfirst}",
+            r"\usepackage[a4paper,left=30mm,right=15mm,top=20mm,bottom=20mm]{geometry}",
+            r"\onehalfspacing",
+            r"\setlength{\parindent}{12.5mm}",
+            "",
+            rf"\title{{{title_tex}}}",
+            rf"\author{{{author_tex}}}",
+            r"\date{\today}",
+            "",
+            r"\begin{document}",
+            r"\maketitle",
+            "",
+        ]
+    elif tpl == "ieee":
+        author_block = (
+            rf"\author{{\IEEEauthorblockN{{{author_tex}}}}}"
+            if author_tex
+            else r"\author{\IEEEauthorblockN{OpenMath Engineering Report}}"
+        )
+        lines = [
+            r"\documentclass[conference]{IEEEtran}",
+            r"\IEEEoverridecommandlockouts",
+            r"\usepackage[utf8]{inputenc}",
+            r"\usepackage[T1,T2A]{fontenc}",
+            r"\usepackage[english,russian]{babel}",
+            r"\usepackage{amsmath,amssymb}",
+            r"\usepackage{booktabs}",
+            r"\usepackage{graphicx}",
+            "",
+            rf"\title{{{title_tex}}}",
+            author_block,
+            "",
+            r"\begin{document}",
+            r"\maketitle",
+            "",
+        ]
     else:
-        lines.append(r"\author{}")
-    lines.extend([r"\date{\today}", "", r"\begin{document}", r"\maketitle", ""])
+        lines = [
+            rf"\documentclass[12pt,a4paper]{{{document_class}}}",
+            r"\usepackage[utf8]{inputenc}",
+            r"\usepackage[T2A]{fontenc}",
+            r"\usepackage[russian,english]{babel}",
+            r"\usepackage{amsmath,amssymb}",
+            r"\usepackage{booktabs}",
+            r"\usepackage{graphicx}",
+            r"\usepackage[a4paper,left=20mm,right=15mm,top=20mm,bottom=20mm]{geometry}",
+            "",
+            rf"\title{{{title_tex}}}",
+            rf"\author{{{author_tex}}}",
+            r"\date{\today}",
+            "",
+            r"\begin{document}",
+            r"\maketitle",
+            "",
+        ]
 
     if ws.description:
-        lines.append(escape_latex(ws.description))
-        lines.append("")
+        if tpl == "ieee":
+            lines.extend([r"\begin{abstract}", escape_latex(ws.description), r"\end{abstract}", ""])
+        else:
+            lines.append(escape_latex(ws.description))
+            lines.append("")
 
     for region in ws.sorted_regions():
         if region.kind == "text":
@@ -203,12 +313,13 @@ def worksheet_to_latex(
             if svg_data:
                 rel_path = f"{figure_rel_dir}/fig_{fig_counter}.svg"
                 figures.append((rel_path, svg_data))
+                width_spec = r"0.95\columnwidth" if tpl == "ieee" else r"0.88\linewidth"
                 lines.extend(
                     [
                         r"\begin{figure}[htbp]",
                         r"\centering",
                         rf"% Vector SVG exported to {rel_path} (convert to PDF/EPS or use svg package)",
-                        rf"\includegraphics[width=0.88\linewidth]{{{rel_path}}}",
+                        rf"\includegraphics[width={width_spec}]{{{rel_path}}}",
                         rf"\caption{{{caption}}}",
                         rf"\label{{fig:{region.id}}}",
                         r"\end{figure}",
@@ -223,6 +334,12 @@ def worksheet_to_latex(
             lines.append(rf"\subsection*{{{escape_latex(region.area_title or 'Область')}}}")
             lines.append("")
 
+    if tpl == "gost":
+        chk_tex = _render_gost_checks_table_latex(ws)
+        if chk_tex:
+            lines.append(chk_tex)
+            lines.append("")
+
     lines.append(r"\end{document}")
     lines.append("")
     return "\n".join(lines), figures
@@ -232,16 +349,18 @@ def export_latex(
     worksheet: Worksheet,
     out_path: str | pathlib.Path,
     *,
+    template: str = "article",
     export_figures: bool = True,
     auto_evaluate: bool = True,
 ) -> pathlib.Path:
-    """Export an OpenMath Worksheet to a `.tex` file and optional adjacent SVG figures."""
+    """Export an OpenMath Worksheet to a `.tex` file (`article`, `gost`, or `ieee`) and optional SVG figures."""
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
     fig_dir_name = f"{dst.stem}_figures"
 
     tex_source, figures = worksheet_to_latex(
         worksheet,
+        template=template,
         figure_rel_dir=fig_dir_name,
         auto_evaluate=auto_evaluate,
     )

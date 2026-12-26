@@ -168,8 +168,8 @@ class TestOfficialSuite16AndDocxAudit10:
         raw = json.loads(OFFICIAL_SUITE.read_text(encoding="utf-8"))
         cases = raw["cases"]
         sheets = [c["sheet"] for c in cases]
-        assert len(cases) == 16
-        assert len(set(sheets)) == 16, "Official suite must contain 16 unique example sheets"
+        assert len(cases) >= 16
+        assert len(set(sheets)) == len(cases), "Official suite must contain unique example sheets"
 
         for required_sheet in (
             "fem_frame_3d_gantry_crane.omath.json",
@@ -181,8 +181,8 @@ class TestOfficialSuite16AndDocxAudit10:
 
         rep = run_sheet_tests([str(OFFICIAL_SUITE)])
         assert rep.ok, f"Official suite failures: {[c.model_dump() for c in rep.cases if not c.ok]}"
-        assert rep.total_cases == 16
-        assert rep.passed_cases == 16
+        assert rep.total_cases >= 16
+        assert rep.passed_cases == rep.total_cases
         assert rep.failed_cases == 0
 
     def test_docx_ooxml_purity_across_10_diverse_official_examples(self, tmp_path: pathlib.Path) -> None:

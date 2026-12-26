@@ -93,7 +93,8 @@ def principal_stresses_3d(
     txy: Any,
     tyz: Any,
     tzx: Any,
-) -> dict[str, Any]:
+    field: Any = None,
+) -> Any:
     """Compute 3D principal stresses, invariants, von Mises, Tresca, and stress triaxiality."""
     ureg = get_ureg()
     vals, u_stress = _extract_stress_mpa((sxx, syy, szz, txy, tyz, tzx))
@@ -122,7 +123,7 @@ def principal_stresses_3d(
     tau_max = 0.5 * tresca
     triaxiality = (s_mean / vm) if vm > 1e-12 else 0.0
 
-    return {
+    out: dict[str, Any] = {
         "kind": "principal_stresses_3d",
         "sigma1": ureg.Quantity(s1, u_out),
         "sigma2": ureg.Quantity(s2, u_out),
@@ -136,6 +137,12 @@ def principal_stresses_3d(
         "triaxiality": float(triaxiality),
         "principal_directions": dirs,
     }
+    if field is not None and str(field).strip():
+        key = str(field).strip()
+        if key not in out:
+            raise ValueError(f"Unknown field '{key}' for principal_stresses_3d.")
+        return out[key]
+    return out
 
 
 def mohr_circle_2d(sxx: Any, syy: Any, txy: Any) -> dict[str, Any]:
@@ -163,7 +170,7 @@ def mohr_circle_2d(sxx: Any, syy: Any, txy: Any) -> dict[str, Any]:
     }
 
 
-def polygon_section_props(vertices_xy: Any) -> dict[str, Any]:
+def polygon_section_props(vertices_xy: Any, field: Any = None) -> Any:
     """Compute exact geometric section properties of an arbitrary simple closed polygon via Green's theorem.
 
     Returns `area`, `xc`, `yc`, `Ix`, `Iy`, `Ixy`, `I1`, `I2`, `theta_p` [deg],
@@ -229,7 +236,7 @@ def polygon_section_props(vertices_xy: Any) -> dict[str, Any]:
             return float(v)
         return ureg.Quantity(float(v), u_len ** p)
 
-    return {
+    out: dict[str, Any] = {
         "kind": "polygon_section_props",
         "n_vertices": int(pts.shape[0]),
         "area": _q(area, 2),
@@ -246,6 +253,12 @@ def polygon_section_props(vertices_xy: Any) -> dict[str, Any]:
         "ix": _q(ix_rad, 1),
         "iy": _q(iy_rad, 1),
     }
+    if field is not None and str(field).strip():
+        key = str(field).strip()
+        if key not in out:
+            raise ValueError(f"Unknown field '{key}' for polygon_section_props.")
+        return out[key]
+    return out
 
 
 def spline_arc_length(vx: Any, vy: Any) -> Any:

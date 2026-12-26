@@ -1,5 +1,5 @@
 {
-  "suite": "OpenMath Official Engineering Regression Suite (16 Cross-Domain Benchmarks)",
+  "suite": "OpenMath Official Engineering Regression Suite (20 Cross-Domain Benchmarks)",
   "cases": [
     {
       "name": "Steel I-Beam Bending (GOST 8239 / Sopromat)",
@@ -178,6 +178,57 @@
         { "var": "s_shell", "expected": 6.524, "unit": "mm", "rel_tol": 0.01 },
         { "var": "P_mawp", "expected": 2.8212, "unit": "MPa", "rel_tol": 0.01 },
         { "var": "k_safety_P", "min": 1.5, "max": 2.5 }
+      ]
+    },
+    {
+      "name": "Direct Seismic MDOF Dynamics (Newmark-beta + Rayleigh Damping)",
+      "sheet": "newmark_seismic_mdof_response.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "u_top", "expected": 33.9723, "unit": "mm", "rel_tol": 0.01 },
+        { "var": "u_sdof", "expected": 2.5355, "unit": "mm", "rel_tol": 0.01 },
+        { "var": "drift_max", "min": 0.001, "max": 0.01 }
+      ]
+    },
+    {
+      "name": "Aerospace ISA Atmosphere, Wing Aerodynamics & Orbital Mission",
+      "sheet": "aerospace_isa_and_orbital_mission.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "T_isa", "expected": 216.65, "unit": "K", "rel_tol": 0.005 },
+        { "var": "M_cruise", "expected": 0.8134, "rel_tol": 0.01 },
+        { "var": "dv_stage", "expected": 4852.31, "unit": "m/s", "rel_tol": 0.01 },
+        { "var": "v_orb", "expected": 7.6726, "unit": "km/s", "rel_tol": 0.01 }
+      ]
+    },
+    {
+      "name": "PV + Wind Hybrid Microgrid Energy Yield & LCOE",
+      "sheet": "pv_wind_hybrid_microgrid.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "P_pv", "expected": 55.1208, "unit": "kW", "rel_tol": 0.01 },
+        { "var": "P_wt", "expected": 49.632, "unit": "kW", "rel_tol": 0.01 },
+        { "var": "E_annual", "expected": 213382.68, "unit": "kWh", "rel_tol": 0.01 },
+        { "var": "CO2_saved", "expected": 96.0222, "unit": "t", "rel_tol": 0.01 }
+      ]
+    },
+    {
+      "name": "Multi-Story Building Seismic Response Spectrum (SP 14.13330)",
+      "sheet": "seismic_building_sp14_analysis.omath.json",
+      "checks_pass": true,
+      "min_grade": "A",
+      "strict_lint": true,
+      "assertions": [
+        { "var": "V_base", "expected": 319.7616, "unit": "kN", "rel_tol": 0.01 },
+        { "var": "M_over", "expected": 2601.40, "unit": "kN*m", "rel_tol": 0.01 },
+        { "var": "util_V", "min": 0.5, "max": 0.9 },
+        { "var": "k_overturn", "min": 1.5, "max": 3.5 }
       ]
     }
   ]
