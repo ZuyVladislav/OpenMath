@@ -365,6 +365,14 @@ def simplify_quantity(
     """Convert a quantity to target_unit or auto-simplify compound SI/USCS units."""
     ureg = get_ureg()
     if target_unit and target_unit.strip():
+        tu = target_unit.strip()
+        # In PTC Mathcad Prime, unitOverride `g` on an acceleration quantity means standard gravity (g_0), not gram.
+        if tu == "g":
+            try:
+                if q.dimensionality == (ureg.m / ureg.s ** 2).dimensionality:
+                    return ureg.Quantity(q.to("m / s**2").magnitude / 9.80665, ureg.dimensionless)
+            except Exception:
+                pass
         try:
             u = parse_unit(target_unit)
         except Exception:
@@ -389,6 +397,20 @@ def simplify_quantity(
         q_red = q.to_reduced_units()
     except Exception:
         q_red = q
+
+    # Collapse mixed USCS linear/area load units (e.g. `inch * plf` -> `lbf`, `inch * klf` -> `kip`)
+    u_str_red = str(q_red.units)
+    if any(tok in u_str_red for tok in ("plf", "klf", "psf", "ksf")):
+        try:
+            dim_chk = q_red.dimensionality
+            if dim_chk == ureg.N.dimensionality:
+                q_red = q_red.to("kip" if "klf" in u_str_red or "ksf" in u_str_red else "lbf")
+            elif dim_chk == ureg.Pa.dimensionality:
+                q_red = q_red.to("ksi" if "ksf" in u_str_red else "psi")
+            elif dim_chk == (ureg.N * ureg.m).dimensionality:
+                q_red = q_red.to("kip * ft" if "klf" in u_str_red else "lbf * ft")
+        except Exception:
+            pass
 
     if q_red.dimensionless:
         return q_red.to(ureg.dimensionless)

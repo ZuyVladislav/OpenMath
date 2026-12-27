@@ -963,6 +963,11 @@ def _transpile_mathcad_program(
             continue
         indent = len(raw) - len(raw.lstrip(" \t"))
         py_indent = " " * (4 + indent)
+        # Destructuring row assignment: `matrix([[a, b]]) ← rhs` -> `a, b = _om_unpack_row(rhs, 2)`
+        destr_row = re.match(
+            r"^matrix\s*\(\s*\[\s*\[([^\[\]]+)\]\s*\]\s*\)\s*(?:←|:=)\s*(.+)$",
+            stripped,
+        )
         # Matrix column/row slice assignment: `matcol(M, j) ← val` / `matrow(M, i) ← val`
         mc_m = re.match(
             r"^(matcol|matrow)\s*\(\s*([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*,\s*([^)]+)\)\s*(?:←|:=)\s*(.+)$",
@@ -973,7 +978,14 @@ def _transpile_mathcad_program(
             r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)\s*(?:←|:=)\s*(.+)$",
             stripped,
         )
-        if mc_m:
+        if destr_row:
+            names = [nm.strip() for nm in destr_row.group(1).split(",") if nm.strip()]
+            rhs_s = destr_row.group(2).strip()
+            if names and all(re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", nm) for nm in names):
+                line = f"{', '.join(names)} = __om_unpack_row__({rhs_s}, {len(names)})"
+            else:
+                line = stripped.replace("←", "=").replace(":=", "=")
+        elif mc_m:
             helper_nm = "__om_setcol__" if mc_m.group(1) == "matcol" else "__om_setrow__"
             arr_nm = mc_m.group(2).strip()
             idx_s = mc_m.group(3).strip()
@@ -1005,6 +1017,72 @@ def _transpile_mathcad_program(
     if invoke:
         out_lines.append(f"__result__ = {func_name}()")
     return "\n".join(out_lines) + "\n"
+
+
+def _om_unpack_row(val: Any, n: int) -> tuple[Any, ...]:
+    """Unpack a row/column vector or 1xN/Nx1 matrix into `n` scalars for Mathcad destructuring."""
+    if isinstance(val, pint.Quantity):
+        mag = val.magnitude
+        u = val.units
+        arr = np.asarray(mag).ravel()
+        return tuple(get_ureg().Quantity(arr[i].item() if isinstance(arr[i], np.generic) else arr[i], u) for i in range(n))
+    if isinstance(val, np.ndarray):
+        arr = val.ravel()
+        return tuple(arr[i].item() if isinstance(arr[i], np.generic) else arr[i] for i in range(n))
+    if isinstance(val, (list, tuple)):
+        flat: list[Any] = []
+        for el in val:
+            if isinstance(el, (list, tuple)):
+                flat.extend(el)
+            else:
+                flat.append(el)
+        return tuple(flat[i] for i in range(n))
+    return tuple(val for _ in range(n))
+
+
+def _ensure_conditional_locals_init(tree: ast.Module, outer_names: set[str]) -> None:
+    """In Mathcad programs, locals assigned only inside if/elif/else/loops default to 0 if read before assignment."""
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        params = {a.arg for a in node.args.args}
+        top_assigned: set[str] = set()
+        for stmt in node.body:
+            if isinstance(stmt, ast.Assign):
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        top_assigned.add(tgt.id)
+        cond_assigned: set[str] = set()
+        read_names: set[str] = set()
+        for stmt in node.body:
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
+                    read_names.add(sub.id)
+            if isinstance(stmt, (ast.If, ast.For, ast.While, ast.Try)):
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, ast.Assign):
+                        for tgt in sub.targets:
+                            if isinstance(tgt, ast.Name):
+                                cond_assigned.add(tgt.id)
+        # Initialize only variables assigned conditionally, also read, not params/top_assigned/outer/dunder
+        to_init = sorted(
+            nm
+            for nm in (cond_assigned & read_names)
+            if nm not in params
+            and nm not in top_assigned
+            and nm not in outer_names
+            and not nm.startswith("__")
+        )
+        if to_init:
+            init_stmts = [
+                ast.Assign(
+                    targets=[ast.Name(id=nm, ctx=ast.Store())],
+                    value=ast.Constant(value=0),
+                )
+                for nm in to_init
+            ]
+            node.body = init_stmts + node.body
+            ast.fix_missing_locations(node)
 
 
 def execute_program_block(
@@ -1042,6 +1120,7 @@ def execute_program_block(
     tree = _validate_python_ast(py_code)
     if region.program_lang == "mathcad":
         tree = _MathcadProgramRewriter(origin=origin).visit(tree)
+        _ensure_conditional_locals_init(tree, set(env.keys()))
         ast.fix_missing_locations(tree)
 
     # Prepare execution namespace with worksheet variables, math/numpy and unit helpers
@@ -1067,6 +1146,7 @@ def execute_program_block(
         "__om_setitem__": _om_prog_setitem,
         "__om_setcol__": lambda a, idx, v: _om_prog_setcol(a, idx, v, origin),
         "__om_setrow__": lambda a, idx, v: _om_prog_setrow(a, idx, v, origin),
+        "__om_unpack_row__": _om_unpack_row,
         "__om_getitem__": _om_prog_getitem,
         "__om_iter__": _om_iter_range,
         "__om_mul__": _om_prog_mul,

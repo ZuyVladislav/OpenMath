@@ -20,24 +20,35 @@ def _strip_quantity(val: Any) -> float:
     return float(val)
 
 
+def _safe_diff(lhs_v: Any, rhs_v: Any) -> Any:
+    """Subtract two constraint sides, allowing bare scalar 0 against a Pint Quantity."""
+    if isinstance(lhs_v, pint.Quantity) and not isinstance(rhs_v, pint.Quantity):
+        if isinstance(rhs_v, (int, float, np.number)) and float(rhs_v) == 0.0:
+            return lhs_v
+    if isinstance(rhs_v, pint.Quantity) and not isinstance(lhs_v, pint.Quantity):
+        if isinstance(lhs_v, (int, float, np.number)) and float(lhs_v) == 0.0:
+            return -rhs_v
+    return lhs_v - rhs_v
+
+
 def _eval_constraint_residual(
     constraint: str,
     eval_expr: Callable[[str, dict[str, Any]], Any],
     env: dict[str, Any],
 ) -> tuple[str, float]:
-    """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', or 'lhs >= rhs' returning (kind, normalized residual)."""
+    """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', 'lhs >= rhs', 'lhs < rhs', or 'lhs > rhs'."""
     s = constraint.strip()
-    for op in ("<=", ">=", "=="):
+    for op in ("<=", ">=", "==", "<", ">"):
         if op in s:
             lhs_s, rhs_s = s.split(op, 1)
             lhs_v = eval_expr(lhs_s.strip(), env)
             rhs_v = eval_expr(rhs_s.strip(), env)
-            diff = lhs_v - rhs_v
-            scale = max(1.0, abs(_strip_quantity(rhs_v)), abs(_strip_quantity(lhs_v)) * 0.0)
-            val = (_strip_quantity(diff)) / scale
-            if op == "<=":
+            diff = _safe_diff(lhs_v, rhs_v)
+            scale = max(1.0, abs(_strip_quantity(rhs_v)))
+            val = _strip_quantity(diff) / scale
+            if op in ("<=", "<"):
                 return ("ineq", -val)  # scipy SLSQP expects >= 0
-            if op == ">=":
+            if op in (">=", ">"):
                 return ("ineq", val)
             return ("eq", val)
 
@@ -45,7 +56,7 @@ def _eval_constraint_residual(
         lhs_s, rhs_s = s.split("=", 1)
         lhs_v = eval_expr(lhs_s.strip(), env)
         rhs_v = eval_expr(rhs_s.strip(), env)
-        diff = lhs_v - rhs_v
+        diff = _safe_diff(lhs_v, rhs_v)
         scale = max(1.0, abs(_strip_quantity(rhs_v)))
         return ("eq", _strip_quantity(diff) / scale)
 
@@ -65,13 +76,23 @@ def execute_solve_block(
     if not targets:
         raise ValueError("Solve block requires at least one target variable.")
 
+    # Evaluate non-target Guess/Given local definitions into a scoped base env
+    local_base = dict(env)
+    for gvar, gexpr in region.guesses.items():
+        if gvar in targets or not str(gexpr).strip():
+            continue
+        try:
+            local_base[gvar] = eval_expr(str(gexpr), local_base)
+        except Exception:
+            pass
+
     guess_units: dict[str, pint.Unit | None] = {}
     x0: list[float] = []
     for var in targets:
         if var in region.guesses and str(region.guesses[var]).strip():
-            gval = eval_expr(str(region.guesses[var]), env)
-        elif var in env:
-            gval = env[var]
+            gval = eval_expr(str(region.guesses[var]), local_base)
+        elif var in local_base:
+            gval = local_base[var]
         else:
             gval = 1.0
         if isinstance(gval, pint.Quantity):
@@ -82,7 +103,7 @@ def execute_solve_block(
             x0.append(float(gval))
 
     def _build_env(vec: np.ndarray) -> dict[str, Any]:
-        local = dict(env)
+        local = dict(local_base)
         for i, var in enumerate(targets):
             u = guess_units[var]
             local[var] = ureg.Quantity(float(vec[i]), u) if u is not None else float(vec[i])

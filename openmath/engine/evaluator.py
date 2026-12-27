@@ -38,6 +38,7 @@ from openmath.units import (
     format_unit_short,
     get_ureg,
     make_quantity,
+    normalize_unit_expr,
     parse_unit,
     simplify_quantity,
     unit_to_latex,
@@ -60,20 +61,33 @@ def _strip_if_dimensionless(val: Any) -> Any:
 
 
 def _math_unary(fn, x):
+    import cmath
+
     if isinstance(x, pint.Quantity):
         if fn in (math.sin, math.cos, math.tan):
             mag = x.to("rad").magnitude
             if isinstance(mag, np.ndarray):
                 return getattr(np, fn.__name__)(mag)
+            if isinstance(mag, complex):
+                cfn = getattr(cmath, fn.__name__, None)
+                return cfn(mag) if cfn is not None else fn(mag.real)
             return float(fn(float(mag)))
         if x.dimensionless:
             mag = x.to(get_ureg().dimensionless).magnitude
             if isinstance(mag, np.ndarray):
                 return getattr(np, fn.__name__)(mag)
+            if isinstance(mag, complex):
+                cfn = getattr(cmath, fn.__name__, None)
+                return cfn(mag) if cfn is not None else fn(mag.real)
             return float(fn(float(mag)))
         raise pint.DimensionalityError(x.units, "dimensionless")
     if isinstance(x, np.ndarray):
         return getattr(np, fn.__name__)(x)
+    if isinstance(x, complex):
+        cfn = getattr(cmath, fn.__name__, None)
+        if cfn is not None:
+            return cfn(x)
+        return fn(x.real)
     return float(fn(float(x)))
 
 
@@ -1478,6 +1492,19 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "Heaviside": sp.Heaviside,
         "summation": lambda expr_s_, var_s_, a_s_, b_s_: sp.Sum(expr_s_, (var_s_, a_s_, b_s_)).doit(),
         "mproduct": lambda expr_s_, var_s_, a_s_, b_s_: sp.Product(expr_s_, (var_s_, a_s_, b_s_)).doit(),
+        "diff": lambda expr_s_, var_s_, at_or_var=None, order_s_=None: (
+            (
+                sp.diff(expr_s_, var_s_, int(order_s_))
+                if (at_or_var == var_s_ or at_or_var is None)
+                else sp.diff(expr_s_, var_s_, int(order_s_)).subs(var_s_, at_or_var)
+            )
+            if order_s_ is not None
+            else (
+                sp.diff(expr_s_, var_s_).subs(var_s_, at_or_var)
+                if (at_or_var is not None and at_or_var != var_s_)
+                else sp.diff(expr_s_, var_s_)
+            )
+        ),
         "integrate": lambda expr_s_, var_s_, a_s_=None, b_s_=None: (
             sp.integrate(expr_s_, var_s_) if a_s_ is None else sp.integrate(expr_s_, (var_s_, a_s_, b_s_))
         ),
@@ -1722,8 +1749,8 @@ def _format_value(
 ) -> tuple[Any, str, str, str]:
     """Return (json_value, display_value, unit_short, result_latex)."""
     if isinstance(val, pint.Quantity):
-        # Handle scaled Mathcad unitOverride like "(10)**(-34) * (kg * (m)**(2)) / (s)"
-        if target_unit and any(ch in target_unit for ch in ("(", "**", "10^")):
+        # Handle scaled Mathcad unitOverride like "(10)**(-34) * (kg * (m)**(2)) / (s)" or "((1) * 0.01)"
+        if target_unit and any(ch in target_unit for ch in ("(", "**", "10^", "%")):
             try:
                 scale_q = _eval_ast_expr(preprocess_expression(target_unit, set()), env or {}, set())
                 if isinstance(scale_q, pint.Quantity):
@@ -1733,6 +1760,14 @@ def _format_value(
                     val_tex = _scalar_to_latex(fmag, precision)
                     jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
                     return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
+                if val.dimensionless and isinstance(scale_q, (int, float, np.number)) and not isinstance(scale_q, bool):
+                    sv = float(scale_q)
+                    if sv != 0.0 and math.isfinite(sv):
+                        fmag = float(val.to(get_ureg().dimensionless).magnitude) / sv
+                        disp = _format_scalar(fmag, precision)
+                        val_tex = _scalar_to_latex(fmag, precision)
+                        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                        return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
             except Exception:
                 pass
         q = simplify_quantity(val, target_unit, si_base_default=si_base_default, unit_system=unit_system)
@@ -1825,6 +1860,16 @@ def _format_value(
 
     if isinstance(val, (int, float, np.number)):
         fval = float(val)
+        if target_unit and target_unit.strip() in ("deg", "°", "grad", "arcmin", "arcsec"):
+            try:
+                q_ang = get_ureg().Quantity(fval, "rad").to(normalize_unit_expr(target_unit))
+                fmag = float(q_ang.magnitude)
+                disp = _format_scalar(fmag, precision)
+                u_short = format_unit_short(q_ang.units)
+                jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                return jval, disp, u_short, f"{_scalar_to_latex(fmag, precision)}\\,{unit_to_latex(q_ang.units)}"
+            except Exception:
+                pass
         if target_unit and any(ch in target_unit for ch in ("(", "**", "10^", "%")):
             try:
                 scale_raw = _eval_ast_expr(preprocess_expression(target_unit, set()), env or {}, set())
@@ -2683,6 +2728,10 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 for k, v in solved_env.items():
                     env[k] = v
                     defined_vars.add(k)
+                if region.alias and len(solved_env) == 1:
+                    only_val = next(iter(solved_env.values()))
+                    env[region.alias] = only_val
+                    defined_vars.add(region.alias)
                 disp_parts = [
                     f"{k} = {info['display']} {info['unit']}".strip()
                     for k, info in summary.items()
