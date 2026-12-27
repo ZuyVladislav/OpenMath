@@ -952,6 +952,88 @@
         }
       }
     },
+    "/api/bridge/info": {
+      "get": {
+        "summary": "Api Bridge Info",
+        "operationId": "api_bridge_info_api_bridge_info_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Bridge Info Api Bridge Info Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bridge/sync": {
+      "post": {
+        "summary": "Api Bridge Sync",
+        "operationId": "api_bridge_sync_api_bridge_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Bridge Sync Api Bridge Sync Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/plugins": {
+      "get": {
+        "summary": "Api Plugins List",
+        "operationId": "api_plugins_list_api_plugins_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Plugins List Api Plugins Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/import/smath": {
       "post": {
         "summary": "Api Import Smath",
