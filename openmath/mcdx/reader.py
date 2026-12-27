@@ -783,7 +783,7 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
         elif btag in ("then", "else", "otherwise", "body"):
             for sub in body_el:
                 _emit_body(sub, body_indent)
-        elif btag in ("if", "for", "while", "localDefine", "return", "tryCatch", "tryOnError", "onError", "try"):
+        elif btag in ("if", "for", "while", "localDefine", "return", "tryCatch", "tryOnError", "onError", "try", "break", "continue"):
             lines.extend(_parse_program_node_stmt(body_el, body_indent))
         else:
             s = _parse_ml_node(body_el).strip()
@@ -801,6 +801,10 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
             sub_lines.append(f"{spad}{_parse_ml_node(ch[0])} ← {_parse_ml_node(ch[1])}")
         elif tag == "return" and ch:
             sub_lines.append(f"{spad}return {_parse_ml_node(ch[0])}")
+        elif tag == "break":
+            sub_lines.append(f"{spad}break")
+        elif tag == "continue":
+            sub_lines.append(f"{spad}continue")
         elif tag == "if" and len(ch) >= 2:
             tags_in = [localname(c.tag) for c in ch]
             tags_in_low = [t.lower() for t in tags_in]
@@ -860,7 +864,7 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
                         sub_lines.extend(lines[before:])
                         del lines[before:]
                     elif etag.lower() in ("elseif", "alsoif") and len(extra) >= 2:
-                        kw = "elif" if etag.lower() == "elseif" else "if"
+                        kw = "elif" if (etag.lower() == "elseif" or has_trailing_else) else "if"
                         sub_lines.append(f"{spad}{kw} {_parse_ml_node(extra[0])}")
                         before = len(lines)
                         _emit_body(extra[1], cur_indent + 4)
