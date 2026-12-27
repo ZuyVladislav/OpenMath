@@ -281,20 +281,59 @@ def _promote_zero_with_units(args: tuple[Any, ...]) -> tuple[Any, ...]:
     return tuple(out)
 
 
-def _mc_min(*args):
+def _flatten_to_scalars(obj: Any) -> list[Any]:
+    """Recursively flatten nested ndarrays/lists (including object arrays of Quantities) into scalar items."""
+    out: list[Any] = []
+    stack: list[Any] = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, pint.Quantity):
+            mag = cur.magnitude
+            if isinstance(mag, np.ndarray) and mag.ndim > 0:
+                u = cur.units
+                for m in mag.ravel():
+                    out.append(get_ureg().Quantity(float(m), u) if not isinstance(m, (pint.Quantity, np.ndarray)) else m)
+            elif isinstance(mag, np.ndarray):
+                out.append(get_ureg().Quantity(float(mag.item()), cur.units))
+            else:
+                out.append(cur)
+        elif isinstance(cur, np.ndarray):
+            if cur.ndim == 0:
+                stack.append(cur.item())
+            else:
+                for item in reversed(list(cur.ravel())):
+                    stack.append(item)
+        elif isinstance(cur, (list, tuple)):
+            for item in reversed(cur):
+                stack.append(item)
+        else:
+            out.append(cur)
+    return out
+
+
+def _reduce_extrema(args: tuple[Any, ...], *, is_max: bool) -> Any:
+    op_scalar = max if is_max else min
+    op_np = np.max if is_max else np.min
+    op_elem = np.maximum if is_max else np.minimum
     if len(args) == 1:
         a = _pack_homogeneous_object_array(args[0]) if isinstance(args[0], np.ndarray) else args[0]
         if isinstance(a, pint.Quantity):
-            return get_ureg().Quantity(float(np.min(a.magnitude)), a.units)
-        arr = np.asarray(a)
+            return get_ureg().Quantity(float(op_np(a.magnitude)), a.units)
+        arr = np.asarray(a) if not isinstance(a, (list, tuple)) else np.asarray(a, dtype=object)
         if arr.dtype == object:
-            flat = list(arr.ravel())
+            flat = _flatten_to_scalars(arr)
+            if not flat:
+                raise ValueError("Cannot compute min/max of empty array")
             q_items = [x for x in flat if isinstance(x, pint.Quantity)]
             if q_items and all(isinstance(x, pint.Quantity) or _is_bare_zero(x) for x in flat):
                 u0 = q_items[0].units
-                return get_ureg().Quantity(min(float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat), u0)
-            return min(flat)
-        return float(np.min(np.asarray(a, dtype=float)))
+                vals = [float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat]
+                return get_ureg().Quantity(op_scalar(vals), u0)
+            nums = [float(x.real if isinstance(x, complex) else x) for x in flat if isinstance(x, (int, float, np.number, complex))]
+            if len(nums) == len(flat):
+                return op_scalar(nums)
+            return op_scalar(flat)
+        return float(op_np(np.asarray(a, dtype=float)))
     norm_args = _promote_zero_with_units(
         tuple(_pack_homogeneous_object_array(x) if isinstance(x, np.ndarray) else x for x in args)
     )
@@ -304,51 +343,24 @@ def _mc_min(*args):
             u0 = norm_args[0].units
             acc = norm_args[0].magnitude
             for x in norm_args[1:]:
-                acc = np.minimum(acc, x.to(u0).magnitude)
+                acc = op_elem(acc, x.to(u0).magnitude)
             return get_ureg().Quantity(acc, u0)
         acc = norm_args[0].magnitude if isinstance(norm_args[0], pint.Quantity) else norm_args[0]
         for x in norm_args[1:]:
-            acc = np.minimum(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
+            acc = op_elem(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
         return acc
     if all(isinstance(x, pint.Quantity) for x in norm_args):
         u0 = norm_args[0].units
-        return get_ureg().Quantity(min(float(x.to(u0).magnitude) for x in norm_args), u0)
-    return min(norm_args)
+        return get_ureg().Quantity(op_scalar(float(x.to(u0).magnitude) for x in norm_args), u0)
+    return op_scalar(norm_args)
+
+
+def _mc_min(*args):
+    return _reduce_extrema(args, is_max=False)
 
 
 def _mc_max(*args):
-    if len(args) == 1:
-        a = _pack_homogeneous_object_array(args[0]) if isinstance(args[0], np.ndarray) else args[0]
-        if isinstance(a, pint.Quantity):
-            return get_ureg().Quantity(float(np.max(a.magnitude)), a.units)
-        arr = np.asarray(a)
-        if arr.dtype == object:
-            flat = list(arr.ravel())
-            q_items = [x for x in flat if isinstance(x, pint.Quantity)]
-            if q_items and all(isinstance(x, pint.Quantity) or _is_bare_zero(x) for x in flat):
-                u0 = q_items[0].units
-                return get_ureg().Quantity(max(float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat), u0)
-            return max(flat)
-        return float(np.max(np.asarray(a, dtype=float)))
-    norm_args = _promote_zero_with_units(
-        tuple(_pack_homogeneous_object_array(x) if isinstance(x, np.ndarray) else x for x in args)
-    )
-    has_arr = any(isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) for x in norm_args)
-    if has_arr:
-        if all(isinstance(x, pint.Quantity) for x in norm_args):
-            u0 = norm_args[0].units
-            acc = norm_args[0].magnitude
-            for x in norm_args[1:]:
-                acc = np.maximum(acc, x.to(u0).magnitude)
-            return get_ureg().Quantity(acc, u0)
-        acc = norm_args[0].magnitude if isinstance(norm_args[0], pint.Quantity) else norm_args[0]
-        for x in norm_args[1:]:
-            acc = np.maximum(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
-        return acc
-    if all(isinstance(x, pint.Quantity) for x in norm_args):
-        u0 = norm_args[0].units
-        return get_ureg().Quantity(max(float(x.to(u0).magnitude) for x in norm_args), u0)
-    return max(norm_args)
+    return _reduce_extrema(args, is_max=True)
 
 
 def _mc_log(x, base=None):
@@ -989,8 +1001,8 @@ def _eval_calculus_calls(
             le_int = dict(env)
 
             def _f(xv: float) -> float:
-                if (time.monotonic() - t0_quad) > 2.0:
-                    raise RuntimeError("Numerical integral exceeded 2.0s time budget")
+                if (time.monotonic() - t0_quad) > 0.9:
+                    raise TimeoutError("Numerical integral exceeded 0.9s time budget")
                 le_int[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
                 try:
                     yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
@@ -998,7 +1010,29 @@ def _eval_calculus_calls(
                     return 0.0
                 return float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
 
-            val, _err = sp_integrate.quad(_f, a_num, b_num, limit=40)
+            try:
+                import warnings as _warnings
+                with _warnings.catch_warnings():
+                    _warnings.simplefilter("ignore")
+                    val, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
+            except TimeoutError:
+                # Fast bounded composite Simpson fallback for strongly oscillatory integrands
+                xs = np.linspace(a_num, b_num, 401)
+                ys = np.zeros_like(xs)
+                t0_simp = time.monotonic()
+                for idx_i, xv in enumerate(xs):
+                    if (time.monotonic() - t0_simp) > 0.4:
+                        xs = xs[: max(idx_i, 3)]
+                        ys = ys[: max(idx_i, 3)]
+                        break
+                    le_int[var_name] = ureg.Quantity(float(xv), x_unit) if x_unit is not None else float(xv)
+                    try:
+                        yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
+                        ym = float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
+                        ys[idx_i] = ym if math.isfinite(ym) else 0.0
+                    except (ZeroDivisionError, ValueError, OverflowError):
+                        ys[idx_i] = 0.0
+                val = float(sp_integrate.simpson(ys, x=xs))
             if y_unit is not None and x_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, y_unit * x_unit))
             if y_unit is not None:
@@ -2823,9 +2857,11 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 for k, v in solved_env.items():
                     env[k] = v
                     defined_vars.add(k)
-                if region.alias and len(solved_env) == 1:
-                    only_val = next(iter(solved_env.values()))
-                    env[region.alias] = only_val
+                if region.alias and solved_env:
+                    vals = [solved_env[t] for t in region.targets if t in solved_env]
+                    if not vals:
+                        vals = list(solved_env.values())
+                    env[region.alias] = vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
                     defined_vars.add(region.alias)
                 disp_parts = [
                     f"{k} = {info['display']} {info['unit']}".strip()

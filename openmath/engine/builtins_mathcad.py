@@ -179,6 +179,17 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         arrb_obj = np.asarray(rawb)
         if arrA_obj.dtype == object or arrb_obj.dtype == object:
             # Heterogeneous Quantity matrix/vector (e.g. structural stiffness matrices mixing N/m, N, N*m)
+            def _to_scalar_float(val: Any) -> float:
+                if isinstance(val, np.ndarray):
+                    if val.size == 1:
+                        return _to_scalar_float(val.item())
+                    raise ValueError(f"Expected scalar in lsolve, got array with shape {val.shape}")
+                if isinstance(val, pint.Quantity):
+                    return _to_scalar_float(val.magnitude)
+                if isinstance(val, complex):
+                    return float(val.real) if abs(val.imag) < 1e-12 else float(val)
+                return float(val)
+
             n = arrA_obj.shape[0]
             a_si = np.zeros((n, n), dtype=float)
             a_units: list[list[pint.Unit | None]] = [[None] * n for _ in range(n)]
@@ -187,14 +198,14 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                     el = arrA_obj[r_i, c_i]
                     if isinstance(el, pint.Quantity):
                         el_b = el.to_base_units()
-                        a_si[r_i, c_i] = float(el_b.magnitude)
+                        a_si[r_i, c_i] = _to_scalar_float(el_b.magnitude)
                         a_units[r_i][c_i] = el_b.units
                     elif uA is not None:
-                        q_b = ureg.Quantity(float(el), uA).to_base_units()
-                        a_si[r_i, c_i] = float(q_b.magnitude)
+                        q_b = ureg.Quantity(_to_scalar_float(el), uA).to_base_units()
+                        a_si[r_i, c_i] = _to_scalar_float(q_b.magnitude)
                         a_units[r_i][c_i] = q_b.units
                     else:
-                        a_si[r_i, c_i] = float(el)
+                        a_si[r_i, c_i] = _to_scalar_float(el)
             b_flat = arrb_obj.ravel()
             b_si = np.zeros(n, dtype=float)
             b_units: list[pint.Unit | None] = [None] * n
@@ -202,14 +213,14 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 el = b_flat[r_i]
                 if isinstance(el, pint.Quantity):
                     el_b = el.to_base_units()
-                    b_si[r_i] = float(el_b.magnitude)
+                    b_si[r_i] = _to_scalar_float(el_b.magnitude)
                     b_units[r_i] = el_b.units
                 elif ub is not None:
-                    q_b = ureg.Quantity(float(el), ub).to_base_units()
-                    b_si[r_i] = float(q_b.magnitude)
+                    q_b = ureg.Quantity(_to_scalar_float(el), ub).to_base_units()
+                    b_si[r_i] = _to_scalar_float(q_b.magnitude)
                     b_units[r_i] = q_b.units
                 else:
-                    b_si[r_i] = float(el)
+                    b_si[r_i] = _to_scalar_float(el)
             x_si = np.linalg.solve(a_si, b_si)
             # Infer each x[j] unit prioritizing the diagonal equation (r_i == c_i) first
             # (crucial for structural stiffness matrices where off-diagonals couple force/moment DOFs).
@@ -1549,6 +1560,18 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "IsScalar": is_scalar_fn,
         "IsArray": is_array_fn,
         "IsString": is_string_fn,
+        "isstring": is_string_fn,
+        "search": lambda s, sub, pos=origin: (
+            (lambda idx: (idx + origin) if idx >= 0 else -1)(
+                str(s).find(str(sub), max(0, int(round(float(_strip_dimless(pos)))) - origin))
+            )
+        ),
+        "substr": lambda s, pos, length_n: str(s)[
+            max(0, int(round(float(_strip_dimless(pos)))) - origin) : max(0, int(round(float(_strip_dimless(pos)))) - origin) + max(0, int(round(float(_strip_dimless(length_n)))))
+        ],
+        "strlen": lambda s: len(str(s)),
+        "num2str": lambda x: str(_strip_dimless(x)),
+        "str2num": lambda s: float(str(s).strip().replace(",", ".")),
         "vhlookup": vhlookup_fn,
         "cvar": cvar_fn,
         "Rank": rank_stat_fn,

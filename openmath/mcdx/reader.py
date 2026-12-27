@@ -908,6 +908,8 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
 
 def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: float, y_mm: float, w_mm: float) -> Region:
     """Translate a Mathcad Prime <ws:solveblock> into a native OpenMath Solve Block Region."""
+    import re as _re
+
     guesses: dict[str, str] = {}
     constraints: list[str] = []
     targets: list[str] = []
@@ -925,30 +927,39 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         expr = _parse_ml_node(math_els[0][0]).strip()
         if not expr:
             continue
+        # Strip trailing symbolic evaluation result (`-> ...`) when classifying and extracting solver calls
+        expr_core = expr.split("->", 1)[0].strip() if "->" in expr else expr
+        if not cat:
+            low_core = expr_core.lower()
+            if _re.search(r"\b(?:find|minimize|maximize|minerr)\s*\(", low_core):
+                cat = "solver"
+            elif ":=" in expr_core:
+                cat = "guess"
+            elif any(op in expr_core for op in ("==", "<=", ">=", "=", "<", ">")):
+                cat = "constraint"
         if "guess" in cat:
-            if ":=" in expr:
-                k, v = expr.split(":=", 1)
+            if ":=" in expr_core:
+                k, v = expr_core.split(":=", 1)
                 guesses[k.strip()] = v.strip()
         elif "constraint" in cat:
-            constraints.append(expr.replace("==", "="))
+            constraints.append(expr_core.replace("==", "="))
         elif "solver" in cat:
-            low = expr.lower()
+            low = expr_core.lower()
             if "minimize" in low:
                 mode = "minimize"
             elif "maximize" in low:
                 mode = "maximize"
             uo = _extract_unit_override(math_els[0])
-            import re as _re
-            if ":=" in expr:
-                lhs_s = expr.split(":=", 1)[0].strip()
+            if ":=" in expr_core:
+                lhs_s = expr_core.split(":=", 1)[0].strip()
                 fm = _re.match(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs_s)
                 if fm:
                     func_name = fm.group(1)
                     func_params = [p.strip() for p in fm.group(2).split(",") if p.strip()]
                 elif _re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", lhs_s):
                     solve_alias = lhs_s
-            # Extract target variable names inside Find(x, y) (supporting __om_unit__("V") wrappers)
-            m = _re.search(r"(?:find|minimize|maximize)\s*\((.+)\)\s*$", expr, _re.IGNORECASE)
+            # Extract target variable names inside Find/Minimize/Maximize/Minerr(x, y)
+            m = _re.search(r"(?:find|minimize|maximize|minerr)\s*\((.+)\)\s*$", expr_core, _re.IGNORECASE)
             if m:
                 raw_args = m.group(1).strip()
                 # Split by top-level commas respecting nested parens
@@ -981,6 +992,10 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
 
     if not targets:
         targets = list(guesses.keys())
+    guess_candidates = targets[1:] if (mode in ("minimize", "maximize") and len(targets) >= 2) else targets
+    for t_name in guess_candidates:
+        if t_name not in guesses and _re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", t_name):
+            guesses[t_name] = "1"
 
     return Region(
         id=f"r{reg_id}",
@@ -989,7 +1004,7 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         x=x_mm,
         y=y_mm,
         width=w_mm,
-        alias=locals().get("solve_alias"),
+        alias=solve_alias,
         solve_mode=mode,  # type: ignore[arg-type]
         solve_func_name=func_name,
         solve_func_params=func_params,
@@ -998,6 +1013,87 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         targets=targets,
         target_units=target_units,
     )
+
+
+def _extract_cached_include_regions(
+    zf: zipfile.ZipFile,
+    part_path: str,
+    *,
+    parent_id: str,
+    page_num: int,
+    x_mm: float,
+    y_mm: float,
+    w_mm: float,
+    visited: set[str],
+) -> list[Region]:
+    """Extract definitions from an embedded Mathcad Prime `<cachedWorksheet>` include part."""
+    out: list[Region] = []
+    try:
+        inc_root = etree.fromstring(zf.read(part_path))
+    except Exception:
+        return out
+    regs_containers = inc_root.xpath("./*[local-name()='regions']")
+    if not regs_containers:
+        return out
+    seq = 0
+    for reg_el, _top_px in _iter_regions(regs_containers[0]):
+        sub_spec = reg_el.xpath("./*[local-name()='spec-table']")
+        if sub_spec:
+            for m_col in sub_spec[0].xpath("./*[local-name()='math']"):
+                mc = list(m_col)
+                if not mc:
+                    continue
+                if (m_col.get("disable-calc") or "").strip().lower() in ("true", "1"):
+                    continue
+                expr_col = _parse_ml_node(mc[0]).strip()
+                if not expr_col:
+                    continue
+                out.append(
+                    Region(
+                        id=f"r{parent_id}_inc{seq}",
+                        kind="math",
+                        page=page_num,
+                        x=round(x_mm + 0.001 * seq, 4),
+                        y=round(y_mm + 0.0001 * seq, 5),
+                        width=w_mm,
+                        expression=expr_col,
+                        latex=expr_to_latex(expr_col),
+                        operator="define",
+                        result_unit=_extract_unit_override(m_col),
+                    )
+                )
+                seq += 1
+            continue
+        sub_math = reg_el.xpath("./*[local-name()='math']")
+        if sub_math:
+            m_el = sub_math[0]
+            if (m_el.get("disable-calc") or "").strip().lower() in ("true", "1"):
+                continue
+            mc = list(m_el)
+            if not mc:
+                continue
+            rtag = localname(mc[0].tag)
+            if rtag not in ("define", "globalDefine"):
+                continue
+            expr_m = _parse_ml_node(mc[0]).strip()
+            if not expr_m:
+                continue
+            out.append(
+                Region(
+                    id=f"r{parent_id}_inc{seq}",
+                    kind="math",
+                    page=page_num,
+                    x=round(x_mm + 0.001 * seq, 4),
+                    y=round(y_mm + 0.0001 * seq, 5),
+                    width=w_mm,
+                    expression=expr_m,
+                    latex=expr_to_latex(expr_m),
+                    operator="define",
+                    result_unit=_extract_unit_override(m_el),
+                )
+            )
+            seq += 1
+    return out
 
 
 def _read_header_footer_text(zf: zipfile.ZipFile, part_name: str, rels_name: str) -> str:
@@ -1425,6 +1521,28 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             excel_outputs=excel_outputs,
                         )
                     )
+                continue
+
+            # Embedded cached Include Worksheet (<ws:reference item-idref="..."/> -> mathcad/include/*.xml)
+            ref_els = reg_el.xpath("./*[local-name()='reference' or local-name()='include']")
+            if ref_els:
+                ref_id = ref_els[0].get("item-idref") or ""
+                if ref_id and ref_id in rels:
+                    inc_part = rels[ref_id].lstrip("/")
+                    if inc_part not in zf.namelist() and f"mathcad/{inc_part}" in zf.namelist():
+                        inc_part = f"mathcad/{inc_part}"
+                    if inc_part in zf.namelist():
+                        inc_regions = _extract_cached_include_regions(
+                            zf,
+                            inc_part,
+                            parent_id=rid_attr,
+                            page_num=page_num,
+                            x_mm=x_mm,
+                            y_mm=y_mm,
+                            w_mm=w_mm,
+                            visited={inc_part},
+                        )
+                        regions.extend(inc_regions)
                 continue
 
             # Native Mathcad Prime Table (<ws:spec-table>) -> column <math><ml:define> definitions
