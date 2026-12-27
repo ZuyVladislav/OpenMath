@@ -67,6 +67,9 @@ UNIT_ALIASES: dict[str, str] = {
     "кГц": "kHz",
     "МГц": "MHz",
     "об": "turn",
+    "rev": "turn",
+    "revolution": "turn",
+    "revolutions": "turn",
     "rpm": "rpm",
     # Angle
     "рад": "rad",
@@ -185,7 +188,7 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
     "J", "kJ", "MJ", "GJ", "Wh", "kWh", "cal", "kcal", "Btu", "BTU", "eV",
     "mW", "W", "kW", "MW", "GW", "hp", "kVA", "MVA",
     "Hz", "kHz", "MHz", "GHz", "rpm",
-    "rad", "deg", "turn",
+    "rad", "deg", "turn", "rev",
     "L", "mL", "gal",
     "acre", "hectare", "ha",
     "K", "degC", "degF", "delta_degC", "delta_degF", "degR",

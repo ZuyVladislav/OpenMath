@@ -191,6 +191,8 @@ def _extract_id_text(el: etree._Element) -> str:
         return u_norm
     if lbl == "CONSTANT" and name in _CONSTANT_LABEL_MAP:
         return _CONSTANT_LABEL_MAP[name]
+    if lbl == "VARIABLE" and (el.get("label-is-contextual") or "").lower() == "true" and name == "g":
+        return "g_0"
     if name == "∞":
         return "inf"
     if name == "%":
