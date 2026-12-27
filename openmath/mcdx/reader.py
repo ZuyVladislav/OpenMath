@@ -191,8 +191,6 @@ def _extract_id_text(el: etree._Element) -> str:
         return u_norm
     if lbl == "CONSTANT" and name in _CONSTANT_LABEL_MAP:
         return _CONSTANT_LABEL_MAP[name]
-    if lbl == "VARIABLE" and (el.get("label-is-contextual") or "").lower() == "true" and name == "g":
-        return "g_0"
     if name == "∞":
         return "inf"
     if name == "%":
@@ -1303,8 +1301,19 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             )
                             emitted_outputs += 1
 
-                    # If the component has live inputs bound to worksheet variables, emit reactive table region
+                    # Verify whether our pure-Python Excel evaluator can execute every formula cleanly.
+                    # If not (e.g. legacy volatile/unsupported Excel functions), fall back to cached `<v>` outputs.
+                    can_recalc_live = False
                     if excel_inputs and excel_outputs:
+                        try:
+                            from openmath.engine.excel_component import recalculate_embedded_xlsx as _xl_probe
+
+                            _probe = _xl_probe(xlsx_bytes, inputs=None, outputs=excel_outputs)
+                            can_recalc_live = not _probe["errors"]
+                        except Exception:
+                            can_recalc_live = False
+
+                    if can_recalc_live:
                         hdrs = [str(c) for c in rows_xl[0]] if rows_xl else ["Col1"]
                         body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
                         regions.append(
@@ -1324,6 +1333,76 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             )
                         )
                         emitted_outputs += 1
+                    else:
+                        for sub_i, m_sub in enumerate(ex_el.xpath(".//*[local-name()='math']")):
+                            m_ch = list(m_sub)
+                            if not m_ch or localname(m_ch[0].tag) not in ("define", "globalDefine"):
+                                continue
+                            expr_sub = _parse_ml_node(m_ch[0]).strip()
+                            if ":=" not in expr_sub:
+                                continue
+                            lhs_sub, rhs_sub = [p.strip() for p in expr_sub.split(":=", 1)]
+                            if lhs_sub.lower().startswith("excel[") or "excel[" not in rhs_sub.lower():
+                                continue
+
+                            def _sub_excel_ref_fb(match: re.Match[str]) -> str:
+                                raw_spec = match.group(1).strip()
+                                sh_name: str = ""
+                                c_rng = raw_spec
+                                if "!" in raw_spec:
+                                    sh_name, c_rng = raw_spec.split("!", 1)
+                                    sh_name = sh_name.strip().strip("'\"")
+                                try:
+                                    cell_rows = read_xlsx_rows(xlsx_bytes, sheet=sh_name, cell_range=c_rng)
+                                except Exception:
+                                    return "0"
+                                if not cell_rows:
+                                    return "0"
+                                if len(cell_rows) == 1 and len(cell_rows[0]) == 1:
+                                    v = cell_rows[0][0]
+                                    if isinstance(v, (int, float)):
+                                        return repr(float(v))
+                                    return "0" if v == "" else json.dumps(str(v))
+                                row_lits = [
+                                    "["
+                                    + ", ".join(
+                                        repr(float(v)) if isinstance(v, (int, float)) else ("0" if v == "" else json.dumps(str(v)))
+                                        for v in r_vals
+                                    )
+                                    + "]"
+                                    for r_vals in cell_rows
+                                ]
+                                return "matrix([" + ", ".join(row_lits) + "])"
+
+                            resolved_fb = re.sub(
+                                r'excel\["([^"]+)"\]',
+                                _sub_excel_ref_fb,
+                                rhs_sub,
+                                flags=re.IGNORECASE,
+                            )
+                            if resolved_fb != rhs_sub:
+                                full_expr = f"{lhs_sub} := {resolved_fb}"
+                                res_ref_sub = m_sub.get("resultRef")
+                                cached_sub = None
+                                if res_ref_sub and res_ref_sub in cached_results:
+                                    vs, us = cached_results[res_ref_sub]
+                                    cached_sub = EvalResult(ok=True, display_value=vs, unit=us)
+                                regions.append(
+                                    Region(
+                                        id=f"r{rid_attr}_ex{sub_i}",
+                                        kind="math",
+                                        page=page_num,
+                                        x=x_mm,
+                                        y=round(y_mm + 0.01 * sub_i, 3),
+                                        width=w_mm,
+                                        expression=full_expr,
+                                        latex=expr_to_latex(full_expr),
+                                        operator="define",
+                                        result_unit=_extract_unit_override(m_sub),
+                                        result=cached_sub,
+                                    )
+                                )
+                                emitted_outputs += 1
 
                 if emitted_outputs == 0:
                     import base64 as _b64

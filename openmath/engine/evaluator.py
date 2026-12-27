@@ -2099,8 +2099,18 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                             out_v = xl_res["outputs"][out_name]
                             if out_unit and isinstance(out_v, (int, float, np.number, np.ndarray)):
                                 out_v = make_quantity(out_v, out_unit)
-                            env[out_name] = out_v
-                            defined_vars.add(out_name)
+                            m_idx_out = re.match(
+                                r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\[\s*([^\]]+)\s*\]$",
+                                out_name,
+                            )
+                            if m_idx_out:
+                                arr_nm = m_idx_out.group(1)
+                                idx_val = _eval_ast_expr(m_idx_out.group(2), env, defined_vars)
+                                env[arr_nm] = _om_prog_setitem(env.get(arr_nm), idx_val, out_v, origin)
+                                defined_vars.add(arr_nm)
+                            else:
+                                env[out_name] = out_v
+                                defined_vars.add(out_name)
                     if xl_res["preview_rows"]:
                         region.rows = [[str(c) for c in r] for r in xl_res["preview_rows"]]
                     if xl_res["errors"]:
