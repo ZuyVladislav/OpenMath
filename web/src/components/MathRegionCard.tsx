@@ -103,6 +103,7 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   const mfRef = useRef<MathfieldElement | null>(null);
   const rawRef = useRef<HTMLInputElement | null>(null);
   const didAutoFocusRef = useRef(false);
+  const justAutoColonEqRef = useRef(0);
   const onFocusRef = useRef(onFocusMathField);
   onFocusRef.current = onFocusMathField;
   const [rawMode, setRawMode] = useState(false);
@@ -318,6 +319,15 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
       return;
     }
 
+    if (e.key === "=" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (performance.now() - justAutoColonEqRef.current < 500) {
+        e.preventDefault();
+        e.stopPropagation();
+        justAutoColonEqRef.current = 0;
+        return;
+      }
+    }
+
     if (e.key === ":" && !e.ctrlKey && !e.metaKey && !e.altKey && mf) {
       e.preventDefault();
       e.stopPropagation();
@@ -328,6 +338,7 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
         } catch {
           mf.value = mf.value + ":=";
         }
+        justAutoColonEqRef.current = performance.now();
         onChange({ ...region, latex: mf.value, expression: "" });
       }
       return;
@@ -381,10 +392,18 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
       }
       return;
     }
+    if (e.key === "=" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (performance.now() - justAutoColonEqRef.current < 500) {
+        e.preventDefault();
+        justAutoColonEqRef.current = 0;
+        return;
+      }
+    }
     if (e.key === ":" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const cur = region.expression || "";
       if (!cur.endsWith(":=")) {
+        justAutoColonEqRef.current = performance.now();
         onChange({ ...region, expression: `${cur}:=`, latex: "" });
       }
     }
