@@ -4,6 +4,18 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.0] - 2026-12-27
+
+### Added
+- **PTC Mathcad Prime 10 Style Ribbon UI Redesign (Milestone 11, #174)**: borderless inactive math regions, focus-only MathLive virtual keyboard/menu icons via Shadow DOM injection, localized Russian display units (`кН·м`, `МПа`, `мм`, `ГПа`), compact wrapping Ribbon toolbar verified via `1440x900` Chrome screenshot and `46/46` Playwright E2E.
+- **Industrial 2D/3D Plotting & Vector SVG Export (Milestone 13, #176)**: multi-curve overlays, logarithmic decade ticks, automatic extrema detection and annotation markers (`detect_curve_extrema`, `annotate_extrema`), contour/3D surface plotting, and vector SVG export (`export_plot_svg_file`) into GOST PDF/DOCX.
+- **Deep Engineering Solvers (Milestone 14, #177)**: elastoplastic 2D plane-stress FEM (`fem_plane_stress_nl` — J2 von Mises bilinear isotropic hardening, Newton-Raphson with exact Simo & Taylor return mapping, `fem_plate_max_pstrain`), configurable `rtol`/`atol` on stiff `Radau`/`BDF` ODE solver (`ode_solve_ivp`), and nonlinear unit-aware solve-block tests.
+- **Incremental Dependency-Graph Evaluator & 150-Case Verification Book (Milestone 15, #178)**: `openmath/engine/incremental.py` achieves `3.17 ms` incremental recomputation on a 240-formula sheet (vs `125.97 ms` full, ~40x speedup, well under `50 ms` target); `openmath/verification_extended_150.py` expands `Verification Book` from `100` to **`150/150 PASS`** (`max err 0.03%`, `326.4 ms`).
+- **Release Packaging `v4.0.0` (Milestone 16)**: synchronized manifests, regenerated `OPENAPI.json`, `PERFORMANCE.md`, `FUNCTION_REFERENCE.md`, rebuilt `OpenMath-Windows-x64.zip` with live standalone smoke-test (`150/150 PASS`).
+
+### Fixed
+- **MCDX-351 Recovery & New `BLIND_105` Record (Milestone 12, #175)**: fixed contextual `g -> g_0` over-replacement (preserving user functions `g(x)`), restored cached `ExcelComponent` outputs with live-recalc probe, and handled indexed Excel array outputs via `_om_prog_setitem`. Results (untouched `corpus_benchmark.py`): `open_train` **`93.74%`** (`3250/3467`, `+106` matches, `0` timeouts), `BLIND_105` **`91.33%`** (`958/1049`, `50` exact 100%), `MCDX-351` **`93.18%`** (`4208/4516`, `167` exact).
+
 ## [3.0.0] - 2026-12-27
 
 ### Added
