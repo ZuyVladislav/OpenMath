@@ -3825,4 +3825,55 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W52: UX-2 rich context menu, whole-word variable search/replace and live dependency chain highlight", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+
+    // 1. Selecting a derived formula highlights upstream precedents and downstream dependents on canvas
+    const sigmaReg = page.locator('.om-region').filter({ hasText: "MPa" }).first();
+    await sigmaReg.click();
+    await expect(page.locator('[data-testid="dep-chain-status"]')).toBeVisible();
+    const depRoles = await page.evaluate(() => ({
+      up: document.querySelectorAll('[data-dep-role="upstream"]').length,
+      down: document.querySelectorAll('[data-dep-role="downstream"]').length,
+    }));
+    expect(depRoles.up + depRoles.down).toBeGreaterThanOrEqual(1);
+
+    // 2. Right-click context menu on a math region exposes format/precision, quick units & dependency graph
+    await sigmaReg.click({ button: "right" });
+    const ctx = page.getByRole("menu", { name: "Контекстное меню" });
+    await expect(ctx).toBeVisible();
+    await expect(ctx).toContainText("Формат числа и точность");
+    await expect(ctx).toContainText("Единицы результата");
+    await expect(ctx).toContainText("Показать зависимости (граф)");
+    await ctx.getByRole("button", { name: "Фикс" }).click();
+    await expect(ctx).toHaveCount(0);
+
+    // 3. Whole-word toggle (\b) is available in Search & Replace bar (Ctrl+H)
+    await page.keyboard.press("Control+h");
+    const wholeBtn = page.locator('[data-testid="search-whole-word"]');
+    await expect(wholeBtn).toBeVisible();
+    await wholeBtn.click();
+    await expect(wholeBtn).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
 });

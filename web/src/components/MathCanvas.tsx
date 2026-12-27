@@ -42,6 +42,8 @@ interface MathCanvasProps {
   selectedIds: string[];
   searchMatchIds?: string[];
   overlapIds?: string[];
+  upstreamIds?: string[];
+  downstreamIds?: string[];
   autoFocusId: string | null;
   cursor: CanvasCursor | null;
   zoom: number;
@@ -72,6 +74,8 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   selectedIds,
   searchMatchIds = [],
   overlapIds = [],
+  upstreamIds = [],
+  downstreamIds = [],
   autoFocusId,
   cursor,
   zoom,
@@ -104,8 +108,11 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   const selectedSet = new Set(selectedIds);
   const searchHitSet = new Set(searchMatchIds);
   const overlapSet = new Set(overlapIds);
+  const upstreamSet = new Set(upstreamIds);
+  const downstreamSet = new Set(downstreamIds);
 
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{ page: number; xs: number[]; ys: number[] } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Ctrl + Mouse Wheel smooth zooming on canvas
@@ -204,14 +211,46 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
           onMoveRegions(d.latestGroup, false);
         } else {
           const g = d.group[0];
-          const nx = Math.max(
+          let nx = Math.max(
             minX,
             Math.min(maxRight - Math.min(region.width, 30), Math.round((g.origX + dxMm) / step) * step)
           );
-          const ny = Math.max(
+          let ny = Math.max(
             10,
             Math.min(maxYForRegion(region), Math.round((g.origY + dyMm) / step) * step)
           );
+          // Smart alignment snap guides against sibling regions on the same page
+          const snapTol = 2.0;
+          const rawX = g.origX + dxMm;
+          const rawY = g.origY + dyMm;
+          const gXs: number[] = [];
+          const gYs: number[] = [];
+          const siblings = worksheet.regions.filter(
+            (r) => r.id !== region.id && (r.page || 1) === regionPage
+          );
+          let snappedX = false;
+          let snappedY = false;
+          for (const sib of siblings) {
+            if (!snappedX && Math.abs(rawX - sib.x) <= snapTol) {
+              nx = sib.x;
+              gXs.push(sib.x);
+              snappedX = true;
+            } else if (!snappedX && Math.abs(rawX + region.width / 2 - (sib.x + sib.width / 2)) <= snapTol) {
+              nx = Math.max(minX, Math.round((sib.x + sib.width / 2 - region.width / 2) * 10) / 10);
+              gXs.push(sib.x + sib.width / 2);
+              snappedX = true;
+            } else if (!snappedX && Math.abs(rawX + region.width - (sib.x + sib.width)) <= snapTol) {
+              nx = Math.max(minX, Math.round((sib.x + sib.width - region.width) * 10) / 10);
+              gXs.push(sib.x + sib.width);
+              snappedX = true;
+            }
+            if (!snappedY && Math.abs(rawY - sib.y) <= snapTol) {
+              ny = sib.y;
+              gYs.push(sib.y);
+              snappedY = true;
+            }
+          }
+          setSnapGuides(gXs.length > 0 || gYs.length > 0 ? { page: regionPage, xs: gXs, ys: gYs } : null);
           d.latestSingle = { ...region, x: nx, y: ny };
           onUpdateRegion(d.latestSingle, false);
         }
@@ -225,6 +264,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
     const onUp = () => {
       const d = dragRef.current;
       dragRef.current = null;
+      setSnapGuides(null);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       if (d) {
@@ -453,6 +493,27 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 />
               )}
 
+              {snapGuides && snapGuides.page === pageNum && (
+                <>
+                  {snapGuides.xs.map((gx, gi) => (
+                    <div
+                      key={`sgx_${gi}`}
+                      className="om-snap-guide-v"
+                      style={{ left: `${Math.round(gx * PX_PER_MM)}px` }}
+                      aria-hidden="true"
+                    />
+                  ))}
+                  {snapGuides.ys.map((gy, gi) => (
+                    <div
+                      key={`sgy_${gi}`}
+                      className="om-snap-guide-h"
+                      style={{ top: `${Math.round(gy * PX_PER_MM)}px` }}
+                      aria-hidden="true"
+                    />
+                  ))}
+                </>
+              )}
+
               {cursor && cursor.page === pageNum && (
                 <div
                   className="om-mathcad-crosshair"
@@ -651,16 +712,21 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const isPrimarySelected = selectedIds.length === 1 && selectedIds[0] === region.id;
                 const isSearchHit = searchHitSet.has(region.id);
                 const isOverlap = overlapSet.has(region.id);
+                const isUpstream = !isSelected && upstreamSet.has(region.id);
+                const isDownstream = !isSelected && downstreamSet.has(region.id);
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
                 return (
                   <div
                     key={region.id}
                     data-region-id={region.id}
+                    data-dep-role={isUpstream ? "upstream" : isDownstream ? "downstream" : undefined}
                     className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
                       isSelected ? "om-region-selected" : ""
                     } ${isSearchHit ? "om-region-search-hit" : ""} ${
                       isOverlap ? "om-region-overlap" : ""
+                    } ${isUpstream ? "om-region-dep-up" : ""} ${
+                      isDownstream ? "om-region-dep-down" : ""
                     } ${hasError ? "om-region-has-error" : ""}`}
                     style={{
                       left: `${Math.round(region.x * PX_PER_MM)}px`,

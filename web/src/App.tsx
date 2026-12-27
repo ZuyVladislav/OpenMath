@@ -98,6 +98,7 @@ import {
   type ContextMenuState,
 } from "./components/ContextMenu";
 import { DependencyGraphModal } from "./components/DependencyGraphModal";
+import { getDependencyChain } from "./dependencies";
 import { DiffModal } from "./components/DiffModal";
 import { DoctorModal } from "./components/DoctorModal";
 import {
@@ -444,6 +445,7 @@ export const App: React.FC = () => {
   const [searchReplaceOpen, setSearchReplaceOpen] = useState(false);
   const [searchReplaceValue, setSearchReplaceValue] = useState("");
   const [searchMatchCase, setSearchMatchCase] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
   const [searchReplaceNote, setSearchReplaceNote] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [recoveryBanner, setRecoveryBanner] = useState<{
@@ -1026,11 +1028,19 @@ export const App: React.FC = () => {
     });
   }, [worksheet.regions, searchQuery, searchMatchCase]);
 
+  const dependencyChain = useMemo(() => {
+    const focusId = selectedIds.length === 1 ? selectedIds[0] : null;
+    return getDependencyChain(worksheet.regions, focusId);
+  }, [worksheet.regions, selectedIds]);
+
   const replaceTextInString = useCallback(
     (src: string, needle: string, repl: string): { next: string; count: number } => {
       if (!src || !needle) return { next: src, count: 0 };
       const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp(escaped, searchMatchCase ? "g" : "gi");
+      const pattern = searchWholeWord
+        ? `(?<![A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_])${escaped}(?![A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_])`
+        : escaped;
+      const re = new RegExp(pattern, searchMatchCase ? "g" : "gi");
       let count = 0;
       const next = src.replace(re, () => {
         count += 1;
@@ -1038,7 +1048,7 @@ export const App: React.FC = () => {
       });
       return { next, count };
     },
-    [searchMatchCase]
+    [searchMatchCase, searchWholeWord]
   );
 
   const applyReplaceOnRegion = useCallback(
@@ -4719,6 +4729,7 @@ export const App: React.FC = () => {
           replaceValue={searchReplaceValue}
           showReplace={searchReplaceOpen}
           matchCase={searchMatchCase}
+          wholeWord={searchWholeWord}
           matchCount={searchMatches.length}
           activeIdx={searchIdx}
           replaceNote={searchReplaceNote}
@@ -4730,6 +4741,7 @@ export const App: React.FC = () => {
           onReplaceChange={setSearchReplaceValue}
           onToggleReplace={() => setSearchReplaceOpen((v) => !v)}
           onToggleMatchCase={() => setSearchMatchCase((v) => !v)}
+          onToggleWholeWord={() => setSearchWholeWord((v) => !v)}
           onPrev={() => jumpToSearchMatch(searchIdx - 1)}
           onNext={() => jumpToSearchMatch(searchIdx + 1)}
           onReplaceOne={handleReplaceOne}
@@ -4974,6 +4986,8 @@ export const App: React.FC = () => {
           showRulers={showRulers && !reportMode}
           lockLayout={lockLayout}
           overlapIds={a4OverlapInfo?.regionIds ?? []}
+          upstreamIds={reportMode ? [] : [...dependencyChain.upstreamIds]}
+          downstreamIds={reportMode ? [] : [...dependencyChain.downstreamIds]}
           sliderRegionIds={reportMode ? undefined : sliderRegionIds}
           onToggleSlider={reportMode ? undefined : handleToggleSlider}
           onOpenContextMenu={reportMode ? undefined : setContextMenu}
@@ -5068,6 +5082,21 @@ export const App: React.FC = () => {
             <span>
               {worksheet.regions.length} {lang === "en" ? "blocks" : "блоков"}
             </span>
+            {selectedIds.length === 1 &&
+              (dependencyChain.upstreamIds.size > 0 || dependencyChain.downstreamIds.size > 0) && (
+                <>
+                  <span className="om-sb-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="om-statusbar-btn om-dep-chip"
+                    data-testid="dep-chain-status"
+                    title="Зависимости выбранного блока (предки ← / потомки →). Нажмите для открытия графа."
+                    onClick={() => setShowDepGraph(true)}
+                  >
+                    ←{dependencyChain.upstreamIds.size} →{dependencyChain.downstreamIds.size}
+                  </button>
+                </>
+              )}
             <span className="om-sb-sep" aria-hidden="true" />
             <span data-testid="eval-telemetry">
               {lastEvalMs !== null ? `${lastEvalMs} ms · ` : ""}
@@ -5460,6 +5489,8 @@ export const App: React.FC = () => {
       {contextMenu && (
         <ContextMenu
           menu={contextMenu}
+          numberFormat={ps.number_format || "general"}
+          precision={ps.precision || 4}
           onClose={() => setContextMenu(null)}
           onInsertAt={handleContextInsertAt}
           onDuplicate={handleDuplicateRegion}
@@ -5468,6 +5499,103 @@ export const App: React.FC = () => {
           onCopyValue={handleCopyValue}
           onToggleSubstitution={handleToggleSubstitution}
           onToggleSlider={handleToggleSlider}
+          onSetNumberFormat={(fmt) => {
+            updatePageSettings({ ...ps, number_format: fmt }, true);
+            showToast(`Формат чисел: ${fmt}`);
+          }}
+          onSetPrecision={(prec) => {
+            updatePageSettings({ ...ps, precision: prec }, true);
+            showToast(`Точность: ${prec} знаков`);
+          }}
+          onSetResultUnit={(reg, unit) => {
+            handleUpdateRegion({ ...reg, result_unit: unit }, true);
+            showToast(unit ? `Единицы результата: ${unit}` : "Единицы сброшены");
+          }}
+          onAlignRegion={(reg, mode) => {
+            const step = ps.grid_step_mm || 5;
+            const minX = ps.gost_frame ? 27 : 10;
+            const nextX = mode === "left" ? minX : Math.max(minX, Math.round(reg.x / step) * step);
+            const nextY = mode === "grid" ? Math.max(10, Math.round(reg.y / step) * step) : reg.y;
+            handleUpdateRegion({ ...reg, x: nextX, y: nextY }, true);
+            showToast(mode === "left" ? "Выровнено по левому краю" : "Выровнено по сетке");
+          }}
+          onShowDependencies={() => setShowDepGraph(true)}
+          onUpdateRegionDirect={(updated) => handleUpdateRegion(updated, true)}
+          onExportPlot={(reg, format) => {
+            const svg = reg.result?.plot_svg;
+            if (!svg) {
+              showToast("Сначала постройте график");
+              return;
+            }
+            const nameBase = (reg.plot_title || "plot").replace(/[^A-Za-zА-Яа-я0-9_-]+/g, "_");
+            if (format === "svg") {
+              const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `${nameBase}.svg`;
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              showToast("График сохранён в SVG");
+            } else {
+              const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+              const url = URL.createObjectURL(svgBlob);
+              const img = new Image();
+              img.onload = () => {
+                const canvas = document.createElement("canvas");
+                const scale = 2;
+                canvas.width = (img.naturalWidth || 640) * scale;
+                canvas.height = (img.naturalHeight || 400) * scale;
+                const ctx = canvas.getContext("2d");
+                if (ctx) {
+                  ctx.fillStyle = "#ffffff";
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                  const a = document.createElement("a");
+                  a.href = canvas.toDataURL("image/png");
+                  a.download = `${nameBase}.png`;
+                  a.click();
+                  showToast("График сохранён в PNG");
+                }
+                URL.revokeObjectURL(url);
+              };
+              img.onerror = () => {
+                URL.revokeObjectURL(url);
+                showToast("Не удалось конвертировать график в PNG");
+              };
+              img.src = url;
+            }
+          }}
+          onTableAction={(reg, action) => {
+            const headers = [...(reg.headers || ["C1"])];
+            const units = [...(reg.column_units || headers.map(() => ""))];
+            const rows = (reg.rows || []).map((r) => [...r]);
+            if (action === "addRow") {
+              rows.push(headers.map(() => "0"));
+              handleUpdateRegion({ ...reg, rows }, true);
+              showToast("Строка добавлена");
+            } else if (action === "delRow" && rows.length > 1) {
+              rows.pop();
+              handleUpdateRegion({ ...reg, rows }, true);
+              showToast("Строка удалена");
+            } else if (action === "addCol") {
+              headers.push(`C${headers.length + 1}`);
+              units.push("");
+              const nextRows = rows.map((r) => [...r, "0"]);
+              handleUpdateRegion({ ...reg, headers, column_units: units, rows: nextRows }, true);
+              showToast("Столбец добавлен");
+            } else if (action === "delCol" && headers.length > 1) {
+              headers.pop();
+              units.pop();
+              const nextRows = rows.map((r) => r.slice(0, headers.length));
+              handleUpdateRegion({ ...reg, headers, column_units: units, rows: nextRows }, true);
+              showToast("Столбец удалён");
+            } else if (action === "copyTsv") {
+              const tsv = [headers.join("\t"), ...rows.map((r) => r.join("\t"))].join("\n");
+              void navigator.clipboard?.writeText(tsv);
+              showToast("Таблица скопирована (TSV для Excel)");
+            }
+          }}
         />
       )}
       {toastMessage && (
