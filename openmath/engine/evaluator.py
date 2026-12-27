@@ -1540,6 +1540,27 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
 
     s = re.sub(r'__om_unit__\("([^"]+)"\)', _unit_to_sym, s)
     s = s.replace("π", "pi")
+    def _sym_matrix(rows: Any) -> Any:
+        class _SymMcadMatrix(sp.MutableDenseMatrix):
+            def __mul__(self, other: Any) -> Any:
+                if (
+                    isinstance(other, sp.MatrixBase)
+                    and self.cols == 1
+                    and other.cols == 1
+                    and self.rows == other.rows
+                ):
+                    return sum(self[i, 0] * other[i, 0] for i in range(self.rows))
+                return super().__mul__(other)
+
+        return _SymMcadMatrix(rows)
+
+    def _sym_det(m: Any) -> Any:
+        if isinstance(m, sp.MatrixBase):
+            if m.cols == 1 or m.rows == 1:
+                return sp.sqrt(sum(e * e for e in m))
+            return m.det()
+        return sp.Abs(m)
+
     local_ns = {
         "pi": sp.pi,
         "e": sp.E,
@@ -1556,6 +1577,10 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "sec": sp.Symbol("sec"),
         "beta": sp.Symbol("beta"),
         "gamma": sp.Symbol("gamma"),
+        "factorial": sp.factorial,
+        "identity": sp.eye,
+        "matrix": _sym_matrix,
+        "det": _sym_det,
         "sin": sp.sin,
         "cos": sp.cos,
         "tan": sp.tan,
@@ -1704,7 +1729,18 @@ def _eval_symbolic_full(
         for ucall in undefs:
             fn_name_u = str(ucall.func)
             fn_obj = env.get(fn_name_u)
-            meta = getattr(fn_obj, "_om_fn_meta", None) if callable(fn_obj) else None
+            if not callable(fn_obj):
+                continue
+            sym_expr_u = getattr(fn_obj, "_om_sym_expr", None)
+            sym_params_u = getattr(fn_obj, "_om_sym_params", None)
+            if isinstance(sym_expr_u, sp.Basic) and sym_params_u and len(ucall.args) == len(sym_params_u):
+                try:
+                    arg_map = {sp.Symbol(pn): _expand_user_fns_sym(av, depth + 1) for pn, av in zip(sym_params_u, ucall.args)}
+                    repl[ucall] = sym_expr_u.subs(arg_map)
+                    continue
+                except Exception:
+                    pass
+            meta = getattr(fn_obj, "_om_fn_meta", None)
             if meta is None:
                 continue
             pnames_u, body_u, _base_env_u = meta
@@ -1716,7 +1752,16 @@ def _eval_symbolic_full(
                 arg_map = {sp.Symbol(pn): _expand_user_fns_sym(av, depth + 1) for pn, av in zip(pnames_u, ucall.args)}
                 repl[ucall] = body_sym.subs(arg_map)
             except Exception:
-                continue
+                # Retry with direct token substitution for bodies whose parse depends on literal args (e.g. diff order `n`)
+                try:
+                    sub_body = body_u
+                    for pn, av in zip(pnames_u, ucall.args):
+                        av_str = f"({av})"
+                        sub_body = re.sub(rf"\b{re.escape(pn)}\b", av_str, sub_body)
+                    body_sym = _sympy_parse_piece(sub_body)
+                    repl[ucall] = _expand_user_fns_sym(body_sym, depth + 1)
+                except Exception:
+                    continue
         return expr_s.xreplace(repl) if repl else expr_s
 
     if is_system:
@@ -2451,11 +2496,21 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     out_val: Any = sym_str
                     out_disp = sym_str
                     out_unit = ""
-                    if fn_sym_m and isinstance(sym_raw, sp.Basic):
+                    if fn_sym_m and isinstance(sym_raw, (sp.Basic, list)):
                         fn_name_s = fn_sym_m.group(1)
 
-                        def _make_sym_fn(expr_obj: sp.Basic, p_names: list[str]):
+                        def _make_sym_fn(expr_obj: Any, p_names: list[str]):
                             p_syms = [sp.Symbol(p) for p in p_names]
+
+                            def _eval_one_sym(item_obj: sp.Basic, sub_d: dict[sp.Symbol, Any]) -> Any:
+                                ev_s = item_obj.subs(sub_d)
+                                if ev_s.has(sp.Heaviside):
+                                    ev_s = ev_s.replace(
+                                        sp.Heaviside,
+                                        lambda arg, *rest: sp.Integer(1) if arg == 0 else sp.Heaviside(arg, 1),
+                                    )
+                                c = complex(ev_s.evalf())
+                                return float(c.real) if abs(c.imag) < 1e-10 else c
 
                             def _sym_callable(*call_args: Any) -> Any:
                                 sub_d: dict[sp.Symbol, Any] = {}
@@ -2466,15 +2521,16 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                         sub_d[ps] = sp.sympify(av)
                                     else:
                                         sub_d[ps] = sp.Float(float(av))
-                                ev_s = expr_obj.subs(sub_d)
-                                if ev_s.has(sp.Heaviside):
-                                    ev_s = ev_s.replace(
-                                        sp.Heaviside,
-                                        lambda arg, *rest: sp.Integer(1) if arg == 0 else sp.Heaviside(arg, 1),
+                                if isinstance(expr_obj, list):
+                                    vals_out = [_eval_one_sym(it, sub_d) for it in expr_obj]
+                                    return np.array(
+                                        vals_out,
+                                        dtype=complex if any(isinstance(v, complex) for v in vals_out) else float,
                                     )
-                                c = complex(ev_s.evalf())
-                                return float(c.real) if abs(c.imag) < 1e-10 else c
+                                return _eval_one_sym(expr_obj, sub_d)
 
+                            _sym_callable._om_sym_expr = expr_obj  # type: ignore[attr-defined]
+                            _sym_callable._om_sym_params = list(p_names)  # type: ignore[attr-defined]
                             return _sym_callable
 
                         env[fn_name_s] = _make_sym_fn(sym_raw, fn_sym_params)
