@@ -78,7 +78,7 @@ def test_rev_unit_conversion_to_rad_per_sec() -> None:
     assert float(e1.value) == pytest.approx(400.0 * 2.0 * math.pi / 60.0, rel=1e-4)
 
 
-def test_mcdx_contextual_g_is_gravity_constant_while_unit_g_is_gram(tmp_path) -> None:
+def test_mcdx_constant_g_is_gravity_while_unit_g_is_gram_and_variable_g_untouched(tmp_path) -> None:
     xml = """<?xml version="1.0" encoding="utf-8"?>
 <worksheet xmlns="http://schemas.mathsoft.com/worksheet50"
            xmlns:ml="http://schemas.mathsoft.com/math50">
@@ -95,7 +95,7 @@ def test_mcdx_contextual_g_is_gravity_constant_while_unit_g_is_gram(tmp_path) ->
       <math>
         <ml:define>
           <ml:id labels="VARIABLE">tmax</ml:id>
-          <ml:apply><ml:div/><ml:id labels="VARIABLE">v0</ml:id><ml:id labels="VARIABLE" label-is-contextual="true">g</ml:id></ml:apply>
+          <ml:apply><ml:div/><ml:id labels="VARIABLE">v0</ml:id><ml:id labels="CONSTANT">g</ml:id></ml:apply>
         </ml:define>
       </math>
     </region>
