@@ -1303,15 +1303,153 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
     }
 
 
+def _add_numbered_equation(body: etree._Element, tex: str, eq_num: int) -> None:
+    """Append a borderless two-column equation row: centered OMML (<m:oMath>) + right-aligned `(n)`."""
+    tbl = etree.SubElement(body, f"{_W}tbl")
+    tbl_pr = etree.SubElement(tbl, f"{_W}tblPr")
+    tbl_w = etree.SubElement(tbl_pr, f"{_W}tblW")
+    tbl_w.set(f"{_W}w", "9639")
+    tbl_w.set(f"{_W}type", "dxa")
+    borders = etree.SubElement(tbl_pr, f"{_W}tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        b = etree.SubElement(borders, f"{_W}{side}")
+        b.set(f"{_W}val", "none")
+
+    grid = etree.SubElement(tbl, f"{_W}tblGrid")
+    for w_val in ("8539", "1100"):
+        gc = etree.SubElement(grid, f"{_W}gridCol")
+        gc.set(f"{_W}w", w_val)
+
+    tr = etree.SubElement(tbl, f"{_W}tr")
+    tr_pr = etree.SubElement(tr, f"{_W}trPr")
+    etree.SubElement(tr_pr, f"{_W}cantSplit")
+
+    # Left cell: native OMML equation centered
+    tc1 = etree.SubElement(tr, f"{_W}tc")
+    tc_pr1 = etree.SubElement(tc1, f"{_W}tcPr")
+    tc_w1 = etree.SubElement(tc_pr1, f"{_W}tcW")
+    tc_w1.set(f"{_W}w", "8539")
+    tc_w1.set(f"{_W}type", "dxa")
+    va1 = etree.SubElement(tc_pr1, f"{_W}vAlign")
+    va1.set(f"{_W}val", "center")
+    p1 = _make_p(tc1, jc="center", space_before=40, space_after=40)
+    p1.append(latex_to_omml_para(tex))
+
+    # Right cell: equation number `(1)`
+    tc2 = etree.SubElement(tr, f"{_W}tc")
+    tc_pr2 = etree.SubElement(tc2, f"{_W}tcPr")
+    tc_w2 = etree.SubElement(tc_pr2, f"{_W}tcW")
+    tc_w2.set(f"{_W}w", "1100")
+    tc_w2.set(f"{_W}type", "dxa")
+    va2 = etree.SubElement(tc_pr2, f"{_W}vAlign")
+    va2.set(f"{_W}val", "center")
+    p2 = _make_p(tc2, jc="right", space_before=40, space_after=40)
+    _add_run(p2, f"({eq_num})", size_pt=12.0)
+
+
+def _add_gost_stamp_table(
+    body: etree._Element,
+    headers: list[str],
+    rows: list[list[str]],
+    col_widths_dxa: list[int],
+    font_pt: float = 9.5,
+) -> None:
+    """Append a crisp monochrome GOST 2.104 title block table with explicit column widths and 0 shading."""
+    total_w = sum(col_widths_dxa)
+    tbl = etree.SubElement(body, f"{_W}tbl")
+    tbl_pr = etree.SubElement(tbl, f"{_W}tblPr")
+    tbl_w = etree.SubElement(tbl_pr, f"{_W}tblW")
+    tbl_w.set(f"{_W}w", str(total_w))
+    tbl_w.set(f"{_W}type", "dxa")
+    borders = etree.SubElement(tbl_pr, f"{_W}tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        b = etree.SubElement(borders, f"{_W}{side}")
+        b.set(f"{_W}val", "single")
+        b.set(f"{_W}sz", "8" if side in ("top", "left", "bottom", "right") else "4")
+        b.set(f"{_W}space", "0")
+        b.set(f"{_W}color", "000000")
+    layout = etree.SubElement(tbl_pr, f"{_W}tblLayout")
+    layout.set(f"{_W}type", "fixed")
+
+    grid = etree.SubElement(tbl, f"{_W}tblGrid")
+    for w_val in col_widths_dxa:
+        gc = etree.SubElement(grid, f"{_W}gridCol")
+        gc.set(f"{_W}w", str(w_val))
+
+    def _emit_row(vals: list[str], *, is_hdr: bool) -> None:
+        tr = etree.SubElement(tbl, f"{_W}tr")
+        tr_pr = etree.SubElement(tr, f"{_W}trPr")
+        etree.SubElement(tr_pr, f"{_W}cantSplit")
+        if is_hdr:
+            etree.SubElement(tr_pr, f"{_W}tblHeader")
+        for idx, txt in enumerate(vals):
+            tc = etree.SubElement(tr, f"{_W}tc")
+            tc_pr = etree.SubElement(tc, f"{_W}tcPr")
+            tc_w = etree.SubElement(tc_pr, f"{_W}tcW")
+            tc_w.set(f"{_W}w", str(col_widths_dxa[idx]))
+            tc_w.set(f"{_W}type", "dxa")
+            va = etree.SubElement(tc_pr, f"{_W}vAlign")
+            va.set(f"{_W}val", "center")
+            p = _make_p(tc, jc="center" if (is_hdr or idx in (0, 1, 2, 3, 4, 6)) else "left", space_before=20, space_after=20, line=220)
+            _add_run(p, str(txt), bold=is_hdr, size_pt=font_pt)
+
+    _emit_row(headers, is_hdr=True)
+    for row in rows:
+        _emit_row(row, is_hdr=False)
+
+
+def _append_gost_2104_stamp(
+    body: etree._Element,
+    worksheet: Worksheet,
+    stamp_form: str = "form2",
+) -> None:
+    """Append a strict monochrome GOST 2.104-2006 title block (Form 2 or Form 2a, 0 shading)."""
+    ps = worksheet.page_settings
+    st = ps.gost_stamp
+    doc_code = (st.document_code or "ОМ-001 РР").strip()
+    doc_title = (st.title or worksheet.title or "Расчетно-пояснительная записка").strip()
+    org = (st.organization or "").strip()
+    author = (st.author or worksheet.author or "").strip()
+    checker = (st.checker or "").strip()
+    sheet_no = str(st.sheet_number or 1)
+    sheets_total = str(st.sheets_total or 1)
+
+    _add_blank_line(body)
+    # Exact width sums to 10200 dxa (180 mm usable A4 width with 20mm left / 10mm right margins)
+    col_widths = [950, 1300, 1050, 820, 720, 3460, 1900]
+    if str(stamp_form).lower() == "form2a":
+        _add_gost_stamp_table(
+            body,
+            headers=["Изм.", "Лист", "№ докум.", "Подп.", "Дата", "Обозначение документа", "Лист"],
+            rows=[["", "", "", "", "", doc_code, sheet_no]],
+            col_widths_dxa=col_widths,
+        )
+    else:
+        _add_gost_stamp_table(
+            body,
+            headers=["Изм.", "Лист", "№ докум.", "Подп.", "Дата", "Обозначение", "Лист / Листов"],
+            rows=[
+                ["", "", "", "", "", doc_code, f"{sheet_no} / {sheets_total}"],
+                ["Разраб.", author, "", "", "", doc_title, org],
+                ["Пров.", checker, "", "", "", "ГОСТ 2.104-2006 (Форма 2)", ""],
+            ],
+            col_widths_dxa=col_widths,
+        )
+    _add_blank_line(body)
+
+
 def export_docx(
     worksheet: Worksheet,
     out_path: str | pathlib.Path,
     *,
     include_checks_summary: bool = True,
+    number_equations: bool | None = None,
+    stamp_form: str = "form2",
 ) -> pathlib.Path:
     """Export an evaluated OpenMath `Worksheet` into a clean Word 2024 `.docx` with native OMML formulas."""
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
+    use_eq_numbers = bool(worksheet.page_settings.gost_frame) if number_equations is None else bool(number_equations)
 
     doc = etree.Element(f"{_W}document", nsmap=DOC_NSMAP)
     doc.set(f"{{{MC_NS}}}Ignorable", "w14")
@@ -1338,6 +1476,7 @@ def export_docx(
     next_rid = 4
     fig_counter = 0
     tbl_counter = 0
+    eq_counter = 0
 
     ordered_regions = worksheet.sorted_regions()
     collapsed_areas = [r for r in ordered_regions if r.kind == "area" and r.area_collapsed]
@@ -1382,8 +1521,12 @@ def export_docx(
                         clean_lhs = lhs_tex.rstrip("= ")
                         full_tex = f"{clean_lhs} = {region.result.latex}"
 
-            p = _make_p(body, jc="center", space_before=80, space_after=100)
-            p.append(latex_to_omml_para(full_tex))
+            if use_eq_numbers:
+                eq_counter += 1
+                _add_numbered_equation(body, full_tex, eq_counter)
+            else:
+                p = _make_p(body, jc="center", space_before=80, space_after=100)
+                p.append(latex_to_omml_para(full_tex))
 
             if region.result and not region.result.ok and region.result.error:
                 ep = _make_p(body, jc="left", space_before=0, space_after=80)
@@ -1442,6 +1585,9 @@ def export_docx(
 
     if include_checks_summary:
         tbl_counter = _append_gost_checks_summary(body, worksheet, tbl_counter)
+
+    if worksheet.page_settings.gost_frame:
+        _append_gost_2104_stamp(body, worksheet, stamp_form=stamp_form)
 
     # Section properties (A4 + explicit cols space=720 for Word 365 compatibility)
     ps = worksheet.page_settings
