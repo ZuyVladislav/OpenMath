@@ -127,6 +127,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/diff/pdf` | Export a monochrome vector A4 PDF revision diff protocol between two worksheets. |
 | `POST /api/sign` | Create a canonical SHA-256 sign-off stamp for a worksheet. |
 | `POST /api/verify` | Verify worksheet SHA-256 stamp and calculation reproducibility. |
+| `POST /api/table/parse-clipboard` | Parse pasted Excel TSV, CSV, or Word HTML `<table>` preserving column units. |
+| `POST /api/table/format-clipboard` | Format a table/matrix into Excel TSV and monochrome Word HTML `<table>` with units. |
 | `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (18 engineering tools). |
 
 ### CAD REST API (`/api/cad/*`, 12 Endpoints)
