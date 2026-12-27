@@ -67,6 +67,8 @@ def ode_solve_ivp(
     t_end: Any,
     method: str = "RK45",
     n_points: Any = 100,
+    rtol: Any = 1e-6,
+    atol: Any = 1e-9,
 ) -> np.ndarray:
     """Solve initial value problem `dy/dt = rhs(t, y)` on `[t_start, t_end]`.
 
@@ -104,6 +106,8 @@ def ode_solve_ivp(
             raise ValueError(f"rhs(t, y) returned length {out_arr.size}, expected {dim}.")
         return out_arr
 
+    rtol_f = max(1e-12, min(1e-1, float(_scalar_float(rtol))))
+    atol_f = max(1e-15, min(1e-2, float(_scalar_float(atol))))
     t_eval = np.linspace(t0, t1, n_pts)
     sol = sp_integrate.solve_ivp(
         _wrapped_rhs,
@@ -111,8 +115,8 @@ def ode_solve_ivp(
         y0_arr,
         method=scipy_method,
         t_eval=t_eval,
-        rtol=1e-6,
-        atol=1e-9,
+        rtol=rtol_f,
+        atol=atol_f,
     )
     if not sol.success:
         raise RuntimeError(f"ode_solve_ivp ({scipy_method}) failed: {sol.message}")
