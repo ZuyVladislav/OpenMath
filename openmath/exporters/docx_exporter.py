@@ -1304,47 +1304,28 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
 
 
 def _add_numbered_equation(body: etree._Element, tex: str, eq_num: int) -> None:
-    """Append a borderless two-column equation row: centered OMML (<m:oMath>) + right-aligned `(n)`."""
-    tbl = etree.SubElement(body, f"{_W}tbl")
-    tbl_pr = etree.SubElement(tbl, f"{_W}tblPr")
-    tbl_w = etree.SubElement(tbl_pr, f"{_W}tblW")
-    tbl_w.set(f"{_W}w", "9639")
-    tbl_w.set(f"{_W}type", "dxa")
-    borders = etree.SubElement(tbl_pr, f"{_W}tblBorders")
-    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        b = etree.SubElement(borders, f"{_W}{side}")
-        b.set(f"{_W}val", "none")
+    """Append a native OOXML paragraph with center/right tab stops: `<tab/><m:oMath><tab/>(n)` (zero tables)."""
+    p = etree.SubElement(body, f"{_W}p")
+    ppr = etree.SubElement(p, f"{_W}pPr")
+    tabs = etree.SubElement(ppr, f"{_W}tabs")
+    t_center = etree.SubElement(tabs, f"{_W}tab")
+    t_center.set(f"{_W}val", "center")
+    t_center.set(f"{_W}pos", "5100")
+    t_right = etree.SubElement(tabs, f"{_W}tab")
+    t_right.set(f"{_W}val", "right")
+    t_right.set(f"{_W}pos", "10200")
+    sp = etree.SubElement(ppr, f"{_W}spacing")
+    sp.set(f"{_W}before", "80")
+    sp.set(f"{_W}after", "100")
+    jc = etree.SubElement(ppr, f"{_W}jc")
+    jc.set(f"{_W}val", "left")
 
-    grid = etree.SubElement(tbl, f"{_W}tblGrid")
-    for w_val in ("8539", "1100"):
-        gc = etree.SubElement(grid, f"{_W}gridCol")
-        gc.set(f"{_W}w", w_val)
-
-    tr = etree.SubElement(tbl, f"{_W}tr")
-    tr_pr = etree.SubElement(tr, f"{_W}trPr")
-    etree.SubElement(tr_pr, f"{_W}cantSplit")
-
-    # Left cell: native OMML equation centered
-    tc1 = etree.SubElement(tr, f"{_W}tc")
-    tc_pr1 = etree.SubElement(tc1, f"{_W}tcPr")
-    tc_w1 = etree.SubElement(tc_pr1, f"{_W}tcW")
-    tc_w1.set(f"{_W}w", "8539")
-    tc_w1.set(f"{_W}type", "dxa")
-    va1 = etree.SubElement(tc_pr1, f"{_W}vAlign")
-    va1.set(f"{_W}val", "center")
-    p1 = _make_p(tc1, jc="center", space_before=40, space_after=40)
-    p1.append(latex_to_omml_para(tex))
-
-    # Right cell: equation number `(1)`
-    tc2 = etree.SubElement(tr, f"{_W}tc")
-    tc_pr2 = etree.SubElement(tc2, f"{_W}tcPr")
-    tc_w2 = etree.SubElement(tc_pr2, f"{_W}tcW")
-    tc_w2.set(f"{_W}w", "1100")
-    tc_w2.set(f"{_W}type", "dxa")
-    va2 = etree.SubElement(tc_pr2, f"{_W}vAlign")
-    va2.set(f"{_W}val", "center")
-    p2 = _make_p(tc2, jc="right", space_before=40, space_after=40)
-    _add_run(p2, f"({eq_num})", size_pt=12.0)
+    r_tab1 = etree.SubElement(p, f"{_W}r")
+    etree.SubElement(r_tab1, f"{_W}tab")
+    p.append(latex_to_omml_para(tex))
+    r_tab2 = etree.SubElement(p, f"{_W}r")
+    etree.SubElement(r_tab2, f"{_W}tab")
+    _add_run(p, f"({eq_num})", size_pt=12.0)
 
 
 def _add_gost_stamp_table(
@@ -1444,12 +1425,16 @@ def export_docx(
     *,
     include_checks_summary: bool = True,
     number_equations: bool | None = None,
-    stamp_form: str = "form2",
+    stamp_form: str | None = None,
 ) -> pathlib.Path:
     """Export an evaluated OpenMath `Worksheet` into a clean Word 2024 `.docx` with native OMML formulas."""
     dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    use_eq_numbers = bool(worksheet.page_settings.gost_frame) if number_equations is None else bool(number_equations)
+    use_eq_numbers = (
+        bool(worksheet.page_settings.include_title_page or stamp_form)
+        if number_equations is None
+        else bool(number_equations)
+    )
 
     doc = etree.Element(f"{_W}document", nsmap=DOC_NSMAP)
     doc.set(f"{{{MC_NS}}}Ignorable", "w14")
@@ -1586,7 +1571,7 @@ def export_docx(
     if include_checks_summary:
         tbl_counter = _append_gost_checks_summary(body, worksheet, tbl_counter)
 
-    if worksheet.page_settings.gost_frame:
+    if stamp_form:
         _append_gost_2104_stamp(body, worksheet, stamp_form=stamp_form)
 
     # Section properties (A4 + explicit cols space=720 for Word 365 compatibility)
