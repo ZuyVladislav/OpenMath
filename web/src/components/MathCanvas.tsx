@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, GripVertical, Lock } from "lucide-react";
 import type { MathfieldElement } from "mathlive";
+import {
+  estimateRegionHeightMm,
+  getGostStampHeightMm,
+  getPageSafeBottomMm,
+  GOST_BORDER_BOTTOM_MM,
+  GOST_BORDER_LEFT_MM,
+  GOST_BORDER_RIGHT_MM,
+  GOST_BORDER_TOP_MM,
+  PX_PER_MM,
+} from "../gostLayout";
 import type { Region, Worksheet } from "../types";
 import { MathRegionCard, parseNumericDefinition } from "./MathRegionCard";
 import type { ContextMenuState } from "./ContextMenu";
@@ -53,16 +63,8 @@ interface MathCanvasProps {
   onFocusMathField: (mf: MathfieldElement | null) => void;
 }
 
-// 1 mm = 3.779527559 px at 96 DPI (exact 1-to-1 match with Mathcad Prime DIP)
-const PX_PER_MM = 96 / 25.4;
-
 function estHeightPx(r: Region): number {
-  if (r.kind === "plot") return Math.round(80 * PX_PER_MM);
-  if (r.kind === "table") return Math.round((24 + Math.max(1, r.rows.length) * 8) * PX_PER_MM);
-  if (r.kind === "solve") return Math.round(45 * PX_PER_MM);
-  if (r.kind === "program") return Math.round(45 * PX_PER_MM);
-  if (r.kind === "area") return Math.round(14 * PX_PER_MM);
-  return Math.round(15 * PX_PER_MM);
+  return Math.round(estimateRegionHeightMm(r) * PX_PER_MM);
 }
 
 export const MathCanvas: React.FC<MathCanvasProps> = ({
@@ -178,28 +180,43 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
     };
 
     const step = ps.show_grid ? ps.grid_step_mm || 5 : 1;
+    const regionPage = region.page || 1;
+    const maxYForRegion = (rItem: Region) => {
+      const safeBot = getPageSafeBottomMm(ps, rItem.page || 1);
+      const estH = estimateRegionHeightMm(rItem);
+      return Math.max(12, safeBot - Math.min(estH, safeBot - 14));
+    };
     const onMove = (ev: MouseEvent) => {
       const d = dragRef.current;
       if (!d) return;
       const dxMm = (ev.clientX - d.startX) / (PX_PER_MM * zoom);
       const dyMm = (ev.clientY - d.startY) / (PX_PER_MM * zoom);
+      const minX = ps.gost_frame ? GOST_BORDER_LEFT_MM + 2 : 5;
+      const maxRight = ps.gost_frame ? pageWmm - GOST_BORDER_RIGHT_MM - 2 : pageWmm - 5;
       if (d.mode === "move") {
         if (d.group.length > 1) {
+          const maxGrpY = Math.max(12, getPageSafeBottomMm(ps, regionPage) - 16);
           d.latestGroup = d.group.map((g) => ({
             id: g.id,
-            x: Math.max(5, Math.min(pageWmm - 30, Math.round((g.origX + dxMm) / step) * step)),
-            y: Math.max(5, Math.min(pageHmm - 20, Math.round((g.origY + dyMm) / step) * step)),
+            x: Math.max(minX, Math.min(maxRight - 30, Math.round((g.origX + dxMm) / step) * step)),
+            y: Math.max(10, Math.min(maxGrpY, Math.round((g.origY + dyMm) / step) * step)),
           }));
           onMoveRegions(d.latestGroup, false);
         } else {
           const g = d.group[0];
-          const nx = Math.max(5, Math.min(pageWmm - 30, Math.round((g.origX + dxMm) / step) * step));
-          const ny = Math.max(5, Math.min(pageHmm - 20, Math.round((g.origY + dyMm) / step) * step));
+          const nx = Math.max(
+            minX,
+            Math.min(maxRight - Math.min(region.width, 30), Math.round((g.origX + dxMm) / step) * step)
+          );
+          const ny = Math.max(
+            10,
+            Math.min(maxYForRegion(region), Math.round((g.origY + dyMm) / step) * step)
+          );
           d.latestSingle = { ...region, x: nx, y: ny };
           onUpdateRegion(d.latestSingle, false);
         }
       } else {
-        const nw = Math.max(40, Math.min(pageWmm - region.x - 5, Math.round((d.origW + dxMm) / step) * step));
+        const nw = Math.max(40, Math.min(maxRight - region.x, Math.round((d.origW + dxMm) / step) * step));
         d.latestSingle = { ...region, width: nw };
         onUpdateRegion(d.latestSingle, false);
       }
@@ -229,8 +246,9 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
     const rawX = (e.clientX - rect.left) / (PX_PER_MM * zoom);
     const rawY = (e.clientY - rect.top) / (PX_PER_MM * zoom);
     const minX = ps.gost_frame ? 25 : 10;
+    const maxY = Math.max(20, getPageSafeBottomMm(ps, pageNum) - 14);
     const x = Math.max(minX, Math.min(pageWmm - 45, Math.round(rawX / step) * step));
-    const y = Math.max(10, Math.min(pageHmm - 30, Math.round(rawY / step) * step));
+    const y = Math.max(10, Math.min(maxY, Math.round(rawY / step) * step));
     return { page: pageNum, x, y };
   };
 
@@ -468,25 +486,121 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
               )}
 
               {ps.gost_frame && (
-                <div className="om-gost-frame">
-                  <div className="om-gost-stamp">
-                    <div className="om-gost-col om-gost-people">
-                      <div>Разраб.: {ps.gost_stamp.author || worksheet.author || "—"}</div>
-                      <div>Пров.: {ps.gost_stamp.checker || "—"}</div>
+                <div
+                  className="om-gost-frame"
+                  style={{
+                    top: `${Math.round(GOST_BORDER_TOP_MM * PX_PER_MM)}px`,
+                    right: `${Math.round(GOST_BORDER_RIGHT_MM * PX_PER_MM)}px`,
+                    bottom: `${Math.round(GOST_BORDER_BOTTOM_MM * PX_PER_MM)}px`,
+                    left: `${Math.round(GOST_BORDER_LEFT_MM * PX_PER_MM)}px`,
+                  }}
+                >
+                  {pageNum === 1 ? (
+                    <div
+                      className="om-gost-stamp om-gost-stamp-form2"
+                      data-stamp-form="form2"
+                      style={{ height: `${Math.round(getGostStampHeightMm(1, true) * PX_PER_MM)}px` }}
+                    >
+                      <div className="om-gost-f2-left">
+                        <div className="om-gost-f2-row om-gost-f2-blank">
+                          <span /><span /><span /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-blank">
+                          <span /><span /><span /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-blank">
+                          <span /><span /><span /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-hdr">
+                          <span>Изм.</span>
+                          <span>Лист</span>
+                          <span>№ докум.</span>
+                          <span>Подп.</span>
+                          <span>Дата</span>
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-sig">
+                          <span className="om-gost-role">Разраб.</span>
+                          <span className="om-gost-name">{ps.gost_stamp.author || worksheet.author || ""}</span>
+                          <span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-sig">
+                          <span className="om-gost-role">Пров.</span>
+                          <span className="om-gost-name">{ps.gost_stamp.checker || ""}</span>
+                          <span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-sig">
+                          <span className="om-gost-role">Т.контр.</span>
+                          <span className="om-gost-name" /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-sig">
+                          <span className="om-gost-role" />
+                          <span className="om-gost-name" /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-sig">
+                          <span className="om-gost-role">Н.контр.</span>
+                          <span className="om-gost-name" /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-sig">
+                          <span className="om-gost-role">Утв.</span>
+                          <span className="om-gost-name" /><span /><span />
+                        </div>
+                      </div>
+                      <div className="om-gost-f2-main">
+                        <div className="om-gost-f2-code">
+                          {ps.gost_stamp.document_code || "ОМ-001"}
+                        </div>
+                        <div className="om-gost-f2-lower">
+                          <div className="om-gost-f2-title">
+                            {ps.gost_stamp.title || worksheet.title}
+                          </div>
+                          <div className="om-gost-f2-right">
+                            <div className="om-gost-f2-lit-hdr">
+                              <span>Лит.</span>
+                              <span>Лист</span>
+                              <span>Листов</span>
+                            </div>
+                            <div className="om-gost-f2-lit-val">
+                              <span />
+                              <strong>{pageNum}</strong>
+                              <strong>{maxPage}</strong>
+                            </div>
+                            <div className="om-gost-f2-org">
+                              {ps.gost_stamp.organization || ""}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div className="om-gost-col om-gost-title">
-                      {ps.gost_stamp.title || worksheet.title}
+                  ) : (
+                    <div
+                      className="om-gost-stamp om-gost-stamp-form2a"
+                      data-stamp-form="form2a"
+                      style={{ height: `${Math.round(getGostStampHeightMm(pageNum, true) * PX_PER_MM)}px` }}
+                    >
+                      <div className="om-gost-f2a-left">
+                        <div className="om-gost-f2-row om-gost-f2-blank">
+                          <span /><span /><span /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-blank">
+                          <span /><span /><span /><span /><span />
+                        </div>
+                        <div className="om-gost-f2-row om-gost-f2-hdr">
+                          <span>Изм.</span>
+                          <span>Лист</span>
+                          <span>№ докум.</span>
+                          <span>Подп.</span>
+                          <span>Дата</span>
+                        </div>
+                      </div>
+                      <div className="om-gost-f2a-code">
+                        {ps.gost_stamp.document_code || "ОМ-001"}
+                      </div>
+                      <div className="om-gost-f2a-sheet">
+                        <div className="om-gost-f2a-sheet-hdr">Лист</div>
+                        <div className="om-gost-f2a-sheet-val">{pageNum}</div>
+                      </div>
                     </div>
-                    <div className="om-gost-col om-gost-code">
-                      {ps.gost_stamp.document_code || "ОМ-001"}
-                    </div>
-                    <div className="om-gost-col om-gost-sheet">
-                      <div>Лист</div>
-                      <strong>
-                        {pageNum} из {maxPage}
-                      </strong>
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -499,18 +613,17 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 className="om-pdf-margin-guide"
                 aria-label="Граница печатной области A4 ГОСТ PDF"
                 style={{
-                  top: `${Math.round((ps.margin_top_mm ?? 18) * PX_PER_MM)}px`,
-                  right: `${Math.round((ps.margin_right_mm ?? 10) * PX_PER_MM)}px`,
-                  bottom: `${Math.round(
-                    ((ps.gost_frame ? (pageNum === 1 ? 55 : 22) : 0) + (ps.margin_bottom_mm ?? 15)) *
-                      PX_PER_MM
-                  )}px`,
-                  left: `${Math.round((ps.margin_left_mm ?? 20) * PX_PER_MM)}px`,
+                  top: `${Math.round((ps.gost_frame ? 12 : (ps.margin_top_mm ?? 15)) * PX_PER_MM)}px`,
+                  right: `${Math.round((ps.gost_frame ? 10 : (ps.margin_right_mm ?? 10)) * PX_PER_MM)}px`,
+                  bottom: `${Math.round((pageHmm - getPageSafeBottomMm(ps, pageNum)) * PX_PER_MM)}px`,
+                  left: `${Math.round((ps.gost_frame ? 25 : (ps.margin_left_mm ?? 20)) * PX_PER_MM)}px`,
                 }}
               >
-                <span className="om-pdf-margin-label">
-                  Печать PDF (Лист {pageNum}/{maxPage})
-                </span>
+                {!ps.gost_frame && (
+                  <span className="om-pdf-margin-label">
+                    Печать PDF (Лист {pageNum}/{maxPage})
+                  </span>
+                )}
               </div>
 
               {areas

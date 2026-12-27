@@ -86,45 +86,168 @@ def _register_unicode_fonts() -> None:
     _FONTS_REGISTERED = True
 
 
+def _gost_stamp_height_mm(page_num: int) -> float:
+    """Return GOST 2.104-2006 title block height in mm: Form 2 (55 mm) on sheet 1, Form 2a (15 mm) on sheets >= 2."""
+    return 55.0 if page_num <= 1 else 15.0
+
+
+def _gost_page_bottom_limit_mm(page_num: int, has_footer: bool = False) -> float:
+    """Return safe bottom limit in mm from page bottom (5 mm border + Form 2/2a stamp + 5 mm clearance)."""
+    return 5.0 + _gost_stamp_height_mm(page_num) + 5.0 + (4.0 if has_footer else 0.0)
+
+
 def _draw_gost_frame(c: canvas.Canvas, page_w: float, page_h: float, stamp: GostStamp, page_num: int, total_pages: int) -> None:
-    """Draw GOST 2.104-2006 / SPDS drawing border and title block (Form 2a on sheets >= 1)."""
+    """Draw GOST 2.104-2006 drawing border and title block: Form 2 (55 mm) on sheet 1, Form 2a (15 mm) on sheets >= 2."""
     c.saveState()
     c.setStrokeColor(colors.black)
     c.setLineWidth(0.7 * mm)
     left, right, top, bottom = 20 * mm, 5 * mm, 5 * mm, 5 * mm
-    c.rect(left, bottom, page_w - left - right, page_h - top - bottom)
-
-    # Compact GOST title block at bottom (height 15mm on all pages)
-    tb_h = 15 * mm
     tb_w = page_w - left - right
-    c.setLineWidth(0.5 * mm)
-    c.rect(left, bottom, tb_w, tb_h)
+    c.rect(left, bottom, tb_w, page_h - top - bottom)
 
-    # Vertical divisions
-    x_author = left + 52 * mm
-    x_sheet = page_w - right - 22 * mm
-    x_code = x_sheet - 36 * mm
-
-    c.line(x_author, bottom, x_author, bottom + tb_h)
-    c.line(x_code, bottom, x_code, bottom + tb_h)
-    c.line(x_sheet, bottom, x_sheet, bottom + tb_h)
-    c.line(left, bottom + tb_h / 2, x_author, bottom + tb_h / 2)
-    c.line(x_sheet, bottom + tb_h / 2, page_w - right, bottom + tb_h / 2)
+    doc_code = (stamp.document_code or "ОМ-001").strip()
+    doc_title = (stamp.title or "Инженерный расчет").strip()
+    org = (stamp.organization or "").strip()
+    author = (stamp.author or "").strip()
+    checker = (stamp.checker or "").strip()
 
     c.setFillColor(colors.black)
-    c.setFont(_FONT_REGULAR, 7.8)
-    c.drawString(left + 2 * mm, bottom + tb_h - 5.3 * mm, f"Разраб.: {(stamp.author or '—')[:20]}")
-    c.drawString(left + 2 * mm, bottom + 2.4 * mm, f"Пров.: {(stamp.checker or '—')[:20]}")
+    if page_num <= 1:
+        # GOST 2.104-2006 Form 2 (55 mm height on first sheet)
+        tb_h = 55 * mm
+        c.setLineWidth(0.5 * mm)
+        c.rect(left, bottom, tb_w, tb_h)
 
-    c.setFont(_FONT_BOLD, 9.2)
-    c.drawCentredString((x_author + x_code) / 2, bottom + 5.5 * mm, (stamp.title or "Инженерный расчет")[:38])
-    c.setFont(_FONT_REGULAR, 8.2)
-    c.drawCentredString((x_code + x_sheet) / 2, bottom + 5.5 * mm, (stamp.document_code or "ОМ-001")[:16])
+        # Left signature grid: 65 mm = 7 + 10 + 23 + 15 + 10 mm
+        left_cols = [7, 10, 23, 15, 10]
+        x_left_end = left + sum(left_cols) * mm
+        x_right_blk = page_w - right - 50 * mm
+        y_code_bot = bottom + 40 * mm
 
-    c.setFont(_FONT_REGULAR, 7.5)
-    c.drawCentredString(x_sheet + 11 * mm, bottom + tb_h - 5.0 * mm, "Лист")
-    c.setFont(_FONT_BOLD, 8.2)
-    c.drawCentredString(x_sheet + 11 * mm, bottom + 2.3 * mm, f"{page_num} из {total_pages}")
+        # Major vertical and horizontal dividers
+        c.line(x_left_end, bottom, x_left_end, bottom + tb_h)
+        c.line(x_left_end, y_code_bot, page_w - right, y_code_bot)
+        c.line(x_right_blk, bottom, x_right_blk, y_code_bot)
+
+        # Left sub-columns (11 rows x 5 mm)
+        c.setLineWidth(0.25 * mm)
+        cx = left
+        for idx, cw in enumerate(left_cols[:-1]):
+            cx += cw * mm
+            # Columns 0 (Изм.) and 1 (Лист) merge into 17 mm role column in bottom 6 rows (rows 0..5)
+            y_start = (bottom + 30 * mm) if idx == 0 else bottom
+            c.line(cx, y_start, cx, bottom + tb_h)
+
+        for r in range(1, 11):
+            ry = bottom + r * 5 * mm
+            c.setLineWidth(0.45 * mm if r in (6, 7) else 0.22 * mm)
+            c.line(left, ry, x_left_end, ry)
+
+        # Right block sub-grid: Lit (15 mm) | Sheet (15 mm) | Sheets (20 mm) over Organization (25 mm)
+        y_lit_hdr = bottom + 35 * mm
+        y_org_top = bottom + 25 * mm
+        c.setLineWidth(0.45 * mm)
+        c.line(x_right_blk, y_org_top, page_w - right, y_org_top)
+        c.setLineWidth(0.25 * mm)
+        c.line(x_right_blk, y_lit_hdr, page_w - right, y_lit_hdr)
+        c.line(x_right_blk + 15 * mm, y_org_top, x_right_blk + 15 * mm, y_code_bot)
+        c.line(x_right_blk + 30 * mm, y_org_top, x_right_blk + 30 * mm, y_code_bot)
+
+        # Labels inside left grid
+        c.setFont(_FONT_REGULAR, 6.2)
+        hdrs = ["Изм.", "Лист", "№ докум.", "Подп.", "Дата"]
+        hx = left
+        for lbl, cw in zip(hdrs, left_cols):
+            c.drawCentredString(hx + cw * mm / 2.0, bottom + 31.3 * mm, lbl)
+            hx += cw * mm
+
+        roles = [
+            (5, "Разраб.", author),
+            (4, "Пров.", checker),
+            (3, "Т.контр.", ""),
+            (1, "Н.контр.", ""),
+            (0, "Утв.", ""),
+        ]
+        for row_idx, role_lbl, person in roles:
+            ty = bottom + row_idx * 5 * mm + 1.4 * mm
+            c.setFont(_FONT_REGULAR, 6.4)
+            c.drawString(left + 1.2 * mm, ty, role_lbl)
+            if person:
+                c.drawString(left + 18.0 * mm, ty, _truncate_pdf_text(c, person, _FONT_REGULAR, 6.4, 21.5 * mm))
+
+        # Document code (top right span)
+        c.setFont(_FONT_BOLD, 10.5)
+        c.drawCentredString(
+            (x_left_end + page_w - right) / 2.0,
+            y_code_bot + 5.5 * mm,
+            _truncate_pdf_text(c, doc_code, _FONT_BOLD, 10.5, (page_w - right - x_left_end) - 4 * mm),
+        )
+
+        # Document title (center box)
+        mid_w = x_right_blk - x_left_end
+        title_lines = _wrap_text(c, doc_title, _FONT_BOLD, 9.8, mid_w - 6 * mm)[:3]
+        total_th = len(title_lines) * 4.6 * mm
+        ty0 = bottom + (40 * mm + total_th) / 2.0 - 3.6 * mm
+        c.setFont(_FONT_BOLD, 9.8)
+        for idx, tline in enumerate(title_lines):
+            c.drawCentredString((x_left_end + x_right_blk) / 2.0, ty0 - idx * 4.6 * mm, tline)
+
+        # Lit / Sheet / Sheets
+        c.setFont(_FONT_REGULAR, 6.5)
+        c.drawCentredString(x_right_blk + 7.5 * mm, y_lit_hdr + 1.4 * mm, "Лит.")
+        c.drawCentredString(x_right_blk + 22.5 * mm, y_lit_hdr + 1.4 * mm, "Лист")
+        c.drawCentredString(x_right_blk + 40.0 * mm, y_lit_hdr + 1.4 * mm, "Листов")
+        c.setFont(_FONT_BOLD, 8.8)
+        c.drawCentredString(x_right_blk + 22.5 * mm, y_org_top + 3.4 * mm, str(page_num))
+        c.drawCentredString(x_right_blk + 40.0 * mm, y_org_top + 3.4 * mm, str(total_pages))
+
+        # Organization
+        if org:
+            org_lines = _wrap_text(c, org, _FONT_REGULAR, 8.0, 46 * mm)[:3]
+            oh = len(org_lines) * 3.8 * mm
+            oy0 = bottom + (25 * mm + oh) / 2.0 - 3.0 * mm
+            c.setFont(_FONT_REGULAR, 8.0)
+            for idx, oline in enumerate(org_lines):
+                c.drawCentredString(x_right_blk + 25 * mm, oy0 - idx * 3.8 * mm, oline)
+    else:
+        # GOST 2.104-2006 Form 2a (15 mm height on subsequent sheets)
+        tb_h = 15 * mm
+        c.setLineWidth(0.5 * mm)
+        c.rect(left, bottom, tb_w, tb_h)
+
+        left_cols = [7, 10, 23, 15, 10]
+        x_left_end = left + sum(left_cols) * mm
+        x_sheet = page_w - right - 15 * mm
+
+        c.line(x_left_end, bottom, x_left_end, bottom + tb_h)
+        c.line(x_sheet, bottom, x_sheet, bottom + tb_h)
+
+        c.setLineWidth(0.25 * mm)
+        cx = left
+        for cw in left_cols[:-1]:
+            cx += cw * mm
+            c.line(cx, bottom, cx, bottom + tb_h)
+        c.line(left, bottom + 5 * mm, x_left_end, bottom + 5 * mm)
+        c.line(left, bottom + 10 * mm, x_left_end, bottom + 10 * mm)
+        c.line(x_sheet, bottom + 10 * mm, page_w - right, bottom + 10 * mm)
+
+        c.setFont(_FONT_REGULAR, 6.2)
+        hdrs = ["Изм.", "Лист", "№ докум.", "Подп.", "Дата"]
+        hx = left
+        for lbl, cw in zip(hdrs, left_cols):
+            c.drawCentredString(hx + cw * mm / 2.0, bottom + 1.4 * mm, lbl)
+            hx += cw * mm
+
+        c.setFont(_FONT_BOLD, 9.6)
+        c.drawCentredString(
+            (x_left_end + x_sheet) / 2.0,
+            bottom + 5.5 * mm,
+            _truncate_pdf_text(c, doc_code, _FONT_BOLD, 9.6, (x_sheet - x_left_end) - 4 * mm),
+        )
+        c.setFont(_FONT_REGULAR, 6.5)
+        c.drawCentredString(x_sheet + 7.5 * mm, bottom + 11.4 * mm, "Лист")
+        c.setFont(_FONT_BOLD, 8.6)
+        c.drawCentredString(x_sheet + 7.5 * mm, bottom + 3.4 * mm, str(page_num))
     c.restoreState()
 
 
@@ -185,8 +308,8 @@ def _draw_page_headers_footers(
                 c.drawString(inner_l, txt_y, _truncate_pdf_text(c, hdr_left, _FONT_REGULAR, 8.0, avail_l))
             c.line(inner_l, line_y, inner_r, line_y)
         if ftr_left:
-            # Place custom footer cleanly above GOST title block (20mm from page bottom)
-            txt_y = 21.8 * mm
+            # Place custom footer cleanly above GOST title block (Form 2: 60mm on page 1, Form 2a: 20mm on page 2+)
+            txt_y = (5.0 + _gost_stamp_height_mm(page_num) + 1.8) * mm
             c.drawString(inner_l, txt_y, _truncate_pdf_text(c, ftr_left, _FONT_REGULAR, 7.8, inner_w))
     else:
         x_l = left_margin
@@ -1520,16 +1643,23 @@ def _render_pdf_pass(
     right_margin = (10.0 if ps.gost_frame else ps.margin_right_mm) * mm
     if ps.gost_frame:
         top_margin = (16.5 if has_gost_header else 12.0) * mm
-        bottom_limit = (27.5 if ps.footer_text else 24.5) * mm
     else:
         top_margin = max(ps.margin_top_mm, 17.5 if has_std_header else ps.margin_top_mm) * mm
-        bottom_limit = max(ps.margin_bottom_mm, 17.5 if has_std_footer else ps.margin_bottom_mm) * mm
 
     usable_w = page_w - left_margin - right_margin
-    usable_page_h = page_h - top_margin - bottom_limit
-
     pages_drawn = 1
     y = page_h - top_margin
+
+    def _page_bottom_limit(page_no: int) -> float:
+        if ps.gost_frame:
+            return _gost_page_bottom_limit_mm(page_no, has_footer=bool(ps.footer_text)) * mm
+        return max(ps.margin_bottom_mm, 17.5 if has_std_footer else ps.margin_bottom_mm) * mm
+
+    def _cur_bottom() -> float:
+        return _page_bottom_limit(pages_drawn)
+
+    def _cur_usable_h() -> float:
+        return max(40.0 * mm, page_h - top_margin - _cur_bottom())
 
     def _start_page(page_no: int) -> float:
         tot = max(total_pages_hint, page_no)
@@ -1551,8 +1681,9 @@ def _render_pdf_pass(
 
     def _ensure_space(needed: float) -> None:
         # Never force an empty page if block itself exceeds total page height
-        eff_needed = min(needed, usable_page_h - 2 * mm)
-        if y - eff_needed < bottom_limit and y < (page_h - top_margin - 1.0 * mm):
+        cur_bot = _cur_bottom()
+        eff_needed = min(needed, _cur_usable_h() - 2 * mm)
+        if y - eff_needed < cur_bot and y < (page_h - top_margin - 1.0 * mm):
             _new_page()
 
     if ps.include_title_page:
@@ -1604,7 +1735,7 @@ def _render_pdf_pass(
             keep_h = hdr_h
             if next_region is not None and not region.area_collapsed:
                 next_h = _estimate_region_min_height(c, math_renderer, next_region, usable_w)
-                if hdr_h + next_h <= usable_page_h:
+                if hdr_h + next_h <= _cur_usable_h():
                     keep_h = hdr_h + next_h
             _ensure_space(keep_h)
             bm_key = f"{bookmark_prefix}openmath_area_{r_idx}"
@@ -1632,7 +1763,7 @@ def _render_pdf_pass(
             # Keep headings/titles together with the following formula, plot, table, or paragraph
             if is_hdr and next_region is not None:
                 next_h = _estimate_region_min_height(c, math_renderer, next_region, usable_w)
-                if pre_gap + text_h + next_h <= usable_page_h and y - (pre_gap + text_h + next_h) < bottom_limit:
+                if pre_gap + text_h + next_h <= _cur_usable_h() and y - (pre_gap + text_h + next_h) < _cur_bottom():
                     _new_page()
                     pre_gap = 0.0
             elif len(lines) <= 6:
@@ -1651,7 +1782,7 @@ def _render_pdf_pass(
             c.setFont(fname, fsize)
             c.setFillColor(colors.black)
             for li, line in enumerate(lines):
-                if y - 5.0 * mm < bottom_limit:
+                if y - 5.0 * mm < _cur_bottom():
                     _new_page()
                     c.setFont(fname, fsize)
                     c.setFillColor(colors.black)
@@ -1739,7 +1870,7 @@ def _render_pdf_pass(
                 _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
             for r in region.rows:
                 row_m = _measure_tbl_row(r, is_hdr=False)
-                if y - row_m[0] < bottom_limit:
+                if y - row_m[0] < _cur_bottom():
                     _new_page()
                     # GOST 2.105 continuation caption + repeated header row
                     c.setFont(_FONT_ITALIC, 9.2)
@@ -1779,7 +1910,7 @@ def _render_pdf_pass(
             code_lines = (region.program_code or "").splitlines()
             hdr = f"Программный блок ({region.program_lang}): {region.program_target}" if region.program_target else f"Программный блок ({region.program_lang})"
             total_h = (len(code_lines) + 2) * 4.5 * mm + 10 * mm
-            if total_h <= usable_page_h:
+            if total_h <= _cur_usable_h():
                 _ensure_space(total_h)
             else:
                 _ensure_space(20 * mm)
@@ -1792,7 +1923,7 @@ def _render_pdf_pass(
             bar_top = y + 2 * mm
             c.setFont(_FONT_MONO, 8.5)
             for cl in code_lines:
-                if y - 4.5 * mm < bottom_limit:
+                if y - 4.5 * mm < _cur_bottom():
                     c.setStrokeColor(colors.black)
                     c.setLineWidth(1.2)
                     c.line(left_margin + 2.5 * mm, bar_top, left_margin + 2.5 * mm, y + 2 * mm)
@@ -1822,7 +1953,7 @@ def _render_pdf_pass(
     if signed:
         stamp_h = 22 * mm
         _ensure_space(stamp_h + 4 * mm)
-        stamp_y = max(bottom_limit, y - stamp_h - 2 * mm)
+        stamp_y = max(_cur_bottom(), y - stamp_h - 2 * mm)
         _draw_integrity_stamp(c, worksheet, left_margin, stamp_y, usable_w, stamp_h)
 
     if finalize:

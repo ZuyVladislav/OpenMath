@@ -1,4 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function openTab(page: Page, tabName: string) {
+  await page.getByRole("button", { name: tabName, exact: true }).click();
+}
+
+async function openWizard(page: Page, wizardName: string) {
+  await openTab(page, "Математика");
+  await page.locator(".om-wizards-wrap > button").click();
+  await page.getByRole("menu", { name: "Инженерные мастера расчётов" })
+    .getByRole("button", { name: wizardName, exact: true })
+    .click();
+}
 
 test.describe("OpenMath 2D WYSIWYG E2E", () => {
   test("loads beam example, tests inline unit conversion, hover plot crosshair, click-to-type, and batch preview", async ({
@@ -53,7 +65,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     const page2 = page.locator(".om-page").nth(1);
     await page2.scrollIntoViewIfNeeded();
     const beforeCount = await page.locator(".om-region").count();
-    await page2.click({ position: { x: 260, y: 420 } });
+    await page2.click({ position: { x: 260, y: 720 } });
     await expect(page.locator(".om-mathcad-crosshair")).toBeVisible();
     await page.keyboard.type("z");
     await expect(page.locator(".om-region")).toHaveCount(beforeCount + 1);
@@ -67,7 +79,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-region").last().locator(".om-error-banner")).toHaveCount(0);
 
     // Click empty space below to create a second formula with a fraction '/' (regression test for focus/caret stealing)
-    await page2.click({ position: { x: 260, y: 510 } });
+    await page2.click({ position: { x: 260, y: 820 } });
     await expect(page.locator(".om-mathcad-crosshair")).toBeVisible();
     await page.keyboard.type("w");
     await expect(page.locator(".om-region")).toHaveCount(beforeCount + 2);
@@ -82,12 +94,14 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       page.locator(".om-region").last().locator(".om-res-tex", { hasText: "3000" })
     ).toBeVisible({ timeout: 8_000 });
 
-    // 4. Test Document & GOST ribbon tab
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    // 4. Test Document & GOST/Export ribbon tabs
+    await openTab(page, "Документ");
     await expect(page.getByRole("button", { name: "Авто-сдвиг" })).toBeVisible();
+    await openTab(page, "ЕСКД и экспорт");
     await expect(page.getByPlaceholder("Шифр ГОСТ")).toBeVisible();
 
     // 5. Test Batch Variants modal preview
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "Пакет вариантов" }).click();
     await page.getByRole("button", { name: "Предпросмотр таблицы" }).click();
     await expect(page.locator(".om-batch-preview")).toContainText("Вариант 01");
@@ -95,6 +109,8 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await page.getByRole("button", { name: "✕" }).click();
 
     // 6. Switch to Machine Design example and check Russian units & Mathcad program block
+    await openTab(page, "Файл");
+    await openTab(page, "Файл");
     await page
       .getByLabel("Инженерные примеры")
       .selectOption("shaft_machine_design");
@@ -105,6 +121,8 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-res-tex", { hasText: "21.27" }).first()).toBeVisible();
 
     // 7. Test v1.2 Engineering Suite: GOST catalog, table units, collapsible Area, Dual-Y & 3D/Contour plots
+    await openTab(page, "Файл");
+    await openTab(page, "Файл");
     await page
       .getByLabel("Инженерные примеры")
       .selectOption("gost_beam_and_3d_plate");
@@ -136,7 +154,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await page.keyboard.press("Control+v");
     await expect(page.locator(".om-region")).toHaveCount(beforeHotkeyCount + 2);
     // Test Auto-Paginate A4 & + Лист on first click (multi-page sheet)
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Авторазбивка A4" }).click();
     await expect(page.locator(".om-status")).toContainText("авторазбивка");
     const pagesBefore = await page.locator(".om-page").count();
@@ -162,6 +180,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // Switch to GOST example which contains a live TableRegionCard
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("gost_beam_and_3d_plate");
     await expect(page.locator(".om-table-card").first()).toBeVisible({ timeout: 10_000 });
 
@@ -245,6 +264,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(download.suggestedFilename().toLowerCase()).toMatch(/\.svg$/);
 
     // 2. CAD 3D Sync Modal: inspect JSON manifest, import into worksheet, and export back to CAD
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await expect(cadDialog).toBeVisible();
@@ -289,6 +309,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(cadDialog).toHaveCount(0);
 
     // 3. ProgramRegionCard: line numbers gutter + Mathcad construct snippets bar
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("shaft_machine_design");
     const progCard = page.locator(".om-program-card").first();
     await progCard.scrollIntoViewIfNeeded();
@@ -321,14 +342,17 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Switch to strict GOST flange example -> Lint passes cleanly (0 errors, 0 warnings)
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("gost_bolt_flange_joint");
     await expect(page.locator(".om-title-input")).toHaveValue(/фланцев/i, { timeout: 10_000 });
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Проверить лист (Lint)" }).click();
     const lintDrawer = page.getByRole("region", { name: "Результаты проверки листа (Lint)" });
     await expect(lintDrawer).toBeVisible({ timeout: 8_000 });
     await expect(lintDrawer).toContainText("Лист прошёл проверку");
 
     // 2. Open CAD 3D modal -> GOST 3D Templates + DXF/OpenSCAD + Doctor tab
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
@@ -359,6 +383,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await cadDialog.getByRole("button", { name: "✕" }).click();
 
     // 3. BatchModal: upload CSV variants file -> populates JSON & previews table
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "Пакет вариантов" }).click();
     const batchModal = page.locator(".om-modal");
     const variantsCsv = Buffer.from(
@@ -400,11 +425,13 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-region-selected")).toHaveCount(1);
 
     // 2. Toggle Report / Print preview mode -> hides palette, grid & edit controls, shows Ctrl+P Print button
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Вид отчёта" }).click();
     await expect(page.locator(".om-app")).toHaveClass(/om-report-mode/);
     await expect(page.locator(".om-palette")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Печать (Ctrl+P)" })).toBeVisible();
     // Exit Report mode back to edit mode
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Вид отчёта" }).click();
     await expect(page.locator(".om-app")).not.toHaveClass(/om-report-mode/);
     await expect(page.locator(".om-palette")).toBeVisible();
@@ -505,6 +532,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(hkDialog).toHaveCount(0);
 
     // 2. Iterate through EVERY official example in the dropdown and audit layout + zero errors
+    await openTab(page, "Файл");
     const exampleIds = await page
       .locator('select[aria-label="Инженерные примеры"] option')
       .evaluateAll((opts) =>
@@ -516,6 +544,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     const overlapFindings: string[] = [];
     for (const exId of exampleIds) {
+      await openTab(page, "Файл");
       await page.getByLabel("Инженерные примеры").selectOption(exId);
       await expect(page.locator(".om-status")).toContainText(/Готов|Пересчитано/, {
         timeout: 10_000,
@@ -598,7 +627,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       await page.mouse.wheel(0, -120);
       await page.keyboard.up("Control");
     }
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Документ");
     await expect(page.getByLabel("Масштаб листа")).toHaveValue("1.1");
 
     // 3. Switch language RU -> EN -> verify ribbon, palette, modals, localStorage -> switch back to RU
@@ -612,9 +641,13 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Plots", exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Document & GOST", exact: true })
+      page.getByRole("button", { name: "Document", exact: true })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "GOST & Export", exact: true })
     ).toBeVisible();
     await expect(page.locator(".om-palette")).toContainText("2D Operators");
+    await openTab(page, "GOST & Export");
     await expect(page.getByRole("button", { name: "Batch Variants" })).toBeVisible();
     const savedLangEn = await page.evaluate(() => window.localStorage.getItem("openmath_lang_v1"));
     expect(savedLangEn).toBe("en");
@@ -646,6 +679,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-app")).not.toHaveClass(/om-theme-dark/);
 
     // 5. Split Preview: Canvas | Live PDF A4 preview via /api/export/pdf -> blob: iframe
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "PDF Split" }).click();
     const pdfPane = page.getByLabel("Предпросмотр PDF A4");
     await expect(pdfPane).toBeVisible();
@@ -695,6 +729,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-banner")).toHaveCount(0);
 
     // 2. Test publication export dropdown (.tex, .md, .html)
+    await openTab(page, "ЕСКД и экспорт");
     const pubSelect = page.getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)");
     for (const [opt, extRe] of [
       ["latex", /\.tex$/i],
@@ -709,10 +744,12 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 3. Switch to EN -> verify status badge translates ("Ready" / "Evaluated") and Plots buttons translate
     await page.getByRole("button", { name: "Переключить язык интерфейса (RU / EN)" }).click();
+    await openTab(page, "Plots");
     await expect(page.getByRole("button", { name: "+ Polar Plot" })).toBeVisible();
     await expect(page.getByRole("button", { name: "+ Histogram" })).toBeVisible();
     await expect(page.locator(".om-status")).not.toContainText("Готов");
     // Reload example to verify Ready status in EN
+    await openTab(page, "File");
     await page.getByLabel("Инженерные примеры").selectOption("shaft_machine_design");
     await expect(page.locator(".om-status")).toHaveText("Ready", { timeout: 10_000 });
     // Restore RU
@@ -745,7 +782,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     const page2 = page.locator(".om-page").nth(1);
     await page2.scrollIntoViewIfNeeded();
     const countBefore = await page.locator(".om-region").count();
-    await page2.click({ button: "right", position: { x: 260, y: 420 } });
+    await page2.click({ button: "right", position: { x: 260, y: 720 } });
     const ctxMenu = page.getByRole("menu", { name: "Контекстное меню" });
     await expect(ctxMenu).toBeVisible();
     await ctxMenu.getByRole("menuitem", { name: "+ Текст" }).click();
@@ -769,6 +806,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 3. Open Revision Diff modal -> compare modified sheet against original beam example
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Сравнить (Diff)" }).click();
     const diffDialog = page.getByRole("dialog", { name: "Сравнение ревизий расчёта" });
     await expect(diffDialog).toBeVisible();
@@ -817,8 +855,8 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       timeout: 15_000,
     });
 
-    // 1. Toggle GOST Title Page on Document & GOST tab and verify PDF downloads cleanly
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    // 1. Toggle GOST Title Page on GOST & Export tab and verify PDF downloads cleanly
+    await openTab(page, "ЕСКД и экспорт");
     const titlePageBtn = page.getByRole("button", { name: "Титульный лист ГОСТ" });
     await expect(titlePageBtn).toBeVisible();
     await titlePageBtn.click();
@@ -864,8 +902,9 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.getByRole("button", { name: /Утвердить \(SHA-256\)/ })).toBeVisible();
 
     // Tamper with a formula -> open Signoff modal -> Verify detects mismatch
-    await page.getByRole("button", { name: "Математика" }).click();
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "+ Формула" }).click();
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: /Утвердить \(SHA-256\)/ }).click();
     await signDialog.getByRole("button", { name: "Проверить целостность (Verify)" }).click();
     await expect(signDialog.locator(".om-verify-fail")).toContainText("расхождение целостности", {
@@ -896,10 +935,12 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Official examples dropdown is grouped into industry <optgroup> categories
+    await openTab(page, "Файл");
     const optgroupCount = await page
       .locator('select[aria-label="Инженерные примеры"] optgroup')
       .count();
     expect(optgroupCount).toBeGreaterThanOrEqual(4);
+    await openTab(page, "Файл");
     await expect(
       page.locator('select[aria-label="Инженерные примеры"] optgroup').first()
     ).toHaveAttribute("label", "Сопромат и строительство");
@@ -911,15 +952,17 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-res-tex", { hasText: /1\.527e\+05|152700/ }).first()).toBeVisible({
       timeout: 8_000,
     });
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Формат");
     await page.getByLabel("Формат чисел").selectOption("engineering");
     await expect(page.locator(".om-res-tex", { hasText: /152\.7.*103/ }).first()).toBeVisible();
 
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: /Переменные \(\d+\)/ }).click();
     await expect(page.getByLabel("Переменные листа")).toContainText("152.7×10^3");
     await page.getByRole("button", { name: /Переменные \(\d+\)/ }).click();
 
     // Restore general format & MPa
+    await openTab(page, "Формат");
     await page.getByLabel("Формат чисел").selectOption("general");
     await sigmaUnitInput.fill("MPa");
 
@@ -944,9 +987,11 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // Verify EN translation of optgroups & catalog categories
     await page.getByRole("button", { name: "Переключить язык интерфейса (RU / EN)" }).click();
+    await openTab(page, "File");
     await expect(
       page.locator('select[aria-label="Инженерные примеры"] optgroup').first()
     ).toHaveAttribute("label", "Structural & Civil");
+    await openTab(page, "Math");
     await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
     await expect(catDialog).toContainText("Materials & Thermophysics");
     await expect(catDialog).toContainText("Control & DSP");
@@ -976,9 +1021,11 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // Load GOST flange example so STL preview picks up flange dimensions from worksheet
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("gost_bolt_flange_joint");
     await expect(page.locator(".om-title-input")).toHaveValue(/фланцев/i, { timeout: 10_000 });
 
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await cadDialog.getByRole("tab", { name: /ГОСТ-шаблоны 3D/i }).click();
@@ -1056,6 +1103,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-banner")).toHaveCount(0);
 
     // 2. Verify Excel (.xlsx) option is present in Publication export dropdown
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="xlsx"]')
     ).toHaveText("Excel (.xlsx)");
@@ -1100,6 +1148,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open "+ Новый" wizard -> create a GOST report starter sheet
+    await openTab(page, "Файл");
     await page.getByRole("button", { name: "+ Новый" }).click();
     const wizard = page.getByRole("dialog", { name: "Создать новый расчёт" });
     await expect(wizard).toBeVisible();
@@ -1138,6 +1187,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 3. Load fem_truss_2d_bridge example -> verify live 13-bar deformed 2D FEM truss SVG on page 2
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("fem_truss_2d_bridge");
     await expect(page.locator(".om-title-input")).toHaveValue(/фермы/i, { timeout: 10_000 });
     await expect(page.locator('svg [data-truss-bar="12"]').first()).toBeVisible({
@@ -1179,6 +1229,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(pageSelect).toHaveValue("1");
 
     // 2. Sensitivity & Tolerance Tornado modal -> auto-run on beam -> set limit 240 -> insert plot
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Торнадо / Риск" }).click();
     const sensDialog = page.getByRole("dialog", { name: "Анализ чувствительности и допусков" });
     await expect(sensDialog).toBeVisible();
@@ -1242,6 +1293,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Design Checks drawer -> verify normative checks appear & 1-click navigation works
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Проверки", exact: true }).click();
     const checksDrawer = page.getByLabel("Нормативные проверки листа");
     await expect(checksDrawer).toBeVisible();
@@ -1288,7 +1340,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await rL.click({ position: { x: 4, y: 12 } });
     await qCard.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
     await rW.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Документ");
     const distBtn = page.getByRole("button", { name: "Распределить по Y" });
     await expect(distBtn).toBeVisible();
     await distBtn.click();
@@ -1417,6 +1469,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(dl.suggestedFilename().toLowerCase()).toMatch(/\.png$/);
 
     // 2. Verify all official examples (>= 16) are grouped into 5 industry <optgroup>s including Pressure Vessel & PUE Cable
+    await openTab(page, "Файл");
     const exSelect = page.getByLabel("Инженерные примеры");
     await expect(exSelect.locator("optgroup")).toHaveCount(5);
     const optCount = await exSelect.locator("optgroup option").count();
@@ -1434,6 +1487,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-banner")).toHaveCount(0);
 
     // 3. Verify Python (.py) publish option and .sm accept attribute on file input
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="python"]')
     ).toHaveText("Python (.py)");
@@ -1463,7 +1517,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Report & GOST Stamp Designer -> configure Title Page, stamp, header token & engineering format
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Формат");
     await page.getByRole("button", { name: "Отчёт и ГОСТ..." }).click();
     const reportDialog = page.getByRole("dialog", {
       name: "Настройки отчёта, титульного листа и ГОСТ-штампа",
@@ -1482,6 +1536,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await page.getByLabel("Формат чисел").selectOption("general");
 
     // 2. Open Project Portfolio Bundle modal from Publish dropdown -> build & download real ZIP via /api/portfolio/bundle
+    await openTab(page, "ЕСКД и экспорт");
     await page
       .getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)")
       .selectOption("__portfolio__");
@@ -1498,6 +1553,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 2b. Verify real standalone Python (.py) script download via /api/export/python
     const pyDlPromise = page.waitForEvent("download");
+    await openTab(page, "ЕСКД и экспорт");
     await page
       .getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)")
       .selectOption("python");
@@ -1570,6 +1626,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open OptimizeModal -> run real optimization on beam -> verify convergence curve & apply optimum
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Оптимизация" }).click();
     const optDialog = page.getByRole("dialog", { name: "Оптимизация параметров расчётного листа" });
     await expect(optDialog).toBeVisible();
@@ -1584,6 +1641,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 2. Verify real MATLAB / Octave (.m) export via /api/export/matlab and .m file accept
     const mDlPromise = page.waitForEvent("download");
+    await openTab(page, "ЕСКД и экспорт");
     await page
       .getByLabel("Публикационный экспорт (LaTeX, Markdown, HTML)")
       .selectOption("matlab");
@@ -1644,7 +1702,9 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 2. Add a collapsible Area -> open OutlineDrawer -> navigate & Collapse/Expand all areas
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "+ Область (Area)" }).click();
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Структура", exact: true }).click();
     const outline = page.getByLabel("Структура и оглавление листа");
     await expect(outline).toBeVisible();
@@ -1657,6 +1717,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await outline.getByRole("button", { name: /Эпюра изгибающего момента/ }).click();
 
     // 3. Verify SP 20, SP 63, GOST 33259, GOST 21354, GOST 1284, AIR motor functions in Function Catalog
+    await openTab(page, "Математика");
     await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
     const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
     await expect(catDialog).toBeVisible();
@@ -1700,6 +1761,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Formula Dependency Graph modal -> click node `sigma` -> verify ancestor/descendant chain -> jump to formula
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Граф связей" }).click();
     const dgDialog = page.getByRole("dialog", { name: "Граф зависимостей формул листа" });
     await expect(dgDialog).toBeVisible();
@@ -1722,6 +1784,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     );
 
     // 2. Table editor: load sheet with table -> + Строка / + Столбец / − Столбец / − Строка + Excel TSV clipboard paste
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("gost_beam_and_3d_plate");
     const tblCard = page.locator(".om-table-card").first();
     await expect(tblCard).toBeVisible({ timeout: 10_000 });
@@ -1748,9 +1811,11 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(tblCard.locator(".om-table-note")).toContainText("Вставлено из буфера: 2×3");
 
     // 3. BOM option in Publish dropdown + SP 14 & SP 51 functions in Function Catalog
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="bom"]')
     ).toHaveText("Спецификация BOM (XLSX)");
+    await openTab(page, "Математика");
     await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
     const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
     await expect(catDialog).toBeVisible();
@@ -1794,6 +1859,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. 1-click Snapshot -> modify load 14 kN/m -> 20 kN/m -> 1-click Compare with Snapshot -> live /api/diff deltas
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Снимок", exact: true }).click();
     await expect(page.getByRole("button", { name: "Сравнить со снимком" })).toBeVisible();
 
@@ -1832,6 +1898,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(docDialog).toHaveCount(0);
 
     // 3. CAD 3D Templates tab: verify STEP AP214 CLI hint and parameter checkboxes
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await expect(cadDialog).toBeVisible();
@@ -1841,6 +1908,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await cadDialog.getByRole("button", { name: "✕" }).click();
 
     // 4. Heat Exchanger functions in Function Catalog
+    await openTab(page, "Математика");
     await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
     const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
     await expect(catDialog).toBeVisible();
@@ -1883,7 +1951,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Calculation Quality Audit modal from Document & GOST tab -> verify live /api/audit Grade & Score / 100
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Экспертиза" }).click();
     const auditDialog = page.getByRole("dialog", { name: "Экспертиза качества расчёта" });
     await expect(auditDialog).toBeVisible();
@@ -1903,6 +1971,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     ).toHaveText("2D МКЭ сетка (напряжения Мизеса)");
 
     // 3. Verify NewSheetModal shows blank + 8 scaffold templates (>= 9 cards), aria-modal & Escape close
+    await openTab(page, "Файл");
     await page.getByRole("button", { name: "+ Новый" }).click();
     const newSheetDialog = page.getByRole("dialog", { name: "Создать новый расчёт" });
     await expect(newSheetDialog).toBeVisible();
@@ -1914,6 +1983,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(newSheetDialog).toHaveCount(0);
 
     // 4. Verify direct STEP AP214 (.FCMacro) download button in CadSyncModal
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await expect(cadDialog).toBeVisible();
@@ -1980,6 +2050,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Batch Variants Wizard from Math ribbon tab -> generate 5-variant sweep -> compute -> CSV download -> Apply row 5
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Варианты", exact: true }).click();
     const batchDialog = page.getByRole("dialog", { name: "Пакетный расчёт вариантов" });
     await expect(batchDialog).toBeVisible();
@@ -2066,7 +2137,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Calculator Form Mode from Math ribbon -> change q from 14 to 20 -> live output recalc -> Apply to Sheet
-    await page.getByRole("button", { name: "Калькулятор" }).click();
+    await openWizard(page, "Калькулятор");
     const calcDialog = page.getByRole("dialog", { name: "Режим инженерного калькулятора" });
     await expect(calcDialog).toBeVisible();
     await expect(calcDialog).toHaveAttribute("aria-modal", "true");
@@ -2175,6 +2246,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(pastedExpr).toContain("14");
 
     // 2. Load another official example on Tab 2 -> switch back to Tab 1 -> verify Tab 1 preserved beam results
+    await openTab(page, "Файл");
     await page.getByLabel("Инженерные примеры").selectOption("shaft_machine_design");
     await expect(page.locator(".om-res-tex", { hasText: "36.01" }).first()).toBeVisible({
       timeout: 10_000,
@@ -2198,6 +2270,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(acceptAttr).toContain(".xlsx");
 
     // 4. Verify W36 Turbomachinery functions in Function Catalog
+    await openTab(page, "Математика");
     await page.getByLabel("Справочник инженерных и ГОСТ/СП функций").click();
     const catDialog = page.getByRole("dialog", { name: "Каталог функций" });
     await expect(catDialog).toBeVisible();
@@ -2266,6 +2339,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 2. Open Interactive HandbookModal -> search W26/W27/W37 functions -> insert clt_laminate_analysis onto sheet
     const countBeforeInsert = await page.locator(".om-region").count();
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2324,6 +2398,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open Visual Matrix Editor -> pick 3x3 preset -> edit cell (1,1) to 9 -> Insert on Sheet -> live matrix render
     const countBeforeMat = await page.locator(".om-region").count();
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Матрица", exact: true }).click();
     const matDialog = page.getByRole("dialog", { name: "Конструктор матриц и векторов" });
     await expect(matDialog).toBeVisible();
@@ -2363,6 +2438,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(Math.abs(leftAfterUndo - leftBeforeL)).toBeLessThan(2);
 
     // 3. Search W28 Symbolic Laplace & W38 SP 16 Steel Connections in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2408,6 +2484,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open MathSymbolsPalette -> click σ (sigma) with no block selected -> inserts math block with σ
     const countBeforeSym = await page.locator(".om-region").count();
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Символы", exact: true }).click();
     const symDialog = page.getByRole("dialog", { name: "Палитра математических символов" });
     await expect(symDialog).toBeVisible();
@@ -2434,10 +2511,12 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-region")).toHaveCount(countBeforeDup, { timeout: 8_000 });
 
     // 3. Verify Gallery HTML option in Publish dropdown & W39 MEP functions in HandbookModal
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__gallery__"]')
     ).toHaveText("Галерея расчётов (HTML)...");
 
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2478,7 +2557,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open ISO 286 Fits Calculator -> verify Ø50 H7/g6 SVG tolerance zone diagram & exact table values -> Insert on Sheet
     const countBeforeFit = await page.locator(".om-region").count();
-    await page.getByRole("button", { name: "Посадки", exact: true }).click();
+    await openWizard(page, "Посадки");
     const fitsDialog = page.getByRole("dialog", { name: "Посадки и допуски ГОСТ 25346 / ISO 286" });
     await expect(fitsDialog).toBeVisible();
     await expect(fitsDialog).toHaveAttribute("aria-modal", "true");
@@ -2511,6 +2590,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await varsDrawer.getByRole("button", { name: "✕" }).click();
 
     // 3. Verify 200+ functions milestone (204) & W29/W40 entries in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2555,7 +2635,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Sheet Regression Test Runner from Document & GOST tab -> generate -> Run -> PASS -> Download .omath.test.json
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Тесты" }).click();
     const testDialog = page.getByRole("dialog", { name: "Инженерные автотесты расчёта" });
     await expect(testDialog).toBeVisible();
@@ -2592,6 +2672,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 4. Verify 212 functions & W30/W41 entries in HandbookModal
     await page.getByRole("button", { name: "Математика" }).click();
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2640,6 +2721,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     // 1. Select sigma card -> open QuickUnitsPopover -> click kPa in output unit mode -> live recalc to 1.527e+05 / 152700 kPa
     const sigmaCard = page.locator('.om-region[data-region-id="r_sigma"]');
     await sigmaCard.click({ position: { x: 4, y: 12 } });
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Вставить ед." }).click();
     const quDialog = page.getByRole("dialog", { name: "Быстрая вставка единиц измерения" });
     await expect(quDialog).toBeVisible();
@@ -2661,6 +2743,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.getByTestId("eval-telemetry")).toContainText("формул");
 
     // 3. Verify 222 functions & W31/W42 entries in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2707,6 +2790,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open ExamplesGalleryModal via "📚 Каталог" button -> filter & search -> "+ В новой вкладке"
+    await openTab(page, "Файл");
     await page.getByRole("button", { name: "Галерея инженерных примеров" }).click();
     const galDialog = page.getByRole("dialog", { name: "Галерея инженерных примеров OpenMath" });
     await expect(galDialog).toBeVisible();
@@ -2733,6 +2817,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(diffDialog).toHaveCount(0);
 
     // 3. Verify 230 functions & W32/W43 entries in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2782,6 +2867,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open CAD 3D -> GOST templates tab -> select spur_gear & pressure_vessel -> check dims badge
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await expect(cadDialog).toBeVisible();
@@ -2834,6 +2920,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(lockBtn).toHaveAttribute("aria-pressed", "false");
 
     // 3. Verify >= 240 (245) functions in HandbookModal including W33/W34/W44/W45 entries
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2878,7 +2965,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Run "📐 Проверить A4" on clean beam worksheet -> verify 0 overlaps toast
-    await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
+    await openTab(page, "Документ");
     await page.getByRole("button", { name: "Проверить A4" }).click();
     await expect(page.getByTestId("om-toast")).toContainText("0 наложений", {
       timeout: 10_000,
@@ -2892,6 +2979,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 3. Verify >= 250 (251) functions in HandbookModal including W46 optics & cranes entries
     await page.getByRole("button", { name: "Математика" }).click();
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -2936,6 +3024,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Verify Jupyter Notebook (.ipynb) option exists in Publication export dropdown
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator(
         'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__ipynb__"]'
@@ -3006,7 +3095,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open MohrCircleModal -> input 120 / 40 / 30 -> verify sigma_1 = 130, sigma_2 = 30, tau_max = 50 & SVG -> insert on sheet
-    await page.getByRole("button", { name: "Круг Мора", exact: true }).click();
+    await openWizard(page, "Круг Мора");
     const mohrDialog = page.getByRole("dialog", { name: "Круг Мора (2D напряжённое состояние)" });
     await expect(mohrDialog).toBeVisible();
     await mohrDialog.getByLabel("σ_x (МПа)").fill("120");
@@ -3027,6 +3116,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify flange_drawing & beam_elevation options in CadSyncModal 2D DXF selector
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await expect(cadDialog).toBeVisible();
@@ -3039,6 +3129,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(cadDialog).toHaveCount(0);
 
     // 3. Verify 256 functions & W35 entries in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -3082,7 +3173,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open SectionCalculatorModal -> verify I-beam & Box RHS SVG & Ix/Wx -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "Сечения" }).click();
+    await openWizard(page, "Сечения");
     const secDialog = page.getByRole("dialog", {
       name: "Калькулятор геометрических характеристик сечений",
     });
@@ -3140,7 +3231,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open BeamWizardModal -> verify 3 SVG diagrams (Q, M, w) and M_max = 12*6^2/8 = 54.00 kN*m
-    await page.getByRole("button", { name: "Балка" }).click();
+    await openWizard(page, "Балка");
     const beamDialog = page.getByRole("dialog", {
       name: "Калькулятор балки и эпюр Q(x), M(x), w(x)",
     });
@@ -3163,6 +3254,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify 262 functions & W36 entries in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -3207,7 +3299,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open JointWizardModal -> check bolted joint & fillet weld tabs + SVG -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "Узлы" }).click();
+    await openWizard(page, "Узлы");
     const jntDialog = page.getByRole("dialog", {
       name: "Калькулятор болтовых и сварных соединений (СП 16.13330)",
     });
@@ -3226,11 +3318,13 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify LaTeX GOST & IEEE options in Publication dropdown
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator(
         'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__latex_gost__"]'
       )
     ).toHaveText("LaTeX ГОСТ (.tex)");
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator(
         'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__latex_ieee__"]'
@@ -3238,6 +3332,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     ).toHaveText("LaTeX IEEE (.tex)");
 
     // 3. Verify 267 functions & W37 entries in HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -3281,7 +3376,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open GearWizardModal -> verify a_w = 120.00 mm (m=3, z1=20, z2=60) & SVG mesh -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "Передача" }).click();
+    await openWizard(page, "Передача");
     const gearDialog = page.getByRole("dialog", {
       name: "Калькулятор зубчатой передачи (ГОСТ 21354-87)",
     });
@@ -3299,6 +3394,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify "Рамка и основная надпись ГОСТ 2.104" checkbox in CadSyncModal DXF section
+    await openTab(page, "ЕСКД и экспорт");
     await page.getByRole("button", { name: "CAD 3D" }).click();
     const cadDialog = page.getByRole("dialog", { name: "Синхронизация с CAD 3D" });
     await expect(cadDialog).toBeVisible();
@@ -3311,6 +3407,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(cadDialog).toHaveCount(0);
 
     // 3. Verify "Спецификация BOM (Word .docx)" option in Publication dropdown
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator(
         'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__bom_docx__"]'
@@ -3342,7 +3439,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open SpringWizardModal -> verify c=8.00, Kw=1.184, k=9.58 N/mm & SVG drawing -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "Пружина", exact: true }).click();
+    await openWizard(page, "Пружина");
     const springDialog = page.getByRole("dialog", {
       name: "Калькулятор пружины сжатия (ГОСТ 13765-87)",
     });
@@ -3361,6 +3458,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify 275-function Handbook with W38 functions (fem_winkler_beam, notch_filter_signal)
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -3406,7 +3504,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open PipeFlowWizardModal -> verify v=1.27, Re=126817, dP & SVG HGL -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "Труба", exact: true }).click();
+    await openWizard(page, "Труба");
     const pipeDialog = page.getByRole("dialog", {
       name: "Калькулятор трубопровода (Дарси–Вейсбах)",
     });
@@ -3425,6 +3523,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify "PDF со штампом SHA-256 (.pdf)" option in Publication dropdown
+    await openTab(page, "ЕСКД и экспорт");
     await expect(
       page.locator(
         'select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__signed_pdf__"]'
@@ -3432,6 +3531,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     ).toHaveText("PDF со штампом SHA-256 (.pdf)");
 
     // 3. Verify fem_plate_hole_mesh in 276-function HandbookModal
+    await openTab(page, "Математика");
     await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
@@ -3477,19 +3577,18 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       return {
         doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         ribbon: check(".om-ribbon"),
-        ribbonTop: check(".om-ribbon-top"),
         ribbonTabs: check(".om-ribbon-tabs"),
         ribbonBar: check(".om-ribbon-bar"),
       };
     });
     expect(overflow.doc).toBeLessThanOrEqual(1);
     expect(overflow.ribbon).toBeLessThanOrEqual(1);
-    expect(overflow.ribbonTop).toBeLessThanOrEqual(1);
+    expect(overflow.ribbonTabs).toBeLessThanOrEqual(1);
     expect(overflow.ribbonTabs).toBeLessThanOrEqual(1);
     expect(overflow.ribbonBar).toBeLessThanOrEqual(1);
 
     // 2. Open BearingWizardModal -> pick 307 -> verify L10h=39034 & SVG cross-section -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "Подшипник", exact: true }).click();
+    await openWizard(page, "Подшипник");
     const brgDialog = page.getByRole("dialog", {
       name: "Калькулятор подшипников качения (ГОСТ 8338 / ISO 281)",
     });
@@ -3550,7 +3649,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
         return {
           doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           ribbon: check(".om-ribbon"),
-          ribbonTop: check(".om-ribbon-top"),
+          ribbonTabs: check(".om-ribbon-tabs"),
           ribbonBar: check(".om-ribbon-bar"),
           hasEmoji: emojiRe.test(ribbonText) || emojiRe.test(statusText),
           deskBg: getComputedStyle(document.body).backgroundColor,
@@ -3558,7 +3657,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       });
       expect(metrics.doc).toBeLessThanOrEqual(1);
       expect(metrics.ribbon).toBeLessThanOrEqual(1);
-      expect(metrics.ribbonTop).toBeLessThanOrEqual(1);
+      expect(metrics.ribbonTabs).toBeLessThanOrEqual(1);
       expect(metrics.ribbonBar).toBeLessThanOrEqual(1);
       expect(metrics.hasEmoji).toBe(false);
       expect(metrics.deskBg).toBe("rgb(230, 232, 236)");
@@ -3589,6 +3688,139 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(galDialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(galDialog).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(failedHttp).toEqual([]);
+  });
+
+  test("W51: Native 2-level Ribbon (7 tabs, <=104px, 0 overflow at 1280/1440) and GOST 2.104 Form 2/2a zero plot overlap", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedHttp: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`);
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
+      timeout: 15_000,
+    });
+    await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // 1. Strict 2-level Ribbon metrics across all 7 tabs on both 1440x900 and 1280x800
+    const tabs = [
+      "Файл",
+      "Документ",
+      "Математика",
+      "Матрицы и таблицы",
+      "Графики",
+      "Формат",
+      "ЕСКД и экспорт",
+    ];
+    for (const [w, h] of [
+      [1440, 900],
+      [1280, 800],
+    ]) {
+      await page.setViewportSize({ width: w, height: h });
+      for (const tabName of tabs) {
+        await openTab(page, tabName);
+        const m = await page.evaluate(() => {
+          const r = document.querySelector(".om-ribbon")?.getBoundingClientRect();
+          const t = document.querySelector(".om-ribbon-tabs")?.getBoundingClientRect();
+          const b = document.querySelector(".om-ribbon-bar")?.getBoundingClientRect();
+          const ov = (sel: string) => {
+            const el = document.querySelector(sel) as HTMLElement | null;
+            return el ? el.scrollWidth - el.clientWidth : 0;
+          };
+          return {
+            ribbonH: r?.height ?? 0,
+            tabsH: t?.height ?? 0,
+            barH: b?.height ?? 0,
+            ovDoc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            ovTabs: ov(".om-ribbon-tabs"),
+            ovBar: ov(".om-ribbon-bar"),
+          };
+        });
+        expect(m.tabsH).toBeLessThanOrEqual(34);
+        expect(m.barH).toBeLessThanOrEqual(74);
+        expect(m.ribbonH).toBeLessThanOrEqual(106);
+        expect(m.ovDoc).toBeLessThanOrEqual(1);
+        expect(m.ovTabs).toBeLessThanOrEqual(1);
+        expect(m.ovBar).toBeLessThanOrEqual(1);
+      }
+    }
+
+    // 2. GOST 2.104 Form 2 (55 mm on page 1) & Form 2a (15 mm on page 2) with ZERO overlap by plots/regions
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openTab(page, "Математика");
+
+    const gostCheck = await page.evaluate(() => {
+      const pages = Array.from(document.querySelectorAll(".om-page"));
+      const form2 = pages[0]?.querySelector('[data-stamp-form="form2"]')?.getBoundingClientRect();
+      const form2a = pages[1]?.querySelector('[data-stamp-form="form2a"]')?.getBoundingClientRect();
+      const collisions: Array<{ page: number; id: string; overlapPx: number }> = [];
+      let page1Plots = 0;
+      let page2Plots = 0;
+
+      pages.forEach((pg, idx) => {
+        const stamp = pg.querySelector(".om-gost-stamp")?.getBoundingClientRect();
+        const regs = Array.from(pg.querySelectorAll(".om-region:not(.om-region-area)"));
+        regs.forEach((reg) => {
+          const isPlot = Boolean(reg.querySelector(".om-plot-card"));
+          if (idx === 0 && isPlot) page1Plots += 1;
+          if (idx === 1 && isPlot) page2Plots += 1;
+          if (stamp) {
+            const rr = reg.getBoundingClientRect();
+            if (rr.bottom > stamp.top + 0.5) {
+              collisions.push({
+                page: idx + 1,
+                id: reg.getAttribute("data-region-id") || "",
+                overlapPx: Math.round(rr.bottom - stamp.top),
+              });
+            }
+          }
+        });
+      });
+
+      const unitDisplays = Array.from(document.querySelectorAll(".om-unit-display")).map(
+        (el) => el.textContent?.trim() || ""
+      );
+      const plotSvgText = document.querySelector(".om-plot-svg")?.textContent || "";
+      return {
+        pagesCount: pages.length,
+        form2H: form2 ? Math.round(form2.height) : 0,
+        form2aH: form2a ? Math.round(form2a.height) : 0,
+        page1Plots,
+        page2Plots,
+        collisions,
+        unitDisplays,
+        hasDupAxisUnit: plotSvgText.includes("[kN·m]") || plotSvgText.includes("[m]"),
+      };
+    });
+
+    expect(gostCheck.pagesCount).toBeGreaterThanOrEqual(2);
+    // 55 mm * 3.7795 px/mm ~= 208 px; 15 mm * 3.7795 ~= 57 px
+    expect(gostCheck.form2H).toBeGreaterThanOrEqual(200);
+    expect(gostCheck.form2H).toBeLessThanOrEqual(216);
+    expect(gostCheck.form2aH).toBeGreaterThanOrEqual(52);
+    expect(gostCheck.form2aH).toBeLessThanOrEqual(62);
+    // Plot auto-moved off page 1 Form 2 stamp onto page 2
+    expect(gostCheck.page1Plots).toBe(0);
+    expect(gostCheck.page2Plots).toBe(1);
+    expect(gostCheck.collisions).toEqual([]);
+    // Localized Russian units displayed cleanly & no duplicate axis units
+    expect(gostCheck.unitDisplays).toContain("кН·м");
+    expect(gostCheck.unitDisplays).toContain("МПа");
+    expect(gostCheck.unitDisplays).toContain("мм");
+    expect(gostCheck.hasDupAxisUnit).toBe(false);
 
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);

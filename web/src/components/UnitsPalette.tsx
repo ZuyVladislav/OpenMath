@@ -1,6 +1,33 @@
 import React, { useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { Region } from "../types";
+
+const UNIT_RU_LABELS: Record<string, string> = {
+  mm: "мм",
+  cm: "см",
+  m: "м",
+  km: "км",
+  N: "Н",
+  kN: "кН",
+  MN: "МН",
+  Pa: "Па",
+  kPa: "кПа",
+  MPa: "МПа",
+  GPa: "ГПа",
+  "N*m": "Н·м",
+  "kN*m": "кН·м",
+  W: "Вт",
+  kW: "кВт",
+  MW: "МВт",
+  rpm: "об/мин",
+  "rad/s": "рад/с",
+  deg: "град",
+  kg: "кг",
+  "kg/m^3": "кг/м³",
+  s: "с",
+  hour: "ч",
+};
 
 export interface SnippetBlockTemplate {
   dx: number;
@@ -504,8 +531,10 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
   selectedRegions = [],
   onInsertSnippet,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isRu = lang === "ru";
   const [tab, setTab] = useState<"ops" | "snippets">("ops");
+  const [collapsed, setCollapsed] = useState<boolean>(false);
   const [customSnippets, setCustomSnippets] = useState<SnippetItem[]>(() => loadCustomSnippets());
   const [snippetName, setSnippetName] = useState<string>("");
 
@@ -544,26 +573,53 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
     saveCustomSnippets(next);
   };
 
+  if (collapsed) {
+    return (
+      <aside className="om-palette om-palette-collapsed" aria-label="Палитра операторов (свёрнута)">
+        <button
+          type="button"
+          className="om-palette-collapse-btn"
+          title="Развернуть палитру операторов и сниппетов"
+          aria-label="Развернуть палитру"
+          onClick={() => setCollapsed(false)}
+        >
+          <ChevronRight size={14} strokeWidth={1.75} />
+        </button>
+      </aside>
+    );
+  }
+
   return (
     <aside className="om-palette">
-      <div className="om-palette-tabs" role="tablist" aria-label="Разделы палитры">
+      <div className="om-palette-head">
+        <div className="om-palette-tabs" role="tablist" aria-label="Разделы палитры">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "ops"}
+            className={`om-palette-tab ${tab === "ops" ? "om-palette-tab-active" : ""}`}
+            onClick={() => setTab("ops")}
+          >
+            {t("palette.tabOps")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "snippets"}
+            className={`om-palette-tab ${tab === "snippets" ? "om-palette-tab-active" : ""}`}
+            onClick={() => setTab("snippets")}
+          >
+            {t("palette.tabSnippets")}
+          </button>
+        </div>
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === "ops"}
-          className={`om-palette-tab ${tab === "ops" ? "om-palette-tab-active" : ""}`}
-          onClick={() => setTab("ops")}
+          className="om-palette-collapse-btn"
+          title="Свернуть палитру"
+          aria-label="Свернуть палитру"
+          onClick={() => setCollapsed(true)}
         >
-          {t("palette.tabOps")}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "snippets"}
-          className={`om-palette-tab ${tab === "snippets" ? "om-palette-tab-active" : ""}`}
-          onClick={() => setTab("snippets")}
-        >
-          {t("palette.tabSnippets")}
+          <ChevronLeft size={14} strokeWidth={1.75} />
         </button>
       </div>
 
@@ -616,12 +672,13 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
                   key={u}
                   type="button"
                   className="om-chip om-chip-unit"
+                  title={u}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     onInsertLatex(`\\,\\mathrm{${u}}`);
                   }}
                 >
-                  {u}
+                  {isRu ? UNIT_RU_LABELS[u] || u : u}
                 </button>
               ))}
             </div>

@@ -3,39 +3,62 @@ import type { MathfieldElement } from "mathlive";
 import {
   Activity,
   ArrowLeftRight,
-  ArrowUpDown,
+  BarChart2,
   BookOpen,
+  Box,
   BoxSelect,
+  Boxes,
   Calculator,
   Check,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronUp,
   Circle,
   CircleDot,
   ClipboardCheck,
+  Code2,
   Cog,
+  Columns2,
   Command,
   Copy,
   Disc,
+  FileDown,
+  FilePlus2,
+  FileSpreadsheet,
+  FileStack,
+  FileText,
+  FolderOpen,
+  Frame,
+  GitCompare,
   Grid3X3,
   HelpCircle,
   History,
+  Layers,
   LayoutGrid,
   Library,
+  LineChart,
+  ListTree,
   Lock,
   Minus,
   Moon,
   Network,
+  Printer,
   Redo2,
   RefreshCw,
   Ruler,
+  Save,
   Scan,
+  Search,
+  ShieldCheck,
   Sigma,
   SlidersHorizontal,
+  SquareDashedBottom,
   Stethoscope,
   Sun,
   Table2,
+  Target,
+  Type,
   Undo2,
   Unlock,
   Waves,
@@ -114,9 +137,24 @@ import { UnitConverterModal } from "./components/UnitConverterModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
 import { I18nContext, loadSavedLang, saveLang, translate, type Lang } from "./i18n";
+import {
+  estimateRegionHeightMm,
+  getPageSafeBottomMm,
+  hasGostStampOverflow,
+  paginateRegionsGost,
+} from "./gostLayout";
 import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
 
-type RibbonTab = "math" | "matrices" | "plots" | "document";
+type RibbonTab = "file" | "document" | "math" | "matrices" | "plots" | "format" | "export";
+
+function enforceGostLayout(ws: Worksheet): Worksheet {
+  if (!ws.page_settings.gost_frame) return ws;
+  if (!hasGostStampOverflow(ws.regions, ws.page_settings)) return ws;
+  return {
+    ...ws,
+    regions: paginateRegionsGost(ws.regions, ws.page_settings),
+  };
+}
 
 interface SheetTabState {
   id: string;
@@ -127,16 +165,6 @@ interface SheetTabState {
   minPages: number;
   currentPage: number;
   dirty: boolean;
-}
-
-function estimateRegionHeightMm(r: Region): number {
-  if (r.kind === "area") return 14;
-  if (r.kind === "plot") return 82;
-  if (r.kind === "table") return 24 + Math.max(1, r.rows.length) * 8;
-  if (r.kind === "solve") return 46;
-  if (r.kind === "program") return 26 + Math.max(2, (r.program_code || "").split("\n").length) * 6;
-  if (r.kind === "text") return 12 + Math.max(1, (r.text || "").split("\n").length) * 5;
-  return 15;
 }
 
 function reflowNoOverlap(regions: Region[], anchorId: string, gridStep: number): Region[] {
@@ -166,37 +194,7 @@ function reflowNoOverlap(regions: Region[], anchorId: string, gridStep: number):
 }
 
 function paginateRegions(regions: Region[], ps: Worksheet["page_settings"]): Region[] {
-  const pageH = ps.orientation === "landscape" ? 210 : 297;
-  const topStart = Math.max(15, ps.margin_top_mm || 15);
-  const bottomLimit = pageH - (ps.gost_frame ? 28 : Math.max(15, ps.margin_bottom_mm || 15));
-  const step = ps.grid_step_mm || 5;
-
-  const sorted = [...regions].sort((a, b) => (a.page || 1) - (b.page || 1) || a.y - b.y || a.x - b.x);
-  const placed: Region[] = [];
-  let curPage = 1;
-  let pageOverflowShift = 0;
-  let lastOrigPage = 1;
-
-  for (const r of sorted) {
-    const origP = r.page || 1;
-    if (origP > lastOrigPage) {
-      curPage = Math.max(curPage + 1, origP);
-      pageOverflowShift = 0;
-      lastOrigPage = origP;
-    }
-    const h = estimateRegionHeightMm(r);
-    let targetY = r.y - pageOverflowShift;
-    if (targetY < topStart) targetY = topStart;
-    // Never slice a plot, table, or solve block across page boundary
-    if (targetY + h > bottomLimit && targetY > topStart + 2) {
-      curPage += 1;
-      pageOverflowShift = r.y - topStart;
-      targetY = topStart;
-    }
-    targetY = Math.round(targetY / step) * step;
-    placed.push({ ...r, page: curPage, y: targetY });
-  }
-  return placed;
+  return paginateRegionsGost(regions, ps);
 }
 
 function makeBlankRegion(kind: RegionKind, y: number, page: number, presetExpr?: string): Region {
@@ -363,6 +361,8 @@ export const App: React.FC = () => {
   const [showSheetTests, setShowSheetTests] = useState(false);
   const [showQuickUnits, setShowQuickUnits] = useState(false);
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
+  const [showWizardsMenu, setShowWizardsMenu] = useState(false);
+  const wizardsMenuRef = useRef<HTMLDivElement | null>(null);
   const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
@@ -603,7 +603,7 @@ export const App: React.FC = () => {
         try {
           const init = await fetchInitialFile();
           if (init.has_file && init.worksheet) {
-            setWorksheet(init.worksheet);
+            setWorksheet(enforceGostLayout(init.worksheet));
             setStatus(`Открыт файл: ${init.filename || "sheet"}`);
             return;
           }
@@ -634,7 +634,7 @@ export const App: React.FC = () => {
         }
         if (list.length > 0) {
           const first = await loadExample(list[0].id);
-          setWorksheet(first);
+          setWorksheet(enforceGostLayout(first));
           setStatus("Готов");
         }
       } catch {
@@ -867,12 +867,17 @@ export const App: React.FC = () => {
   );
 
   const handleAutoPaginate = useCallback(() => {
-    commitWorksheet((prev) => ({
-      ...prev,
-      regions: paginateRegions(prev.regions, prev.page_settings),
-    }));
+    isDirtyRef.current = true;
+    setWorksheet((prev) => {
+      setPast((h) => [...h.slice(-49), prev]);
+      setFuture([]);
+      return {
+        ...prev,
+        regions: paginateRegions(prev.regions, prev.page_settings),
+      };
+    });
     setStatus("Выполнена авторазбивка по страницам A4");
-  }, [commitWorksheet]);
+  }, []);
 
   const handleDuplicateRegion = useCallback(
     (id: string) => {
@@ -951,15 +956,20 @@ export const App: React.FC = () => {
       const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
       const onLast = worksheet.regions.filter((r) => (r.page || 1) === maxPage);
       const maxY = onLast.reduce((acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)), 15);
-      const targetPage = cursor?.page ?? (maxY > 245 ? maxPage + 1 : maxPage);
-      const nextY = cursor?.y ?? (maxY > 245 ? 20 : Math.min(250, Math.ceil(maxY / 5) * 5 + 5));
+      const probeReg = makeBlankRegion(kind, 20, maxPage, presetExpr);
+      const estH = estimateRegionHeightMm(probeReg);
+      const safeBot = getPageSafeBottomMm(worksheet.page_settings, maxPage);
+      const candY = Math.ceil(maxY / 5) * 5 + 5;
+      const overflows = candY + estH > safeBot;
+      const targetPage = cursor?.page ?? (overflows ? maxPage + 1 : maxPage);
+      const nextY = cursor?.y ?? (overflows ? 18 : candY);
       const reg = makeBlankRegion(kind, nextY, targetPage, presetExpr);
       if (cursor) reg.x = cursor.x;
       commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
       setSelectedIds([reg.id]);
       setCursor(null);
     },
-    [minPages, worksheet.regions, cursor, commitWorksheet]
+    [minPages, worksheet.regions, worksheet.page_settings, cursor, commitWorksheet]
   );
 
   const focusAndScrollToRegion = useCallback((region: Region) => {
@@ -1194,9 +1204,7 @@ export const App: React.FC = () => {
     const { heightsMmById } = measureDomA4Overlaps();
     const psCur = worksheet.page_settings;
     const step = psCur.grid_step_mm || 5;
-    const pageH = psCur.orientation === "landscape" ? 210 : 297;
-    const topStart = Math.max(15, psCur.margin_top_mm || 15);
-    const bottomLimit = pageH - (psCur.gost_frame ? 28 : Math.max(15, psCur.margin_bottom_mm || 15));
+    const topStart = psCur.gost_frame ? 14 : Math.max(15, psCur.margin_top_mm || 15);
 
     const updatedMap = new Map<string, Region>();
     for (const r of worksheet.regions) updatedMap.set(r.id, { ...r });
@@ -1205,6 +1213,7 @@ export const App: React.FC = () => {
     let maxPageAfter = Math.max(minPages, ...pages, 1);
 
     for (const pNum of pages) {
+      const bottomLimit = getPageSafeBottomMm(psCur, pNum);
       const items = worksheet.regions
         .filter((r) => (r.page || 1) === pNum && r.kind !== "area")
         .sort((a, b) => a.y - b.y || a.x - b.x);
@@ -1235,7 +1244,10 @@ export const App: React.FC = () => {
     if (maxPageAfter > minPages) setMinPages(maxPageAfter);
     commitWorksheet((prev) => ({
       ...prev,
-      regions: prev.regions.map((r) => updatedMap.get(r.id) ?? r),
+      regions: paginateRegionsGost(
+        prev.regions.map((r) => updatedMap.get(r.id) ?? r),
+        prev.page_settings
+      ),
     }));
     setA4OverlapInfo(null);
     setStatus(t("a4.fixedToast"));
@@ -1507,6 +1519,10 @@ export const App: React.FC = () => {
         }
         if (showHistory) {
           setShowHistory(false);
+          return;
+        }
+        if (showWizardsMenu) {
+          setShowWizardsMenu(false);
           return;
         }
         setSelectedIds([]);
@@ -1941,10 +1957,11 @@ export const App: React.FC = () => {
 
   const updatePageSettings = (patch: Partial<Worksheet["page_settings"]>, recalc = false) => {
     setWorksheet((prev) => {
-      const next: Worksheet = {
+      const rawNext: Worksheet = {
         ...prev,
         page_settings: { ...prev.page_settings, ...patch },
       };
+      const next = patch.gost_frame === true ? enforceGostLayout(rawNext) : rawNext;
       if (recalc) triggerEvaluate(next);
       return next;
     });
@@ -2204,7 +2221,7 @@ export const App: React.FC = () => {
       if (!exampleId) return;
       cancelPendingEval();
       setStatus("Загрузка примера...");
-      const ws = await loadExample(exampleId);
+      const ws = enforceGostLayout(await loadExample(exampleId));
       cancelPendingEval();
       setPast((h) => [...h.slice(-49), worksheet]);
       setWorksheet(ws);
@@ -2220,7 +2237,7 @@ export const App: React.FC = () => {
       if (!exampleId) return;
       cancelPendingEval();
       setStatus("Загрузка примера...");
-      const ws = await loadExample(exampleId);
+      const ws = enforceGostLayout(await loadExample(exampleId));
       cancelPendingEval();
       const num = tabSeqRef.current++;
       const newId = `tab_${num}`;
@@ -2956,6 +2973,41 @@ export const App: React.FC = () => {
     [handleRunLint, toggleTheme, setLang, lang, handleTakeSnapshot, snapshotBaseline, handleNewSheetTab, otherOpenTabs.length, handleCompareOpenTabs, handleDownloadGallery, handleCheckA4Layout, handleExportIpynb, handleExportLatexProfile, handleExportBomDocx, handleExportSignedPdf]
   );
 
+  // Close Wizards dropdown on outside click
+  useEffect(() => {
+    if (!showWizardsMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (wizardsMenuRef.current && !wizardsMenuRef.current.contains(e.target as Node)) {
+        setShowWizardsMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [showWizardsMenu]);
+
+  const addPlotRegion = useCallback(
+    (patch: Partial<Region>) => {
+      const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
+      const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
+      const maxBottom = samePage.reduce(
+        (acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)),
+        15
+      );
+      const probe: Region = { ...makeBlankRegion("plot", 20, p), ...patch };
+      const estH = estimateRegionHeightMm(probe);
+      const safeBot = getPageSafeBottomMm(worksheet.page_settings, p);
+      const candY = samePage.length ? Math.ceil(maxBottom / 5) * 5 + 5 : 20;
+      const overflows = candY + estH > safeBot;
+      const targetPage = overflows ? p + 1 : p;
+      const nextY = overflows ? 18 : candY;
+      const reg: Region = { ...makeBlankRegion("plot", nextY, targetPage), ...patch, page: targetPage, y: nextY };
+      if (targetPage > minPages) setMinPages(targetPage);
+      commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
+      setSelectedIds([reg.id]);
+    },
+    [worksheet.regions, worksheet.page_settings, minPages, commitWorksheet]
+  );
+
   return (
     <I18nContext.Provider value={{ lang, setLang, t }}>
     <div
@@ -2976,370 +3028,29 @@ export const App: React.FC = () => {
         </div>
       )}
       <header className="om-ribbon">
-        <div className="om-ribbon-top">
-          <div className="om-brand">
-            <span className="om-logo">∑</span>
-            <strong>OpenMath</strong>
-            <input
-              className="om-title-input"
-              value={worksheet.title}
-              onChange={(e) => setWorksheet({ ...worksheet, title: e.target.value })}
-              aria-label="Название расчета"
-            />
-          </div>
-
-          <div className="om-top-actions">
-            <button
-              type="button"
-              className="om-btn"
-              title="Создать новый расчёт из ГОСТ-шаблона или пустой лист"
-              onClick={() => setShowNewSheet(true)}
-            >
-              {t("top.newSheet")}
-            </button>
-            <select
-              className="om-select"
-              defaultValue=""
-              aria-label="Инженерные примеры"
-              onChange={async (e) => {
-                if (!e.target.value) return;
-                cancelPendingEval();
-                setStatus("Загрузка примера...");
-                const ws = await loadExample(e.target.value);
-                cancelPendingEval();
-                setPast((h) => [...h.slice(-49), worksheet]);
-                setWorksheet(ws);
-                setSelectedIds([]);
-                setCurrentPage(1);
-                setStatus("Готов");
-              }}
-            >
-              <option value="" disabled>
-                {t("top.examplesPlaceholder")}
-              </option>
-              {groupedExamples.map((grp) => (
-                <optgroup key={grp.id} label={grp.label}>
-                  {grp.items.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="om-btn"
-              title="Открыть интерактивную галерею официальных примеров с поиском и фильтрами по отраслям"
-              aria-label="Галерея инженерных примеров"
-              onClick={() => setShowExamplesGallery(true)}
-            >
-              <Library size={14} strokeWidth={1.75} />
-              <span>{t("top.examplesGallery")}</span>
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m,.xlsx,.csv,.tsv"
-              style={{ display: "none" }}
-              onChange={handleFileOpen}
-            />
-            <button type="button" className="om-btn" onClick={() => fileInputRef.current?.click()}>
-              {t("top.import")}
-            </button>
-            <button type="button" className="om-btn" onClick={handleExportOmath}>
-              .omath.json
-            </button>
-            <button type="button" className="om-btn" onClick={() => handleExportFormat("mcdx")}>
-              {t("top.exportMcdx")}
-            </button>
-            <button type="button" className="om-btn" onClick={() => handleExportFormat("pdf")}>
-              PDF 2D
-            </button>
-            <button type="button" className="om-btn" onClick={() => handleExportFormat("docx")}>
-              DOCX (OMML)
-            </button>
-            <select
-              className="om-select"
-              defaultValue=""
-              aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"
-              onChange={(e) => {
-                const val = e.target.value;
-                if (!val) return;
-                if (val === "__portfolio__") {
-                  setShowPortfolio(true);
-                } else if (val === "__gallery__") {
-                  void handleDownloadGallery();
-                } else if (val === "__ipynb__") {
-                  void handleExportIpynb();
-                } else if (val === "__latex_gost__") {
-                  void handleExportLatexProfile("gost");
-                } else if (val === "__latex_ieee__") {
-                  void handleExportLatexProfile("ieee");
-                } else if (val === "__bom_docx__") {
-                  void handleExportBomDocx();
-                } else if (val === "__signed_pdf__") {
-                  void handleExportSignedPdf();
-                } else {
-                  void handleExportFormat(val as ExportFormat);
-                }
-                e.target.value = "";
-              }}
-            >
-              <option value="" disabled>
-                {t("top.exportPub")}
-              </option>
-              <option value="xlsx">Excel (.xlsx)</option>
-              <option value="latex">LaTeX (.tex)</option>
-              <option value="__latex_gost__">LaTeX ГОСТ (.tex)</option>
-              <option value="__latex_ieee__">LaTeX IEEE (.tex)</option>
-              <option value="markdown">Markdown (.md)</option>
-              <option value="html">HTML (ГОСТ A4)</option>
-              <option value="python">Python (.py)</option>
-              <option value="matlab">MATLAB / Octave (.m)</option>
-              <option value="__ipynb__">Jupyter Notebook (.ipynb)</option>
-              <option value="bom">Спецификация BOM (XLSX)</option>
-              <option value="__bom_docx__">Спецификация BOM (Word .docx)</option>
-              <option value="__signed_pdf__">PDF со штампом SHA-256 (.pdf)</option>
-              <option value="__portfolio__">Пакет проекта (ZIP)...</option>
-              <option value="__gallery__">Галерея расчётов (HTML)...</option>
-            </select>
-            <button type="button" className="om-btn" onClick={() => setShowCad(true)}>
-              CAD 3D
-            </button>
-            <button
-              type="button"
-              className="om-btn"
-              title="Открыть Центр инструментов и быстрого старта (10 мастеров, анализ, 40 примеров, форматы)"
-              aria-label="Центр инструментов и быстрого старта"
-              onClick={() => setShowQuickStart(true)}
-            >
-              <LayoutGrid size={14} strokeWidth={1.75} />
-              <span>{t("top.quickStart")}</span>
-            </button>
-            <button
-              type="button"
-              className="om-btn om-btn-primary"
-              onClick={() => setShowBatch(true)}
-            >
-              {t("top.batch")}
-            </button>
-            <button
-              type="button"
-              className="om-btn om-lang-btn"
-              title={t("top.langToggle")}
-              aria-label="Переключить язык интерфейса (RU / EN)"
-              onClick={() => setLang(lang === "ru" ? "en" : "ru")}
-            >
-              {lang === "ru" ? "RU | EN" : "EN | RU"}
-            </button>
-            <button
-              type="button"
-              className={`om-btn om-theme-btn ${darkTheme ? "om-tool-active" : ""}`}
-              title={t("top.themeToggle")}
-              aria-label="Переключить тему интерфейса"
-              aria-pressed={darkTheme}
-              onClick={toggleTheme}
-            >
-              {darkTheme ? <Sun size={14} strokeWidth={1.75} /> : <Moon size={14} strokeWidth={1.75} />}
-            </button>
-            <button
-              type="button"
-              className="om-btn om-help-btn"
-              title={`${t("top.hotkeys")} (F1)`}
-              aria-label="Шпаргалка горячих клавиш"
-              onClick={() => setShowHotkeys(true)}
-            >
-              <HelpCircle size={14} strokeWidth={1.75} />
-            </button>
-          </div>
-        </div>
-
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m,.xlsx,.csv,.tsv"
+          style={{ display: "none" }}
+          onChange={handleFileOpen}
+        />
+        {/* Level 1 (~30px): Quick Access + 7 Native Ribbon Tabs + Title & Compact Utilities */}
         <div className="om-ribbon-tabs">
-          {(
-            [
-              ["math", t("tab.math")],
-              ["matrices", t("tab.matrices")],
-              ["plots", t("tab.plots")],
-              ["document", t("tab.document")],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`om-tab ${activeTab === id ? "om-tab-active" : ""}`}
-              onClick={() => setActiveTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-          <div className="om-tabs-right">
+          <div className="om-qat">
+            <span className="om-logo" title="OpenMath">∑</span>
             <button
               type="button"
-              className={`om-tool ${reportMode ? "om-tool-active" : ""}`}
-              aria-pressed={reportMode}
-              title="Режим чистого отчёта / печати A4 (скрывает сетку, ручки и панели редактирования)"
-              onClick={() => {
-                setReportMode((v) => !v);
-                setSelectedIds([]);
-                setCursor(null);
-              }}
+              className="om-qat-btn"
+              title="Сохранить (.omath.json, Ctrl+S)"
+              aria-label="Сохранить расчёт"
+              onClick={handleExportOmath}
             >
-              {t("ctrl.reportMode")}
-            </button>
-            {reportMode && (
-              <button
-                type="button"
-                className="om-tool om-btn-primary"
-                title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
-                onClick={() => window.print()}
-              >
-                {t("ctrl.print")}
-              </button>
-            )}
-            <button
-              type="button"
-              className={`om-tool ${splitPdf ? "om-tool-active" : ""}`}
-              aria-pressed={splitPdf}
-              title="Разделённый режим: холст слева, живой предпросмотр PDF A4 справа"
-              onClick={() => {
-                setSplitPdf((v) => {
-                  const next = !v;
-                  if (next) {
-                    setShowVariables(false);
-                    setShowChecks(false);
-                    setShowOutline(false);
-                  }
-                  return next;
-                });
-              }}
-            >
-              {t("ctrl.splitPdf")}
+              <Save size={13} strokeWidth={1.75} />
             </button>
             <button
               type="button"
-              className={`om-tool ${showChecks ? "om-tool-active" : ""}`}
-              title="Автоматическая сводка нормативных проверок листа (PASS / FAIL, К_исп %, запас)"
-              onClick={() => {
-                setShowChecks((v) => {
-                  const next = !v;
-                  if (next) {
-                    setShowVariables(false);
-                    setShowOutline(false);
-                    setSplitPdf(false);
-                  }
-                  return next;
-                });
-              }}
-            >
-              {t("ctrl.checks")}
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${showSensitivity ? "om-tool-active" : ""}`}
-              title="Интерактивный анализ чувствительности и допусков (±%) с диаграммой Торнадо"
-              onClick={() => setShowSensitivity(true)}
-            >
-              {t("ctrl.tornado")}
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${showDiff ? "om-tool-active" : ""}`}
-              title="Сравнить текущий расчёт с базовой ревизией или примером (Semantic Diff)"
-              onClick={() => {
-                setDiffUsesSnapshot(false);
-                setShowDiff(true);
-              }}
-            >
-              {t("ctrl.diff")}
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${hasSignoff ? "om-tool-signed" : ""} ${
-                showSignoff ? "om-tool-active" : ""
-              }`}
-              title="Утвердить лист контрольным штампом SHA-256 / проверить целостность"
-              onClick={() => setShowSignoff(true)}
-            >
-              {hasSignoff && <Check size={13} strokeWidth={2} />}
-              <span>{t("ctrl.signoff")}</span>
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${showVariables ? "om-tool-active" : ""}`}
-              title="Сводная таблица всех переменных листа с быстрым переходом"
-              onClick={() => {
-                setShowVariables((v) => {
-                  const next = !v;
-                  if (next) {
-                    setSplitPdf(false);
-                    setShowChecks(false);
-                    setShowOutline(false);
-                  }
-                  return next;
-                });
-              }}
-            >
-              {t("ctrl.variables")} ({totalVarsCount})
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${showOutline ? "om-tool-active" : ""}`}
-              title="Структура и оглавление листа (заголовки, области, графики, таблицы, ошибки)"
-              onClick={() => {
-                setShowOutline((v) => {
-                  const next = !v;
-                  if (next) {
-                    setShowVariables(false);
-                    setShowChecks(false);
-                    setSplitPdf(false);
-                  }
-                  return next;
-                });
-              }}
-            >
-              {t("ctrl.outline")}
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${showLintPanel ? "om-tool-active" : ""}`}
-              disabled={lintBusy}
-              title="Инженерная проверка листа (ошибки, размерности, NaN, опечатки, границы A4 и ГОСТ-штамп)"
-              onClick={handleRunLint}
-            >
-              {lintBusy ? t("ctrl.lintBusy") : t("ctrl.lint")}
-            </button>
-            <button
-              type="button"
-              className={`om-tool ${searchOpen ? "om-tool-active" : ""}`}
-              title="Поиск по переменным и тексту листа (Ctrl+F)"
-              onClick={() => {
-                setSearchOpen((v) => !v);
-                window.setTimeout(() => searchInputRef.current?.focus(), 20);
-              }}
-            >
-              {t("ctrl.search")}
-            </button>
-            <button
-              type="button"
-              className={`om-error-pill ${
-                errorRegions.length > 0 ? "om-error-pill-bad" : "om-error-pill-ok"
-              }`}
-              title="Показать список ошибок расчёта и перейти к проблемным блокам"
-              onClick={() => {
-                if (errorRegions.length > 0) {
-                  setShowErrorsPanel((v) => !v);
-                } else {
-                  setShowErrorsPanel(false);
-                }
-              }}
-            >
-              {t("ctrl.errors")}: {errorRegions.length}
-            </button>
-            <button
-              type="button"
-              className="om-tool"
+              className="om-qat-btn"
               disabled={past.length === 0}
               aria-label="Отменить"
               title="Отменить (Ctrl+Z)"
@@ -3349,7 +3060,7 @@ export const App: React.FC = () => {
             </button>
             <button
               type="button"
-              className="om-tool"
+              className="om-qat-btn"
               disabled={future.length === 0}
               aria-label="Повторить"
               title="Повторить (Ctrl+Y)"
@@ -3360,7 +3071,7 @@ export const App: React.FC = () => {
             <div className="om-history-wrap">
               <button
                 type="button"
-                className={`om-tool ${showHistory ? "om-tool-active" : ""}`}
+                className={`om-qat-btn ${showHistory ? "om-qat-btn-active" : ""}`}
                 aria-label="История правок"
                 aria-expanded={showHistory}
                 title="История правок (последние 15 состояний Undo/Redo)"
@@ -3400,8 +3111,7 @@ export const App: React.FC = () => {
                             {item.isCurrent ? ` (${t("hist.current")})` : ""}
                           </span>
                           <span className="om-history-meta">
-                            {item.ws.regions.length}{" "}
-                            {lang === "en" ? "blk" : "бл."}
+                            {item.ws.regions.length} {lang === "en" ? "blk" : "бл."}
                           </span>
                         </button>
                       ))}
@@ -3410,800 +3120,1572 @@ export const App: React.FC = () => {
                 </div>
               )}
             </div>
-            <span className="om-status">{displayStatus}</span>
+          </div>
+
+          <span className="om-qat-sep" aria-hidden="true" />
+
+          <nav className="om-tab-strip" aria-label="Вкладки ленты">
+            {(
+              [
+                ["file", t("tab.file")],
+                ["document", t("tab.document")],
+                ["math", t("tab.math")],
+                ["matrices", t("tab.matrices")],
+                ["plots", t("tab.plots")],
+                ["format", t("tab.format")],
+                ["export", t("tab.export")],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`om-tab ${id === "file" ? "om-tab-file" : ""} ${
+                  activeTab === id ? "om-tab-active" : ""
+                }`}
+                onClick={() => {
+                  setActiveTab(id);
+                  setShowWizardsMenu(false);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="om-tabs-right">
+            {reportMode && (
+              <>
+                <button
+                  type="button"
+                  className="om-rbtn-sm om-btn-primary"
+                  title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
+                  onClick={() => window.print()}
+                >
+                  <Printer size={13} strokeWidth={1.75} />
+                  <span>{t("ctrl.print")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="om-rbtn-sm om-tool-active"
+                  aria-pressed={reportMode}
+                  title="Выйти из режима отчёта"
+                  onClick={() => setReportMode(false)}
+                >
+                  <span>{t("ctrl.reportMode")}</span>
+                </button>
+              </>
+            )}
+            <input
+              className="om-title-input"
+              value={worksheet.title}
+              title={worksheet.title}
+              onChange={(e) => setWorksheet({ ...worksheet, title: e.target.value })}
+              aria-label="Название расчета"
+            />
+            <span className="om-qat-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`om-error-pill ${
+                errorRegions.length > 0 ? "om-error-pill-bad" : "om-error-pill-ok"
+              }`}
+              title="Показать список ошибок расчёта и перейти к проблемным блокам"
+              onClick={() => {
+                if (errorRegions.length > 0) {
+                  setShowErrorsPanel((v) => !v);
+                } else {
+                  setShowErrorsPanel(false);
+                }
+              }}
+            >
+              {t("ctrl.errors")}: {errorRegions.length}
+            </button>
+            <button
+              type="button"
+              className={`om-qat-btn ${searchOpen ? "om-qat-btn-active" : ""}`}
+              aria-label={t("ctrl.search")}
+              title="Поиск по переменным и тексту листа (Ctrl+F)"
+              onClick={() => {
+                setSearchOpen((v) => !v);
+                window.setTimeout(() => searchInputRef.current?.focus(), 20);
+              }}
+            >
+              <Search size={13} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="om-qat-btn"
+              aria-label="Командная палитра (Ctrl+K)"
+              title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
+              onClick={() => setShowCommandPalette(true)}
+            >
+              <Command size={13} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="om-qat-btn"
+              title="Центр инструментов и быстрого старта"
+              aria-label="Центр инструментов и быстрого старта"
+              onClick={() => setShowQuickStart(true)}
+            >
+              <LayoutGrid size={13} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="om-qat-lang"
+              title={t("top.langToggle")}
+              aria-label="Переключить язык интерфейса (RU / EN)"
+              onClick={() => setLang(lang === "ru" ? "en" : "ru")}
+            >
+              {lang === "ru" ? "RU" : "EN"}
+            </button>
+            <button
+              type="button"
+              className={`om-qat-btn ${darkTheme ? "om-qat-btn-active" : ""}`}
+              title={t("top.themeToggle")}
+              aria-label="Переключить тему интерфейса"
+              aria-pressed={darkTheme}
+              onClick={toggleTheme}
+            >
+              {darkTheme ? <Sun size={13} strokeWidth={1.75} /> : <Moon size={13} strokeWidth={1.75} />}
+            </button>
+            <button
+              type="button"
+              className="om-qat-btn"
+              title={`${t("top.hotkeys")} (F1)`}
+              aria-label="Шпаргалка горячих клавиш"
+              onClick={() => setShowHotkeys(true)}
+            >
+              <HelpCircle size={13} strokeWidth={1.75} />
+            </button>
           </div>
         </div>
 
+        {/* Level 2 (~68px): Native Ribbon Working Bar with Named Groups, 24px Monochrome SVG & 2-3 Row Stacks */}
+        {!reportMode && (
         <div className="om-ribbon-bar">
-          {activeTab === "math" && (
-            <div className="om-tool-group">
-              <button type="button" className="om-tool" onClick={() => addRegion("math")}>
-                {t("math.addMath")}
-              </button>
-              <button type="button" className="om-tool" onClick={() => addRegion("text")}>
-                {t("math.addText")}
-              </button>
-              <button type="button" className="om-tool" onClick={() => addRegion("solve")}>
-                {t("math.addSolve")}
-              </button>
-              <button type="button" className="om-tool" onClick={() => addRegion("program")}>
-                {t("math.addProgram")}
-              </button>
-              <button type="button" className="om-tool" onClick={() => addRegion("area")}>
-                {t("math.addArea")}
-              </button>
-              <FunctionCatalogDropdown onPick={handlePickCatalogFunction} />
-              <select
-                className="om-select"
-                defaultValue=""
-                aria-label="Сортамент ГОСТ"
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  addRegion("math", e.target.value);
-                  e.target.value = "";
-                }}
-              >
-                <option value="" disabled>
-                  {t("math.gostSelect")}
-                </option>
-                <option value='W_b := gost_ibeam("20", "Wx")'>Двутавр №20 Wx (ГОСТ 8239)</option>
-                <option value='N_prof := gost_pick_ibeam(210 cm^3)'>Подбор двутавра по Wx</option>
-                <option value='W_ch := gost_channel("16", "Wx")'>Швеллер №16 Wx (ГОСТ 8240)</option>
-                <option value='A_ang := gost_angle("63x5", "A")'>Уголок 63×5 A (ГОСТ 8509)</option>
-                <option value='R_y := gost_steel("С245", "Ry")'>Сталь С245 Ry (ГОСТ 27772)</option>
-              </select>
-              <button
-                type="button"
-                className="om-tool"
-                disabled={!selectedId}
-                onClick={() => selectedId && handleDuplicateRegion(selectedId)}
-              >
-                <Copy size={13} strokeWidth={1.75} />
-                <span>{t("math.duplicate")}</span>
-              </button>
-              <button type="button" className="om-tool" onClick={() => triggerEvaluate(worksheet)}>
-                <RefreshCw size={13} strokeWidth={1.75} />
-                <span>{t("math.recalc")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Инженерный конвертер единиц СИ / ГОСТ / USCS (MPa→ksi, м3/ч→L/s, °C→°F)"
-                onClick={() => setShowUnitConverter(true)}
-              >
-                <ArrowLeftRight size={13} strokeWidth={1.75} />
-                <span>{t("math.unitsConverter")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Оптимизация параметров расчётного листа (SLSQP / DE с ограничениями)"
-                onClick={() => setShowOptimize(true)}
-              >
-                <SlidersHorizontal size={13} strokeWidth={1.75} />
-                <span>{t("math.optimize")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный граф зависимостей переменных и формул листа"
-                onClick={() => setShowDepGraph(true)}
-              >
-                <Network size={13} strokeWidth={1.75} />
-                <span>{t("math.depGraph")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Мастер пакетного расчёта вариантов (серия, таблица, CSV и ZIP)"
-                onClick={() => setShowBatch(true)}
-              >
-                <Table2 size={13} strokeWidth={1.75} />
-                <span>{t("math.batchWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Режим инженерного калькулятора (Ввод → Итоги, живой пересчёт и PDF)"
-                onClick={() => setShowCalculator(true)}
-              >
-                <Calculator size={13} strokeWidth={1.75} />
-                <span>{t("math.calculator")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Полноразмерный инженерный справочник всех функций с поиском и вставкой"
-                onClick={() => setShowHandbook(true)}
-              >
-                <BookOpen size={13} strokeWidth={1.75} />
-                <span>{t("math.handbook")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Визуальный конструктор матриц и векторов M × N (с пресетами и Excel TSV)"
-                onClick={() => setShowMatrixEditor(true)}
-              >
-                <Grid3X3 size={13} strokeWidth={1.75} />
-                <span>{t("math.matrixEditor")}</span>
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${showSymbolsPalette ? "om-tool-active" : ""}`}
-                title="Палитра греческих букв, математических операторов и физических констант"
-                onClick={() => {
-                  setShowSymbolsPalette((v) => !v);
-                  setShowQuickUnits(false);
-                }}
-              >
-                <Sigma size={13} strokeWidth={1.75} />
-                <span>{t("math.symbolsPalette")}</span>
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${showQuickUnits ? "om-tool-active" : ""}`}
-                title="Быстрая палитра вставки инженерных единиц (в формулу или в единицу вывода)"
-                onClick={() => {
-                  setShowQuickUnits((v) => !v);
-                  setShowSymbolsPalette(false);
-                }}
-              >
-                <Ruler size={13} strokeWidth={1.75} />
-                <span>{t("math.quickUnits")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Визуальный калькулятор посадок и допусков ГОСТ 25346 / ISO 286 (H7/g6, H7/k6, H7/p6)"
-                onClick={() => setShowFitsCalc(true)}
-              >
-                <CircleDot size={13} strokeWidth={1.75} />
-                <span>{t("math.fitsCalc")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный Круг Мора 2D (главные напряжения σ₁/σ₂, τ_max, Мизес)"
-                onClick={() => setShowMohrCircle(true)}
-              >
-                <Circle size={13} strokeWidth={1.75} />
-                <span>{t("math.mohrCircle")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный калькулятор геометрических характеристик сечений (Двутавр, Швеллер, Труба, ГСП)"
-                onClick={() => setShowSectionCalc(true)}
-              >
-                <BoxSelect size={13} strokeWidth={1.75} />
-                <span>{t("math.sectionCalc")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный калькулятор балки с живыми эпюрами Q(x), M(x), w(x)"
-                onClick={() => setShowBeamWizard(true)}
-              >
-                <Minus size={13} strokeWidth={1.75} />
-                <span>{t("math.beamWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный калькулятор болтовых стыков и угловых сварных швов по СП 16.13330"
-                onClick={() => setShowJointWizard(true)}
-              >
-                <Wrench size={13} strokeWidth={1.75} />
-                <span>{t("math.jointWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный калькулятор цилиндрической зубчатой передачи ГОСТ 21354"
-                onClick={() => setShowGearWizard(true)}
-              >
-                <Cog size={13} strokeWidth={1.75} />
-                <span>{t("math.gearWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный калькулятор цилиндрической винтовой пружины сжатия ГОСТ 13765"
-                onClick={() => setShowSpringWizard(true)}
-              >
-                <Activity size={13} strokeWidth={1.75} />
-                <span>{t("math.springWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный гидравлический калькулятор трубопровода (Дарси–Вейсбах)"
-                onClick={() => setShowPipeWizard(true)}
-              >
-                <Waves size={13} strokeWidth={1.75} />
-                <span>{t("math.pipeWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Интерактивный калькулятор долговечности подшипников качения ГОСТ 8338 / ISO 281"
-                onClick={() => setShowBearingWizard(true)}
-              >
-                <Disc size={13} strokeWidth={1.75} />
-                <span>{t("math.bearingWizard")}</span>
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${snapshotBaseline ? "om-tool-active" : ""}`}
-                title={
-                  snapshotBaseline
-                    ? `Обновить снимок Варианта А (зафиксирован в ${snapshotBaseline.savedAt})`
-                    : "Зафиксировать текущее состояние листа как эталон (Вариант А) для сравнения в 1 клик"
-                }
-                onClick={handleTakeSnapshot}
-              >
-                {snapshotBaseline ? `${t("ctrl.snapshot")} (${snapshotBaseline.savedAt})` : t("ctrl.snapshot")}
-              </button>
-              {snapshotBaseline && (
-                <button
-                  type="button"
-                  className="om-tool"
-                  title="Сравнить текущий лист с зафиксированным снимком (Вариант А → Б)"
-                  onClick={handleOpenSnapshotDiff}
-                >
-                  {t("ctrl.diffSnapshot")}
-                </button>
-              )}
-              <button
-                type="button"
-                className="om-tool"
-                title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
-                onClick={() => setShowCommandPalette(true)}
-              >
-                <Command size={13} strokeWidth={1.75} />
-                <span>{t("math.cmdPalette")}</span>
-              </button>
-            </div>
-          )}
+          {activeTab === "file" && (
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Создать новый расчёт из ГОСТ-шаблона или пустой лист"
+                    onClick={() => setShowNewSheet(true)}
+                  >
+                    <FilePlus2 size={24} strokeWidth={1.55} />
+                    <span>{t("top.newSheet")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Открыть или импортировать .mcdx, .omath.json, .xlsx, .csv, .ipynb, .sm, .m"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <FolderOpen size={24} strokeWidth={1.55} />
+                    <span>{t("file.open")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Сохранить расчёт в формат .omath.json (Ctrl+S)"
+                    onClick={handleExportOmath}
+                  >
+                    <Save size={24} strokeWidth={1.55} />
+                    <span>{t("file.save")}</span>
+                  </button>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fileCalc")}</div>
+              </div>
 
-          {activeTab === "matrices" && (
-            <div className="om-tool-group">
-              <button type="button" className="om-tool" onClick={() => addRegion("table")}>
-                {t("mat.addTable")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => addRegion("math", "M := matrix([[2, 1], [1, 3]])")}
-              >
-                {t("mat.addMatrix")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => addRegion("math", "v := 0, 1..5")}
-              >
-                {t("mat.addRange")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => addRegion("math", "x_sol := lsolve(M, vector(5, 10))")}
-              >
-                {t("mat.addLsolve")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => addRegion("math", 'D := READEXCEL("data.xlsx", "Sheet1", "A1:C5")')}
-              >
-                + READEXCEL
-              </button>
-              <label className="om-inline-field">
-                ORIGIN:
-                <select
-                  value={ps.origin ?? 0}
-                  onChange={(e) => updatePageSettings({ origin: Number(e.target.value) }, true)}
-                >
-                  <option value={0}>0 (стандарт)</option>
-                  <option value={1}>1 (с единицы)</option>
-                </select>
-              </label>
-            </div>
-          )}
+              <span className="om-rgroup-sep" aria-hidden="true" />
 
-          {activeTab === "plots" && (
-            <div className="om-tool-group">
-              <button type="button" className="om-tool" onClick={() => addRegion("plot")}>
-                {t("plot.addXy")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "polar",
-                    plot_title: "Полярная диаграмма r(θ)",
-                    plot_exprs: ["1 + 0.5 * cos(3 * theta)", "0.8 + 0.3 * sin(2 * theta)"],
-                    plot_var: "theta",
-                    x_min: "0",
-                    x_max: "2*pi",
-                    y_label: "r",
-                    samples: 180,
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addPolar")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "histogram",
-                    plot_title: "Гистограмма распределения",
-                    plot_exprs: ["sin(x) + 0.35 * cos(3 * x)"],
-                    x_min: "0",
-                    x_max: "20",
-                    x_label: "Значение",
-                    y_label: "Частота",
-                    samples: 0,
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addHistogram")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "truss2d",
-                    plot_title: "2D МКЭ-ферма (деформации и осевые усилия)",
-                    plot_exprs: [],
-                    x_label: "x [m]",
-                    y_label: "y [m]",
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addTruss2d")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "tornado",
-                    plot_title: "Торнадо-диаграмма чувствительности",
-                    plot_exprs: [],
-                    x_label: "Отклик σ",
-                    x_unit: "MPa",
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addTornado")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(195, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "quiver",
-                    plot_title: "Векторное поле V(x, y)",
-                    plot_exprs: ["-y / (x^2 + y^2 + 0.6)", "x / (x^2 + y^2 + 0.6)"],
-                    x_min: "-3",
-                    x_max: "3",
-                    y_min: "-3",
-                    y_max: "3",
-                    x_label: "x",
-                    y_label: "y",
-                    z_label: "|V|",
-                    samples: 13,
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addQuiver")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(200, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "contour",
-                    plot_title: "Контурная карта z(x, y)",
-                    plot_exprs: ["sin(x) * cos(y)"],
-                    x_min: "-3",
-                    x_max: "3",
-                    y_min: "-3",
-                    y_max: "3",
-                    samples: 22,
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addContour")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => {
-                  const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                  const samePage = worksheet.regions.filter((r) => (r.page || 1) === p);
-                  const nextY = samePage.length
-                    ? Math.min(200, Math.max(...samePage.map((r) => r.y)) + 20)
-                    : 25;
-                  const reg: Region = {
-                    ...makeBlankRegion("plot", nextY, p),
-                    plot_type: "surface3d",
-                    plot_title: "3D Поверхность z(x, y)",
-                    plot_exprs: ["sin(sqrt(x^2 + y^2))"],
-                    x_min: "-4",
-                    x_max: "4",
-                    y_min: "-4",
-                    y_max: "4",
-                    samples: 22,
-                    azimuth: 40,
-                    elevation: 28,
-                  };
-                  commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                  setSelectedIds([reg.id]);
-                }}
-              >
-                {t("plot.addSurface")}
-              </button>
-              {(() => {
-                const selectedPlot = worksheet.regions.find(
-                  (r) => r.id === selectedId && r.kind === "plot" && (r.plot_type || "xy") === "xy"
-                );
-                const fallbackPlot =
-                  selectedPlot ??
-                  [...worksheet.regions]
-                    .reverse()
-                    .find((r) => r.kind === "plot" && (r.plot_type || "xy") === "xy");
-                const toggleLogAxis = (axis: "log_x" | "log_y") => {
-                  if (fallbackPlot) {
-                    handleUpdateRegion({
-                      ...fallbackPlot,
-                      [axis]: !fallbackPlot[axis],
-                      x_min:
-                        axis === "log_x" && !fallbackPlot.log_x && Number(fallbackPlot.x_min) <= 0
-                          ? "0.1"
-                          : fallbackPlot.x_min,
-                    });
-                    setSelectedIds([fallbackPlot.id]);
-                  } else {
-                    const p = Math.max(1, ...worksheet.regions.map((r) => r.page || 1));
-                    const reg: Region = {
-                      ...makeBlankRegion("plot", 25, p),
-                      plot_type: "xy",
-                      plot_title: "Логарифмическая АЧХ (график Боде)",
-                      plot_exprs: ["1 / sqrt(1 + (x / 1000)^2)"],
-                      x_min: "10",
-                      x_max: "100000",
-                      x_label: "f [Гц]",
-                      y_label: "|H(f)|",
-                      log_x: axis === "log_x",
-                      log_y: axis === "log_y",
-                      samples: 140,
-                    };
-                    commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
-                    setSelectedIds([reg.id]);
-                  }
-                };
-                return (
-                  <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-2">
+                    <select
+                      className="om-rselect"
+                      defaultValue=""
+                      aria-label="Инженерные примеры"
+                      onChange={async (e) => {
+                        if (!e.target.value) return;
+                        await handleLoadExampleById(e.target.value);
+                      }}
+                    >
+                      <option value="" disabled>
+                        {t("top.examplesPlaceholder")}
+                      </option>
+                      {groupedExamples.map((grp) => (
+                        <optgroup key={grp.id} label={grp.label}>
+                          {grp.items.map((ex) => (
+                            <option key={ex.id} value={ex.id}>
+                              {ex.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
                     <button
                       type="button"
-                      className={`om-tool ${fallbackPlot?.log_x ? "om-tool-active" : ""}`}
-                      title="Переключить логарифмическую шкалу оси X (декадная сетка 10^k)"
-                      onClick={() => toggleLogAxis("log_x")}
+                      className="om-rbtn-sm"
+                      aria-label="Галерея инженерных примеров"
+                      title="Открыть интерактивную галерею официальных примеров"
+                      onClick={() => setShowExamplesGallery(true)}
                     >
-                      Log X
+                      <Library size={13} strokeWidth={1.7} />
+                      <span>{t("top.examplesGallery")}</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Открыть Центр инструментов и быстрого старта"
+                    onClick={() => setShowQuickStart(true)}
+                  >
+                    <LayoutGrid size={24} strokeWidth={1.55} />
+                    <span>{t("top.quickStart")}</span>
+                  </button>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fileExamples")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => handleExportFormat("mcdx")}
+                    >
+                      <FileDown size={13} strokeWidth={1.7} />
+                      <span>{t("top.exportMcdx")}</span>
                     </button>
                     <button
                       type="button"
-                      className={`om-tool ${fallbackPlot?.log_y ? "om-tool-active" : ""}`}
-                      title="Переключить логарифмическую шкалу оси Y (декадная сетка 10^k)"
-                      onClick={() => toggleLogAxis("log_y")}
+                      className="om-rbtn-sm"
+                      onClick={() => setShowPortfolio(true)}
                     >
-                      Log Y
+                      <Layers size={13} strokeWidth={1.7} />
+                      <span>{t("file.portfolio")}</span>
                     </button>
-                  </>
-                );
-              })()}
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
-              >
-                {t("plot.addFunc")}
-              </button>
-            </div>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${snapshotBaseline ? "om-tool-active" : ""}`}
+                      onClick={handleTakeSnapshot}
+                    >
+                      <Scan size={13} strokeWidth={1.7} />
+                      <span>
+                        {snapshotBaseline
+                          ? `${t("ctrl.snapshot")} (${snapshotBaseline.savedAt})`
+                          : t("ctrl.snapshot")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => {
+                        if (snapshotBaseline) {
+                          handleOpenSnapshotDiff();
+                        } else {
+                          setDiffUsesSnapshot(false);
+                          setShowDiff(true);
+                        }
+                      }}
+                    >
+                      <GitCompare size={13} strokeWidth={1.7} />
+                      <span>{snapshotBaseline ? t("ctrl.diffSnapshot") : t("ctrl.diff")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fileExchange")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => setShowDoctor(true)}
+                  >
+                    <Stethoscope size={24} strokeWidth={1.55} />
+                    <span>{t("file.doctor")}</span>
+                  </button>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fileSystem")}</div>
+              </div>
+            </>
           )}
 
           {activeTab === "document" && (
-            <div className="om-tool-group">
-              <button
-                type="button"
-                className={`om-tool ${ps.show_grid ? "om-tool-active" : ""}`}
-                onClick={() => updatePageSettings({ show_grid: !ps.show_grid })}
-              >
-                {t("doc.grid")}
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${showRulers ? "om-tool-active" : ""}`}
-                onClick={() => setShowRulers((v) => !v)}
-              >
-                {t("doc.rulers")}
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${lockLayout ? "om-tool-active" : ""}`}
-                aria-pressed={lockLayout}
-                title="Запретить перетаскивание и сдвиг блоков стрелками, оставив редактирование формул"
-                onClick={() => {
-                  setLockLayout((prev) => {
-                    const next = !prev;
-                    showToast(
-                      next
-                        ? "Макет закреплён — блоки защищены от сдвига"
-                        : "Макет разблокирован"
-                    );
-                    return next;
-                  });
-                }}
-              >
-                {lockLayout ? <Lock size={13} strokeWidth={1.75} /> : <Unlock size={13} strokeWidth={1.75} />}
-                <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${autoReflow ? "om-tool-active" : ""}`}
-                onClick={() => setAutoReflow((v) => !v)}
-              >
-                {t("doc.autoReflow")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Перенести выходящие за границы A4 блоки и графики целиком на следующую страницу"
-                onClick={handleAutoPaginate}
-              >
-                {t("doc.autoPaginate")}
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${a4OverlapInfo ? "om-tool-active" : ""}`}
-                title="Проверить реальные границы всех карточек на листах A4 и раздвинуть наложения в 1 клик"
-                onClick={handleCheckA4Layout}
-              >
-                <Scan size={13} strokeWidth={1.75} />
-                <span>{t("doc.checkA4")}</span>
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${ps.gost_frame ? "om-tool-active" : ""}`}
-                onClick={() => updatePageSettings({ gost_frame: !ps.gost_frame })}
-              >
-                {t("doc.gostFrame")}
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${ps.include_title_page ? "om-tool-active" : ""}`}
-                title="Включить титульный лист ГОСТ с авто-оглавлением первой страницей в PDF и DOCX"
-                onClick={() =>
-                  updatePageSettings({ include_title_page: !ps.include_title_page })
-                }
-              >
-                {t("doc.titlePage")}
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Открыть конструктор титульного листа, ГОСТ-штампа, колонтитулов и формата чисел"
-                onClick={() => setShowReportSettings(true)}
-              >
-                <Cog size={13} strokeWidth={1.75} />
-                <span>{t("doc.reportSettings")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Комплексная экспертиза качества расчёта (Оценка A/B/C/D, замечания и рекомендации)"
-                onClick={() => setShowAudit(true)}
-              >
-                <ClipboardCheck size={13} strokeWidth={1.75} />
-                <span>{t("doc.audit")}</span>
-              </button>
-              <button
-                type="button"
-                className="om-tool"
-                title="Конструктор и запуск инженерных автотестов расчёта (.omath.test.json)"
-                onClick={() => setShowSheetTests(true)}
-              >
-                <CheckSquare size={13} strokeWidth={1.75} />
-                <span>{t("doc.sheetTests")}</span>
-              </button>
-              <select
-                className="om-select"
-                value={ps.orientation}
-                onChange={(e) =>
-                  updatePageSettings({ orientation: e.target.value as "portrait" | "landscape" })
-                }
-              >
-                <option value="portrait">{t("doc.portrait")}</option>
-                <option value="landscape">{t("doc.landscape")}</option>
-              </select>
-              <label className="om-inline-field">
-                {t("doc.precision")}
-                <select
-                  value={ps.precision}
-                  onChange={(e) => updatePageSettings({ precision: Number(e.target.value) }, true)}
-                >
-                  {[3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="om-inline-field">
-                {t("doc.numFormat")}
-                <select
-                  aria-label="Формат чисел"
-                  value={ps.number_format || "general"}
-                  onChange={(e) =>
-                    updatePageSettings({
-                      number_format: e.target.value as
-                        | "general"
-                        | "fixed"
-                        | "scientific"
-                        | "engineering",
-                    })
-                  }
-                >
-                  <option value="general">{t("doc.fmtGeneral")}</option>
-                  <option value="fixed">{t("doc.fmtFixed")}</option>
-                  <option value="scientific">{t("doc.fmtScientific")}</option>
-                  <option value="engineering">{t("doc.fmtEngineering")}</option>
-                </select>
-              </label>
-              <label className="om-inline-field">
-                {t("doc.zoom")}
-                <select
-                  aria-label="Масштаб листа"
-                  value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
-                >
-                  {[0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].map((z) => (
-                    <option key={z} value={z}>
-                      {Math.round(z * 100)}%
-                    </option>
-                  ))}
-                  {![0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].includes(zoom) && (
-                    <option value={zoom}>{Math.round(zoom * 100)}%</option>
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className={`om-rbtn-lg ${reportMode ? "om-tool-active" : ""}`}
+                    aria-pressed={reportMode}
+                    title="Режим чистого отчёта / печати A4"
+                    onClick={() => {
+                      setReportMode((v) => !v);
+                      setSelectedIds([]);
+                      setCursor(null);
+                    }}
+                  >
+                    <FileText size={24} strokeWidth={1.55} />
+                    <span>{t("ctrl.reportMode")}</span>
+                  </button>
+                  {reportMode && (
+                    <button
+                      type="button"
+                      className="om-rbtn-lg om-btn-primary"
+                      onClick={() => window.print()}
+                    >
+                      <Printer size={24} strokeWidth={1.55} />
+                      <span>{t("ctrl.print")}</span>
+                    </button>
                   )}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="om-tool"
-                onClick={() =>
-                  setMinPages((p) =>
-                    Math.max(p, Math.max(1, ...worksheet.regions.map((r) => r.page || 1))) + 1
-                  )
-                }
-              >
-                {t("doc.addPage")}
-              </button>
-              <button
-                type="button"
-                className={`om-tool ${ps.show_page_numbers !== false ? "om-tool-active" : ""}`}
-                title="Отображать «Лист X из Y» в колонтитуле"
-                onClick={() =>
-                  updatePageSettings({ show_page_numbers: ps.show_page_numbers === false })
-                }
-              >
-                {t("doc.pageNumbers")}
-              </button>
-              <input
-                className="om-mini-input om-w-100"
-                placeholder="Верх. колонтитул"
-                value={ps.header_text || ""}
-                onChange={(e) => updatePageSettings({ header_text: e.target.value })}
-              />
-              <input
-                className="om-mini-input om-w-100"
-                placeholder="Нижн. колонтитул"
-                value={ps.footer_text || ""}
-                onChange={(e) => updatePageSettings({ footer_text: e.target.value })}
-              />
-              <input
-                className="om-mini-input om-w-100"
-                placeholder="Организация"
-                value={ps.gost_stamp.organization || ""}
-                onChange={(e) => updateGostStamp({ organization: e.target.value })}
-              />
-              <input
-                className="om-mini-input om-w-65"
-                placeholder="Дата"
-                value={ps.header_date || ""}
-                onChange={(e) => updatePageSettings({ header_date: e.target.value })}
-              />
-              {ps.gost_frame && (
-                <>
-                  <input
-                    className="om-mini-input"
-                    placeholder="Шифр ГОСТ"
-                    value={ps.gost_stamp.document_code}
-                    onChange={(e) => updateGostStamp({ document_code: e.target.value })}
-                  />
-                  <input
-                    className="om-mini-input"
-                    placeholder="Разраб."
-                    value={ps.gost_stamp.author}
-                    onChange={(e) => updateGostStamp({ author: e.target.value })}
-                  />
-                  <input
-                    className="om-mini-input"
-                    placeholder="Пров."
-                    value={ps.gost_stamp.checker}
-                    onChange={(e) => updateGostStamp({ checker: e.target.value })}
-                  />
-                </>
-              )}
-            </div>
+                  <button
+                    type="button"
+                    className={`om-rbtn-lg ${splitPdf ? "om-tool-active" : ""}`}
+                    aria-pressed={splitPdf}
+                    title="Разделённый режим: холст слева, живой предпросмотр PDF A4 справа"
+                    onClick={() => {
+                      setSplitPdf((v) => {
+                        const next = !v;
+                        if (next) {
+                          setShowVariables(false);
+                          setShowChecks(false);
+                          setShowOutline(false);
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    <Columns2 size={24} strokeWidth={1.55} />
+                    <span>{t("ctrl.splitPdf")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-3">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${ps.show_grid ? "om-tool-active" : ""}`}
+                      onClick={() => updatePageSettings({ show_grid: !ps.show_grid })}
+                    >
+                      <Grid3X3 size={13} strokeWidth={1.7} />
+                      <span>{t("doc.grid")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showRulers ? "om-tool-active" : ""}`}
+                      onClick={() => setShowRulers((v) => !v)}
+                    >
+                      <Ruler size={13} strokeWidth={1.7} />
+                      <span>{t("doc.rulers")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${lockLayout ? "om-tool-active" : ""}`}
+                      aria-pressed={lockLayout}
+                      onClick={() => {
+                        setLockLayout((prev) => {
+                          const next = !prev;
+                          showToast(
+                            next
+                              ? "Макет закреплён — блоки защищены от сдвига"
+                              : "Макет разблокирован"
+                          );
+                          return next;
+                        });
+                      }}
+                    >
+                      {lockLayout ? <Lock size={13} strokeWidth={1.7} /> : <Unlock size={13} strokeWidth={1.7} />}
+                      <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.docView")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Перенести выходящие за границы A4 и штампа ГОСТ блоки на следующую страницу"
+                    onClick={handleAutoPaginate}
+                  >
+                    <FileStack size={24} strokeWidth={1.55} />
+                    <span>{t("doc.autoPaginate")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-3">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${autoReflow ? "om-tool-active" : ""}`}
+                      onClick={() => setAutoReflow((v) => !v)}
+                    >
+                      <span>{t("doc.autoReflow")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${a4OverlapInfo ? "om-tool-active" : ""}`}
+                      onClick={handleCheckA4Layout}
+                    >
+                      <Scan size={13} strokeWidth={1.7} />
+                      <span>{t("doc.checkA4")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        setMinPages((p) =>
+                          Math.max(p, Math.max(1, ...worksheet.regions.map((r) => r.page || 1))) + 1
+                        )
+                      }
+                    >
+                      <span>{t("doc.addPage")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <select
+                      className="om-rselect"
+                      aria-label="Ориентация листа"
+                      value={ps.orientation}
+                      onChange={(e) =>
+                        updatePageSettings({ orientation: e.target.value as "portrait" | "landscape" })
+                      }
+                    >
+                      <option value="portrait">{t("doc.portrait")}</option>
+                      <option value="landscape">{t("doc.landscape")}</option>
+                    </select>
+                    <label className="om-rfield">
+                      <span>{t("doc.zoom")}</span>
+                      <select
+                        className="om-rselect om-rselect-sm"
+                        aria-label="Масштаб листа"
+                        value={zoom}
+                        onChange={(e) => setZoom(Number(e.target.value))}
+                      >
+                        {[0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].map((z) => (
+                          <option key={z} value={z}>
+                            {Math.round(z * 100)}%
+                          </option>
+                        ))}
+                        {![0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].includes(zoom) && (
+                          <option value={zoom}>{Math.round(zoom * 100)}%</option>
+                        )}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.docLayout")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-3">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showOutline ? "om-tool-active" : ""}`}
+                      onClick={() => {
+                        setShowOutline((v) => {
+                          const next = !v;
+                          if (next) {
+                            setShowVariables(false);
+                            setShowChecks(false);
+                            setSplitPdf(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <ListTree size={13} strokeWidth={1.7} />
+                      <span>{t("ctrl.outline")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showVariables ? "om-tool-active" : ""}`}
+                      onClick={() => {
+                        setShowVariables((v) => {
+                          const next = !v;
+                          if (next) {
+                            setSplitPdf(false);
+                            setShowChecks(false);
+                            setShowOutline(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <Table2 size={13} strokeWidth={1.7} />
+                      <span>
+                        {t("ctrl.variables")} ({totalVarsCount})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showChecks ? "om-tool-active" : ""}`}
+                      onClick={() => {
+                        setShowChecks((v) => {
+                          const next = !v;
+                          if (next) {
+                            setShowVariables(false);
+                            setShowOutline(false);
+                            setSplitPdf(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <CheckCircle2 size={13} strokeWidth={1.7} />
+                      <span>{t("ctrl.checks")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-3">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => setShowAudit(true)}
+                    >
+                      <ClipboardCheck size={13} strokeWidth={1.7} />
+                      <span>{t("doc.audit")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => setShowSheetTests(true)}
+                    >
+                      <CheckSquare size={13} strokeWidth={1.7} />
+                      <span>{t("doc.sheetTests")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showDiff ? "om-tool-active" : ""}`}
+                      onClick={() => {
+                        setDiffUsesSnapshot(false);
+                        setShowDiff(true);
+                      }}
+                    >
+                      <GitCompare size={13} strokeWidth={1.7} />
+                      <span>{t("ctrl.diff")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${snapshotBaseline ? "om-tool-active" : ""}`}
+                      onClick={handleTakeSnapshot}
+                    >
+                      <span>
+                        {snapshotBaseline
+                          ? `${t("ctrl.snapshot")} (${snapshotBaseline.savedAt})`
+                          : t("ctrl.snapshot")}
+                      </span>
+                    </button>
+                    {snapshotBaseline && (
+                      <button
+                        type="button"
+                        className="om-rbtn-sm"
+                        onClick={handleOpenSnapshotDiff}
+                      >
+                        <span>{t("ctrl.diffSnapshot")}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.docPanels")}</div>
+              </div>
+            </>
+          )}
+
+          {activeTab === "math" && (
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Вставить новый блок формулы"
+                    onClick={() => addRegion("math")}
+                  >
+                    <Sigma size={24} strokeWidth={1.6} />
+                    <span>{t("math.addMath")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-3">
+                    <button type="button" className="om-rbtn-sm" onClick={() => addRegion("text")}>
+                      <Type size={13} strokeWidth={1.7} />
+                      <span>{t("math.addText")}</span>
+                    </button>
+                    <button type="button" className="om-rbtn-sm" onClick={() => addRegion("solve")}>
+                      <Target size={13} strokeWidth={1.7} />
+                      <span>{t("math.addSolve")}</span>
+                    </button>
+                    <button type="button" className="om-rbtn-sm" onClick={() => addRegion("program")}>
+                      <Code2 size={13} strokeWidth={1.7} />
+                      <span>{t("math.addProgram")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      aria-label={t("math.addArea")}
+                      title={t("math.addArea")}
+                      onClick={() => addRegion("area")}
+                    >
+                      <SquareDashedBottom size={13} strokeWidth={1.7} />
+                      <span>{lang === "ru" ? "+ Область" : "+ Area"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      disabled={!selectedId}
+                      onClick={() => selectedId && handleDuplicateRegion(selectedId)}
+                    >
+                      <Copy size={13} strokeWidth={1.7} />
+                      <span>{t("math.duplicate")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.mathRegions")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className={`om-rbtn-lg ${showSymbolsPalette ? "om-tool-active" : ""}`}
+                    title="Палитра греческих букв, математических операторов и констант"
+                    onClick={() => {
+                      setShowSymbolsPalette((v) => !v);
+                      setShowQuickUnits(false);
+                    }}
+                  >
+                    <Sigma size={24} strokeWidth={1.55} />
+                    <span>{t("math.symbolsPalette")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`om-rbtn-lg ${showQuickUnits ? "om-tool-active" : ""}`}
+                    title="Быстрая палитра вставки инженерных единиц"
+                    onClick={() => {
+                      setShowQuickUnits((v) => !v);
+                      setShowSymbolsPalette(false);
+                    }}
+                  >
+                    <Ruler size={24} strokeWidth={1.55} />
+                    <span>{t("math.quickUnits")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      title="Инженерный конвертер единиц СИ / ГОСТ / USCS"
+                      onClick={() => setShowUnitConverter(true)}
+                    >
+                      <ArrowLeftRight size={13} strokeWidth={1.7} />
+                      <span>{t("math.unitsConverter")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      title="Визуальный конструктор матриц и векторов M × N"
+                      onClick={() => setShowMatrixEditor(true)}
+                    >
+                      <Grid3X3 size={13} strokeWidth={1.7} />
+                      <span>{t("math.matrixEditor")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.mathSymbols")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-2">
+                    <FunctionCatalogDropdown onPick={handlePickCatalogFunction} />
+                    <select
+                      className="om-rselect"
+                      defaultValue=""
+                      aria-label="Сортамент ГОСТ"
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        addRegion("math", e.target.value);
+                        e.target.value = "";
+                      }}
+                    >
+                      <option value="" disabled>
+                        {t("math.gostSelect")}
+                      </option>
+                      <option value='W_b := gost_ibeam("20", "Wx")'>Двутавр №20 Wx (ГОСТ 8239)</option>
+                      <option value='N_prof := gost_pick_ibeam(210 cm^3)'>Подбор двутавра по Wx</option>
+                      <option value='W_ch := gost_channel("16", "Wx")'>Швеллер №16 Wx (ГОСТ 8240)</option>
+                      <option value='A_ang := gost_angle("63x5", "A")'>Уголок 63×5 A (ГОСТ 8509)</option>
+                      <option value='R_y := gost_steel("С245", "Ry")'>Сталь С245 Ry (ГОСТ 27772)</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Полноразмерный инженерный справочник всех функций"
+                    onClick={() => setShowHandbook(true)}
+                  >
+                    <BookOpen size={24} strokeWidth={1.55} />
+                    <span>{t("math.handbook")}</span>
+                  </button>
+                </div>
+                <div className="om-rgroup-label">{t("grp.mathFuncs")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-wizards-wrap" ref={wizardsMenuRef}>
+                    <button
+                      type="button"
+                      className={`om-rbtn-lg ${showWizardsMenu ? "om-tool-active" : ""}`}
+                      aria-haspopup="menu"
+                      aria-expanded={showWizardsMenu}
+                      title="Инженерные калькуляторы и мастера ГОСТ / СП (10 модулей)"
+                      onClick={() => setShowWizardsMenu((v) => !v)}
+                    >
+                      <Wrench size={24} strokeWidth={1.55} />
+                      <span className="om-rbtn-caret">
+                        {t("math.wizardsMenu")} <ChevronDown size={10} />
+                      </span>
+                    </button>
+                    {showWizardsMenu && (
+                      <div
+                        className="om-wizards-popover"
+                        role="menu"
+                        aria-label="Инженерные мастера расчётов"
+                      >
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowBeamWizard(true); }}
+                        >
+                          <Minus size={14} strokeWidth={1.7} />
+                          <span>{t("math.beamWizard")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowSectionCalc(true); }}
+                        >
+                          <BoxSelect size={14} strokeWidth={1.7} />
+                          <span>{t("math.sectionCalc")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowJointWizard(true); }}
+                        >
+                          <Wrench size={14} strokeWidth={1.7} />
+                          <span>{t("math.jointWizard")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowGearWizard(true); }}
+                        >
+                          <Cog size={14} strokeWidth={1.7} />
+                          <span>{t("math.gearWizard")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowSpringWizard(true); }}
+                        >
+                          <Activity size={14} strokeWidth={1.7} />
+                          <span>{t("math.springWizard")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowPipeWizard(true); }}
+                        >
+                          <Waves size={14} strokeWidth={1.7} />
+                          <span>{t("math.pipeWizard")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowBearingWizard(true); }}
+                        >
+                          <Disc size={14} strokeWidth={1.7} />
+                          <span>{t("math.bearingWizard")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowFitsCalc(true); }}
+                        >
+                          <CircleDot size={14} strokeWidth={1.7} />
+                          <span>{t("math.fitsCalc")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowMohrCircle(true); }}
+                        >
+                          <Circle size={14} strokeWidth={1.7} />
+                          <span>{t("math.mohrCircle")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="om-wiz-item"
+                          onClick={() => { setShowWizardsMenu(false); setShowCalculator(true); }}
+                        >
+                          <Calculator size={14} strokeWidth={1.7} />
+                          <span>{t("math.calculator")}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      title="Оптимизация параметров расчётного листа"
+                      onClick={() => setShowOptimize(true)}
+                    >
+                      <SlidersHorizontal size={13} strokeWidth={1.7} />
+                      <span>{t("math.optimize")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      title="Пакетный расчёт серии вариантов"
+                      onClick={() => setShowBatch(true)}
+                    >
+                      <Table2 size={13} strokeWidth={1.7} />
+                      <span>{t("math.batchWizard")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      title="Анализ чувствительности и допусков (Торнадо / Риск)"
+                      onClick={() => setShowSensitivity(true)}
+                    >
+                      <BarChart2 size={13} strokeWidth={1.7} />
+                      <span>{t("ctrl.tornado")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      title="Интерактивный граф зависимостей формул листа"
+                      onClick={() => setShowDepGraph(true)}
+                    >
+                      <Network size={13} strokeWidth={1.7} />
+                      <span>{t("math.depGraph")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.mathWizards")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    title="Пересчитать весь расчётный лист (F9)"
+                    onClick={() => triggerEvaluate(worksheet, true)}
+                  >
+                    <RefreshCw size={24} strokeWidth={1.55} />
+                    <span>{t("math.recalc")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-3">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showVariables ? "om-tool-active" : ""}`}
+                      onClick={() => {
+                        setShowVariables((v) => {
+                          const next = !v;
+                          if (next) {
+                            setSplitPdf(false);
+                            setShowChecks(false);
+                            setShowOutline(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <ListTree size={13} strokeWidth={1.7} />
+                      <span>
+                        {t("ctrl.variables")} ({totalVarsCount})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showChecks ? "om-tool-active" : ""}`}
+                      onClick={() => {
+                        setShowChecks((v) => {
+                          const next = !v;
+                          if (next) {
+                            setShowVariables(false);
+                            setShowOutline(false);
+                            setSplitPdf(false);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <CheckCircle2 size={13} strokeWidth={1.7} />
+                      <span>{t("ctrl.checks")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${showLintPanel ? "om-tool-active" : ""}`}
+                      aria-label={t("ctrl.lint")}
+                      title={t("ctrl.lint")}
+                      disabled={lintBusy}
+                      onClick={handleRunLint}
+                    >
+                      <ShieldCheck size={13} strokeWidth={1.7} />
+                      <span>{lintBusy ? t("ctrl.lintBusy") : (lang === "ru" ? "Линтер" : "Lint")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.mathEval")}</div>
+              </div>
+            </>
+          )}
+
+          {activeTab === "matrices" && (
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => addRegion("table")}
+                  >
+                    <Table2 size={24} strokeWidth={1.55} />
+                    <span>{t("mat.addTable")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => setShowMatrixEditor(true)}
+                  >
+                    <Grid3X3 size={24} strokeWidth={1.55} />
+                    <span>{t("math.matrixEditor")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => addRegion("math", "M := matrix([[2, 1], [1, 3]])")}
+                    >
+                      <span>{t("mat.addMatrix")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => addRegion("math", "v := 0, 1..5")}
+                    >
+                      <span>{t("mat.addRange")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.matCreate")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => addRegion("math", "x_sol := lsolve(M, vector(5, 10))")}
+                    >
+                      <span>{t("mat.addLsolve")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => addRegion("math", 'D := READEXCEL("data.xlsx", "Sheet1", "A1:C5")')}
+                    >
+                      <FileSpreadsheet size={13} strokeWidth={1.7} />
+                      <span>+ READEXCEL</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <FolderOpen size={13} strokeWidth={1.7} />
+                      <span>XLSX / CSV...</span>
+                    </button>
+                    <label className="om-rfield">
+                      <span>ORIGIN:</span>
+                      <select
+                        className="om-rselect om-rselect-sm"
+                        value={ps.origin ?? 0}
+                        onChange={(e) => updatePageSettings({ origin: Number(e.target.value) }, true)}
+                      >
+                        <option value={0}>0</option>
+                        <option value={1}>1</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.matAlgebra")}</div>
+              </div>
+            </>
+          )}
+
+          {activeTab === "plots" && (
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => addRegion("plot")}
+                  >
+                    <LineChart size={24} strokeWidth={1.55} />
+                    <span>{t("plot.addXy")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "polar",
+                          plot_title: "Полярная диаграмма r(θ)",
+                          plot_exprs: ["1 + 0.5 * cos(3 * theta)", "0.8 + 0.3 * sin(2 * theta)"],
+                          plot_var: "theta",
+                          x_min: "0",
+                          x_max: "2*pi",
+                          y_label: "r",
+                          samples: 180,
+                        })
+                      }
+                    >
+                      <span>{t("plot.addPolar")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "histogram",
+                          plot_title: "Гистограмма распределения",
+                          plot_exprs: ["sin(x) + 0.35 * cos(3 * x)"],
+                          x_min: "0",
+                          x_max: "20",
+                          x_label: "Значение",
+                          y_label: "Частота",
+                          samples: 0,
+                        })
+                      }
+                    >
+                      <span>{t("plot.addHistogram")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
+                    >
+                      <span>{t("plot.addFunc")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "tornado",
+                          plot_title: "Торнадо-диаграмма чувствительности",
+                          plot_exprs: [],
+                          x_label: "Отклик σ",
+                          x_unit: "MPa",
+                        })
+                      }
+                    >
+                      <span>{t("plot.addTornado")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.plot2d")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() =>
+                      addPlotRegion({
+                        plot_type: "surface3d",
+                        plot_title: "3D Поверхность z(x, y)",
+                        plot_exprs: ["sin(sqrt(x^2 + y^2))"],
+                        x_min: "-4",
+                        x_max: "4",
+                        y_min: "-4",
+                        y_max: "4",
+                        samples: 22,
+                        azimuth: 40,
+                        elevation: 28,
+                      })
+                    }
+                  >
+                    <Box size={24} strokeWidth={1.55} />
+                    <span>{t("plot.addSurface")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-3">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "contour",
+                          plot_title: "Контурная карта z(x, y)",
+                          plot_exprs: ["sin(x) * cos(y)"],
+                          x_min: "-3",
+                          x_max: "3",
+                          y_min: "-3",
+                          y_max: "3",
+                          samples: 22,
+                        })
+                      }
+                    >
+                      <span>{t("plot.addContour")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "quiver",
+                          plot_title: "Векторное поле V(x, y)",
+                          plot_exprs: ["-y / (x^2 + y^2 + 0.6)", "x / (x^2 + y^2 + 0.6)"],
+                          x_min: "-3",
+                          x_max: "3",
+                          y_min: "-3",
+                          y_max: "3",
+                          x_label: "x",
+                          y_label: "y",
+                          z_label: "|V|",
+                          samples: 13,
+                        })
+                      }
+                    >
+                      <span>{t("plot.addQuiver")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "truss2d",
+                          plot_title: "2D МКЭ-ферма (деформации и осевые усилия)",
+                          plot_exprs: [],
+                          x_label: "x [m]",
+                          y_label: "y [m]",
+                        })
+                      }
+                    >
+                      <span>{t("plot.addTruss2d")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.plot3d")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  {(() => {
+                    const selectedPlot = worksheet.regions.find(
+                      (r) =>
+                        r.id === selectedId && r.kind === "plot" && (r.plot_type || "xy") === "xy"
+                    );
+                    const fallbackPlot =
+                      selectedPlot ??
+                      [...worksheet.regions]
+                        .reverse()
+                        .find((r) => r.kind === "plot" && (r.plot_type || "xy") === "xy");
+                    const toggleLogAxis = (axis: "log_x" | "log_y") => {
+                      if (fallbackPlot) {
+                        handleUpdateRegion({
+                          ...fallbackPlot,
+                          [axis]: !fallbackPlot[axis],
+                          x_min:
+                            axis === "log_x" &&
+                            !fallbackPlot.log_x &&
+                            Number(fallbackPlot.x_min) <= 0
+                              ? "0.1"
+                              : fallbackPlot.x_min,
+                        });
+                        setSelectedIds([fallbackPlot.id]);
+                      } else {
+                        addPlotRegion({
+                          plot_type: "xy",
+                          plot_title: "Логарифмическая АЧХ (график Боде)",
+                          plot_exprs: ["1 / sqrt(1 + (x / 1000)^2)"],
+                          x_min: "10",
+                          x_max: "100000",
+                          x_label: "f [Гц]",
+                          y_label: "|H(f)|",
+                          log_x: axis === "log_x",
+                          log_y: axis === "log_y",
+                          samples: 140,
+                        });
+                      }
+                    };
+                    return (
+                      <div className="om-rstack om-rstack-2">
+                        <button
+                          type="button"
+                          className={`om-rbtn-sm ${fallbackPlot?.log_x ? "om-tool-active" : ""}`}
+                          title="Переключить логарифмическую шкалу оси X"
+                          onClick={() => toggleLogAxis("log_x")}
+                        >
+                          <span>Log X</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`om-rbtn-sm ${fallbackPlot?.log_y ? "om-tool-active" : ""}`}
+                          title="Переключить логарифмическую шкалу оси Y"
+                          onClick={() => toggleLogAxis("log_y")}
+                        >
+                          <span>Log Y</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
+                <div className="om-rgroup-label">{t("grp.plotAxes")}</div>
+              </div>
+            </>
+          )}
+
+          {activeTab === "format" && (
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-2">
+                    <label className="om-rfield">
+                      <span>{t("doc.precision")}</span>
+                      <select
+                        className="om-rselect om-rselect-sm"
+                        value={ps.precision}
+                        onChange={(e) => updatePageSettings({ precision: Number(e.target.value) }, true)}
+                      >
+                        {[3, 4, 5, 6].map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="om-rfield">
+                      <span>{t("doc.numFormat")}</span>
+                      <select
+                        className="om-rselect"
+                        aria-label="Формат чисел"
+                        value={ps.number_format || "general"}
+                        onChange={(e) =>
+                          updatePageSettings({
+                            number_format: e.target.value as
+                              | "general"
+                              | "fixed"
+                              | "scientific"
+                              | "engineering",
+                          })
+                        }
+                      >
+                        <option value="general">{t("doc.fmtGeneral")}</option>
+                        <option value="fixed">{t("doc.fmtFixed")}</option>
+                        <option value="scientific">{t("doc.fmtScientific")}</option>
+                        <option value="engineering">{t("doc.fmtEngineering")}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <label className="om-rfield">
+                      <span>ORIGIN:</span>
+                      <select
+                        className="om-rselect om-rselect-sm"
+                        value={ps.origin ?? 0}
+                        onChange={(e) => updatePageSettings({ origin: Number(e.target.value) }, true)}
+                      >
+                        <option value={0}>0</option>
+                        <option value={1}>1</option>
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${ps.show_page_numbers !== false ? "om-tool-active" : ""}`}
+                      onClick={() =>
+                        updatePageSettings({ show_page_numbers: ps.show_page_numbers === false })
+                      }
+                    >
+                      <span>{t("doc.pageNumbers")}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fmtNumbers")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <div className="om-rstack om-rstack-2">
+                    <input
+                      className="om-rinput"
+                      placeholder="Верх. колонтитул"
+                      value={ps.header_text || ""}
+                      onChange={(e) => updatePageSettings({ header_text: e.target.value })}
+                    />
+                    <input
+                      className="om-rinput"
+                      placeholder="Нижн. колонтитул"
+                      value={ps.footer_text || ""}
+                      onChange={(e) => updatePageSettings({ footer_text: e.target.value })}
+                    />
+                  </div>
+                  <div className="om-rstack om-rstack-2">
+                    <input
+                      className="om-rinput"
+                      placeholder="Организация"
+                      value={ps.gost_stamp.organization || ""}
+                      onChange={(e) => updateGostStamp({ organization: e.target.value })}
+                    />
+                    <input
+                      className="om-rinput om-rinput-sm"
+                      placeholder="Дата"
+                      value={ps.header_date || ""}
+                      onChange={(e) => updatePageSettings({ header_date: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fmtHeaders")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => setShowReportSettings(true)}
+                  >
+                    <Cog size={24} strokeWidth={1.55} />
+                    <span>{t("doc.reportSettings")}</span>
+                  </button>
+                </div>
+                <div className="om-rgroup-label">{t("grp.fmtStyle")}</div>
+              </div>
+            </>
+          )}
+
+          {activeTab === "export" && (
+            <>
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className={`om-rbtn-lg ${ps.gost_frame ? "om-tool-active" : ""}`}
+                    onClick={() => updatePageSettings({ gost_frame: !ps.gost_frame })}
+                  >
+                    <Frame size={24} strokeWidth={1.55} />
+                    <span>{t("doc.gostFrame")}</span>
+                  </button>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className={`om-rbtn-sm ${ps.include_title_page ? "om-tool-active" : ""}`}
+                      onClick={() =>
+                        updatePageSettings({ include_title_page: !ps.include_title_page })
+                      }
+                    >
+                      <span>{t("doc.titlePage")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => setShowReportSettings(true)}
+                    >
+                      <Cog size={13} strokeWidth={1.7} />
+                      <span>{t("doc.reportSettings")}</span>
+                    </button>
+                  </div>
+                  <div className="om-rstack om-rstack-3">
+                    <input
+                      className="om-rinput om-rinput-xs"
+                      placeholder="Шифр ГОСТ"
+                      value={ps.gost_stamp.document_code}
+                      onChange={(e) => updateGostStamp({ document_code: e.target.value })}
+                    />
+                    <input
+                      className="om-rinput om-rinput-xs"
+                      placeholder="Разраб."
+                      value={ps.gost_stamp.author}
+                      onChange={(e) => updateGostStamp({ author: e.target.value })}
+                    />
+                    <input
+                      className="om-rinput om-rinput-xs"
+                      placeholder="Пров."
+                      value={ps.gost_stamp.checker}
+                      onChange={(e) => updateGostStamp({ checker: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.expGost")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => handleExportFormat("pdf")}
+                  >
+                    <FileDown size={24} strokeWidth={1.55} />
+                    <span>PDF 2D</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => handleExportFormat("docx")}
+                  >
+                    <FileText size={24} strokeWidth={1.55} />
+                    <span>DOCX (OMML)</span>
+                  </button>
+                  <div className="om-rstack om-rstack-2">
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      onClick={() => handleExportFormat("mcdx")}
+                    >
+                      <span>{t("top.exportMcdx")}</span>
+                    </button>
+                    <select
+                      className="om-rselect"
+                      defaultValue=""
+                      aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        if (val === "__portfolio__") {
+                          setShowPortfolio(true);
+                        } else if (val === "__gallery__") {
+                          void handleDownloadGallery();
+                        } else if (val === "__ipynb__") {
+                          void handleExportIpynb();
+                        } else if (val === "__latex_gost__") {
+                          void handleExportLatexProfile("gost");
+                        } else if (val === "__latex_ieee__") {
+                          void handleExportLatexProfile("ieee");
+                        } else if (val === "__bom_docx__") {
+                          void handleExportBomDocx();
+                        } else if (val === "__signed_pdf__") {
+                          void handleExportSignedPdf();
+                        } else {
+                          void handleExportFormat(val as ExportFormat);
+                        }
+                        e.target.value = "";
+                      }}
+                    >
+                      <option value="" disabled>
+                        {t("top.exportPub")}
+                      </option>
+                      <option value="xlsx">Excel (.xlsx)</option>
+                      <option value="latex">LaTeX (.tex)</option>
+                      <option value="__latex_gost__">LaTeX ГОСТ (.tex)</option>
+                      <option value="__latex_ieee__">LaTeX IEEE (.tex)</option>
+                      <option value="markdown">Markdown (.md)</option>
+                      <option value="html">HTML (ГОСТ A4)</option>
+                      <option value="python">Python (.py)</option>
+                      <option value="matlab">MATLAB / Octave (.m)</option>
+                      <option value="__ipynb__">Jupyter Notebook (.ipynb)</option>
+                      <option value="bom">Спецификация BOM (XLSX)</option>
+                      <option value="__bom_docx__">Спецификация BOM (Word .docx)</option>
+                      <option value="__signed_pdf__">PDF со штампом SHA-256 (.pdf)</option>
+                      <option value="__portfolio__">Пакет проекта (ZIP)...</option>
+                      <option value="__gallery__">Галерея расчётов (HTML)...</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="om-rgroup-label">{t("grp.expDocs")}</div>
+              </div>
+
+              <span className="om-rgroup-sep" aria-hidden="true" />
+
+              <div className="om-rgroup">
+                <div className="om-rgroup-body">
+                  <button
+                    type="button"
+                    className={`om-rbtn-lg ${hasSignoff ? "om-tool-signed" : ""} ${
+                      showSignoff ? "om-tool-active" : ""
+                    }`}
+                    onClick={() => setShowSignoff(true)}
+                  >
+                    {hasSignoff ? (
+                      <Check size={24} strokeWidth={1.8} />
+                    ) : (
+                      <ShieldCheck size={24} strokeWidth={1.55} />
+                    )}
+                    <span>{t("ctrl.signoff")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => setShowCad(true)}
+                  >
+                    <Boxes size={24} strokeWidth={1.55} />
+                    <span>CAD 3D</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="om-rbtn-lg"
+                    onClick={() => setShowBatch(true)}
+                  >
+                    <Layers size={24} strokeWidth={1.55} />
+                    <span>{t("top.batch")}</span>
+                  </button>
+                </div>
+                <div className="om-rgroup-label">{t("grp.expVerify")}</div>
+              </div>
+            </>
           )}
         </div>
+        )}
       </header>
 
       {recoveryBanner && (
@@ -4636,7 +5118,7 @@ export const App: React.FC = () => {
               <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
             </button>
             <span className="om-sb-sep" aria-hidden="true" />
-            <span>{displayStatus}</span>
+            <span className="om-status">{displayStatus}</span>
             <span className="om-sb-sep" aria-hidden="true" />
             <button
               type="button"
