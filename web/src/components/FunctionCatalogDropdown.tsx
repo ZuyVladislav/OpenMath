@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useI18n } from "../i18n";
 
 export type FunctionCategoryId =
@@ -2369,7 +2370,8 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
         aria-label="Справочник инженерных и ГОСТ/СП функций"
         onClick={() => setOpen((v) => !v)}
       >
-        {t("math.fnCatalog")}
+        <span>{t("math.fnCatalog")}</span>
+        <ChevronDown size={13} strokeWidth={1.75} />
       </button>
       {open && (
         <div className="om-fn-popover" role="dialog" aria-label="Каталог функций">

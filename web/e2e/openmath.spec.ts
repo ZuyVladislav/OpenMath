@@ -861,12 +861,12 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       timeout: 10_000,
     });
     await signDialog.getByRole("button", { name: "✕" }).click();
-    await expect(page.getByRole("button", { name: /✓ Утвердить \(SHA-256\)/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Утвердить \(SHA-256\)/ })).toBeVisible();
 
     // Tamper with a formula -> open Signoff modal -> Verify detects mismatch
     await page.getByRole("button", { name: "Математика" }).click();
     await page.getByRole("button", { name: "+ Формула" }).click();
-    await page.getByRole("button", { name: /✓ Утвердить \(SHA-256\)/ }).click();
+    await page.getByRole("button", { name: /Утвердить \(SHA-256\)/ }).click();
     await signDialog.getByRole("button", { name: "Проверить целостность (Verify)" }).click();
     await expect(signDialog.locator(".om-verify-fail")).toContainText("расхождение целостности", {
       timeout: 10_000,
@@ -1289,7 +1289,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await qCard.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
     await rW.click({ position: { x: 4, y: 12 }, modifiers: ["Control"] });
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
-    const distBtn = page.getByRole("button", { name: "↕ Распределить по Y" });
+    const distBtn = page.getByRole("button", { name: "Распределить по Y" });
     await expect(distBtn).toBeVisible();
     await distBtn.click();
 
@@ -1464,7 +1464,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open Report & GOST Stamp Designer -> configure Title Page, stamp, header token & engineering format
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
-    await page.getByRole("button", { name: "⚙ Отчёт и ГОСТ..." }).click();
+    await page.getByRole("button", { name: "Отчёт и ГОСТ..." }).click();
     const reportDialog = page.getByRole("dialog", {
       name: "Настройки отчёта, титульного листа и ГОСТ-штампа",
     });
@@ -1570,7 +1570,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open OptimizeModal -> run real optimization on beam -> verify convergence curve & apply optimum
-    await page.getByRole("button", { name: "⚡ Оптимизация" }).click();
+    await page.getByRole("button", { name: "Оптимизация" }).click();
     const optDialog = page.getByRole("dialog", { name: "Оптимизация параметров расчётного листа" });
     await expect(optDialog).toBeVisible();
     await optDialog.getByRole("button", { name: "Запустить оптимизацию" }).click();
@@ -1700,7 +1700,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Formula Dependency Graph modal -> click node `sigma` -> verify ancestor/descendant chain -> jump to formula
-    await page.getByRole("button", { name: "☍ Граф связей" }).click();
+    await page.getByRole("button", { name: "Граф связей" }).click();
     const dgDialog = page.getByRole("dialog", { name: "Граф зависимостей формул листа" });
     await expect(dgDialog).toBeVisible();
     await expect(dgDialog).toHaveAttribute("aria-modal", "true");
@@ -1884,7 +1884,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open Calculation Quality Audit modal from Document & GOST tab -> verify live /api/audit Grade & Score / 100
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
-    await page.getByRole("button", { name: "✓ Экспертиза" }).click();
+    await page.getByRole("button", { name: "Экспертиза" }).click();
     const auditDialog = page.getByRole("dialog", { name: "Экспертиза качества расчёта" });
     await expect(auditDialog).toBeVisible();
     await expect(auditDialog).toHaveAttribute("aria-modal", "true");
@@ -1980,7 +1980,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Batch Variants Wizard from Math ribbon tab -> generate 5-variant sweep -> compute -> CSV download -> Apply row 5
-    await page.getByRole("button", { name: "⊞ Варианты" }).click();
+    await page.getByRole("button", { name: "Варианты", exact: true }).click();
     const batchDialog = page.getByRole("dialog", { name: "Пакетный расчёт вариантов" });
     await expect(batchDialog).toBeVisible();
     await expect(batchDialog).toHaveAttribute("aria-modal", "true");
@@ -2066,7 +2066,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open Calculator Form Mode from Math ribbon -> change q from 14 to 20 -> live output recalc -> Apply to Sheet
-    await page.getByRole("button", { name: "🖩 Калькулятор" }).click();
+    await page.getByRole("button", { name: "Калькулятор" }).click();
     const calcDialog = page.getByRole("dialog", { name: "Режим инженерного калькулятора" });
     await expect(calcDialog).toBeVisible();
     await expect(calcDialog).toHaveAttribute("aria-modal", "true");
@@ -2266,7 +2266,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 2. Open Interactive HandbookModal -> search W26/W27/W37 functions -> insert clt_laminate_analysis onto sheet
     const countBeforeInsert = await page.locator(".om-region").count();
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toHaveAttribute("aria-modal", "true");
@@ -2324,7 +2324,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open Visual Matrix Editor -> pick 3x3 preset -> edit cell (1,1) to 9 -> Insert on Sheet -> live matrix render
     const countBeforeMat = await page.locator(".om-region").count();
-    await page.getByRole("button", { name: "⊞ Матрица" }).click();
+    await page.getByRole("button", { name: "Матрица", exact: true }).click();
     const matDialog = page.getByRole("dialog", { name: "Конструктор матриц и векторов" });
     await expect(matDialog).toBeVisible();
     await expect(matDialog).toHaveAttribute("aria-modal", "true");
@@ -2363,7 +2363,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(Math.abs(leftAfterUndo - leftBeforeL)).toBeLessThan(2);
 
     // 3. Search W28 Symbolic Laplace & W38 SP 16 Steel Connections in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
@@ -2408,7 +2408,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open MathSymbolsPalette -> click σ (sigma) with no block selected -> inserts math block with σ
     const countBeforeSym = await page.locator(".om-region").count();
-    await page.getByRole("button", { name: "Σ Символы" }).click();
+    await page.getByRole("button", { name: "Символы", exact: true }).click();
     const symDialog = page.getByRole("dialog", { name: "Палитра математических символов" });
     await expect(symDialog).toBeVisible();
     await symDialog.getByRole("button", { name: /^σ —/ }).click();
@@ -2438,7 +2438,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       page.locator('select[aria-label="Публикационный экспорт (LaTeX, Markdown, HTML)"] option[value="__gallery__"]')
     ).toHaveText("Галерея расчётов (HTML)...");
 
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     const hbSearch = hbDialog.getByLabel("Поиск функции в справочнике");
@@ -2478,7 +2478,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open ISO 286 Fits Calculator -> verify Ø50 H7/g6 SVG tolerance zone diagram & exact table values -> Insert on Sheet
     const countBeforeFit = await page.locator(".om-region").count();
-    await page.getByRole("button", { name: "Ø Посадки" }).click();
+    await page.getByRole("button", { name: "Посадки", exact: true }).click();
     const fitsDialog = page.getByRole("dialog", { name: "Посадки и допуски ГОСТ 25346 / ISO 286" });
     await expect(fitsDialog).toBeVisible();
     await expect(fitsDialog).toHaveAttribute("aria-modal", "true");
@@ -2511,7 +2511,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await varsDrawer.getByRole("button", { name: "✕" }).click();
 
     // 3. Verify 200+ functions milestone (204) & W29/W40 entries in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*20[4-9]|Всего функций:\s*2[1-9]\d/);
@@ -2556,7 +2556,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Open Sheet Regression Test Runner from Document & GOST tab -> generate -> Run -> PASS -> Download .omath.test.json
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
-    await page.getByRole("button", { name: "✓ Тесты" }).click();
+    await page.getByRole("button", { name: "Тесты" }).click();
     const testDialog = page.getByRole("dialog", { name: "Инженерные автотесты расчёта" });
     await expect(testDialog).toBeVisible();
     await expect(testDialog).toHaveAttribute("aria-modal", "true");
@@ -2592,7 +2592,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 4. Verify 212 functions & W30/W41 entries in HandbookModal
     await page.getByRole("button", { name: "Математика" }).click();
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*21[2-9]|Всего функций:\s*2[2-9]\d/);
@@ -2640,7 +2640,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     // 1. Select sigma card -> open QuickUnitsPopover -> click kPa in output unit mode -> live recalc to 1.527e+05 / 152700 kPa
     const sigmaCard = page.locator('.om-region[data-region-id="r_sigma"]');
     await sigmaCard.click({ position: { x: 4, y: 12 } });
-    await page.getByRole("button", { name: "📏 Вставить ед." }).click();
+    await page.getByRole("button", { name: "Вставить ед." }).click();
     const quDialog = page.getByRole("dialog", { name: "Быстрая вставка единиц измерения" });
     await expect(quDialog).toBeVisible();
     await quDialog.getByRole("button", { name: "В единицу вывода (→ unit)" }).click();
@@ -2661,7 +2661,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.getByTestId("eval-telemetry")).toContainText("формул");
 
     // 3. Verify 222 functions & W31/W42 entries in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*22[2-9]|Всего функций:\s*2[3-9]\d/);
@@ -2733,7 +2733,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(diffDialog).toHaveCount(0);
 
     // 3. Verify 230 functions & W32/W43 entries in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:2[3-9]\d|[3-9]\d\d)/);
@@ -2834,7 +2834,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(lockBtn).toHaveAttribute("aria-pressed", "false");
 
     // 3. Verify >= 240 (245) functions in HandbookModal including W33/W34/W44/W45 entries
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:24[5-9]|2[5-9]\d|[3-9]\d\d)/);
@@ -2879,7 +2879,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 1. Run "📐 Проверить A4" on clean beam worksheet -> verify 0 overlaps toast
     await page.getByRole("button", { name: "Документ и ГОСТ" }).click();
-    await page.getByRole("button", { name: "📐 Проверить A4" }).click();
+    await page.getByRole("button", { name: "Проверить A4" }).click();
     await expect(page.getByTestId("om-toast")).toContainText("0 наложений", {
       timeout: 10_000,
     });
@@ -2892,7 +2892,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
 
     // 3. Verify >= 250 (251) functions in HandbookModal including W46 optics & cranes entries
     await page.getByRole("button", { name: "Математика" }).click();
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:25[1-9]|2[6-9]\d|[3-9]\d\d)/);
@@ -3006,7 +3006,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open MohrCircleModal -> input 120 / 40 / 30 -> verify sigma_1 = 130, sigma_2 = 30, tau_max = 50 & SVG -> insert on sheet
-    await page.getByRole("button", { name: "◯ Круг Мора" }).click();
+    await page.getByRole("button", { name: "Круг Мора", exact: true }).click();
     const mohrDialog = page.getByRole("dialog", { name: "Круг Мора (2D напряжённое состояние)" });
     await expect(mohrDialog).toBeVisible();
     await mohrDialog.getByLabel("σ_x (МПа)").fill("120");
@@ -3039,7 +3039,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(cadDialog).toHaveCount(0);
 
     // 3. Verify 256 functions & W35 entries in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:25[6-9]|2[6-9]\d|[3-9]\d\d)/);
@@ -3082,7 +3082,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open SectionCalculatorModal -> verify I-beam & Box RHS SVG & Ix/Wx -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "⌶ Сечения" }).click();
+    await page.getByRole("button", { name: "Сечения" }).click();
     const secDialog = page.getByRole("dialog", {
       name: "Калькулятор геометрических характеристик сечений",
     });
@@ -3110,7 +3110,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await page.getByRole("button", { name: /Переменные/i }).click();
     const varsDrawer = page.getByLabel("Переменные листа");
     await expect(varsDrawer).toBeVisible();
-    await varsDrawer.getByRole("button", { name: "📋 Markdown" }).click();
+    await varsDrawer.getByRole("button", { name: "Markdown" }).click();
     await expect(page.getByTestId("om-toast")).toContainText("Markdown-таблица переменных", {
       timeout: 5_000,
     });
@@ -3140,7 +3140,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open BeamWizardModal -> verify 3 SVG diagrams (Q, M, w) and M_max = 12*6^2/8 = 54.00 kN*m
-    await page.getByRole("button", { name: "⏥ Балка" }).click();
+    await page.getByRole("button", { name: "Балка" }).click();
     const beamDialog = page.getByRole("dialog", {
       name: "Калькулятор балки и эпюр Q(x), M(x), w(x)",
     });
@@ -3163,7 +3163,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify 262 functions & W36 entries in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:26[2-9]|2[7-9]\d|[3-9]\d\d)/);
@@ -3207,7 +3207,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open JointWizardModal -> check bolted joint & fillet weld tabs + SVG -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "🔩 Узлы" }).click();
+    await page.getByRole("button", { name: "Узлы" }).click();
     const jntDialog = page.getByRole("dialog", {
       name: "Калькулятор болтовых и сварных соединений (СП 16.13330)",
     });
@@ -3238,7 +3238,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     ).toHaveText("LaTeX IEEE (.tex)");
 
     // 3. Verify 267 functions & W37 entries in HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:26[7-9]|2[7-9]\d|[3-9]\d\d)/);
@@ -3281,7 +3281,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open GearWizardModal -> verify a_w = 120.00 mm (m=3, z1=20, z2=60) & SVG mesh -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "⚙ Передача" }).click();
+    await page.getByRole("button", { name: "Передача" }).click();
     const gearDialog = page.getByRole("dialog", {
       name: "Калькулятор зубчатой передачи (ГОСТ 21354-87)",
     });
@@ -3342,7 +3342,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open SpringWizardModal -> verify c=8.00, Kw=1.184, k=9.58 N/mm & SVG drawing -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "〰 Пружина" }).click();
+    await page.getByRole("button", { name: "Пружина", exact: true }).click();
     const springDialog = page.getByRole("dialog", {
       name: "Калькулятор пружины сжатия (ГОСТ 13765-87)",
     });
@@ -3361,7 +3361,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-error-pill")).toContainText("Ошибок: 0", { timeout: 10_000 });
 
     // 2. Verify 275-function Handbook with W38 functions (fem_winkler_beam, notch_filter_signal)
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:27[5-9]|2[89]\d|[3-9]\d\d)/);
@@ -3406,7 +3406,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     });
 
     // 1. Open PipeFlowWizardModal -> verify v=1.27, Re=126817, dP & SVG HGL -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "≋ Труба" }).click();
+    await page.getByRole("button", { name: "Труба", exact: true }).click();
     const pipeDialog = page.getByRole("dialog", {
       name: "Калькулятор трубопровода (Дарси–Вейсбах)",
     });
@@ -3432,7 +3432,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     ).toHaveText("PDF со штампом SHA-256 (.pdf)");
 
     // 3. Verify fem_plate_hole_mesh in 276-function HandbookModal
-    await page.getByRole("button", { name: "📖 Справочник" }).click();
+    await page.getByRole("button", { name: "Справочник", exact: true }).click();
     const hbDialog = page.getByRole("dialog", { name: "Инженерный справочник функций" });
     await expect(hbDialog).toBeVisible();
     await expect(hbDialog).toContainText(/Всего функций:\s*(?:27[6-9]|2[89]\d|[3-9]\d\d)/);
@@ -3489,7 +3489,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(overflow.ribbonBar).toBeLessThanOrEqual(1);
 
     // 2. Open BearingWizardModal -> pick 307 -> verify L10h=39034 & SVG cross-section -> "+ Вставить на лист"
-    await page.getByRole("button", { name: "◎ Подшипник" }).click();
+    await page.getByRole("button", { name: "Подшипник", exact: true }).click();
     const brgDialog = page.getByRole("dialog", {
       name: "Калькулятор подшипников качения (ГОСТ 8338 / ISO 281)",
     });
@@ -3511,7 +3511,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(failedHttp).toEqual([]);
   });
 
-  test("W50: QuickStartModal (✦ Обзор Hub — 4 sections, launch wizard & gallery, not auto-opened) and 0 ribbon overflow at 1280x800", async ({
+  test("W50: QuickStartModal (Обзор Hub — 4 sections, launch wizard & gallery, not auto-opened) and 0 ribbon overflow at 1280x800", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -3536,30 +3536,42 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     const qsDialog = page.getByRole("dialog", { name: "Центр инструментов и быстрого старта" });
     await expect(qsDialog).toHaveCount(0);
 
-    // 2. Verify 0 horizontal overflow on 1280x800 including the new "✦ Обзор" button
-    const overflow = await page.evaluate(() => {
-      const check = (sel: string) => {
-        const el = document.querySelector(sel) as HTMLElement | null;
-        return el ? el.scrollWidth - el.clientWidth : 0;
-      };
-      return {
-        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        ribbon: check(".om-ribbon"),
-        ribbonTop: check(".om-ribbon-top"),
-        ribbonBar: check(".om-ribbon-bar"),
-      };
-    });
-    expect(overflow.doc).toBeLessThanOrEqual(1);
-    expect(overflow.ribbon).toBeLessThanOrEqual(1);
-    expect(overflow.ribbonTop).toBeLessThanOrEqual(1);
-    expect(overflow.ribbonBar).toBeLessThanOrEqual(1);
+    // 2. Verify 0 horizontal overflow on 1280x800 and 1440x900, and 0 emoji glyphs in Ribbon / Status bar
+    const checkLayout = async (w: number, h: number) => {
+      await page.setViewportSize({ width: w, height: h });
+      const metrics = await page.evaluate(() => {
+        const check = (sel: string) => {
+          const el = document.querySelector(sel) as HTMLElement | null;
+          return el ? el.scrollWidth - el.clientWidth : 0;
+        };
+        const ribbonText = document.querySelector(".om-ribbon")?.textContent || "";
+        const statusText = document.querySelector(".om-statusbar")?.textContent || "";
+        const emojiRe = /[\u{1F000}-\u{1FAFF}\u2726\u2728\u2699\u26A1\u23F1\u2318\u2328\u2336\u23E5\u2600\u263E\u260D]/u;
+        return {
+          doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ribbon: check(".om-ribbon"),
+          ribbonTop: check(".om-ribbon-top"),
+          ribbonBar: check(".om-ribbon-bar"),
+          hasEmoji: emojiRe.test(ribbonText) || emojiRe.test(statusText),
+          deskBg: getComputedStyle(document.body).backgroundColor,
+        };
+      });
+      expect(metrics.doc).toBeLessThanOrEqual(1);
+      expect(metrics.ribbon).toBeLessThanOrEqual(1);
+      expect(metrics.ribbonTop).toBeLessThanOrEqual(1);
+      expect(metrics.ribbonBar).toBeLessThanOrEqual(1);
+      expect(metrics.hasEmoji).toBe(false);
+      expect(metrics.deskBg).toBe("rgb(230, 232, 236)");
+    };
+    await checkLayout(1440, 900);
+    await checkLayout(1280, 800);
 
     // 3. Open QuickStartModal -> verify 4-section grid -> launch BearingWizardModal directly from Hub
     await page.getByRole("button", { name: "Центр инструментов и быстрого старта" }).click();
     await expect(qsDialog).toBeVisible();
     await expect(qsDialog.getByTestId("quickstart-grid")).toBeVisible();
     await expect(qsDialog).toContainText("10 SVG-калькуляторов");
-    await qsDialog.getByRole("button", { name: "◎ Подшипник (ГОСТ 8338)" }).click();
+    await qsDialog.getByRole("button", { name: "Подшипник (ГОСТ 8338)" }).click();
     await expect(qsDialog).toHaveCount(0);
     const brgDialog = page.getByRole("dialog", {
       name: "Калькулятор подшипников качения (ГОСТ 8338 / ISO 281)",

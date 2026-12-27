@@ -1,6 +1,48 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MathfieldElement } from "mathlive";
 import {
+  Activity,
+  ArrowLeftRight,
+  ArrowUpDown,
+  BookOpen,
+  BoxSelect,
+  Calculator,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  CircleDot,
+  ClipboardCheck,
+  Cog,
+  Command,
+  Copy,
+  Disc,
+  Grid3X3,
+  HelpCircle,
+  History,
+  LayoutGrid,
+  Library,
+  Lock,
+  Minus,
+  Moon,
+  Network,
+  Redo2,
+  RefreshCw,
+  Ruler,
+  Scan,
+  Sigma,
+  SlidersHorizontal,
+  Stethoscope,
+  Sun,
+  Table2,
+  Undo2,
+  Unlock,
+  Waves,
+  Wrench,
+  X,
+} from "lucide-react";
+import {
   downloadBomDocx,
   downloadExport,
   downloadGalleryHtml,
@@ -2473,14 +2515,14 @@ export const App: React.FC = () => {
       },
       {
         id: "symbols_palette",
-        labelRu: "Палитра греческих букв, операторов и констант (Σ Символы)",
+        labelRu: "Палитра греческих букв, операторов и констант (Символы)",
         labelEn: "Greek Letters, Operators & Constants Palette",
         keywords: "symbols greek sigma alpha operators constants символы греческие операторы константы",
         run: () => setShowSymbolsPalette((v) => !v),
       },
       {
         id: "quick_units",
-        labelRu: "Быстрая палитра вставки единиц измерения (📏 Вставить ед.)",
+        labelRu: "Быстрая палитра вставки единиц измерения (Вставить ед.)",
         labelEn: "Quick Engineering Units Picker",
         keywords: "units insert mpa kpa mm kn единицы вставить палитра",
         run: () => setShowQuickUnits((v) => !v),
@@ -2501,57 +2543,57 @@ export const App: React.FC = () => {
       },
       {
         id: "section_calc",
-        labelRu: "Калькулятор геометрических характеристик сечений (⌶ Сечения)...",
+        labelRu: "Калькулятор геометрических характеристик сечений (Сечения)...",
         labelEn: "Cross-Section Properties Calculator (I-Beam / Channel / Pipe / RHS)...",
         keywords: "section ibeam channel pipe box rhs ix wx сечение двутавр швеллер труба гсп момент инерции",
         run: () => setShowSectionCalc(true),
       },
       {
         id: "beam_wizard",
-        labelRu: "Калькулятор балки и эпюр Q / M / w (⏥ Балка)...",
+        labelRu: "Калькулятор балки и эпюр Q / M / w (Балка)...",
         labelEn: "Beam Calculator & Q / M / w Diagrams Wizard...",
         keywords: "beam q m w bending moment shear deflection cantilever балка эпюра момент прогиб консоль",
         run: () => setShowBeamWizard(true),
       },
       {
         id: "joint_wizard",
-        labelRu: "Калькулятор болтовых и сварных соединений СП 16 (🔩 Узлы)...",
+        labelRu: "Калькулятор болтовых и сварных соединений СП 16 (Узлы)...",
         labelEn: "Bolted & Welded Steel Joints Calculator (SP 16)...",
         keywords: "joint bolts weld fillet sp16 узлы болты стык сварной шов катет сп16",
         run: () => setShowJointWizard(true),
       },
       {
         id: "gear_wizard",
-        labelRu: "Калькулятор зубчатой передачи ГОСТ 21354 (⚙ Передача)...",
+        labelRu: "Калькулятор зубчатой передачи ГОСТ 21354 (Передача)...",
         labelEn: "Gear Pair Calculator (GOST 21354)...",
         keywords: "gear pinion wheel gost 21354 module teeth передача шестерня колесо модуль зубья редуктор",
         run: () => setShowGearWizard(true),
       },
       {
         id: "spring_wizard",
-        labelRu: "Калькулятор пружины сжатия ГОСТ 13765 (〰 Пружина)...",
+        labelRu: "Калькулятор пружины сжатия ГОСТ 13765 (Пружина)...",
         labelEn: "Compression Spring Calculator (GOST 13765)...",
         keywords: "spring coil helical gost 13765 stiffness wahl пружина витки сжатие жесткость валь",
         run: () => setShowSpringWizard(true),
       },
       {
         id: "pipe_wizard",
-        labelRu: "Калькулятор трубопровода (Дарси–Вейсбах, ≋ Труба)...",
+        labelRu: "Калькулятор трубопровода (Дарси–Вейсбах, Труба)...",
         labelEn: "Pipe Flow Hydraulics Calculator (Darcy-Weisbach)...",
         keywords: "pipe flow darcy weisbach reynolds pressure drop head loss труба гидравлика дарси напор давление",
         run: () => setShowPipeWizard(true),
       },
       {
         id: "bearing_wizard",
-        labelRu: "Калькулятор подшипников ГОСТ 8338 / ISO 281 (◎ Подшипник)...",
+        labelRu: "Калькулятор подшипников ГОСТ 8338 / ISO 281 (Подшипник)...",
         labelEn: "Rolling Bearing Life Calculator (GOST 8338 / ISO 281)...",
         keywords: "bearing iso 281 gost 8338 l10 life radial axial подшипник ресурс шариковый гост",
         run: () => setShowBearingWizard(true),
       },
       {
         id: "quick_start_hub",
-        labelRu: "Центр инструментов и быстрого старта (✦ Обзор)...",
-        labelEn: "Quick Start & Engineering Tools Hub (✦ Hub)...",
+        labelRu: "Центр инструментов и быстрого старта (Обзор)...",
+        labelEn: "Quick Start & Engineering Tools Hub...",
         keywords: "quick start hub overview tools wizards обзор центр инструментов старт мастера",
         run: () => setShowQuickStart(true),
       },
@@ -2855,14 +2897,14 @@ export const App: React.FC = () => {
       },
       {
         id: "check_a4_layout",
-        labelRu: "Проверить вёрстку A4 на наложения блоков (📐 Проверить A4)",
+        labelRu: "Проверить вёрстку A4 на наложения блоков (Проверить A4)",
         labelEn: "Check A4 Layout for Block Overlaps & Auto-Fix",
         keywords: "check a4 layout overlap fix проверить вёрстку наложения раздвинуть",
         run: handleCheckA4Layout,
       },
       {
         id: "lock_layout",
-        labelRu: "Закрепить / разблокировать макет листа (🔒 Lock Layout)",
+        labelRu: "Закрепить / разблокировать макет листа (Lock Layout)",
         labelEn: "Toggle Lock Sheet Layout (Protect A4 Positions)",
         keywords: "lock layout freeze position protect закрепить макет замок защита вёрстки",
         run: () => {
@@ -2992,7 +3034,8 @@ export const App: React.FC = () => {
               aria-label="Галерея инженерных примеров"
               onClick={() => setShowExamplesGallery(true)}
             >
-              {t("top.examplesGallery")}
+              <Library size={14} strokeWidth={1.75} />
+              <span>{t("top.examplesGallery")}</span>
             </button>
 
             <input
@@ -3072,7 +3115,8 @@ export const App: React.FC = () => {
               aria-label="Центр инструментов и быстрого старта"
               onClick={() => setShowQuickStart(true)}
             >
-              {t("top.quickStart")}
+              <LayoutGrid size={14} strokeWidth={1.75} />
+              <span>{t("top.quickStart")}</span>
             </button>
             <button
               type="button"
@@ -3098,7 +3142,7 @@ export const App: React.FC = () => {
               aria-pressed={darkTheme}
               onClick={toggleTheme}
             >
-              {darkTheme ? "☀" : "☾"}
+              {darkTheme ? <Sun size={14} strokeWidth={1.75} /> : <Moon size={14} strokeWidth={1.75} />}
             </button>
             <button
               type="button"
@@ -3107,7 +3151,7 @@ export const App: React.FC = () => {
               aria-label="Шпаргалка горячих клавиш"
               onClick={() => setShowHotkeys(true)}
             >
-              ?
+              <HelpCircle size={14} strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -3218,7 +3262,8 @@ export const App: React.FC = () => {
               title="Утвердить лист контрольным штампом SHA-256 / проверить целостность"
               onClick={() => setShowSignoff(true)}
             >
-              {hasSignoff ? `✓ ${t("ctrl.signoff")}` : t("ctrl.signoff")}
+              {hasSignoff && <Check size={13} strokeWidth={2} />}
+              <span>{t("ctrl.signoff")}</span>
             </button>
             <button
               type="button"
@@ -3296,19 +3341,21 @@ export const App: React.FC = () => {
               type="button"
               className="om-tool"
               disabled={past.length === 0}
+              aria-label="Отменить"
               title="Отменить (Ctrl+Z)"
               onClick={handleUndo}
             >
-              ↶
+              <Undo2 size={13} strokeWidth={1.75} />
             </button>
             <button
               type="button"
               className="om-tool"
               disabled={future.length === 0}
+              aria-label="Повторить"
               title="Повторить (Ctrl+Y)"
               onClick={handleRedo}
             >
-              ↷
+              <Redo2 size={13} strokeWidth={1.75} />
             </button>
             <div className="om-history-wrap">
               <button
@@ -3319,7 +3366,7 @@ export const App: React.FC = () => {
                 title="История правок (последние 15 состояний Undo/Redo)"
                 onClick={() => setShowHistory((v) => !v)}
               >
-                ⏱
+                <History size={13} strokeWidth={1.75} />
               </button>
               {showHistory && (
                 <div className="om-history-popover" role="dialog" aria-label="История правок">
@@ -3328,9 +3375,10 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="om-mini-btn"
+                      aria-label="Закрыть"
                       onClick={() => setShowHistory(false)}
                     >
-                      ✕
+                      <X size={13} strokeWidth={1.75} />
                     </button>
                   </div>
                   {historyTimeline.all.length <= 1 ? (
@@ -3410,10 +3458,12 @@ export const App: React.FC = () => {
                 disabled={!selectedId}
                 onClick={() => selectedId && handleDuplicateRegion(selectedId)}
               >
-                {t("math.duplicate")}
+                <Copy size={13} strokeWidth={1.75} />
+                <span>{t("math.duplicate")}</span>
               </button>
               <button type="button" className="om-tool" onClick={() => triggerEvaluate(worksheet)}>
-                {t("math.recalc")}
+                <RefreshCw size={13} strokeWidth={1.75} />
+                <span>{t("math.recalc")}</span>
               </button>
               <button
                 type="button"
@@ -3421,7 +3471,8 @@ export const App: React.FC = () => {
                 title="Инженерный конвертер единиц СИ / ГОСТ / USCS (MPa→ksi, м3/ч→L/s, °C→°F)"
                 onClick={() => setShowUnitConverter(true)}
               >
-                {t("math.unitsConverter")}
+                <ArrowLeftRight size={13} strokeWidth={1.75} />
+                <span>{t("math.unitsConverter")}</span>
               </button>
               <button
                 type="button"
@@ -3429,7 +3480,8 @@ export const App: React.FC = () => {
                 title="Оптимизация параметров расчётного листа (SLSQP / DE с ограничениями)"
                 onClick={() => setShowOptimize(true)}
               >
-                {t("math.optimize")}
+                <SlidersHorizontal size={13} strokeWidth={1.75} />
+                <span>{t("math.optimize")}</span>
               </button>
               <button
                 type="button"
@@ -3437,7 +3489,8 @@ export const App: React.FC = () => {
                 title="Интерактивный граф зависимостей переменных и формул листа"
                 onClick={() => setShowDepGraph(true)}
               >
-                {t("math.depGraph")}
+                <Network size={13} strokeWidth={1.75} />
+                <span>{t("math.depGraph")}</span>
               </button>
               <button
                 type="button"
@@ -3445,7 +3498,8 @@ export const App: React.FC = () => {
                 title="Мастер пакетного расчёта вариантов (серия, таблица, CSV и ZIP)"
                 onClick={() => setShowBatch(true)}
               >
-                {t("math.batchWizard")}
+                <Table2 size={13} strokeWidth={1.75} />
+                <span>{t("math.batchWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3453,7 +3507,8 @@ export const App: React.FC = () => {
                 title="Режим инженерного калькулятора (Ввод → Итоги, живой пересчёт и PDF)"
                 onClick={() => setShowCalculator(true)}
               >
-                {t("math.calculator")}
+                <Calculator size={13} strokeWidth={1.75} />
+                <span>{t("math.calculator")}</span>
               </button>
               <button
                 type="button"
@@ -3461,7 +3516,8 @@ export const App: React.FC = () => {
                 title="Полноразмерный инженерный справочник всех функций с поиском и вставкой"
                 onClick={() => setShowHandbook(true)}
               >
-                {t("math.handbook")}
+                <BookOpen size={13} strokeWidth={1.75} />
+                <span>{t("math.handbook")}</span>
               </button>
               <button
                 type="button"
@@ -3469,7 +3525,8 @@ export const App: React.FC = () => {
                 title="Визуальный конструктор матриц и векторов M × N (с пресетами и Excel TSV)"
                 onClick={() => setShowMatrixEditor(true)}
               >
-                {t("math.matrixEditor")}
+                <Grid3X3 size={13} strokeWidth={1.75} />
+                <span>{t("math.matrixEditor")}</span>
               </button>
               <button
                 type="button"
@@ -3480,7 +3537,8 @@ export const App: React.FC = () => {
                   setShowQuickUnits(false);
                 }}
               >
-                {t("math.symbolsPalette")}
+                <Sigma size={13} strokeWidth={1.75} />
+                <span>{t("math.symbolsPalette")}</span>
               </button>
               <button
                 type="button"
@@ -3491,7 +3549,8 @@ export const App: React.FC = () => {
                   setShowSymbolsPalette(false);
                 }}
               >
-                {t("math.quickUnits")}
+                <Ruler size={13} strokeWidth={1.75} />
+                <span>{t("math.quickUnits")}</span>
               </button>
               <button
                 type="button"
@@ -3499,7 +3558,8 @@ export const App: React.FC = () => {
                 title="Визуальный калькулятор посадок и допусков ГОСТ 25346 / ISO 286 (H7/g6, H7/k6, H7/p6)"
                 onClick={() => setShowFitsCalc(true)}
               >
-                {t("math.fitsCalc")}
+                <CircleDot size={13} strokeWidth={1.75} />
+                <span>{t("math.fitsCalc")}</span>
               </button>
               <button
                 type="button"
@@ -3507,7 +3567,8 @@ export const App: React.FC = () => {
                 title="Интерактивный Круг Мора 2D (главные напряжения σ₁/σ₂, τ_max, Мизес)"
                 onClick={() => setShowMohrCircle(true)}
               >
-                {t("math.mohrCircle")}
+                <Circle size={13} strokeWidth={1.75} />
+                <span>{t("math.mohrCircle")}</span>
               </button>
               <button
                 type="button"
@@ -3515,7 +3576,8 @@ export const App: React.FC = () => {
                 title="Интерактивный калькулятор геометрических характеристик сечений (Двутавр, Швеллер, Труба, ГСП)"
                 onClick={() => setShowSectionCalc(true)}
               >
-                {t("math.sectionCalc")}
+                <BoxSelect size={13} strokeWidth={1.75} />
+                <span>{t("math.sectionCalc")}</span>
               </button>
               <button
                 type="button"
@@ -3523,7 +3585,8 @@ export const App: React.FC = () => {
                 title="Интерактивный калькулятор балки с живыми эпюрами Q(x), M(x), w(x)"
                 onClick={() => setShowBeamWizard(true)}
               >
-                {t("math.beamWizard")}
+                <Minus size={13} strokeWidth={1.75} />
+                <span>{t("math.beamWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3531,7 +3594,8 @@ export const App: React.FC = () => {
                 title="Интерактивный калькулятор болтовых стыков и угловых сварных швов по СП 16.13330"
                 onClick={() => setShowJointWizard(true)}
               >
-                {t("math.jointWizard")}
+                <Wrench size={13} strokeWidth={1.75} />
+                <span>{t("math.jointWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3539,7 +3603,8 @@ export const App: React.FC = () => {
                 title="Интерактивный калькулятор цилиндрической зубчатой передачи ГОСТ 21354"
                 onClick={() => setShowGearWizard(true)}
               >
-                {t("math.gearWizard")}
+                <Cog size={13} strokeWidth={1.75} />
+                <span>{t("math.gearWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3547,7 +3612,8 @@ export const App: React.FC = () => {
                 title="Интерактивный калькулятор цилиндрической винтовой пружины сжатия ГОСТ 13765"
                 onClick={() => setShowSpringWizard(true)}
               >
-                {t("math.springWizard")}
+                <Activity size={13} strokeWidth={1.75} />
+                <span>{t("math.springWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3555,7 +3621,8 @@ export const App: React.FC = () => {
                 title="Интерактивный гидравлический калькулятор трубопровода (Дарси–Вейсбах)"
                 onClick={() => setShowPipeWizard(true)}
               >
-                {t("math.pipeWizard")}
+                <Waves size={13} strokeWidth={1.75} />
+                <span>{t("math.pipeWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3563,7 +3630,8 @@ export const App: React.FC = () => {
                 title="Интерактивный калькулятор долговечности подшипников качения ГОСТ 8338 / ISO 281"
                 onClick={() => setShowBearingWizard(true)}
               >
-                {t("math.bearingWizard")}
+                <Disc size={13} strokeWidth={1.75} />
+                <span>{t("math.bearingWizard")}</span>
               </button>
               <button
                 type="button"
@@ -3593,7 +3661,8 @@ export const App: React.FC = () => {
                 title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
                 onClick={() => setShowCommandPalette(true)}
               >
-                {t("math.cmdPalette")}
+                <Command size={13} strokeWidth={1.75} />
+                <span>{t("math.cmdPalette")}</span>
               </button>
             </div>
           )}
@@ -3933,7 +4002,8 @@ export const App: React.FC = () => {
                   });
                 }}
               >
-                {lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}
+                {lockLayout ? <Lock size={13} strokeWidth={1.75} /> : <Unlock size={13} strokeWidth={1.75} />}
+                <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
               </button>
               <button
                 type="button"
@@ -3956,7 +4026,8 @@ export const App: React.FC = () => {
                 title="Проверить реальные границы всех карточек на листах A4 и раздвинуть наложения в 1 клик"
                 onClick={handleCheckA4Layout}
               >
-                {t("doc.checkA4")}
+                <Scan size={13} strokeWidth={1.75} />
+                <span>{t("doc.checkA4")}</span>
               </button>
               <button
                 type="button"
@@ -3981,7 +4052,8 @@ export const App: React.FC = () => {
                 title="Открыть конструктор титульного листа, ГОСТ-штампа, колонтитулов и формата чисел"
                 onClick={() => setShowReportSettings(true)}
               >
-                {t("doc.reportSettings")}
+                <Cog size={13} strokeWidth={1.75} />
+                <span>{t("doc.reportSettings")}</span>
               </button>
               <button
                 type="button"
@@ -3989,7 +4061,8 @@ export const App: React.FC = () => {
                 title="Комплексная экспертиза качества расчёта (Оценка A/B/C/D, замечания и рекомендации)"
                 onClick={() => setShowAudit(true)}
               >
-                {t("doc.audit")}
+                <ClipboardCheck size={13} strokeWidth={1.75} />
+                <span>{t("doc.audit")}</span>
               </button>
               <button
                 type="button"
@@ -3997,7 +4070,8 @@ export const App: React.FC = () => {
                 title="Конструктор и запуск инженерных автотестов расчёта (.omath.test.json)"
                 onClick={() => setShowSheetTests(true)}
               >
-                {t("doc.sheetTests")}
+                <CheckSquare size={13} strokeWidth={1.75} />
+                <span>{t("doc.sheetTests")}</span>
               </button>
               <select
                 className="om-select"
@@ -4480,7 +4554,7 @@ export const App: React.FC = () => {
               title={t("nav.prevPage")}
               onClick={() => scrollToPage(currentPage - 1)}
             >
-              ▲
+              <ChevronUp size={13} strokeWidth={1.75} />
             </button>
             <label className="om-inline-field">
               <span>{t("nav.page")}:</span>
@@ -4505,20 +4579,20 @@ export const App: React.FC = () => {
               title={t("nav.nextPage")}
               onClick={() => scrollToPage(currentPage + 1)}
             >
-              ▼
+              <ChevronDown size={13} strokeWidth={1.75} />
             </button>
           </div>
           <div className="om-statusbar-right">
             <span>
               {worksheet.regions.length} {lang === "en" ? "blocks" : "блоков"}
             </span>
-            <span>·</span>
+            <span className="om-sb-sep" aria-hidden="true" />
             <span data-testid="eval-telemetry">
               {lastEvalMs !== null ? `${lastEvalMs} ms · ` : ""}
               {worksheet.regions.filter((r) => r.kind === "math").length}{" "}
               {lang === "en" ? "eqs" : "формул"}
             </span>
-            <span>·</span>
+            <span className="om-sb-sep" aria-hidden="true" />
             <span>{Math.round(zoom * 100)}%</span>
             <button
               type="button"
@@ -4538,7 +4612,7 @@ export const App: React.FC = () => {
             >
               {Math.abs(zoom - 1.0) > 0.02 ? "100%" : t("nav.fitWidth")}
             </button>
-            <span>·</span>
+            <span className="om-sb-sep" aria-hidden="true" />
             <button
               type="button"
               data-testid="lock-layout-btn"
@@ -4558,11 +4632,12 @@ export const App: React.FC = () => {
                 });
               }}
             >
-              {lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}
+              {lockLayout ? <Lock size={12} strokeWidth={1.75} /> : <Unlock size={12} strokeWidth={1.75} />}
+              <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
             </button>
-            <span>·</span>
+            <span className="om-sb-sep" aria-hidden="true" />
             <span>{displayStatus}</span>
-            <span>·</span>
+            <span className="om-sb-sep" aria-hidden="true" />
             <button
               type="button"
               className="om-statusbar-btn"
@@ -4570,7 +4645,8 @@ export const App: React.FC = () => {
               title={t("doctor.statusBtn")}
               onClick={() => setShowDoctor(true)}
             >
-              ⚙ {t("doctor.statusBtn")}
+              <Stethoscope size={12} strokeWidth={1.75} />
+              <span>{t("doctor.statusBtn")}</span>
             </button>
           </div>
         </footer>
