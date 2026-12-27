@@ -287,19 +287,23 @@ def execute_solve_block(
         probe_env = _build_env(x0_arr)
         scipy_cons = []
         for c_str in expanded_constraints:
-            kind, _ = _eval_constraint_residual(c_str, eval_expr, probe_env)
+            kind, r0 = _eval_constraint_residual(c_str, eval_expr, probe_env)
+            c_scale = abs(r0) if (math.isfinite(r0) and abs(r0) > 1.0) else 1.0
             scipy_cons.append(
                 {
                     "type": kind,
                     "fun": (
-                        lambda u_vec, cs=c_str: _eval_constraint_residual(cs, eval_expr, _build_env(u_vec * scale_vec))[1]
+                        lambda u_vec, cs=c_str, sc=c_scale: _eval_constraint_residual(
+                            cs, eval_expr, _build_env(u_vec * scale_vec)
+                        )[1]
+                        / sc
                     ),
                 }
             )
         u0 = x0_arr / scale_vec
-        opt_kwargs: dict[str, Any] = {"maxiter": 500}
+        opt_kwargs: dict[str, Any] = {"maxiter": 600}
         if scipy_cons:
-            opt_kwargs["ftol"] = 1e-10
+            opt_kwargs["ftol"] = 1e-11
         res = optimize.minimize(
             _obj_fn,
             u0,
@@ -307,6 +311,22 @@ def execute_solve_block(
             constraints=scipy_cons,
             options=opt_kwargs,
         )
+        if not np.all(np.isfinite(res.x)) or (scipy_cons and not res.success):
+            alt_method = "trust-constr" if scipy_cons else "Nelder-Mead"
+            try:
+                res_alt = optimize.minimize(
+                    _obj_fn,
+                    u0,
+                    method=alt_method,
+                    constraints=scipy_cons if scipy_cons else (),
+                    options={"maxiter": 600},
+                )
+                if np.all(np.isfinite(res_alt.x)) and (
+                    not np.all(np.isfinite(res.x)) or res_alt.fun <= res.fun
+                ):
+                    res = res_alt
+            except Exception:
+                pass
         if not np.all(np.isfinite(res.x)):
             raise RuntimeError(f"Optimization failed: {res.message}")
         sol_x = res.x * scale_vec
