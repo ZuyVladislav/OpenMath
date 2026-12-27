@@ -264,7 +264,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
       "utf-8"
     );
     await cadDialog
-      .locator("input[type='file']")
+      .locator("input[type='file'][accept*='.json']")
       .setInputFiles({ name: "beam_params.json", mimeType: "application/json", buffer: cadManifest });
 
     await expect(cadDialog.locator(".om-cad-status")).toContainText("переменных: 2", {

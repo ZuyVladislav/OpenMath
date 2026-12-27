@@ -17,6 +17,10 @@ from openmath.cad.commercial_tables import export_commercial_cad_table
 from openmath.cad.doctor import run_cad_doctor
 from openmath.cad.dxf_profile import build_gost_profile_dxf
 from openmath.cad.freecad_bridge import export_freecad_step_macro
+from openmath.cad.kompas_table import (
+    export_kompas_variables_table,
+    import_kompas_variables_table,
+)
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.cad.stl_export import build_gost_part_stl
 from openmath.cad.sync import (
@@ -452,6 +456,82 @@ class CadStepMacroRequest(BaseModel):
     worksheet: Worksheet | None = None
     params: dict[str, float] = Field(default_factory=dict)
     response_format: Literal["file", "json"] = "file"
+
+
+class CadKompasTableExportRequest(BaseModel):
+    worksheet: Worksheet
+    file_format: Literal["csv", "xlsx"] = "csv"
+    names: list[str] | None = None
+    role: Literal["output", "input", "all"] = "all"
+    unit_map: dict[str, str] | None = None
+    unit_lang: Literal["ru", "en"] = "ru"
+    convert_to_cad_units: bool = True
+    decimal_comma: bool = False
+    response_format: Literal["file", "json"] = "file"
+
+
+@router.post("/kompas/table/export")
+def api_cad_kompas_table_export(req: CadKompasTableExportRequest) -> Any:
+    """Export worksheet parameters as a KOMPAS-3D external variables table (.csv or .xlsx)."""
+    try:
+        raw, meta = export_kompas_variables_table(
+            req.worksheet,
+            file_format=req.file_format,
+            names=req.names,
+            role=req.role,
+            unit_map=req.unit_map,
+            unit_lang=req.unit_lang,
+            convert_to_cad_units=req.convert_to_cad_units,
+            decimal_comma=req.decimal_comma,
+        )
+        if req.response_format == "json":
+            payload: dict[str, Any] = {
+                **meta,
+                "content_base64": base64.b64encode(raw).decode("ascii"),
+            }
+            if req.file_format == "csv":
+                payload["content_text"] = raw.decode("utf-8-sig")
+            return payload
+        ext = req.file_format
+        return Response(
+            content=raw,
+            media_type=meta["media_type"],
+            headers={"Content-Disposition": f'attachment; filename="OpenMath KOMPAS.{ext}"'},
+        )
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
+
+
+@router.post("/kompas/table/import")
+async def api_cad_kompas_table_import(
+    file: UploadFile = File(...),
+    worksheet_json: str = Form(...),
+    only_inputs: bool = Form(False),
+    add_missing: bool = Form(False),
+    recalculate: bool = Form(True),
+) -> dict[str, Any]:
+    """Import a KOMPAS-3D external variables table (.csv or .xlsx) into a worksheet and recalculate."""
+    try:
+        raw_bytes = await file.read()
+        ws = Worksheet.model_validate_json(worksheet_json)
+        fname = (file.filename or "").lower()
+        fmt: Literal["auto", "csv", "xlsx"] = (
+            "xlsx" if fname.endswith(".xlsx") else ("csv" if fname.endswith(".csv") else "auto")
+        )
+        ws_updated, report = import_kompas_variables_table(
+            ws,
+            raw_bytes,
+            file_format=fmt,
+            only_inputs=bool(only_inputs),
+            add_missing=bool(add_missing),
+            recalculate=bool(recalculate),
+        )
+        return {
+            "report": report,
+            "worksheet": ws_updated.model_dump(mode="json"),
+        }
+    except Exception as exc:
+        _raise_http_for_cad_error(exc)
 
 
 @router.post("/table")

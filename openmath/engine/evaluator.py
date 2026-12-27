@@ -143,6 +143,14 @@ def _abs_fn(x, vectorize_mode: bool = False):
             and np.issubdtype(x.dtype, np.number)
         ):
             return float(np.linalg.norm(x))
+        if (
+            not vectorize_mode
+            and x.ndim == 2
+            and x.shape[0] == x.shape[1]
+            and x.shape[0] >= 2
+            and np.issubdtype(x.dtype, np.number)
+        ):
+            return float(np.linalg.det(x))
         return np.abs(x)
     return abs(x)
 
@@ -680,10 +688,16 @@ def _linterp_fn(xs, ys, xq):
         order = np.argsort(x_arr)
         x_arr = x_arr[order]
         y_arr = y_arr[order]
+    xq_mag = xq.magnitude if isinstance(xq, pint.Quantity) else xq
+    if isinstance(xq_mag, (np.ndarray, list, tuple)):
+        q_arr = xq.to(x_u).magnitude if (isinstance(xq, pint.Quantity) and x_u is not None) else xq_mag
+        q_arr = np.asarray(q_arr, dtype=float)
+        res_arr = np.interp(q_arr, x_arr, y_arr)
+        return get_ureg().Quantity(res_arr, y_u) if y_u is not None else res_arr
     if isinstance(xq, pint.Quantity) and x_u is not None:
         x_val = float(xq.to(x_u).magnitude)
     else:
-        x_val = float(xq.magnitude if isinstance(xq, pint.Quantity) else xq)
+        x_val = float(xq_mag)
     res = float(np.interp(x_val, x_arr, y_arr))
     return get_ureg().Quantity(res, y_u) if y_u is not None else res
 
@@ -695,11 +709,17 @@ def _cspline_fn(xs, ys, xq):
         order = np.argsort(x_arr)
         x_arr = x_arr[order]
         y_arr = y_arr[order]
+    spline = sp_interp.CubicSpline(x_arr, y_arr)
+    xq_mag = xq.magnitude if isinstance(xq, pint.Quantity) else xq
+    if isinstance(xq_mag, (np.ndarray, list, tuple)):
+        q_arr = xq.to(x_u).magnitude if (isinstance(xq, pint.Quantity) and x_u is not None) else xq_mag
+        q_arr = np.asarray(q_arr, dtype=float)
+        res_arr = np.asarray(spline(q_arr), dtype=float)
+        return get_ureg().Quantity(res_arr, y_u) if y_u is not None else res_arr
     if isinstance(xq, pint.Quantity) and x_u is not None:
         x_val = float(xq.to(x_u).magnitude)
     else:
-        x_val = float(xq.magnitude if isinstance(xq, pint.Quantity) else xq)
-    spline = sp_interp.CubicSpline(x_arr, y_arr)
+        x_val = float(xq_mag)
     res = float(spline(x_val))
     return get_ureg().Quantity(res, y_u) if y_u is not None else res
 
@@ -1384,14 +1404,26 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 return fn(*args, **kwargs)
             except (ValueError, TypeError) as exc:
                 msg = str(exc)
+                fn_name = node.func.id if isinstance(node.func, ast.Name) else ""
+                _no_auto_vec = {
+                    "linterp", "cspline", "pspline", "lspline", "interp",
+                    "polyroots", "match", "lookup", "hlookup", "vlookup",
+                    "submatrix", "stack", "augment", "rows", "cols", "length",
+                    "mean", "stdev", "max", "min", "sum", "eigenvals", "eigenvecs",
+                    "linfit", "slope", "intercept", "corr",
+                }
                 has_arr = any(
                     isinstance(a.magnitude if isinstance(a, pint.Quantity) else a, np.ndarray)
                     for a in args
                 )
-                if has_arr and (
-                    "truth value of an array" in msg
-                    or "only length-1 arrays can be converted" in msg
-                    or "only 0-dimensional arrays can be converted" in msg
+                if (
+                    has_arr
+                    and fn_name not in _no_auto_vec
+                    and (
+                        "truth value of an array" in msg
+                        or "only length-1 arrays can be converted" in msg
+                        or "only 0-dimensional arrays can be converted" in msg
+                    )
                 ):
                     return _vectorize_apply(fn, args, kwargs)
                 raise

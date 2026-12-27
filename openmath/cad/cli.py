@@ -16,6 +16,10 @@ from openmath.cad.commercial_tables import (
 from openmath.cad.doctor import format_cad_doctor_text, run_cad_doctor
 from openmath.cad.dxf_profile import DXF_PROFILE_KINDS, export_gost_profile_dxf
 from openmath.cad.freecad_bridge import export_freecad_step_macro
+from openmath.cad.kompas_table import (
+    export_kompas_variables_table,
+    import_kompas_variables_table,
+)
 from openmath.cad.openscad_bridge import generate_openscad_from_worksheet
 from openmath.cad.stl_export import STL_PART_KINDS, export_gost_part_stl
 from openmath.cad.sync import (
@@ -248,6 +252,32 @@ def register_cad_subparser(subparsers: argparse._SubParsersAction) -> None:  # t
     p_step.add_argument("--step-out", dest="step_out", default=None, help="Target .step file path inside the macro")
     p_step.add_argument("-o", "--output", required=True, help="Output .FCMacro script path")
 
+    # openmath cad kompas-export
+    p_kexp = cad_sub.add_parser(
+        "kompas-export",
+        help="Export worksheet parameters to a KOMPAS-3D external variables table (.csv or .xlsx)",
+    )
+    p_kexp.add_argument("sheet", help="Input .omath.json or .mcdx worksheet")
+    p_kexp.add_argument("-o", "--output", required=True, help="Output .csv or .xlsx path")
+    p_kexp.add_argument("--format", dest="file_format", choices=("auto", "csv", "xlsx"), default="auto")
+    p_kexp.add_argument("--vars", default="", help="Comma-separated variable names to export")
+    p_kexp.add_argument("--role", default="all", choices=("output", "input", "all"))
+    p_kexp.add_argument("--unit", default="", help="Comma-separated var=unit overrides")
+    p_kexp.add_argument("--unit-lang", choices=("ru", "en"), default="ru")
+    p_kexp.add_argument("--decimal-comma", action="store_true", help="Format decimals with comma in CSV")
+
+    # openmath cad kompas-import
+    p_kimp = cad_sub.add_parser(
+        "kompas-import",
+        help="Import a KOMPAS-3D external variables table (.csv or .xlsx) into a worksheet and recalculate",
+    )
+    p_kimp.add_argument("sheet", help="Input .omath.json or .mcdx worksheet")
+    p_kimp.add_argument("-s", "--source", required=True, help="Input .csv or .xlsx KOMPAS-3D variables table")
+    p_kimp.add_argument("-o", "--output", help="Optional output recalculated .omath.json path")
+    p_kimp.add_argument("--vars", default="", help="Comma-separated variable names to import")
+    p_kimp.add_argument("--only-inputs", action="store_true", help="Update only alias_role=input definitions")
+    p_kimp.add_argument("--add-missing", action="store_true", help="Append missing table variables as new input regions")
+
 
 def handle_cad_command(args: argparse.Namespace) -> int:
     """Execute `openmath cad ...` subcommand and print JSON summary."""
@@ -409,6 +439,41 @@ def handle_cad_command(args: argparse.Namespace) -> int:
                 step_output_path=args.step_out,
             )
             print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "kompas-export":
+            ws = load_template(args.sheet)
+            fmt = args.file_format
+            if fmt == "auto":
+                fmt = "xlsx" if str(args.output).lower().endswith(".xlsx") else "csv"
+            _raw, info = export_kompas_variables_table(
+                ws,
+                file_format=fmt,
+                output_path=args.output,
+                names=_parse_csv(args.vars),
+                role=args.role,
+                unit_map=_parse_kv_pairs(args.unit) or None,
+                unit_lang=args.unit_lang,
+                decimal_comma=bool(args.decimal_comma),
+            )
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.cad_command == "kompas-import":
+            ws = load_template(args.sheet)
+            ws_eval, report = import_kompas_variables_table(
+                ws,
+                args.source,
+                names=_parse_csv(args.vars),
+                only_inputs=bool(args.only_inputs),
+                add_missing=bool(args.add_missing),
+                recalculate=True,
+            )
+            if args.output:
+                out_p = pathlib.Path(args.output)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(ws_eval.to_json(indent=2), encoding="utf-8")
+            print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
 
     except (CadBridgeError, ValueError) as exc:

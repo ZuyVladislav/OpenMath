@@ -725,6 +725,12 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         else:
             cs = sp_interp.CubicSpline(np.asarray(_mag(vx), dtype=float).ravel(), np.asarray(_mag(vy), dtype=float).ravel())
             xu, yu = _unit_of(vx), _unit_of(vy)
+        xq_mag = xq.magnitude if isinstance(xq, pint.Quantity) else xq
+        if isinstance(xq_mag, (np.ndarray, list, tuple)):
+            q_arr = xq.to(xu).magnitude if (xu and isinstance(xq, pint.Quantity)) else xq_mag
+            q_arr = np.asarray(q_arr, dtype=float)
+            res_arr = np.asarray(cs(q_arr), dtype=float)
+            return ureg.Quantity(res_arr, yu) if yu is not None else res_arr
         xv = float(xq.to(xu).magnitude) if (xu and isinstance(xq, pint.Quantity)) else float(_mag(xq))
         res = float(cs(xv))
         return ureg.Quantity(res, yu) if yu is not None else res
@@ -905,63 +911,53 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.random.default_rng(42).lognormal(mean=float(_strip_dimless(mu)), sigma=float(_strip_dimless(sigma)), size=int(_strip_dimless(m)))
 
     def grubbs_fn(v: Any, p: Any = 0.95) -> Any:
-        """Mathcad Grubbs(v, p): return 2-column matrix [[idx, val], ...] of Grubbs outliers (or NaN if none).
+        """Mathcad Grubbs(v, p): return [[idx, z_score, g_crit - g_stat]] using population stdev (ddof=0).
 
-        For a 2D matrix with >= 2 columns, detects outliers in the data column (column 0 if column 1
-        is monotonic index-like, otherwise the last column) and returns rows [idx, row_vals...].
+        For a 2D matrix with >= 2 columns, searches across the whole matrix and returns a 2-element
+        column vector [[row + origin], [col + origin]] as the outlier index.
         """
         raw = np.asarray(_mag(v), dtype=float)
-        if raw.ndim == 2 and raw.shape[1] > 1:
-            # Pick non-index data column
-            col0 = raw[:, 0]
-            col_last = raw[:, -1]
-            c_idx = 0 if (raw.shape[0] >= 3 and np.allclose(np.diff(col_last), 1.0)) else (raw.shape[1] - 1)
-            data = raw[:, c_idx]
-        else:
-            data = raw.ravel()
+        is_2d = raw.ndim == 2 and raw.shape[1] > 1 and raw.shape[0] > 1
+        flat = raw.ravel()
+        n = len(flat)
+        if n < 3:
+            return float("nan")
+        mean_v = float(np.mean(flat))
+        sd_v = float(np.std(flat, ddof=0))
+        if sd_v <= 0.0:
+            return float("nan")
+        devs = np.abs(flat - mean_v)
+        pos = int(np.argmax(devs))
+        g_stat = float(devs[pos] / sd_v)
         pv = float(_strip_dimless(p))
         alpha = max(1e-12, min(1.0 - 1e-12, 1.0 - pv))
-        active = list(range(len(data)))
-        outliers: list[tuple[int, float]] = []
-        while len(active) >= 3:
-            n = len(active)
-            a_np = np.array([data[i] for i in active], dtype=float)
-            mean_v = float(np.mean(a_np))
-            sd_v = float(np.std(a_np, ddof=1))
-            if sd_v <= 0.0:
-                break
-            devs = np.abs(a_np - mean_v)
-            pos = int(np.argmax(devs))
-            g_stat = float(devs[pos] / sd_v)
-            t_crit = float(sp_stats.t.ppf(1.0 - alpha / (2.0 * n), df=n - 2))
-            g_crit = ((n - 1.0) / math.sqrt(n)) * math.sqrt((t_crit ** 2) / (n - 2.0 + t_crit ** 2))
-            if g_stat > g_crit:
-                orig_i = active.pop(pos)
-                outliers.append((orig_i + origin, float(data[orig_i])))
-            else:
-                break
-        if not outliers:
-            return float("nan")
-        outliers.sort(key=lambda t: t[0])
-        return np.array([[float(i), val] for i, val in outliers], dtype=float)
+        t_crit = float(sp_stats.t.ppf(1.0 - alpha / (2.0 * n), df=n - 2))
+        g_crit = ((n - 1.0) / math.sqrt(n)) * math.sqrt((t_crit ** 2) / (n - 2.0 + t_crit ** 2))
+        diff = float(g_crit - g_stat)
+        if is_2d:
+            r_i, c_i = divmod(pos, raw.shape[1])
+            idx_obj: Any = np.array([[float(r_i + origin)], [float(c_i + origin)]], dtype=float)
+            out = np.empty((1, 3), dtype=object)
+            out[0, 0] = idx_obj
+            out[0, 1] = g_stat
+            out[0, 2] = diff
+            return out
+        return np.array([[float(pos + origin), g_stat, diff]], dtype=float)
 
     def three_sigma_fn(v: Any) -> Any:
-        """Mathcad ThreeSigma(v): return [[idx, val], ...] of elements outside mean +/- 3*stdev (or NaN)."""
-        a_np = np.asarray(_mag(v), dtype=float).ravel()
+        """Mathcad ThreeSigma(v): return [[idx, z_score]] of the most extreme element (ddof=0)."""
+        raw = np.asarray(_mag(v), dtype=float)
+        a_np = raw.ravel()
         if len(a_np) < 2:
             return float("nan")
         mean_v = float(np.mean(a_np))
-        sd_v = float(np.std(a_np, ddof=1))
+        sd_v = float(np.std(a_np, ddof=0))
         if sd_v <= 0.0:
             return float("nan")
-        outliers = [
-            [float(i + origin), float(val)]
-            for i, val in enumerate(a_np)
-            if abs(float(val) - mean_v) > 3.0 * sd_v
-        ]
-        if not outliers:
-            return float("nan")
-        return np.array(outliers, dtype=float)
+        devs = np.abs(a_np - mean_v)
+        pos = int(np.argmax(devs))
+        z_max = float(devs[pos] / sd_v)
+        return np.array([[float(pos + origin), z_max]], dtype=float)
 
     # --- Signal processing (FFT) ---
     def cfft(v: Any) -> np.ndarray:

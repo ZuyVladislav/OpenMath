@@ -14,6 +14,7 @@ import datetime
 import io
 import math
 import pathlib
+import re
 import zipfile
 from typing import Any
 
@@ -247,6 +248,133 @@ def _colormap_rgb(t: float) -> tuple[int, int, int]:
     return stops[-1][1]
 
 
+def _parse_svg_color(raw: str | None) -> tuple[int, int, int] | None:
+    if not raw:
+        return None
+    s = raw.strip().lower()
+    if s in ("none", "transparent", ""):
+        return None
+    if s.startswith("#"):
+        h = s[1:]
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        if len(h) == 6:
+            try:
+                return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+            except ValueError:
+                return None
+    m = re.match(r"rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", s)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    named = {"white": (255, 255, 255), "black": (0, 0, 0), "gray": (128, 128, 128), "grey": (128, 128, 128)}
+    return named.get(s)
+
+
+def _rasterize_plot_svg_png(svg_text: str, scale: float = 2.0) -> bytes | None:
+    """Zero-GPL Pillow rasterizer for OpenMath SVG plots (mesh2d, truss3d, etc.) into crisp PNG bytes."""
+    if not svg_text or "<svg" not in svg_text:
+        return None
+    try:
+        root = etree.fromstring(svg_text.encode("utf-8"))
+    except Exception:
+        return None
+
+    vb = (root.get("viewBox") or "").replace(",", " ").split()
+    if len(vb) == 4:
+        vx, vy, vw, vh = (float(x) for x in vb)
+    else:
+        vx, vy = 0.0, 0.0
+        vw = float(re.sub(r"[^0-9.]", "", root.get("width") or "560") or 560)
+        vh = float(re.sub(r"[^0-9.]", "", root.get("height") or "340") or 340)
+    if vw <= 0 or vh <= 0:
+        return None
+
+    w = max(160, int(round(vw * scale)))
+    h = max(120, int(round(vh * scale)))
+    sx = w / vw
+    sy = h / vh
+    img = Image.new("RGB", (w, h), "white")
+    draw = ImageDraw.Draw(img)
+
+    font_cache: dict[int, Any] = {}
+
+    def _get_font(px: int) -> Any:
+        key = max(9, min(48, px))
+        if key not in font_cache:
+            try:
+                font_cache[key] = ImageFont.truetype("arial.ttf", key)
+            except Exception:
+                font_cache[key] = ImageFont.load_default()
+        return font_cache[key]
+
+    def _pt(x_v: float, y_v: float) -> tuple[float, float]:
+        return ((x_v - vx) * sx, (y_v - vy) * sy)
+
+    def _parse_pts(raw_pts: str) -> list[tuple[float, float]]:
+        nums = re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", raw_pts or "")
+        out: list[tuple[float, float]] = []
+        for i in range(0, len(nums) - 1, 2):
+            out.append(_pt(float(nums[i]), float(nums[i + 1])))
+        return out
+
+    def _num(el: etree._Element, attr: str, default: float = 0.0) -> float:
+        raw = el.get(attr)
+        if raw is None:
+            return default
+        m = re.search(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", raw)
+        return float(m.group(0)) if m else default
+
+    for el in root.iter():
+        if not isinstance(el.tag, str):
+            continue
+        tag = el.tag.rsplit("}", 1)[-1]
+        fill = _parse_svg_color(el.get("fill"))
+        stroke = _parse_svg_color(el.get("stroke"))
+        sw = max(1, int(round(_num(el, "stroke-width", 1.0) * sx))) if stroke else 0
+
+        if tag == "rect":
+            x0, y0 = _pt(_num(el, "x"), _num(el, "y"))
+            rw, rh = _num(el, "width") * sx, _num(el, "height") * sy
+            if rw > 0 and rh > 0:
+                draw.rectangle([x0, y0, x0 + rw, y0 + rh], fill=fill, outline=stroke, width=sw)
+        elif tag == "polygon":
+            pts = _parse_pts(el.get("points") or "")
+            if len(pts) >= 3:
+                draw.polygon(pts, fill=fill, outline=stroke)
+                if stroke and sw > 1:
+                    draw.line(pts + [pts[0]], fill=stroke, width=sw)
+        elif tag == "polyline":
+            pts = _parse_pts(el.get("points") or "")
+            if len(pts) >= 2 and stroke:
+                draw.line(pts, fill=stroke, width=sw)
+        elif tag == "line" and stroke:
+            p1 = _pt(_num(el, "x1"), _num(el, "y1"))
+            p2 = _pt(_num(el, "x2"), _num(el, "y2"))
+            draw.line([p1, p2], fill=stroke, width=sw)
+        elif tag == "circle":
+            cx, cy = _pt(_num(el, "cx"), _num(el, "cy"))
+            r = _num(el, "r") * min(sx, sy)
+            if r > 0:
+                draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=stroke, width=sw)
+        elif tag == "text":
+            txt = ("".join(el.itertext()) or "").strip()
+            if not txt:
+                continue
+            tx, ty = _pt(_num(el, "x"), _num(el, "y"))
+            fs = _get_font(int(round(_num(el, "font-size", 10.0) * sy)))
+            anchor = (el.get("text-anchor") or "start").strip()
+            pil_anchor = "ms" if anchor == "middle" else ("rs" if anchor == "end" else "ls")
+            txt_fill = fill or (17, 24, 39)
+            try:
+                draw.text((tx, ty), txt, fill=txt_fill, font=fs, anchor=pil_anchor)
+            except Exception:
+                draw.text((tx, ty - 8), txt, fill=txt_fill, font=fs)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _render_plot_png(region: Region) -> bytes | None:
     """Render a high-resolution crisp PNG chart (2D XY linear/log10/dual-Y/markers, Quiver, Contour, 3D Surface) via Pillow."""
     if not region.result:
@@ -261,10 +389,13 @@ def _render_plot_png(region: Region) -> bytes | None:
         font_sm = font
         font_xs = font
 
-    # Polar / Histogram / Quiver / Contour / 3D Surface rendering from plot_grid
+    # Polar / Histogram / Quiver / Contour / 3D Surface / FEM mesh2d / truss3d rendering from plot_grid
     if region.result.plot_grid:
         g = region.result.plot_grid
         gtype = g.get("type")
+
+        if gtype in ("mesh2d", "truss3d") and region.result.plot_svg:
+            return _rasterize_plot_svg_png(region.result.plot_svg)
 
         if gtype == "truss2d":
             nodes_m = g.get("nodes") or []
@@ -635,6 +766,8 @@ def _render_plot_png(region: Region) -> bytes | None:
         return buf.getvalue()
 
     if not region.result.plot_series:
+        if region.result.plot_svg:
+            return _rasterize_plot_svg_png(region.result.plot_svg)
         return None
     all_series = region.result.plot_series
     prim_series = [s for s in all_series if s.get("axis", "y1") != "y2"]
