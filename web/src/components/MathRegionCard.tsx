@@ -101,6 +101,22 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   const [sliderCfg, setSliderCfg] = useState<{ min: number; max: number; step: number }>(() =>
     defaultSliderBounds(parsedNum?.value ?? 10)
   );
+  const [controlKind, setControlKind] = useState<"slider" | "toggle" | "select">("slider");
+  const [selectListRaw, setSelectListRaw] = useState<string>("");
+
+  const selectOptions = useMemo(() => {
+    const raw = selectListRaw.trim();
+    if (raw) {
+      const parsed = raw
+        .split(",")
+        .map((s) => Number(s.trim().replace(",", ".")))
+        .filter((n) => Number.isFinite(n));
+      if (parsed.length > 0) return parsed;
+    }
+    const base = parsedNum?.value ?? 1;
+    if (base === 0) return [0, 1, 2, 5, 10];
+    return [0.5, 0.75, 1, 1.25, 1.5, 2].map((m) => Number((base * m).toPrecision(4)));
+  }, [selectListRaw, parsedNum?.value]);
 
   // Sync default bounds once when slider is freshly turned on
   const prevSliderRef = useRef(false);
@@ -259,54 +275,115 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
           aria-label={`Ползунок параметра ${parsedNum.lhs}`}
           onMouseDown={(e) => e.stopPropagation()}
         >
-          <input
-            type="range"
-            className="om-slider-range"
-            aria-label={`Значение ${parsedNum.lhs}`}
-            min={sliderCfg.min}
-            max={sliderCfg.max}
-            step={sliderCfg.step}
-            value={Math.max(sliderCfg.min, Math.min(sliderCfg.max, parsedNum.value))}
-            onChange={(e) => handleSliderValue(Number(e.target.value))}
-          />
-          <span className="om-slider-val">
-            {parsedNum.value}
-            {parsedNum.unit ? ` ${parsedNum.unit}` : ""}
-          </span>
-          <label className="om-slider-cfg">
-            {t("slider.min")}:
-            <input
-              type="number"
-              className="om-mini-input om-w-50"
-              value={sliderCfg.min}
-              onChange={(e) =>
-                setSliderCfg((c) => ({ ...c, min: Number(e.target.value) }))
-              }
-            />
-          </label>
-          <label className="om-slider-cfg">
-            {t("slider.max")}:
-            <input
-              type="number"
-              className="om-mini-input om-w-50"
-              value={sliderCfg.max}
-              onChange={(e) =>
-                setSliderCfg((c) => ({ ...c, max: Number(e.target.value) }))
-              }
-            />
-          </label>
-          <label className="om-slider-cfg">
-            {t("slider.step")}:
-            <input
-              type="number"
-              className="om-mini-input om-w-45"
-              value={sliderCfg.step}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (v > 0) setSliderCfg((c) => ({ ...c, step: v }));
-              }}
-            />
-          </label>
+          <select
+            className="om-mini-input"
+            aria-label={`Тип контрола ${parsedNum.lhs}`}
+            value={controlKind}
+            onChange={(e) => setControlKind(e.target.value as "slider" | "toggle" | "select")}
+          >
+            <option value="slider">Слайдер</option>
+            <option value="toggle">Перекл.</option>
+            <option value="select">Список</option>
+          </select>
+
+          {controlKind === "slider" && (
+            <>
+              <input
+                type="range"
+                className="om-slider-range"
+                aria-label={`Значение ${parsedNum.lhs}`}
+                min={sliderCfg.min}
+                max={sliderCfg.max}
+                step={sliderCfg.step}
+                value={Math.max(sliderCfg.min, Math.min(sliderCfg.max, parsedNum.value))}
+                onChange={(e) => handleSliderValue(Number(e.target.value))}
+              />
+              <span className="om-slider-val">
+                {parsedNum.value}
+                {parsedNum.unit ? ` ${parsedNum.unit}` : ""}
+              </span>
+              <label className="om-slider-cfg">
+                {t("slider.min")}:
+                <input
+                  type="number"
+                  className="om-mini-input om-w-50"
+                  value={sliderCfg.min}
+                  onChange={(e) =>
+                    setSliderCfg((c) => ({ ...c, min: Number(e.target.value) }))
+                  }
+                />
+              </label>
+              <label className="om-slider-cfg">
+                {t("slider.max")}:
+                <input
+                  type="number"
+                  className="om-mini-input om-w-50"
+                  value={sliderCfg.max}
+                  onChange={(e) =>
+                    setSliderCfg((c) => ({ ...c, max: Number(e.target.value) }))
+                  }
+                />
+              </label>
+              <label className="om-slider-cfg">
+                {t("slider.step")}:
+                <input
+                  type="number"
+                  className="om-mini-input om-w-45"
+                  value={sliderCfg.step}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (v > 0) setSliderCfg((c) => ({ ...c, step: v }));
+                  }}
+                />
+              </label>
+            </>
+          )}
+
+          {controlKind === "toggle" && (
+            <label className="om-check-label" style={{ gap: 6 }}>
+              <input
+                type="checkbox"
+                aria-label={`Переключатель ${parsedNum.lhs}`}
+                checked={parsedNum.value !== 0}
+                onChange={(e) => handleSliderValue(e.target.checked ? 1 : 0)}
+              />
+              <span>
+                {parsedNum.lhs} = <strong>{parsedNum.value !== 0 ? "1 (Вкл)" : "0 (Выкл)"}</strong>
+                {parsedNum.unit ? ` ${parsedNum.unit}` : ""}
+              </span>
+            </label>
+          )}
+
+          {controlKind === "select" && (
+            <>
+              <select
+                className="om-mini-input"
+                aria-label={`Выбор значения ${parsedNum.lhs}`}
+                value={
+                  selectOptions.includes(parsedNum.value)
+                    ? String(parsedNum.value)
+                    : String(selectOptions[0])
+                }
+                onChange={(e) => handleSliderValue(Number(e.target.value))}
+              >
+                {selectOptions.map((opt) => (
+                  <option key={opt} value={String(opt)}>
+                    {opt}
+                    {parsedNum.unit ? ` ${parsedNum.unit}` : ""}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="om-mini-input"
+                style={{ width: 130 }}
+                aria-label={`Варианты списка ${parsedNum.lhs}`}
+                placeholder="210, 240, 275, 345"
+                value={selectListRaw}
+                onChange={(e) => setSelectListRaw(e.target.value)}
+              />
+            </>
+          )}
         </div>
       )}
 

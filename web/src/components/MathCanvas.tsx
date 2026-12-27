@@ -493,6 +493,25 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 {ps.paper_size} · ORIGIN={ps.origin ?? 0} · Стр. {pageNum}/{maxPage}
               </div>
 
+              {/* 1-to-1 print margins guide matching GOST PDF exporter */}
+              <div
+                className="om-pdf-margin-guide"
+                aria-label="Граница печатной области A4 ГОСТ PDF"
+                style={{
+                  top: `${Math.round((ps.margin_top_mm ?? 18) * PX_PER_MM)}px`,
+                  right: `${Math.round((ps.margin_right_mm ?? 10) * PX_PER_MM)}px`,
+                  bottom: `${Math.round(
+                    ((ps.gost_frame ? (pageNum === 1 ? 55 : 22) : 0) + (ps.margin_bottom_mm ?? 15)) *
+                      PX_PER_MM
+                  )}px`,
+                  left: `${Math.round((ps.margin_left_mm ?? 20) * PX_PER_MM)}px`,
+                }}
+              >
+                <span className="om-pdf-margin-label">
+                  Печать PDF (Лист {pageNum}/{maxPage})
+                </span>
+              </div>
+
               {areas
                 .filter((a) => !a.area_collapsed)
                 .map((a) => {
