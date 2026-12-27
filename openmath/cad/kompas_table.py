@@ -13,10 +13,12 @@ columns ``Имя``, ``Выражение``, ``Значение``, ``Ед. изм
 
 from __future__ import annotations
 
+import ast
 import copy
 import csv
 import io
 import math
+import operator
 import pathlib
 import re
 import zipfile
@@ -197,6 +199,65 @@ _UNIT_RU_TO_EN: dict[str, str] = {
 }
 
 _SAFE_DECIMAL_RE = re.compile(r"^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$")
+_SAFE_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+}
+_SAFE_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _safe_eval_arithmetic(raw: str) -> float | None:
+    """Safely evaluate simple numeric arithmetic expressions (no eval, no calls, no names)."""
+    s = (raw or "").strip().replace("\u00a0", "").replace(" ", "").replace(",", ".").replace("^", "**")
+    if not s or len(s) > 120:
+        return None
+    if re.search(r"[A-Za-zА-Яа-яΑ-Ωα-ω_]", s):
+        return None
+    try:
+        tree = ast.parse(s, mode="eval")
+    except SyntaxError:
+        return None
+
+    def _eval_node(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARY_OPS:
+            return float(_SAFE_UNARY_OPS[type(node.op)](_eval_node(node.operand)))
+        if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BIN_OPS:
+            lv = _eval_node(node.left)
+            rv = _eval_node(node.right)
+            if isinstance(node.op, ast.Pow) and abs(rv) > 100:
+                raise ValueError("Exponent too large")
+            return float(_SAFE_BIN_OPS[type(node.op)](lv, rv))
+        raise ValueError("Disallowed expression node")
+
+    try:
+        res = _eval_node(tree)
+        return res if math.isfinite(res) else None
+    except Exception:
+        return None
+
+
+def _clean_kompas_expression(param: CadParameter, num_str: str) -> str:
+    """Preserve real formula RHS in KOMPAS-3D `Выражение` column when it is not a bare literal."""
+    raw_expr = (param.expression or "").strip()
+    if ":=" not in raw_expr:
+        return num_str
+    rhs = raw_expr.split(":=", 1)[1].strip()
+    # Unwrap __om_unit__("mm") -> mm
+    rhs = re.sub(r'__om_unit__\("([^"]+)"\)', r"\1", rhs)
+    # Bare number or number * unit -> emit numeric value for clean KOMPAS import
+    if re.match(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:\s*\*\s*[A-Za-zА-Яа-яΑ-Ωα-ω°]+(?:\s*/\s*[A-Za-zА-Яа-яΑ-Ωα-ω°\d^]+)?)?$", rhs):
+        return num_str
+    return rhs
 
 
 def _fmt_num_csv(val: float) -> str:
@@ -338,9 +399,10 @@ def build_kompas_variables_csv_bytes(
         num_str = _fmt_num_csv(p.value)
         if decimal_comma:
             num_str = num_str.replace(".", ",")
+        expr_str = _clean_kompas_expression(p, num_str)
         unit_disp = _format_unit_display(p.unit, unit_lang=unit_lang)
         comment_clean = (p.comment or "").replace("\r", " ").replace("\n", " ").strip()
-        writer.writerow([p.name, num_str, num_str, unit_disp, "Да", comment_clean])
+        writer.writerow([p.name, expr_str, num_str, unit_disp, "Да", comment_clean])
     text = buf.getvalue()
     encoding = "utf-8-sig" if include_bom else "utf-8"
     return text.encode(encoding)
@@ -357,7 +419,9 @@ def build_kompas_variables_xlsx_bytes(
     for p in params:
         unit_disp = _format_unit_display(p.unit, unit_lang=unit_lang)
         comment_clean = (p.comment or "").replace("\r", " ").replace("\n", " ").strip()
-        table_rows.append([p.name, float(p.value), float(p.value), unit_disp, "Да", comment_clean])
+        expr_str = _clean_kompas_expression(p, _fmt_num_csv(p.value))
+        expr_cell: Any = float(p.value) if expr_str == _fmt_num_csv(p.value) else expr_str
+        table_rows.append([p.name, expr_cell, float(p.value), unit_disp, "Да", comment_clean])
 
     col_widths = [18.0, 15.0, 15.0, 12.0, 11.0, 38.0]
     for row in table_rows:
@@ -576,6 +640,8 @@ def _rows_to_kompas_records(rows: list[list[Any]]) -> list[dict[str, Any]]:
         val = _parse_float_token(rec.get("value"))
         if val is None:
             val = _parse_float_token(rec.get("expression"))
+        if val is None:
+            val = _safe_eval_arithmetic(str(rec.get("expression") or ""))
         if val is None:
             continue
         raw_unit = str(rec.get("unit") or "").strip()

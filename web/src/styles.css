@@ -322,6 +322,24 @@ body,
   pointer-events: none;
 }
 
+/* 1-to-1 A4 GOST PDF print margin guide */
+.om-pdf-margin-guide {
+  position: absolute;
+  border: 1px dashed rgba(107, 114, 128, 0.35);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.om-pdf-margin-label {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  font-size: 8px;
+  color: #9ca3af;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
 /* GOST 2.104-2006 Frame */
 .om-gost-frame {
   position: absolute;
