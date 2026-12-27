@@ -1282,10 +1282,18 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
         if isinstance(node, ast.BinOp):
             left = _visit(node.left)
             right = _visit(node.right)
-            if isinstance(node.op, ast.Add):
-                return left + right
-            if isinstance(node.op, ast.Sub):
-                return left - right
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                # Prevent NumPy outer-broadcast `(n,) +/- (n, 1) -> (n, n)`; preserve column vector `(n, 1)`
+                l_arr_p = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+                r_arr_p = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+                if l_arr_p and r_arr_p:
+                    la_p = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
+                    ra_p = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+                    if la_p.ndim == 1 and ra_p.ndim == 2 and ra_p.shape[1] == 1 and la_p.shape[0] == ra_p.shape[0]:
+                        left = ureg.Quantity(la_p.reshape(-1, 1), left.units) if isinstance(left, pint.Quantity) else la_p.reshape(-1, 1)
+                    elif ra_p.ndim == 1 and la_p.ndim == 2 and la_p.shape[1] == 1 and ra_p.shape[0] == la_p.shape[0]:
+                        right = ureg.Quantity(ra_p.reshape(-1, 1), right.units) if isinstance(right, pint.Quantity) else ra_p.reshape(-1, 1)
+                return (left + right) if isinstance(node.op, ast.Add) else (left - right)
             if isinstance(node.op, ast.Mult):
                 if isinstance(right, _OffsetUnitToken):
                     return ureg.Quantity(float(left), right.unit_name)
@@ -2337,12 +2345,54 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                         inline_eval = True
 
                     # Destructuring matrix assignment: matrix([[a1, a2], [b1, b2]]) := M
+                    # Also supports range-indexed targets: matrix([[a[i]], [b[i]]]) := matrix([[x[0, i]], [x[1, i]]])
                     if lhs.startswith("matrix(") and lhs.endswith(")"):
+                        lhs_ast = ast.parse(lhs, mode="eval").body
+                        has_sub_lhs = any(isinstance(n, ast.Subscript) for n in ast.walk(lhs_ast))
+                        if has_sub_lhs and isinstance(lhs_ast, ast.Call) and lhs_ast.args and isinstance(lhs_ast.args[0], ast.List):
+                            sub_targets: list[tuple[int, int, str, str]] = []
+                            lhs_ivar: str | None = None
+                            for r_i, row_node in enumerate(lhs_ast.args[0].elts):
+                                if isinstance(row_node, ast.List):
+                                    for c_i, cell_node in enumerate(row_node.elts):
+                                        if isinstance(cell_node, ast.Subscript) and isinstance(cell_node.value, ast.Name):
+                                            tname = unicodedata.normalize("NFKC", cell_node.value.id)
+                                            idx_src = ast.unparse(cell_node.slice).strip()
+                                            sub_targets.append((r_i, c_i, tname, idx_src))
+                                            if lhs_ivar is None:
+                                                for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", idx_src):
+                                                    if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
+                                                        lhs_ivar = tok
+                                                        break
+                            orig = int(env.get("ORIGIN", 0))
+                            pre_rhs = preprocess_expression(rhs, defined_vars | ({lhs_ivar} if lhs_ivar else set()))
+                            rng_seq = list(np.asarray(env[lhs_ivar]).ravel()) if lhs_ivar is not None else [None]
+                            last_rv_val: Any = None
+                            for iv in rng_seq:
+                                le_d = dict(env)
+                                if lhs_ivar is not None and iv is not None:
+                                    le_d[lhs_ivar] = int(round(float(iv))) if float(iv).is_integer() else float(iv)
+                                rhs_v = _eval_ast_expr(pre_rhs, le_d, defined_vars | ({lhs_ivar} if lhs_ivar else set()))
+                                last_rv_val = rhs_v
+                                rhs_u_d = rhs_v.units if isinstance(rhs_v, pint.Quantity) else None
+                                rhs_a_d = np.asarray(rhs_v.magnitude if isinstance(rhs_v, pint.Quantity) else rhs_v)
+                                for r_i, c_i, tname, idx_src in sub_targets:
+                                    pos_v = _eval_ast_expr(preprocess_expression(idx_src, defined_vars | ({lhs_ivar} if lhs_ivar else set())), le_d, defined_vars)
+                                    pos_i = int(round(float(pos_v.magnitude if isinstance(pos_v, pint.Quantity) else pos_v))) - orig
+                                    el = rhs_a_d[r_i, c_i] if rhs_a_d.ndim == 2 else rhs_a_d.ravel()[r_i]
+                                    if isinstance(el, np.generic):
+                                        el = el.item()
+                                    val_item = get_ureg().Quantity(el, rhs_u_d) if rhs_u_d is not None else el
+                                    env[tname] = _om_prog_setitem(env.get(tname), pos_i + orig, val_item, orig)
+                                    defined_vars.add(tname)
+                                    range_vars.discard(tname)
+                            jval, disp, u_short, res_tex = _format_value(last_rv_val, region.result_unit, precision, env)
+                            region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                            continue
                         pre_rhs = preprocess_expression(rhs, defined_vars)
                         rhs_val = _eval_ast_expr(pre_rhs, env, defined_vars)
                         rhs_u = rhs_val.units if isinstance(rhs_val, pint.Quantity) else None
                         rhs_arr = np.asarray(rhs_val.magnitude if isinstance(rhs_val, pint.Quantity) else rhs_val)
-                        lhs_ast = ast.parse(lhs, mode="eval").body
                         if isinstance(lhs_ast, ast.Call) and lhs_ast.args and isinstance(lhs_ast.args[0], ast.List):
                             for r_i, row_node in enumerate(lhs_ast.args[0].elts):
                                 if isinstance(row_node, ast.List):
@@ -2405,6 +2455,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     idx_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]$", lhs)
                     if idx_m:
                         arr_name = idx_m.group(1)
+                        range_vars.discard(arr_name)
                         idx_exprs = [s.strip() for s in idx_m.group(2).split(",")]
                         orig = int(env.get("ORIGIN", 0))
                         if len(idx_exprs) == 1:
