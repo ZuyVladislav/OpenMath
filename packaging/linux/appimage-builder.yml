@@ -1,0 +1,23 @@
+version: 1
+AppDir:
+  path: build/linux-bundle/OpenMath.AppDir
+  app_info:
+    id: io.github.zuyvladislav.openmath
+    name: OpenMath
+    icon: openmath
+    version: 3.0.0
+    exec: usr/bin/openmath
+    exec_args: "$@"
+  runtime:
+    env:
+      OPENMATH_OFFLINE: "1"
+      LC_ALL: "C.UTF-8"
+AppImage:
+  arch: x86_64
+  update-information: None
+  file_name: dist/linux/OpenMath-3.0.0-x86_64.AppImage
+target_distributions:
+  - "Astra Linux 1.7/1.8"
+  - "RED OS 7.3/8"
+  - "Ubuntu 22.04+"
+  - "Debian 11+"

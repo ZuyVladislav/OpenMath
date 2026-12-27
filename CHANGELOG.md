@@ -4,6 +4,21 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-27
+
+### Added
+- **Native Engineering UI (Wave UI-1, #164)**: monochrome Win11 Fluent / Mathcad Prime ribbon chrome, zero decorative emojis/AI styling, verified across 1280px/1440px Playwright E2E.
+- **Mathcad Prime Programs (Milestone 3, #166)**: full `if / else if / also if / else / otherwise`, `for v in a..b` / `a, step..b` / `∈`, `while / break / continue / return`, multiline & inline `try / on error`, column destructuring with Pint units, and `<ml:break/>`/`<ml:continue/>` MCDX reading.
+- **Live `ExcelComponent` & Office Clipboard (Milestone 4, #167)**: pure-Python recursive-descent Excel formula evaluator, reactive embedded `.xlsx` recalculation, bidirectional Excel TSV / Word HTML `<table>` clipboard with unit preservation (`POST /api/table/parse-clipboard`, `POST /api/table/format-clipboard`).
+- **Keyboard-First WYSIWYG UX (Milestone 5, #168)**: `:` → `:=` with smart `=` deduplication, `Ctrl+G` Greek letter shortcuts, `Ctrl+M` 2x2 matrix insertion, and `Ctrl+Space` `< 16 ms` autocomplete for functions, units, and sheet variables.
+- **Open Core Plugin SDK & Local Bridge API v1.0.0 (Milestone 7, #170)**: vendor-neutral `openmath/bridge_sdk.py`, `web/src/bridgeClient.ts`, `GET /api/bridge/info`, `POST /api/bridge/sync`, `GET /api/plugins`, and `docs/OPENMATH_BRIDGE_SDK.md` (zero proprietary Windows COM dependencies).
+- **100-Case Analytical Verification Book (Milestone 8, #171)**: expanded `openmath verify-benchmarks` from `50` → **`100/100 PASS`** (`max err 0.03%`, `338 ms`).
+- **GOST 2.104-2006 / ESKD DOCX Export (Milestone 9, #172)**: Form 2 / Form 2a monochrome title block (`180 mm` fixed grid, `0` `<w:shd>` fills), auto-numbered native OMML `<m:oMath>` equations via center/right tab stops, visual PDF verification via OxDocx.
+- **Industrial Packaging (Milestone 10)**: NSIS (`openmath_installer.nsi`) and WiX v4 (`openmath_installer.wxs`) Windows installers with `.omath`/`.mcdx` associations, Astra Linux / RED OS `.deb`/`.AppImage` configs, and freshly built `OpenMath-Windows-x64.zip` v3.0.0 with live smoke-test.
+
+### Fixed
+- **BLIND_105 & MCDX-351 Parity (Milestones 2 & 6, #165, #169)**: reached `90.56%` (`950/1049`, excl. PRNG) on `BLIND_105` (untouched `corpus_benchmark.py`); fixed `Minimize(W, dw, Dm, N)` fn-in-guesses, chained inequalities, SLSQP scaling, `matrix` solve destructuring, `rev` unit alias, and contextual `g -> g_0` (`Spring_Design_Optimizer 0/9 -> 9/9`, `6_1what 3/11 -> 7/11`, `solve_block` failures `8 -> 4`).
+
 ## [2.5.0] - 2026-12-27
 
 ### Added

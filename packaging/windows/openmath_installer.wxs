@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- OpenMath WiX v4 MSI installer blueprint (silent deploy: msiexec /i OpenMath.msi /qn) -->
+  <Package Name="OpenMath"
+           Manufacturer="Vladislav Zyuzin"
+           Version="3.0.0"
+           UpgradeCode="7A9B4C2E-1F53-4E2A-9B7C-3D1E5F8A2026"
+           Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of OpenMath is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="OpenMath" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="3E8A6D10-44C2-4F5A-8B9C-202600000001">
+        <File Id="OpenMathDesktopExe" Source="$(var.StageDir)\OpenMath Desktop.exe" KeyPath="yes" />
+        <ProgId Id="OpenMath.Worksheet" Description="OpenMath Engineering Worksheet">
+          <Extension Id="omath" ContentType="application/x-openmath-sheet">
+            <Verb Id="open" Command="Open" TargetFile="OpenMathDesktopExe" Argument='"%1"' />
+          </Extension>
+        </ProgId>
+        <ProgId Id="OpenMath.MathcadWorksheet" Description="Mathcad Prime Worksheet (OpenMath)">
+          <Extension Id="mcdx" ContentType="application/x-mathcad-prime">
+            <Verb Id="open" Command="Open" TargetFile="OpenMathDesktopExe" Argument='"%1"' />
+          </Extension>
+        </ProgId>
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="OpenMath Desktop" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Package>
+</Wix>
