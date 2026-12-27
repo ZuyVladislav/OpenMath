@@ -4,6 +4,22 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-27
+
+### Added
+- **Cross-Domain Holdout `.mcdx` Suite & `BLIND_105` Verification (`v2.3`, #161)**:
+  - 8-sheet cross-domain holdout suite (`tests/test_v23_holdout_mcdx_roundtrip.py`, 28 checks, 100% XSD & lossless round-trip): beam bending, Darcy-Weisbach hydraulics, LMTD heat transfer, AC RLC complex impedance, damped oscillator, 3x3 stiffness eigenvalues, mixed SI/USCS units, programs/summation/root.
+  - Real held-out `BLIND_105`: `105/105` readable (`90/90` self-contained vs `87/90` previously), `866/1052 (82.32%, +7)`, `47` exact 100% sheets, `0` timeouts.
+- **KOMPAS-3D Expressions, API 7 Contract & Web UI A4/Controls (`v2.4`, #162)**:
+  - `openmath/cad/kompas_table.py`: preserves real formulas in `Выражение` column on export, safely evaluates pure numeric arithmetic expressions via AST on import (zero `eval`), full Cyrillic & Russian unit support.
+  - Contract test for `Win32KompasAdapter(api_version="7")` (`tests/test_v24_kompas_api7_and_expr.py`) covering `[мм]`/`[м]` notes and `RebuildModel(True)`.
+  - 1-to-1 A4 GOST PDF print margin guides in `MathCanvas.tsx` and interactive parameter control modes (`Слайдер` / `Перекл. 0/1` / `Список`) in `MathRegionCard.tsx`.
+- **Roadmap (`docs/ROADMAP.md`)** and synchronized `2.5.0` release metadata across manifests, Tauri, Dockerfile, OpenAPI, and documentation.
+
+### Fixed
+- **MCDX-351 Parity Pack 7 (`v2.2`, #160)**: `cmath` complex math in `_math_unary`, Mathcad `g` override for accelerations (`g_0 = 9.80665 m/s²`), USCS `inch * plf -> lbf` collapse, dimensionless scaled overrides (`((1)*0.01)`), angular `deg` override on inverse hyperbolic floats, symbolic 4-arg `diff(expr, x, x, order)`, solve-block strict `<`/`>` + bare-zero comparison + scoped non-target `guesses` + scalar `alias` (`Veq`, `tblock`), and program destructuring row assignments + conditional local default `0`. `open_train` self-contained improved **`93.45% -> 93.86%`** (`3254/3467`, `117` exact 100%, `0` regressions), clean excl. 27 `Pending`-cache templates **`95.89% -> 96.30%`**.
+- **Native `<ml:imag>` serialization** in `openmath/mcdx/writer.py` (fixed complex round-trip) and double `g`-override application guard in `openmath/engine/evaluator.py`.
+
 ## [2.0.0] - 2026-12-27
 
 ### Added

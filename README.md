@@ -18,8 +18,9 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | Benchmark | Result |
 | --- | --- |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
-| **External Corpus `MCDX-351` — Open Train (246 `.mcdx`)** | **92.09%** (`3190/3464`) self-contained excl. PRNG (**111 exact 100%**, **0 timeouts**, **0 regressions**) |
-| **External Corpus `MCDX-351` — Blind Validation (105 `.mcdx`)** | **82.12%** (`859/1046`) self-contained excl. PRNG on 90 self-contained sheets (**47 exact 100%**, **-24% eval time**) |
+| **External Corpus `MCDX-351` — Open Train (246 `.mcdx`)** | **93.86%** (`3254/3467`) self-contained excl. PRNG (**96.30%** excl. 27 `Pending`-cache templates; **117 exact 100%**, **0 timeouts**, **57 s**) |
+| **External Corpus `MCDX-351` — Blind Validation (105 `.mcdx`)** | **82.32%** (`866/1052`) self-contained excl. PRNG (**105/105 readable**, **47 exact 100%**, **0 timeouts**) |
+| **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
 | **Analytical Verification Book (`openmath verify-benchmarks`)** | **38/38** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.0006%`**) |
 | **Official Engineering Suite (38 `.omath.json`)** | **38/38** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
 | **Automated Test Suites** | **499+ `pytest`** unit/integration/contract tests + **40 Playwright E2E** live-browser scenarios |
@@ -59,7 +60,8 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[User Guide (RU)](docs/USER_GUIDE_RU.md)** — practical engineering workflow guide in Russian.
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
-- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0` -> `v1.3.0` -> `v1.4.0` -> `v2.0.0`).
+- **[Roadmap](docs/ROADMAP.md)** — release milestones (`v1.0` -> `v2.5`) and post-2.5 engineering priorities.
+- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0` -> `v1.3.0` -> `v1.4.0` -> `v2.0.0` -> `v2.5.0`).
 
 ---
 
