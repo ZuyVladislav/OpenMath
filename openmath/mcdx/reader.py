@@ -1106,7 +1106,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
             width_px = float(reg_el.get("actualWidth") or reg_el.get("width") or 400.0)
 
             page_num = max(1, int(top_px // A4_HEIGHT_PX) + 1)
-            y_mm = round((top_px % A4_HEIGHT_PX) / PX_PER_MM, 2)
+            y_mm = round((top_px % A4_HEIGHT_PX) / PX_PER_MM, 4)
             x_mm = round(left_px / PX_PER_MM, 2)
             w_mm = round(max(30.0, min(width_px / PX_PER_MM, 185.0)), 2)
 
@@ -1386,10 +1386,30 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
             math_els = reg_el.xpath("./*[local-name()='math']")
             if math_els:
                 m_el = math_els[0]
-                res_ref = m_el.get("resultRef")
                 m_children = list(m_el)
                 if not m_children:
                     continue
+                # Respect Mathcad Prime `disable-calc="true"` (documentation/reference formulas must not overwrite live variables)
+                if (m_el.get("disable-calc") or "").strip().lower() in ("true", "1"):
+                    try:
+                        d_txt = _parse_ml_node(m_children[0]).strip()
+                    except Exception:
+                        d_txt = ""
+                    if d_txt:
+                        regions.append(
+                            Region(
+                                id=f"r{rid_attr}",
+                                kind="text",
+                                page=page_num,
+                                x=x_mm,
+                                y=y_mm,
+                                width=w_mm,
+                                text=d_txt,
+                                text_style="note",
+                            )
+                        )
+                    continue
+                res_ref = m_el.get("resultRef")
                 root_expr_el = m_children[0]
                 root_tag = localname(root_expr_el.tag)
 

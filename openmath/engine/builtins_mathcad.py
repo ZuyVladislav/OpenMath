@@ -211,10 +211,12 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 else:
                     b_si[r_i] = float(el)
             x_si = np.linalg.solve(a_si, b_si)
-            # Infer each x[j] unit from equations where both A[i, j] and b[i] carry units (or nonzero A[i, j])
+            # Infer each x[j] unit prioritizing the diagonal equation (r_i == c_i) first
+            # (crucial for structural stiffness matrices where off-diagonals couple force/moment DOFs).
             x_units: list[pint.Unit | None] = [None] * n
             for c_i in range(n):
-                for r_i in range(n):
+                row_order = [c_i] + [r_i for r_i in range(n) if r_i != c_i]
+                for r_i in row_order:
                     if abs(a_si[r_i, c_i]) > 0.0 and a_units[r_i][c_i] is not None:
                         bu = b_units[r_i]
                         if bu is not None:
@@ -222,7 +224,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                             break
                 if x_units[c_i] is None:
                     # Fallback: infer from any row with known row-unit consistency
-                    for r_i in range(n):
+                    for r_i in row_order:
                         if a_units[r_i][c_i] is not None and b_units[r_i] is not None:
                             x_units[c_i] = b_units[r_i] / a_units[r_i][c_i]
                             break
@@ -553,16 +555,18 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def matcol(M: Any, col: Any) -> Any:
         u = _unit_of(M)
-        arr = np.asarray(_mag(M))
+        raw = np.asarray(_mag(M))
+        arr = raw.reshape(-1, 1) if raw.ndim == 1 else np.atleast_2d(raw)
         j = int(_strip_dimless(col)) - origin
         res = arr[:, j]
         return ureg.Quantity(res, u) if u is not None else res
 
     def matrow(M: Any, row: Any) -> Any:
         u = _unit_of(M)
-        arr = np.asarray(_mag(M))
+        raw = np.asarray(_mag(M))
+        arr = raw.reshape(-1, 1) if raw.ndim == 1 else np.atleast_2d(raw)
         i = int(_strip_dimless(row)) - origin
-        res = arr[i, :]
+        res = arr[i : i + 1, :]
         return ureg.Quantity(res, u) if u is not None else res
 
     def length(v: Any) -> int:
@@ -573,7 +577,33 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def sort_fn(v: Any) -> Any:
         u = _unit_of(v)
-        res = np.sort(np.asarray(_mag(v), dtype=float).ravel())
+        arr = np.asarray(_mag(v)).ravel()
+        if arr.dtype == object:
+            # Handle object arrays containing Pint Quantities (possibly mixed with bare 0.0)
+            q_unit = next((x.units for x in arr if isinstance(x, pint.Quantity)), None)
+            if q_unit is not None:
+                vals_q: list[float] = []
+                all_compat = True
+                for x in arr:
+                    if isinstance(x, pint.Quantity):
+                        try:
+                            vals_q.append(float(x.to(q_unit).magnitude))
+                        except Exception:
+                            all_compat = False
+                            break
+                    elif isinstance(x, (int, float, np.number)) and float(x) == 0.0:
+                        vals_q.append(0.0)
+                    else:
+                        all_compat = False
+                        break
+                if all_compat:
+                    return ureg.Quantity(np.sort(np.asarray(vals_q, dtype=float)), q_unit)
+            order = np.argsort([
+                float(x.to_base_units().magnitude) if isinstance(x, pint.Quantity) else float(x)
+                for x in arr
+            ])
+            return arr[order]
+        res = np.sort(np.asarray(arr, dtype=float))
         return ureg.Quantity(res, u) if u is not None else res
 
     def reverse_fn(v: Any) -> Any:
@@ -583,18 +613,42 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def csort(M: Any, col: Any) -> Any:
         u = _unit_of(M)
-        arr = np.asarray(_mag(M), dtype=float)
+        arr = np.atleast_2d(np.asarray(_mag(M)))
         j = int(_strip_dimless(col)) - origin
-        order = np.argsort(arr[:, j])
-        res = arr[order]
+        if arr.dtype == object:
+            def _key(x: Any) -> float:
+                if isinstance(x, pint.Quantity):
+                    try:
+                        return float(x.to_base_units().magnitude)
+                    except Exception:
+                        return float(x.magnitude)
+                return float(x)
+            order = np.argsort([_key(x) for x in arr[:, j]])
+            res = arr[order]
+            return ureg.Quantity(res, u) if u is not None else res
+        arr_f = np.asarray(arr, dtype=float)
+        order = np.argsort(arr_f[:, j])
+        res = arr_f[order]
         return ureg.Quantity(res, u) if u is not None else res
 
     def rsort(M: Any, row: Any) -> Any:
         u = _unit_of(M)
-        arr = np.asarray(_mag(M), dtype=float)
+        arr = np.atleast_2d(np.asarray(_mag(M)))
         i = int(_strip_dimless(row)) - origin
-        order = np.argsort(arr[i, :])
-        res = arr[:, order]
+        if arr.dtype == object:
+            def _key(x: Any) -> float:
+                if isinstance(x, pint.Quantity):
+                    try:
+                        return float(x.to_base_units().magnitude)
+                    except Exception:
+                        return float(x.magnitude)
+                return float(x)
+            order = np.argsort([_key(x) for x in arr[i, :]])
+            res = arr[:, order]
+            return ureg.Quantity(res, u) if u is not None else res
+        arr_f = np.asarray(arr, dtype=float)
+        order = np.argsort(arr_f[i, :])
+        res = arr_f[:, order]
         return ureg.Quantity(res, u) if u is not None else res
 
     def match_fn(z: Any, A: Any) -> Any:
