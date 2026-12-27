@@ -726,6 +726,15 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             last.body = self._rewrite_body_return(last.body)
             if last.orelse:
                 last.orelse = self._rewrite_body_return(last.orelse)
+        elif isinstance(last, ast.Try):
+            # Mathcad Prime semantics: trailing `try / on error` returns the last value of the
+            # matching branch (normal body or error handler).
+            if not last.orelse:
+                last.body = self._rewrite_body_return(last.body)
+            else:
+                last.orelse = self._rewrite_body_return(last.orelse)
+            for handler in last.handlers:
+                handler.body = self._rewrite_body_return(handler.body)
         return stmts
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
@@ -1024,9 +1033,27 @@ def _transpile_mathcad_program(
             continue
         indent = len(raw) - len(raw.lstrip(" \t"))
         py_indent = " " * (4 + indent)
-        # Destructuring row assignment: `matrix([[a, b]]) ← rhs` -> `a, b = _om_unpack_row(rhs, 2)`
+        # Destructuring row assignment: `matrix([[a, b]]) ← rhs` -> `a, b = __om_unpack_row__(rhs, 2)`
         destr_row = re.match(
             r"^matrix\s*\(\s*\[\s*\[([^\[\]]+)\]\s*\]\s*\)\s*(?:←|:=)\s*(.+)$",
+            stripped,
+        )
+        # Destructuring column assignment: `matrix([[a], [b]]) ← rhs` -> `a, b = __om_unpack_row__(rhs, 2)`
+        destr_col = re.match(
+            r"^matrix\s*\(\s*\[\s*(\[[^\[\]]+\](?:\s*,\s*\[[^\[\]]+\])+)\s*\]\s*\)\s*(?:←|:=)\s*(.+)$",
+            stripped,
+        )
+        # Inline Mathcad try/on error: `lhs ← try expr on error fb` or `return try expr on error fb`
+        inline_try_assign = re.match(
+            r"^(.+?)\s*(?:←|:=)\s*try\s+(.+?)\s+on(?:\s+error|_error)\s+(.+)$",
+            stripped,
+        )
+        inline_try_ret = re.match(
+            r"^return\s+try\s+(.+?)\s+on(?:\s+error|_error)\s+(.+)$",
+            stripped,
+        )
+        inline_try_expr = re.match(
+            r"^try\s+(.+?)\s+on(?:\s+error|_error)\s+(.+)$",
             stripped,
         )
         # Matrix column/row slice assignment: `matcol(M, j) ← val` / `matrow(M, i) ← val`
@@ -1046,6 +1073,21 @@ def _transpile_mathcad_program(
                 line = f"{', '.join(names)} = __om_unpack_row__({rhs_s}, {len(names)})"
             else:
                 line = stripped.replace("←", "=").replace(":=", "=")
+        elif destr_col:
+            cells = re.findall(r"\[([^\[\]]+)\]", destr_col.group(1))
+            names = [nm.strip() for nm in cells if nm.strip()]
+            rhs_s = destr_col.group(2).strip()
+            if names and all(re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", nm) for nm in names):
+                line = f"{', '.join(names)} = __om_unpack_row__({rhs_s}, {len(names)})"
+            else:
+                line = stripped.replace("←", "=").replace(":=", "=")
+        elif inline_try_ret:
+            line = f"return __om_try__(lambda: {inline_try_ret.group(1).strip()}, lambda: {inline_try_ret.group(2).strip()})"
+        elif inline_try_assign:
+            lhs_s = inline_try_assign.group(1).strip()
+            line = f"{lhs_s} = __om_try__(lambda: {inline_try_assign.group(2).strip()}, lambda: {inline_try_assign.group(3).strip()})"
+        elif inline_try_expr:
+            line = f"__om_try__(lambda: {inline_try_expr.group(1).strip()}, lambda: {inline_try_expr.group(2).strip()})"
         elif mc_m:
             helper_nm = "__om_setcol__" if mc_m.group(1) == "matcol" else "__om_setrow__"
             arr_nm = mc_m.group(2).strip()
@@ -1060,6 +1102,21 @@ def _transpile_mathcad_program(
                 line = stripped.replace("←", "=").replace(":=", "=")
         else:
             line = stripped.replace("←", "=").replace(":=", "=")
+        # Mathcad range literals inside `for v in a..b` or `for v in a, step..b`
+        for_step = re.match(
+            r"^for\s+([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s+(?:in|∈)\s+([^,=]+?),\s*(.+?)\.\.([^:]+?):?$",
+            line,
+        )
+        for_simple = re.match(
+            r"^for\s+([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s+(?:in|∈)\s+(.+?)\.\.([^:]+?):?$",
+            line,
+        )
+        if for_step:
+            line = f"for {for_step.group(1)} in mrange({for_step.group(2).strip()}, {for_step.group(4).strip()}, {for_step.group(3).strip()}):"
+        elif for_simple:
+            line = f"for {for_simple.group(1)} in mrange({for_simple.group(2).strip()}, {for_simple.group(3).strip()}):"
+        elif re.match(r"^for\s+([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s+∈\s+", line):
+            line = re.sub(r"\s+∈\s+", " in ", line, count=1)
         line = re.sub(r"^else\s+if\b", "elif", line)
         line = re.sub(r"\belseif\b", "elif", line)
         line = re.sub(r"^also\s+if\b", "if", line)
@@ -1078,6 +1135,14 @@ def _transpile_mathcad_program(
     if invoke:
         out_lines.append(f"__result__ = {func_name}()")
     return "\n".join(out_lines) + "\n"
+
+
+def _om_prog_try(fn: Any, fallback_fn: Any) -> Any:
+    """Mathcad inline `try expr on error fallback` evaluator."""
+    try:
+        return fn()
+    except Exception:
+        return fallback_fn()
 
 
 def _om_unpack_row(val: Any, n: int) -> tuple[Any, ...]:
@@ -1211,6 +1276,7 @@ def execute_program_block(
         "__om_setcol__": lambda a, idx, v: _om_prog_setcol(a, idx, v, origin),
         "__om_setrow__": lambda a, idx, v: _om_prog_setrow(a, idx, v, origin),
         "__om_unpack_row__": _om_unpack_row,
+        "__om_try__": _om_prog_try,
         "__om_getitem__": _om_prog_getitem,
         "__om_iter__": _om_iter_range,
         "__om_mul__": _om_prog_mul,
