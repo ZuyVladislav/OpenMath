@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Command } from "lucide-react";
 import { useI18n } from "../i18n";
 import { ENGINEERING_FUNCTIONS, type FunctionEntry } from "./FunctionCatalogDropdown";
 import type { ExampleMeta } from "../types";
@@ -144,7 +145,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="om-cmd-input-row">
-          <span className="om-cmd-prefix">⌘</span>
+          <span className="om-cmd-prefix" aria-hidden="true">
+            <Command size={14} strokeWidth={1.75} />
+          </span>
           <input
             ref={inputRef}
             type="text"

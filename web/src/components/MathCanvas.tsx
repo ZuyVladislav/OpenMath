@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Copy, GripVertical, Lock } from "lucide-react";
 import type { MathfieldElement } from "mathlive";
 import type { Region, Worksheet } from "../types";
 import { MathRegionCard, parseNumericDefinition } from "./MathRegionCard";
@@ -581,7 +582,9 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       }
                       onMouseDown={(e) => startDrag(e, region, "move")}
                     >
-                      <span>{lockLayout ? "🔒" : "⋮⋮"}</span>
+                      <span className="om-handle-grip">
+                        {lockLayout ? <Lock size={11} strokeWidth={1.75} /> : <GripVertical size={12} strokeWidth={1.75} />}
+                      </span>
                       {region.alias && (
                         <span className={`om-alias-pill om-alias-${region.alias_role || "input"}`}>
                           {region.alias_role === "output" ? "OUT" : "IN"}: {region.alias}
@@ -596,7 +599,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                           onDuplicateRegion(region.id);
                         }}
                       >
-                        ⧉
+                        <Copy size={11} strokeWidth={1.75} />
                       </button>
                       <button
                         type="button"

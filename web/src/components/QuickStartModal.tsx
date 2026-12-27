@@ -1,4 +1,32 @@
 import React, { useEffect } from "react";
+import {
+  Activity,
+  ArrowLeftRight,
+  BarChart3,
+  BookOpen,
+  BoxSelect,
+  Calculator,
+  Circle,
+  CircleDot,
+  ClipboardCheck,
+  Cog,
+  Command,
+  Disc,
+  FlaskConical,
+  Grid3X3,
+  Keyboard,
+  Library,
+  Minus,
+  Network,
+  Scan,
+  SlidersHorizontal,
+  Stethoscope,
+  Table2,
+  Waves,
+  Wrench,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useI18n } from "../i18n";
 
 export type QuickStartActionId =
@@ -58,60 +86,71 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
     onAction(id);
   };
 
-  const wizards: Array<{ id: QuickStartActionId; ru: string; en: string }> = [
-    { id: "fits", ru: "Ø Посадки (ISO 286)", en: "Ø ISO 286 Fits" },
-    { id: "mohr", ru: "◯ Круг Мора 2D", en: "◯ 2D Mohr Circle" },
-    { id: "section", ru: "⌶ Сечения (5 профилей)", en: "⌶ Cross-Sections" },
-    { id: "beam", ru: "⏥ Балка (Q / M / w)", en: "⏥ Beam Q / M / w" },
-    { id: "joint", ru: "🔩 Узлы (СП 16)", en: "🔩 SP 16 Joints" },
-    { id: "gear", ru: "⚙ Передача (ГОСТ 21354)", en: "⚙ GOST 21354 Gears" },
-    { id: "spring", ru: "〰 Пружина (ГОСТ 13765)", en: "〰 GOST 13765 Spring" },
-    { id: "pipe", ru: "≋ Труба (Дарси–Вейсбах)", en: "≋ Pipe Flow (Darcy)" },
-    { id: "bearing", ru: "◎ Подшипник (ГОСТ 8338)", en: "◎ ISO 281 Bearing" },
-    { id: "matrix", ru: "⊞ Редактор матриц", en: "⊞ Matrix Editor" },
+  type QsItem = { id: QuickStartActionId; ru: string; en: string; icon: React.ReactNode };
+  const ic = (Icon: LucideIcon) => (
+    <Icon size={14} strokeWidth={1.75} className="om-qs-icon" />
+  );
+
+  const wizards: QsItem[] = [
+    { id: "fits", ru: "Посадки (ISO 286)", en: "ISO 286 Fits", icon: ic(CircleDot) },
+    { id: "mohr", ru: "Круг Мора 2D", en: "2D Mohr Circle", icon: ic(Circle) },
+    { id: "section", ru: "Сечения (5 профилей)", en: "Cross-Sections", icon: ic(BoxSelect) },
+    { id: "beam", ru: "Балка (Q / M / w)", en: "Beam Q / M / w", icon: ic(Minus) },
+    { id: "joint", ru: "Узлы (СП 16)", en: "SP 16 Joints", icon: ic(Wrench) },
+    { id: "gear", ru: "Передача (ГОСТ 21354)", en: "GOST 21354 Gears", icon: ic(Cog) },
+    { id: "spring", ru: "Пружина (ГОСТ 13765)", en: "GOST 13765 Spring", icon: ic(Activity) },
+    { id: "pipe", ru: "Труба (Дарси–Вейсбах)", en: "Pipe Flow (Darcy)", icon: ic(Waves) },
+    { id: "bearing", ru: "Подшипник (ГОСТ 8338)", en: "ISO 281 Bearing", icon: ic(Disc) },
+    { id: "matrix", ru: "Редактор матриц", en: "Matrix Editor", icon: ic(Grid3X3) },
   ];
 
-  const analysis: Array<{ id: QuickStartActionId; ru: string; en: string }> = [
-    { id: "optimize", ru: "⚡ Оптимизация", en: "⚡ Optimization" },
-    { id: "batch", ru: "⊞ Пакет вариантов", en: "⊞ Batch Variants" },
-    { id: "calculator", ru: "🖩 Режим калькулятора", en: "🖩 Calculator Form" },
-    { id: "depGraph", ru: "☍ Граф связей формул", en: "☍ Dependency Graph" },
-    { id: "audit", ru: "✓ Экспертиза (Audit)", en: "✓ Quality Audit" },
-    { id: "sheetTests", ru: "🧪 Автотесты листа", en: "🧪 Sheet Regression Tests" },
-    { id: "a4Check", ru: "📐 Проверить макет A4", en: "📐 Check A4 Layout" },
-    { id: "sensitivity", ru: "📊 Торнадо / Чувствительность", en: "📊 Sensitivity / Tornado" },
+  const analysis: QsItem[] = [
+    { id: "optimize", ru: "Оптимизация", en: "Optimization", icon: ic(SlidersHorizontal) },
+    { id: "batch", ru: "Пакет вариантов", en: "Batch Variants", icon: ic(Table2) },
+    { id: "calculator", ru: "Режим калькулятора", en: "Calculator Form", icon: ic(Calculator) },
+    { id: "depGraph", ru: "Граф связей формул", en: "Dependency Graph", icon: ic(Network) },
+    { id: "audit", ru: "Экспертиза (Audit)", en: "Quality Audit", icon: ic(ClipboardCheck) },
+    { id: "sheetTests", ru: "Автотесты листа", en: "Sheet Regression Tests", icon: ic(FlaskConical) },
+    { id: "a4Check", ru: "Проверить макет A4", en: "Check A4 Layout", icon: ic(Scan) },
+    { id: "sensitivity", ru: "Торнадо / Чувствительность", en: "Sensitivity / Tornado", icon: ic(BarChart3) },
   ];
 
-  const libraries: Array<{ id: QuickStartActionId; ru: string; en: string }> = [
+  const libraries: QsItem[] = [
     {
       id: "examplesGallery",
-      ru: `📚 Галерея примеров (${examplesCount || 40})`,
-      en: `📚 Examples Gallery (${examplesCount || 40})`,
+      ru: `Галерея примеров (${examplesCount || 40})`,
+      en: `Examples Gallery (${examplesCount || 40})`,
+      icon: ic(Library),
     },
     {
       id: "handbook",
-      ru: `📖 Справочник функций (${functionsCount})`,
-      en: `📖 Function Handbook (${functionsCount})`,
+      ru: `Справочник функций (${functionsCount})`,
+      en: `Function Handbook (${functionsCount})`,
+      icon: ic(BookOpen),
     },
     {
       id: "doctor",
-      ru: "🩺 Диагностика и Книга Верификации (50 эталонов)",
-      en: "🩺 System Doctor & 50 Verification Benchmarks",
+      ru: "Диагностика и Книга Верификации (50 эталонов)",
+      en: "System Doctor & 50 Verification Benchmarks",
+      icon: ic(Stethoscope),
     },
     {
       id: "units",
-      ru: "⇄ Конвертер единиц (СИ / ГОСТ / USCS)",
-      en: "⇄ Engineering Unit Converter",
+      ru: "Конвертер единиц (СИ / ГОСТ / USCS)",
+      en: "Engineering Unit Converter",
+      icon: ic(ArrowLeftRight),
     },
     {
       id: "cmdPalette",
-      ru: "⌘ Палитра команд (Ctrl+K)",
-      en: "⌘ Command Palette (Ctrl+K)",
+      ru: "Палитра команд (Ctrl+K)",
+      en: "Command Palette (Ctrl+K)",
+      icon: ic(Command),
     },
     {
       id: "hotkeys",
-      ru: "⌨ Шпаргалка горячих клавиш (F1)",
-      en: "⌨ Keyboard Shortcuts (F1)",
+      ru: "Шпаргалка горячих клавиш (F1)",
+      en: "Keyboard Shortcuts (F1)",
+      icon: ic(Keyboard),
     },
   ];
 
@@ -134,7 +173,7 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
             </div>
           </div>
           <button type="button" className="om-mini-btn" aria-label="Закрыть" onClick={onClose}>
-            ✕
+            <X size={14} strokeWidth={1.75} />
           </button>
         </div>
 
@@ -153,7 +192,8 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
                   className="om-qs-btn"
                   onClick={() => run(w.id)}
                 >
-                  {lang === "en" ? w.en : w.ru}
+                  {w.icon}
+                  <span>{lang === "en" ? w.en : w.ru}</span>
                 </button>
               ))}
             </div>
@@ -173,7 +213,8 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
                   className="om-qs-btn"
                   onClick={() => run(a.id)}
                 >
-                  {lang === "en" ? a.en : a.ru}
+                  {a.icon}
+                  <span>{lang === "en" ? a.en : a.ru}</span>
                 </button>
               ))}
             </div>
@@ -193,7 +234,8 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
                   className="om-qs-btn"
                   onClick={() => run(lib.id)}
                 >
-                  {lang === "en" ? lib.en : lib.ru}
+                  {lib.icon}
+                  <span>{lang === "en" ? lib.en : lib.ru}</span>
                 </button>
               ))}
             </div>

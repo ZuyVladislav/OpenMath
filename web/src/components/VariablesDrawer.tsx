@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { Check, FileText } from "lucide-react";
 import { useI18n } from "../i18n";
 import { formatDisplayNumber, type NumberFormatMode } from "../numberFormat";
 import type { Region } from "../types";
@@ -190,7 +191,17 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
             title="Скопировать таблицу переменных в Markdown"
             onClick={handleCopyMarkdown}
           >
-            {mdCopied ? "✓ MD" : "📋 Markdown"}
+            {mdCopied ? (
+              <>
+                <Check size={12} strokeWidth={1.9} />
+                <span>MD</span>
+              </>
+            ) : (
+              <>
+                <FileText size={12} strokeWidth={1.75} />
+                <span>Markdown</span>
+              </>
+            )}
           </button>
           <button
             type="button"
