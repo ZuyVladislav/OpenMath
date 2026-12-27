@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://openmath.dev/schemas/omath.schema.json",
   "$defs": {
     "EvalResult": {
       "description": "Evaluation output attached to a region after reactive calculation.",
@@ -443,6 +442,31 @@
             "type": "string"
           },
           "title": "Column Units",
+          "type": "array"
+        },
+        "excel_xlsx_b64": {
+          "default": "",
+          "title": "Excel Xlsx B64",
+          "type": "string"
+        },
+        "excel_inputs": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "title": "Excel Inputs",
+          "type": "array"
+        },
+        "excel_outputs": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "title": "Excel Outputs",
           "type": "array"
         },
         "plot_type": {

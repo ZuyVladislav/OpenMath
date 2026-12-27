@@ -866,6 +866,92 @@
         }
       }
     },
+    "/api/table/parse-clipboard": {
+      "post": {
+        "summary": "Api Table Parse Clipboard",
+        "operationId": "api_table_parse_clipboard_api_table_parse_clipboard_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Table Parse Clipboard Api Table Parse Clipboard Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/table/format-clipboard": {
+      "post": {
+        "summary": "Api Table Format Clipboard",
+        "operationId": "api_table_format_clipboard_api_table_format_clipboard_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Api Table Format Clipboard Api Table Format Clipboard Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/import/smath": {
       "post": {
         "summary": "Api Import Smath",
@@ -4623,6 +4709,31 @@
             },
             "type": "array",
             "title": "Column Units"
+          },
+          "excel_xlsx_b64": {
+            "type": "string",
+            "title": "Excel Xlsx B64",
+            "default": ""
+          },
+          "excel_inputs": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Excel Inputs"
+          },
+          "excel_outputs": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Excel Outputs"
           },
           "plot_type": {
             "type": "string",

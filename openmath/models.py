@@ -92,6 +92,11 @@ class Region(BaseModel):
     rows: list[list[Any]] = Field(default_factory=list)
     column_units: list[str] = Field(default_factory=list)
 
+    # Embedded ExcelComponent (.xlsx) bindings
+    excel_xlsx_b64: str = ""
+    excel_inputs: list[dict[str, str]] = Field(default_factory=list)
+    excel_outputs: list[dict[str, str]] = Field(default_factory=list)
+
     # Plot region fields
     plot_type: Literal[
         "xy", "contour", "surface3d", "quiver", "polar", "histogram", "truss2d", "tornado", "mesh2d", "truss3d"

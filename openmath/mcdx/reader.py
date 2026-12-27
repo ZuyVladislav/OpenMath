@@ -1194,9 +1194,13 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         except Exception:
                             rows_xl = []
 
-                # Extract cached ExcelComponent output assignments (e.g. `σc := excel["A1:A10"]`)
+                # Extract embedded ExcelComponent input/output bindings + optional live recalculation payload
                 emitted_outputs = 0
+                excel_inputs: list[dict[str, str]] = []
+                excel_outputs: list[dict[str, str]] = []
                 if xlsx_bytes is not None:
+                    import base64 as _b64
+
                     for sub_i, m_sub in enumerate(ex_el.xpath(".//*[local-name()='math']")):
                         m_ch = list(m_sub)
                         if not m_ch or localname(m_ch[0].tag) not in ("define", "globalDefine"):
@@ -1205,11 +1209,34 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         if ":=" not in expr_sub:
                             continue
                         lhs_sub, rhs_sub = [p.strip() for p in expr_sub.split(":=", 1)]
-                        # Skip input assignments into excel["..."]
-                        if lhs_sub.lower().startswith("excel["):
+                        # Collect input assignments into excel["..."]
+                        m_in = re.match(r'^excel\["([^"]+)"\]$', lhs_sub, flags=re.IGNORECASE)
+                        if m_in:
+                            spec = m_in.group(1).strip()
+                            sh_in, cell_in = (spec.split("!", 1) if "!" in spec else ("", spec))
+                            excel_inputs.append(
+                                {
+                                    "sheet": sh_in.strip().strip("'\""),
+                                    "cell": cell_in.strip(),
+                                    "expr": rhs_sub,
+                                    "unit": _extract_unit_override(m_sub) or "",
+                                }
+                            )
                             continue
                         if "excel[" not in rhs_sub.lower():
                             continue
+                        m_out = re.match(r'^excel\["([^"]+)"\]$', rhs_sub, flags=re.IGNORECASE)
+                        if m_out:
+                            spec_o = m_out.group(1).strip()
+                            sh_o, rng_o = (spec_o.split("!", 1) if "!" in spec_o else ("", spec_o))
+                            excel_outputs.append(
+                                {
+                                    "name": lhs_sub,
+                                    "sheet": sh_o.strip().strip("'\""),
+                                    "cell_range": rng_o.strip(),
+                                    "unit": _extract_unit_override(m_sub) or "",
+                                }
+                            )
 
                         def _sub_excel_ref(match: re.Match[str]) -> str:
                             raw_spec = match.group(1).strip()
@@ -1250,7 +1277,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             rhs_sub,
                             flags=re.IGNORECASE,
                         )
-                        if resolved_rhs != rhs_sub:
+                        if resolved_rhs != rhs_sub and not excel_inputs:
                             full_expr = f"{lhs_sub} := {resolved_rhs}"
                             res_ref_sub = m_sub.get("resultRef")
                             cached_sub = None
@@ -1274,7 +1301,31 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             )
                             emitted_outputs += 1
 
+                    # If the component has live inputs bound to worksheet variables, emit reactive table region
+                    if excel_inputs and excel_outputs:
+                        hdrs = [str(c) for c in rows_xl[0]] if rows_xl else ["Col1"]
+                        body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
+                        regions.append(
+                            Region(
+                                id=f"r{rid_attr}",
+                                kind="table",
+                                page=page_num,
+                                x=x_mm,
+                                y=y_mm,
+                                width=max(w_mm, 120.0),
+                                table_name=ex_el.get("name") or f"Excel_{rid_attr}",
+                                headers=hdrs,
+                                rows=body_rows,
+                                excel_xlsx_b64=_b64.b64encode(xlsx_bytes).decode("ascii"),
+                                excel_inputs=excel_inputs,
+                                excel_outputs=excel_outputs,
+                            )
+                        )
+                        emitted_outputs += 1
+
                 if emitted_outputs == 0:
+                    import base64 as _b64
+
                     hdrs = [str(c) for c in rows_xl[0]] if rows_xl else ["Col1"]
                     body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
                     regions.append(
@@ -1288,6 +1339,9 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             table_name=ex_el.get("name") or f"Excel_{rid_attr}",
                             headers=hdrs,
                             rows=body_rows,
+                            excel_xlsx_b64=_b64.b64encode(xlsx_bytes).decode("ascii") if xlsx_bytes is not None else "",
+                            excel_inputs=excel_inputs,
+                            excel_outputs=excel_outputs,
                         )
                     )
                 continue

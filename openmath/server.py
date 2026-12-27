@@ -437,6 +437,26 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse table file: {exc}") from exc
 
+    @app.post("/api/table/parse-clipboard")
+    async def api_table_parse_clipboard(payload: dict[str, Any]) -> dict[str, Any]:
+        from openmath.engine.excel_component import parse_clipboard_table
+
+        return parse_clipboard_table(
+            text=str(payload.get("text") or ""),
+            html_text=str(payload.get("html") or ""),
+        )
+
+    @app.post("/api/table/format-clipboard")
+    async def api_table_format_clipboard(payload: dict[str, Any]) -> dict[str, str]:
+        from openmath.engine.excel_component import format_table_clipboard
+
+        return format_table_clipboard(
+            headers=[str(h) for h in (payload.get("headers") or [])],
+            rows=list(payload.get("rows") or []),
+            column_units=[str(u) for u in (payload.get("column_units") or [])],
+            include_units_in_header=bool(payload.get("include_units_in_header", True)),
+        )
+
     @app.post("/api/import/smath", response_model=Worksheet)
     async def api_import_smath(file: UploadFile = File(...)) -> Worksheet:
         data = await file.read()
