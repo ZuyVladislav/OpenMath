@@ -73,6 +73,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `openmath cad stl <shaft\|ibeam\|flange\|plate\|spur_gear\|pressure_vessel> [--sheet <sheet>] [--set ...] [--binary] [--segments 32] -o <out.stl>` | Export watertight ASCII or Binary 3D STL meshes with verified unit normals and volume. |
 | `openmath cad table <sheet> --format <solidworks\|inventor\|tflex> [--vars ...] -o <out>` | Export parametric CAD tables for SolidWorks (`.txt`/`.xlsx`), Autodesk Inventor (`.xml`), or T-FLEX CAD (`.txt`). |
 | `openmath cad step-macro <shaft\|ibeam\|flange\|plate> [--sheet <sheet>] [--set ...] [--step-out ...] -o <out.FCMacro>` | Generate headless FreeCAD B-Rep `.FCMacro` scripts exporting STEP AP214 geometry. |
+| `openmath cad kompas-export <sheet> -o <out.csv\|out.xlsx> [--format csv\|xlsx] [--vars ...] [--role all] [--unit ...] [--unit-lang ru\|en]` | Export worksheet parameters as a KOMPAS-3D external variables table (`.csv` UTF-8 BOM or monochrome `.xlsx`) with units and comments. |
+| `openmath cad kompas-import <sheet> -s <vars.csv\|vars.xlsx> [-o <out.omath.json>] [--only-inputs] [--add-missing]` | Import a KOMPAS-3D external variables table (`.csv`/`.xlsx`) back into a worksheet, preserving units/comments, and recalculate. |
 
 ## 2. REST API Endpoints (58 Endpoints)
 
@@ -143,6 +145,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/cad/openscad` | Generate parametric `.scad` 3D scripts. |
 | `POST /api/cad/stl` | Generate watertight 3D STL meshes (`shaft`, `ibeam`, `flange`, `plate`, `spur_gear`, `pressure_vessel`). |
 | `POST /api/cad/table` | Export SolidWorks (`.txt`/`.xlsx`), Inventor (`.xml`), or T-FLEX (`.txt`) tables. |
+| `POST /api/cad/kompas/table/export` | Export worksheet parameters as a KOMPAS-3D external variables table (`.csv` UTF-8 BOM or monochrome `.xlsx`). |
+| `POST /api/cad/kompas/table/import` | Import a KOMPAS-3D external variables table (`.csv`/`.xlsx`, multipart upload) into a worksheet and recalculate. |
 
 ## 3. MCP Server (`POST /mcp` and `openmath-mcp` stdio — 18 Tools)
 

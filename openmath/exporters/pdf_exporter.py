@@ -4,6 +4,7 @@ optional GOST 2.104-2006 frame & title block, vector 2D plots, and clean monochr
 
 from __future__ import annotations
 
+import io
 import math
 import os
 import pathlib
@@ -263,6 +264,29 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
     if region.result and region.result.plot_grid:
         g = region.result.plot_grid
         gtype = g.get("type")
+
+        # --- 2D FEM Continuum (`mesh2d`) & 3D Frame/Truss (`truss3d`) ---
+        if gtype in ("mesh2d", "truss3d") and region.result.plot_svg:
+            from reportlab.lib.utils import ImageReader
+
+            from openmath.exporters.docx_exporter import _rasterize_plot_svg_png
+
+            png_bytes = _rasterize_plot_svg_png(region.result.plot_svg, scale=2.5)
+            if png_bytes:
+                c.saveState()
+                y_bot = y_top - h
+                c.drawImage(
+                    ImageReader(io.BytesIO(png_bytes)),
+                    x,
+                    y_bot,
+                    width=w,
+                    height=h,
+                    preserveAspectRatio=True,
+                    anchor="c",
+                    mask="auto",
+                )
+                c.restoreState()
+            return
 
         # --- 2D FEM Truss plot ---
         if gtype == "truss2d":

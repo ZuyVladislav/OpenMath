@@ -2063,6 +2063,92 @@
         }
       }
     },
+    "/api/cad/kompas/table/export": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Kompas Table Export",
+        "description": "Export worksheet parameters as a KOMPAS-3D external variables table (.csv or .xlsx).",
+        "operationId": "api_cad_kompas_table_export_api_cad_kompas_table_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadKompasTableExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Cad Kompas Table Export Api Cad Kompas Table Export Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cad/kompas/table/import": {
+      "post": {
+        "tags": [
+          "cad"
+        ],
+        "summary": "Api Cad Kompas Table Import",
+        "description": "Import a KOMPAS-3D external variables table (.csv or .xlsx) into a worksheet and recalculate.",
+        "operationId": "api_cad_kompas_table_import_api_cad_kompas_table_import_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_cad_kompas_table_import_api_cad_kompas_table_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Cad Kompas Table Import Api Cad Kompas Table Import Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cad/table": {
       "post": {
         "tags": [
@@ -2397,6 +2483,41 @@
           "file"
         ],
         "title": "Body_api_cad_inspect_api_cad_inspect_post"
+      },
+      "Body_api_cad_kompas_table_import_api_cad_kompas_table_import_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "worksheet_json": {
+            "type": "string",
+            "title": "Worksheet Json"
+          },
+          "only_inputs": {
+            "type": "boolean",
+            "title": "Only Inputs",
+            "default": false
+          },
+          "add_missing": {
+            "type": "boolean",
+            "title": "Add Missing",
+            "default": false
+          },
+          "recalculate": {
+            "type": "boolean",
+            "title": "Recalculate",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "worksheet_json"
+        ],
+        "title": "Body_api_cad_kompas_table_import_api_cad_kompas_table_import_post"
       },
       "Body_api_import_csv_api_import_csv_post": {
         "properties": {
@@ -2942,6 +3063,93 @@
           "worksheet"
         ],
         "title": "CadImportRequest"
+      },
+      "CadKompasTableExportRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "file_format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "title": "File Format",
+            "default": "csv"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "output",
+              "input",
+              "all"
+            ],
+            "title": "Role",
+            "default": "all"
+          },
+          "unit_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Map"
+          },
+          "unit_lang": {
+            "type": "string",
+            "enum": [
+              "ru",
+              "en"
+            ],
+            "title": "Unit Lang",
+            "default": "ru"
+          },
+          "convert_to_cad_units": {
+            "type": "boolean",
+            "title": "Convert To Cad Units",
+            "default": true
+          },
+          "decimal_comma": {
+            "type": "boolean",
+            "title": "Decimal Comma",
+            "default": false
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "file",
+              "json"
+            ],
+            "title": "Response Format",
+            "default": "file"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet"
+        ],
+        "title": "CadKompasTableExportRequest"
       },
       "CadOpenScadRequest": {
         "properties": {
@@ -4362,6 +4570,11 @@
               }
             ],
             "title": "Alias Role"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment",
+            "default": ""
           },
           "show_substitution": {
             "type": "boolean",

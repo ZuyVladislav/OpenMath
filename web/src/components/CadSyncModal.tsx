@@ -4,12 +4,14 @@ import {
   downloadCadOpenScad,
   downloadCadStepMacro,
   downloadCadTable,
+  downloadKompasTable,
   exportWorksheetToCad,
   fetchCadDoctor,
   fetchCadStlPreview,
   fetchCadTemplates,
   generateCadTemplate,
   importCadToWorksheet,
+  importKompasTable,
   inspectCadFile,
   type CadDxfKind,
   type CadStlKind,
@@ -444,6 +446,43 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
     }
   };
 
+  const kompasFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportKompasTable = async (fileFormat: "csv" | "xlsx") => {
+    setError(null);
+    setBusy(true);
+    try {
+      const fname = await downloadKompasTable(filteredWorksheetForCad, fileFormat);
+      setStatusMsg(`Экспортирована таблица внешних переменных КОМПАС-3D: ${fname}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportKompasFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await importKompasTable(worksheet, file, {
+        onlyInputs,
+        addMissing: false,
+      });
+      const r = res.report;
+      const summary = `КОМПАС-3D импорт (${file.name}): обновлено ${r.updated.length}, пропущено ${r.skipped.length}`;
+      onApplyWorksheet(res.worksheet, summary);
+      setStatusMsg(summary);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
       <div
@@ -574,6 +613,45 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
                     Скачать .FCMacro
                   </button>
                 )}
+              </div>
+            </div>
+
+            <div className="om-cad-actions" aria-label="Таблица внешних переменных КОМПАС-3D">
+              <span className="om-inline-field" style={{ fontWeight: 600 }}>
+                КОМПАС-3D (таблица переменных):
+              </span>
+              <div className="om-batch-btns">
+                <button
+                  type="button"
+                  className="om-btn"
+                  disabled={busy}
+                  onClick={() => void handleExportKompasTable("csv")}
+                >
+                  ↓ КОМПАС .csv
+                </button>
+                <button
+                  type="button"
+                  className="om-btn"
+                  disabled={busy}
+                  onClick={() => void handleExportKompasTable("xlsx")}
+                >
+                  ↓ КОМПАС .xlsx
+                </button>
+                <button
+                  type="button"
+                  className="om-btn"
+                  disabled={busy}
+                  onClick={() => kompasFileInputRef.current?.click()}
+                >
+                  ↑ Импорт КОМПАС (.csv/.xlsx)
+                </button>
+                <input
+                  ref={kompasFileInputRef}
+                  type="file"
+                  accept=".csv,.xlsx"
+                  style={{ display: "none" }}
+                  onChange={(e) => void handleImportKompasFile(e)}
+                />
               </div>
             </div>
 

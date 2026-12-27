@@ -470,7 +470,14 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
             return float(val.to(f_unit).magnitude)
         return float(val)
 
-    res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=8, epsabs=1e-3, epsrel=1e-3)
+    # 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for speed inside nested loops
+    i16 = half * float(sum(_GL16_W[k] * _f_scalar(mid + half * float(_GL16_X[k])) for k in range(16)))
+    i32 = half * float(sum(_GL32_W[k] * _f_scalar(mid + half * float(_GL32_X[k])) for k in range(32)))
+    scale = max(1e-12, abs(i32))
+    if abs(i32 - i16) / scale <= 5e-3:
+        res_val = i32
+    else:
+        res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=12, epsabs=1e-4, epsrel=1e-4)
 
     if f_unit is not None and x_unit is not None:
         return ureg.Quantity(float(res_val), f_unit * x_unit)

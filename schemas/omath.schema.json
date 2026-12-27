@@ -240,6 +240,17 @@
           "title": "Precision",
           "type": "integer"
         },
+        "number_format": {
+          "default": "general",
+          "enum": [
+            "general",
+            "fixed",
+            "scientific",
+            "engineering"
+          ],
+          "title": "Number Format",
+          "type": "string"
+        },
         "origin": {
           "default": 0,
           "title": "Origin",
@@ -263,6 +274,11 @@
         "show_page_numbers": {
           "default": true,
           "title": "Show Page Numbers",
+          "type": "boolean"
+        },
+        "include_title_page": {
+          "default": false,
+          "title": "Include Title Page",
           "type": "boolean"
         }
       },
@@ -375,6 +391,11 @@
           ],
           "default": null,
           "title": "Alias Role"
+        },
+        "comment": {
+          "default": "",
+          "title": "Comment",
+          "type": "string"
         },
         "show_substitution": {
           "default": true,

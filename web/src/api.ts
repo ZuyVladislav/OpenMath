@@ -823,6 +823,66 @@ export async function downloadCadTable(
   return fname;
 }
 
+export async function downloadKompasTable(
+  worksheet: Worksheet,
+  fileFormat: "csv" | "xlsx"
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/cad/kompas/table/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      worksheet,
+      file_format: fileFormat,
+      role: "all",
+      unit_lang: "ru",
+      convert_to_cad_units: true,
+      response_format: "file",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const fname = `OpenMath KOMPAS.${fileFormat}`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  a.click();
+  URL.revokeObjectURL(url);
+  return fname;
+}
+
+export async function importKompasTable(
+  worksheet: Worksheet,
+  file: File,
+  options?: { onlyInputs?: boolean; addMissing?: boolean }
+): Promise<{
+  report: {
+    parsed_count: number;
+    updated: string[];
+    added: string[];
+    skipped: string[];
+    warnings: string[];
+  };
+  worksheet: Worksheet;
+}> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("worksheet_json", JSON.stringify(worksheet));
+  fd.append("only_inputs", options?.onlyInputs ? "true" : "false");
+  fd.append("add_missing", options?.addMissing ? "true" : "false");
+  fd.append("recalculate", "true");
+  const res = await fetch(`${API_BASE}/api/cad/kompas/table/import`, {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  return res.json();
+}
+
 function buildFallbackDesignChecks(worksheet: Worksheet): DesignChecksReport {
   const checks: DesignCheckItem[] = [];
   const ineqRe = /(<=|>=|≤|≥|<|>)/;

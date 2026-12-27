@@ -79,6 +79,7 @@ class Region(BaseModel):
     result_unit: str = ""  # Target display unit (unitOverride in Mathcad)
     alias: str | None = None  # Mathcad Input/Output automation alias
     alias_role: Literal["input", "output"] | None = None
+    comment: str = ""  # Optional engineering parameter comment (e.g. KOMPAS-3D table)
     show_substitution: bool = True  # Handcalcs-style numeric substitution
 
     # Text region fields
