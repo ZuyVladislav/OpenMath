@@ -908,6 +908,7 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
     constraints: list[str] = []
     targets: list[str] = []
     target_units: dict[str, str] = {}
+    solve_alias: str | None = None
     mode = "find"
     func_name = ""
     func_params: list[str] = []
@@ -940,13 +941,39 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
                 if fm:
                     func_name = fm.group(1)
                     func_params = [p.strip() for p in fm.group(2).split(",") if p.strip()]
-            # Extract target variable names inside Find(x, y)
-            m = _re.search(r"(?:find|minimize|maximize)\s*\(([^)]+)\)", expr, _re.IGNORECASE)
+                elif _re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", lhs_s):
+                    solve_alias = lhs_s
+            # Extract target variable names inside Find(x, y) (supporting __om_unit__("V") wrappers)
+            m = _re.search(r"(?:find|minimize|maximize)\s*\((.+)\)\s*$", expr, _re.IGNORECASE)
             if m:
-                t_list = [t.strip() for t in m.group(1).split(",") if t.strip()]
-                targets.extend(t_list)
-                if uo and len(t_list) == 1:
-                    target_units[t_list[0]] = uo
+                raw_args = m.group(1).strip()
+                # Split by top-level commas respecting nested parens
+                t_list: list[str] = []
+                depth_p = 0
+                buf_p: list[str] = []
+                for ch in raw_args:
+                    if ch == "(":
+                        depth_p += 1
+                    elif ch == ")":
+                        depth_p -= 1
+                    if ch == "," and depth_p == 0:
+                        tok = "".join(buf_p).strip()
+                        if tok:
+                            t_list.append(tok)
+                        buf_p = []
+                    else:
+                        buf_p.append(ch)
+                if buf_p:
+                    tok = "".join(buf_p).strip()
+                    if tok:
+                        t_list.append(tok)
+                cleaned_t: list[str] = []
+                for tok in t_list:
+                    um = _re.match(r'^__om_unit__\("([^"]+)"\)$', tok)
+                    cleaned_t.append(um.group(1) if um else tok)
+                targets.extend(cleaned_t)
+                if uo and len(cleaned_t) == 1:
+                    target_units[cleaned_t[0]] = uo
 
     if not targets:
         targets = list(guesses.keys())
@@ -958,6 +985,7 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         x=x_mm,
         y=y_mm,
         width=w_mm,
+        alias=locals().get("solve_alias"),
         solve_mode=mode,  # type: ignore[arg-type]
         solve_func_name=func_name,
         solve_func_params=func_params,
