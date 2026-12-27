@@ -116,6 +116,7 @@ def _sanitize_var_name(name: str) -> str:
     out = out.replace(";", "_sc_").replace(",", "_cm_")
     out = out.replace("°", "_deg_").replace("?", "_q_")
     out = out.replace("·", "_").replace("⋅", "_")
+    out = out.replace("¥", "_inf")
     out = re.sub(r"\s+", "_", out)
     if out == "if":
         return "if_cond"
