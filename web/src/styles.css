@@ -34,88 +34,468 @@ body,
   overflow: hidden;
 }
 
-/* Ribbon */
+/* Ribbon — Native PTC Mathcad Prime 10 / Win11 Fluent 2-level Ribbon (~30px tabs + ~68px bar) */
 .om-ribbon {
   background: #ffffff;
-  border-bottom: 1px solid #d1d5db;
-  z-index: 20;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  border-bottom: 1px solid #cfd5de;
+  z-index: 30;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  flex-shrink: 0;
+  user-select: none;
 }
 
-.om-ribbon-top {
+.om-ribbon-tabs {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px 6px;
-  padding: 3px 10px;
-  min-height: 30px;
-  background: #f3f4f6;
-  border-bottom: 1px solid #e5e7eb;
-  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 8px;
+  height: 30px;
+  background: #f3f5f8;
+  border-bottom: 1px solid #d4d9e2;
+  flex-wrap: nowrap;
+  overflow: visible;
 }
 
-.om-brand {
+.om-qat {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 190px;
-  flex: 1 1 220px;
-  overflow: hidden;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .om-logo {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
   flex-shrink: 0;
   border: 1.5px solid #0067c0;
   color: #0067c0;
   background: #ffffff;
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13px;
   border-radius: 2px;
+}
+
+.om-qat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334155;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.om-qat-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.om-qat-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.om-qat-btn-active {
+  background: #dbeafe;
+  color: #005a9e;
+  border-color: #93c5fd;
+}
+
+.om-qat-lang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.om-qat-lang:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.om-qat-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background: #d0d5dd;
+  margin: 0 5px;
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.om-tab-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.om-tab {
+  font-size: 11.5px;
+  font-weight: 500;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: #334155;
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 3px 3px 0 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.om-tab:hover {
+  background: #e7ebf2;
+  color: #0f172a;
+}
+
+.om-tab-file {
+  background: #0067c0;
+  color: #ffffff;
+  font-weight: 600;
+  margin-right: 3px;
+}
+
+.om-tab-file:hover {
+  background: #0055a0;
+  color: #ffffff;
+}
+
+.om-tab-active {
+  background: #ffffff;
+  color: #0067c0;
+  font-weight: 600;
+  border-color: #d4d9e2;
+  border-top: 2px solid #0067c0;
+  margin-bottom: -1px;
+  height: 27px;
+}
+
+.om-tab-file.om-tab-active {
+  background: #ffffff;
+  color: #0067c0;
+}
+
+.om-tabs-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .om-title-input {
   border: 1px solid transparent;
   padding: 2px 6px;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
-  width: 100%;
-  min-width: 120px;
-  max-width: none;
-  color: #111827;
+  width: clamp(130px, 16vw, 240px);
+  min-width: 110px;
+  color: #1e293b;
   background: transparent;
   text-overflow: ellipsis;
+  border-radius: 3px;
+}
+
+.om-title-input:hover {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: #d0d5dd;
 }
 
 .om-title-input:focus {
   outline: none;
   border-color: #0067c0;
   background: #ffffff;
+  width: clamp(180px, 22vw, 310px);
 }
 
-.om-top-actions {
+/* Level 2: Ribbon Working Bar (~68px, single row, named groups + vertical separators) */
+.om-ribbon-bar {
   display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 2px 8px 1px 8px;
+  height: 68px;
+  background: #ffffff;
+  gap: 0;
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+
+.om-rgroup {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  height: 64px;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.om-rgroup-body {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 50px;
+}
+
+.om-rgroup-label {
+  height: 13px;
+  line-height: 13px;
+  font-size: 9.5px;
+  color: #64748b;
+  text-align: center;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+.om-rgroup-sep {
+  display: inline-block;
+  width: 1px;
+  height: 54px;
+  background: #e2e8f0;
+  margin: 4px 3px 0 3px;
+  flex-shrink: 0;
+}
+
+.om-rbtn-lg {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 46px;
+  height: 49px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #1e293b;
+  font-size: 10.5px;
+  line-height: 1.1;
+  text-align: center;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.om-rbtn-lg svg {
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.om-rbtn-lg:hover:not(:disabled) {
+  background: #eef4fb;
+  border-color: #c2d7ef;
+  color: #0b3c75;
+}
+
+.om-rbtn-lg:hover:not(:disabled) svg {
+  color: #0067c0;
+}
+
+.om-rbtn-caret {
+  display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex-wrap: wrap;
-  flex-shrink: 1;
 }
 
-.om-top-actions .om-select {
-  max-width: 122px;
-  padding: 2px 4px;
+.om-rstack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  height: 49px;
+}
+
+.om-rstack-2 {
+  gap: 3px;
+}
+
+.om-rstack-3 {
+  gap: 1px;
+}
+
+.om-rbtn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #1e293b;
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.om-rstack-3 .om-rbtn-sm {
+  height: 16px;
   font-size: 10.5px;
+  padding: 0 5px;
+}
+
+.om-rbtn-sm svg {
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.om-rbtn-sm:hover:not(:disabled) {
+  background: #eef4fb;
+  border-color: #c2d7ef;
+  color: #0b3c75;
+}
+
+.om-rbtn-sm:hover:not(:disabled) svg {
+  color: #0067c0;
+}
+
+.om-rbtn-sm:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.om-rselect {
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11px;
+  border-radius: 2px;
+  max-width: 138px;
+  cursor: pointer;
+}
+
+.om-rselect-sm {
+  max-width: 72px;
+}
+
+.om-rfield {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.om-rinput {
+  height: 21px;
+  width: 132px;
+  padding: 1px 5px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11px;
+  border-radius: 2px;
+}
+
+.om-rinput-sm {
+  width: 96px;
+}
+
+.om-rinput-xs {
+  height: 15px;
+  width: 112px;
+  font-size: 10px;
+  padding: 0 4px;
+}
+
+/* Function catalog trigger compact inside 2-row Ribbon stack */
+.om-rstack .om-fn-wrap {
+  display: flex;
+}
+
+.om-rstack .om-fn-trigger {
+  height: 22px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  max-width: 138px;
+  width: 100%;
+  justify-content: space-between;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 2px;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.om-top-actions .om-btn {
-  padding: 2px 5px;
-  font-size: 10.5px;
+/* Wizards Dropdown Popover (2-column Win11 Fluent Grid) */
+.om-wizards-wrap {
+  position: relative;
+  display: flex;
+}
+
+.om-wizards-popover {
+  position: absolute;
+  top: 52px;
+  left: 0;
+  width: 296px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  z-index: 80;
+}
+
+.om-wiz-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #1e293b;
+  font-size: 11.5px;
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
   white-space: nowrap;
+}
+
+.om-wiz-item svg {
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.om-wiz-item:hover {
+  background: #eef4fb;
+  border-color: #c2d7ef;
+  color: #0b3c75;
+}
+
+.om-wiz-item:hover svg {
+  color: #0067c0;
 }
 
 .om-select,
@@ -158,72 +538,13 @@ body,
 }
 
 .om-btn-primary {
-  background: #111827;
+  background: #0067c0;
   color: #ffffff;
-  border-color: #111827;
+  border-color: #0067c0;
 }
 
 .om-btn-primary:hover {
-  background: #1f2937;
-}
-
-.om-ribbon-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 10px;
-  min-height: 26px;
-  background: #f3f4f6;
-  border-bottom: 1px solid #d1d5db;
-  flex-wrap: wrap;
-}
-
-.om-tab {
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-bottom: none;
-  background: transparent;
-  color: #4b5563;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.om-tab:hover {
-  color: #111827;
-}
-
-.om-tab-active {
-  background: #ffffff;
-  color: #0067c0;
-  font-weight: 600;
-  border-color: #d1d5db;
-  border-top: 2px solid #0067c0;
-  border-radius: 2px 2px 0 0;
-  margin-bottom: -1px;
-}
-
-.om-tabs-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 0;
-  flex-wrap: wrap;
-  flex-shrink: 1;
-}
-
-.om-tabs-right .om-tool {
-  font-size: 10.5px;
-  padding: 2px 5px;
-  border-color: transparent;
-  background: transparent;
-}
-
-.om-tabs-right .om-tool:hover {
-  background: #e5e7eb;
-  border-color: #d1d5db;
+  background: #0055a0;
 }
 
 .om-inline-field {
@@ -234,48 +555,21 @@ body,
   color: #4b5563;
 }
 
-.om-ribbon-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 3px 10px;
-  min-height: 32px;
-  background: #ffffff;
-  gap: 4px 6px;
-  flex-wrap: wrap;
-}
-
-.om-tool-group {
-  display: flex;
-  align-items: center;
-  gap: 2px 3px;
-  flex-wrap: wrap;
-}
-
-.om-ribbon-bar .om-tool {
-  font-size: 11.5px;
-  padding: 3px 7px;
-  white-space: nowrap;
-  border-color: transparent;
-  background: transparent;
-}
-
-.om-ribbon-bar .om-tool:hover {
-  background: #f0f4f9;
-  border-color: #c5d4e8;
-}
-
 .om-tool-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  border-color: #93c5fd !important;
+  background: #eff6ff !important;
+  color: #005a9e !important;
   font-weight: 600;
 }
 
+.om-tool-active svg {
+  color: #0067c0 !important;
+}
+
 .om-status {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
-  margin-left: 8px;
+  margin-left: 6px;
 }
 
 /* Main workspace */
@@ -285,26 +579,89 @@ body,
   min-height: 0;
 }
 
-/* Left Palette — clean, compact Mathcad Prime panel */
+/* Left Palette — clean, collapsible Mathcad Prime / Win11 Fluent panel */
 .om-palette {
-  width: 186px;
-  background: #f8f9fb;
-  border-right: 1px solid #d8dee4;
-  padding: 8px;
+  width: 174px;
+  background: #f6f7f9;
+  border-right: 1px solid #d4d9e2;
+  padding: 6px 7px;
   overflow-y: auto;
   flex-shrink: 0;
 }
 
+.om-palette-collapsed {
+  width: 28px;
+  padding: 6px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.om-palette-head {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+
+.om-palette-head .om-palette-tabs {
+  flex: 1;
+  margin-bottom: 0;
+  display: flex;
+  gap: 2px;
+  background: #e9edf3;
+  padding: 2px;
+  border-radius: 3px;
+}
+
+.om-palette-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 3px 4px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.om-palette-tab-active {
+  background: #ffffff;
+  color: #0067c0;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.om-palette-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.om-palette-collapse-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
 .om-palette-section {
-  margin-bottom: 10px;
+  margin-bottom: 9px;
 }
 
 .om-palette-title {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #57606a;
+  color: #64748b;
   margin-bottom: 4px;
 }
 
@@ -337,14 +694,14 @@ body,
 
 .om-chip-unit {
   font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
-  color: #00008b;
+  color: #003399;
 }
 
 /* 2D A4 Canvas */
 .om-canvas-scroll {
   flex: 1;
   overflow: auto;
-  padding: 36px 28px 28px 42px;
+  padding: 34px 28px 28px 42px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -355,7 +712,7 @@ body,
   position: relative;
   background-color: #ffffff;
   border: 1px solid var(--border-page);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
   flex-shrink: 0;
 }
 
@@ -369,15 +726,15 @@ body,
   position: absolute;
   top: 2px;
   right: 10px;
-  font-size: 9px;
-  color: #9ca3af;
+  font-size: 8.5px;
+  color: #94a3b8;
   pointer-events: none;
 }
 
 /* 1-to-1 A4 GOST PDF print margin guide */
 .om-pdf-margin-guide {
   position: absolute;
-  border: 1px dashed rgba(107, 114, 128, 0.35);
+  border: 1px dashed rgba(148, 163, 184, 0.25);
   pointer-events: none;
   z-index: 0;
 }
@@ -387,20 +744,17 @@ body,
   bottom: 2px;
   right: 4px;
   font-size: 8px;
-  color: #9ca3af;
+  color: #94a3b8;
   letter-spacing: 0.02em;
   pointer-events: none;
 }
 
-/* GOST 2.104-2006 Frame */
+/* GOST 2.104-2006 Frame & Title Blocks (Form 2 = 55 mm on p.1, Form 2a = 15 mm on p.2+) */
 .om-gost-frame {
   position: absolute;
-  top: 19px;
-  right: 19px;
-  bottom: 19px;
-  left: 75px;
   border: 2px solid #000000;
   pointer-events: none;
+  z-index: 2;
 }
 
 .om-gost-stamp {
@@ -408,45 +762,201 @@ body,
   left: 0;
   right: 0;
   bottom: 0;
-  height: 56px;
   border-top: 1.5px solid #000000;
   display: flex;
   background: #ffffff;
-  font-size: 11px;
+  color: #000000;
+  font-family: "Times New Roman", "Segoe UI", serif;
+  font-size: 10px;
+  line-height: 1.15;
+  overflow: hidden;
 }
 
-.om-gost-col {
-  border-right: 1px solid #000000;
-  padding: 4px 6px;
+/* Form 2 (55 mm on page 1) */
+.om-gost-f2-left {
+  width: 246px;
+  flex-shrink: 0;
+  border-right: 1.5px solid #000000;
   display: flex;
   flex-direction: column;
-  justify-content: center;
 }
 
-.om-gost-col:last-child {
+.om-gost-f2-row {
+  flex: 1;
+  display: grid;
+  border-bottom: 1px solid #000000;
+}
+
+.om-gost-f2-row:last-child {
+  border-bottom: none;
+}
+
+.om-gost-f2-blank,
+.om-gost-f2-hdr {
+  grid-template-columns: 26px 38px 87px 57px 38px;
+}
+
+.om-gost-f2-hdr {
+  border-bottom: 1.5px solid #000000;
+  font-size: 8.5px;
+  font-weight: 600;
+}
+
+.om-gost-f2-sig {
+  grid-template-columns: 64px 87px 57px 38px;
+}
+
+.om-gost-f2-row > span {
+  border-right: 1px solid #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.om-gost-f2-row > span:last-child {
   border-right: none;
 }
 
-.om-gost-people {
-  width: 185px;
-  gap: 4px;
+.om-gost-role,
+.om-gost-name {
+  justify-content: flex-start !important;
+  padding-left: 4px !important;
+  font-size: 9px;
 }
 
-.om-gost-title {
+.om-gost-f2-main {
   flex: 1;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.om-gost-f2-code {
+  height: 57px;
+  border-bottom: 1.5px solid #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13.5px;
   font-weight: 700;
+  padding: 0 8px;
+}
+
+.om-gost-f2-lower {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.om-gost-f2-title {
+  flex: 1;
+  border-right: 1.5px solid #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   font-size: 13px;
+  font-weight: 700;
+  padding: 6px 8px;
 }
 
-.om-gost-code {
-  width: 140px;
-  text-align: center;
+.om-gost-f2-right {
+  width: 189px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-.om-gost-sheet {
-  width: 68px;
+.om-gost-f2-lit-hdr {
+  height: 19px;
+  display: grid;
+  grid-template-columns: 57px 57px 75px;
+  border-bottom: 1px solid #000000;
+  font-size: 8.5px;
+}
+
+.om-gost-f2-lit-val {
+  height: 38px;
+  display: grid;
+  grid-template-columns: 57px 57px 75px;
+  border-bottom: 1.5px solid #000000;
+  font-size: 12px;
+}
+
+.om-gost-f2-lit-hdr > span,
+.om-gost-f2-lit-val > span,
+.om-gost-f2-lit-val > strong {
+  border-right: 1px solid #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.om-gost-f2-lit-hdr > span:last-child,
+.om-gost-f2-lit-val > strong:last-child {
+  border-right: none;
+}
+
+.om-gost-f2-org {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
+  font-size: 10.5px;
+  padding: 4px 6px;
+}
+
+/* Form 2a (15 mm on pages 2+) */
+.om-gost-f2a-left {
+  width: 246px;
+  flex-shrink: 0;
+  border-right: 1.5px solid #000000;
+  display: flex;
+  flex-direction: column;
+}
+
+.om-gost-f2a-left .om-gost-f2-hdr {
+  border-bottom: none;
+}
+
+.om-gost-f2a-code {
+  flex: 1;
+  border-right: 1.5px solid #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.om-gost-f2a-sheet {
+  width: 57px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.om-gost-f2a-sheet-hdr {
+  height: 19px;
+  border-bottom: 1px solid #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+}
+
+.om-gost-f2a-sheet-val {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 /* Region container — Mathcad Prime 10 clean borderless sheet style */
@@ -652,10 +1162,28 @@ body,
   font-weight: 500;
 }
 
+.om-unit-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.om-unit-display {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
+  font-size: 14.5px;
+  color: #003399;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
 .om-inline-unit {
   font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
-  font-size: 14px;
-  color: #00008b;
+  font-size: 14.5px;
+  color: #003399;
   background: transparent;
   border: 1px dashed transparent;
   padding: 1px 4px;
@@ -663,9 +1191,30 @@ body,
   border-radius: 2px;
 }
 
+.om-inline-unit-masked {
+  color: transparent;
+  caret-color: #111827;
+}
+
+.om-inline-unit-masked:focus {
+  color: #003399;
+}
+
+.om-unit-wrap:focus-within .om-unit-display {
+  opacity: 0;
+}
+
+.om-unit-dimensionless .om-inline-unit {
+  width: 28px;
+}
+
+.om-unit-dimensionless .om-inline-unit:focus {
+  width: 64px;
+}
+
 .om-inline-unit::placeholder {
-  color: #00008b;
-  opacity: 0.78;
+  color: #003399;
+  opacity: 0.85;
 }
 
 .om-inline-unit:hover,
@@ -911,24 +1460,32 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 4px;
-  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 3px;
+  flex-wrap: nowrap;
 }
 
 .om-table-title-input {
   border: none;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12.5px;
   flex: 1;
-  min-width: 140px;
+  min-width: 90px;
+  background: transparent;
 }
 
 .om-table-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  gap: 2px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.om-table-actions .om-mini-btn {
+  font-size: 9.5px;
+  padding: 1px 4px;
+  white-space: nowrap;
 }
 
 .om-table-drop-active {
@@ -1122,17 +1679,22 @@ body,
 
 /* Error counter & navigation drawer */
 .om-error-pill {
-  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 4px 8px;
+  padding: 0 7px;
   border-radius: 3px;
   border: 1px solid var(--border-subtle);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .om-error-pill-ok {
   background: #ffffff;
-  color: #1e6b3a;
+  color: #166534;
   border-color: #bbf7d0;
 }
 
@@ -1350,21 +1912,30 @@ body,
   color: var(--text-muted);
 }
 
-/* Plot vector SVG toolbar */
+/* Plot vector SVG toolbar — unobtrusive until hover/focus */
 .om-plot-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 2px 4px;
-  border-bottom: 1px solid #e5e7eb;
+  padding: 1px 4px;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  opacity: 0.42;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.om-region:hover .om-plot-toolbar,
+.om-region-selected .om-plot-toolbar {
+  opacity: 1;
+  border-bottom-color: #e5e7eb;
   background: #ffffff;
 }
 
 .om-plot-type-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: #64748b;
 }
 
 /* Mathcad Program Editor snippets & line numbers */
@@ -2141,16 +2712,73 @@ body,
   border-color: #334155;
 }
 
-.om-theme-dark .om-ribbon-top,
-.om-theme-dark .om-ribbon-tabs,
-.om-theme-dark .om-ribbon-bar {
-  background: #111827;
+.om-theme-dark .om-ribbon-tabs {
+  background: #0f172a;
   border-color: #334155;
+}
+
+.om-theme-dark .om-ribbon-bar {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-tab {
+  color: #cbd5e1;
+}
+
+.om-theme-dark .om-tab:hover {
+  background: #1e293b;
+  color: #f8fafc;
 }
 
 .om-theme-dark .om-tab-active {
   background: #1e293b;
+  color: #60a5fa;
+  border-color: #334155;
+  border-top-color: #3b82f6;
+}
+
+.om-theme-dark .om-rgroup-sep,
+.om-theme-dark .om-qat-sep {
+  background: #334155;
+}
+
+.om-theme-dark .om-rgroup-label,
+.om-theme-dark .om-rfield {
+  color: #94a3b8;
+}
+
+.om-theme-dark .om-rbtn-lg,
+.om-theme-dark .om-rbtn-sm,
+.om-theme-dark .om-qat-btn,
+.om-theme-dark .om-qat-lang,
+.om-theme-dark .om-wiz-item {
+  color: #e2e8f0;
+}
+
+.om-theme-dark .om-rbtn-lg svg,
+.om-theme-dark .om-rbtn-sm svg,
+.om-theme-dark .om-qat-btn svg,
+.om-theme-dark .om-wiz-item svg {
+  color: #94a3b8;
+}
+
+.om-theme-dark .om-rbtn-lg:hover:not(:disabled),
+.om-theme-dark .om-rbtn-sm:hover:not(:disabled),
+.om-theme-dark .om-qat-btn:hover:not(:disabled),
+.om-theme-dark .om-qat-lang:hover,
+.om-theme-dark .om-wiz-item:hover {
+  background: #334155;
+  border-color: #475569;
   color: #f8fafc;
+}
+
+.om-theme-dark .om-rselect,
+.om-theme-dark .om-rinput,
+.om-theme-dark .om-wizards-popover,
+.om-theme-dark .om-rstack .om-fn-trigger {
+  background: #0f172a;
+  color: #f1f5f9;
   border-color: #334155;
 }
 
@@ -2506,41 +3134,19 @@ body,
   border-color: #334155;
 }
 
-/* Palette Tabs & Snippets Library */
-.om-palette-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  margin-bottom: 10px;
-}
-
-.om-palette-tab {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 5px 6px;
-  border: 1px solid var(--border-subtle);
-  background: #f8fafc;
-  color: var(--text-muted);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.om-palette-tab-active {
-  background: #111827;
-  color: #ffffff;
-  border-color: #111827;
+/* Palette Snippets Library (tab styles unified above in .om-palette-head) */
+.om-theme-dark .om-palette-head .om-palette-tabs {
+  background: #0f172a;
 }
 
 .om-theme-dark .om-palette-tab {
-  background: #0f172a;
+  background: transparent;
   color: #94a3b8;
-  border-color: #334155;
 }
 
 .om-theme-dark .om-palette-tab-active {
-  background: #2563eb;
-  color: #ffffff;
-  border-color: #3b82f6;
+  background: #334155;
+  color: #f8fafc;
 }
 
 .om-snippet-save-box {

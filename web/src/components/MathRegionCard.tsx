@@ -136,6 +136,14 @@ function localizeDisplayUnit(rawUnit: string, isRu: boolean): string {
   return s;
 }
 
+function localizeLatexUnits(tex: string, isRu: boolean): string {
+  if (!tex || !isRu) return tex;
+  return tex.replace(/\\(?:mathrm|text)\{([^{}]+)\}/g, (_m, inner: string) => {
+    const loc = localizeDisplayUnit(inner, true);
+    return `\\text{${loc}}`;
+  });
+}
+
 const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   region,
   selected,
@@ -544,7 +552,9 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
             {region.show_substitution && res.substitution_latex && region.operator !== "symbolic" && (
               <span
                 className="om-sub-tex"
-                dangerouslySetInnerHTML={{ __html: renderKatexHtml(`= ${res.substitution_latex}`) }}
+                dangerouslySetInnerHTML={{
+                  __html: renderKatexHtml(`= ${localizeLatexUnits(res.substitution_latex, isRu)}`),
+                }}
               />
             )}
             <span
@@ -557,18 +567,33 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
                 ),
               }}
             />
-            {region.operator !== "symbolic" && (
-              <input
-                type="text"
-                className="om-inline-unit"
-                title="Единицы вывода (как в Mathcad Prime — кликните и введите MPa, kN*m, mm...)"
-                aria-label="Единицы вывода"
-                placeholder={localizeDisplayUnit(res.unit || "ед.", isRu)}
-                value={region.result_unit}
-                onMouseDown={(e) => e.stopPropagation()}
-                onChange={(e) => onChange({ ...region, result_unit: e.target.value })}
-              />
-            )}
+            {region.operator !== "symbolic" && (() => {
+              const rawUnit = region.result_unit || "";
+              const autoUnit = res.unit || "";
+              const displayUnit = localizeDisplayUnit(rawUnit || autoUnit, isRu);
+              const showRuOverlay = isRu && Boolean(rawUnit) && displayUnit !== rawUnit;
+              return (
+                <span
+                  className={`om-unit-wrap ${!rawUnit && !autoUnit ? "om-unit-dimensionless" : ""}`}
+                >
+                  {showRuOverlay && (
+                    <span className="om-unit-display" aria-hidden="true">
+                      {displayUnit}
+                    </span>
+                  )}
+                  <input
+                    type="text"
+                    className={`om-inline-unit ${showRuOverlay ? "om-inline-unit-masked" : ""}`}
+                    title="Единицы вывода (как в Mathcad Prime — кликните и введите MPa, kN*m, mm...)"
+                    aria-label="Единицы вывода"
+                    placeholder={autoUnit ? localizeDisplayUnit(autoUnit, isRu) : ""}
+                    value={rawUnit}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onChange={(e) => onChange({ ...region, result_unit: e.target.value })}
+                  />
+                </span>
+              );
+            })()}
           </div>
         )}
       </div>

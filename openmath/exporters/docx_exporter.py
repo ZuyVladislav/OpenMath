@@ -944,10 +944,28 @@ def _render_plot_png(region: Region) -> bytes | None:
     return buf.getvalue()
 
 
-def _add_image_paragraph(body: etree._Element, rel_id: str, doc_pr_id: int, width_cm: float = 14.5, height_cm: float = 7.8) -> None:
+def _add_image_paragraph(
+    body: etree._Element,
+    rel_id: str,
+    doc_pr_id: int,
+    width_cm: float = 14.5,
+    height_cm: float = 7.8,
+    *,
+    page_break_before: bool = False,
+) -> None:
     cx = int(width_cm * 360000)
     cy = int(height_cm * 360000)
     p = _make_p(body, jc="center", space_before=120, space_after=60, keep_next=True)
+    if page_break_before:
+        ppr = p.find(f"{_W}pPr")
+        if ppr is not None:
+            # Strict ECMA-376 CT_PPr order: pageBreakBefore right after keepNext
+            pbb = etree.Element(f"{_W}pageBreakBefore")
+            kn = ppr.find(f"{_W}keepNext")
+            if kn is not None:
+                ppr.insert(list(ppr).index(kn) + 1, pbb)
+            else:
+                ppr.insert(0, pbb)
     r = etree.SubElement(p, f"{_W}r")
     drawing = etree.SubElement(r, f"{_W}drawing")
     inline = etree.SubElement(drawing, f"{_WP}inline", distT="0", distB="0", distL="0", distR="0")
@@ -1466,6 +1484,23 @@ def export_docx(
     ordered_regions = worksheet.sorted_regions()
     collapsed_areas = [r for r in ordered_regions if r.kind == "area" and r.area_collapsed]
 
+    # GOST 2.104 vertical flow budget: Form 2 (55 mm on page 1) + Form 2a (15 mm on page 2+) + bottom margin
+    ps_doc = worksheet.page_settings
+    page_h_mm = 210.0 if ps_doc.orientation == "landscape" else 297.0
+    top_m_mm = max(ps_doc.margin_top_mm, 15.0)
+    cur_doc_page = 1
+    used_y_mm = 16.0 if worksheet.title else 0.0
+    if worksheet.description:
+        used_y_mm += max(8.0, (len(worksheet.description) / 75.0) * 5.0)
+
+    def _docx_page_usable_mm(pg: int) -> float:
+        if ps_doc.gost_frame or stamp_form:
+            stamp_h = 55.0 if pg <= 1 else 15.0
+            bot = 5.0 + stamp_h + max(5.0, min(ps_doc.margin_bottom_mm, 15.0))
+        else:
+            bot = max(ps_doc.margin_bottom_mm, 15.0)
+        return max(80.0, page_h_mm - top_m_mm - bot)
+
     def _hidden_in_area(r: Region) -> bool:
         if r.kind == "area":
             return False
@@ -1481,14 +1516,17 @@ def export_docx(
             p = _make_p(body, jc="left", space_before=140, space_after=60, keep_next=True)
             suffix = " [свёрнуто]" if region.area_collapsed else ""
             _add_run(p, f"{region.area_title or 'Область расчёта'}{suffix}", bold=True, size_pt=12.0)
+            used_y_mm += 10.0
             continue
         if region.kind == "text":
             if region.text_style in ("title", "heading"):
                 p = _make_p(body, jc="left", space_before=160, space_after=80, keep_next=True)
                 _add_run(p, region.text, bold=True, size_pt=13.0 if region.text_style == "title" else 12.0)
+                used_y_mm += 11.0
             else:
                 p = _make_p(body, jc="both", space_before=40, space_after=100, first_line=708)
                 _add_run(p, region.text, italic=(region.text_style == "note"), size_pt=12.0)
+                used_y_mm += max(7.0, (len(region.text or "") / 75.0 + 1.0) * 5.0)
 
         elif region.kind == "math":
             lhs_tex = region.latex or expr_to_latex(region.expression)
@@ -1512,10 +1550,12 @@ def export_docx(
             else:
                 p = _make_p(body, jc="center", space_before=80, space_after=100)
                 p.append(latex_to_omml_para(full_tex))
+            used_y_mm += 14.0 if ("\\frac" in full_tex or "/" in region.expression) else 10.5
 
             if region.result and not region.result.ok and region.result.error:
                 ep = _make_p(body, jc="left", space_before=0, space_after=80)
                 _add_run(ep, f"Error: {region.result.error}", italic=True, size_pt=10.5, color="8B0000")
+                used_y_mm += 6.0
 
         elif region.kind == "table":
             tbl_counter += 1
@@ -1528,6 +1568,7 @@ def export_docx(
             ]
             _add_table(body, hdrs_with_units, region.rows)
             _add_blank_line(body)
+            used_y_mm += 18.0 + max(1, len(region.rows)) * 7.5
 
         elif region.kind == "solve":
             hp = _make_p(body, jc="left", space_before=120, space_after=60, keep_next=True)
@@ -1538,18 +1579,21 @@ def export_docx(
             if region.result and region.result.ok and region.result.latex:
                 rp = _make_p(body, jc="center", space_before=60, space_after=120)
                 rp.append(latex_to_omml_para(region.result.latex))
+            used_y_mm += 16.0 + max(1, len(region.constraints)) * 10.0
 
         elif region.kind == "program":
             hp = _make_p(body, jc="left", space_before=120, space_after=60, keep_next=True)
             lbl = f"Программный блок ({region.program_target})" if region.program_target else "Программный блок"
             _add_run(hp, lbl, bold=True, size_pt=12.0)
-            for line in (region.program_code or "").splitlines():
+            code_lines = (region.program_code or "").splitlines()
+            for line in code_lines:
                 lp = _make_p(body, jc="left", space_before=0, space_after=20, line=240)
                 _add_run(lp, line, font="Courier New", size_pt=10.0)
             if region.result and region.result.ok and region.result.latex:
                 rp = _make_p(body, jc="center", space_before=60, space_after=120)
                 tgt = f"{region.program_target} = " if region.program_target else ""
                 rp.append(latex_to_omml_para(f"{tgt}{region.result.latex}"))
+            used_y_mm += 16.0 + max(1, len(code_lines)) * 5.0
 
         elif region.kind == "plot":
             png_bytes = _render_plot_png(region)
@@ -1562,11 +1606,20 @@ def export_docx(
                 doc_rels.append(
                     (rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", img_name)
                 )
-                _add_image_paragraph(body, rid, fig_counter)
+                plot_need_mm = 90.0
+                need_pb = (ps_doc.gost_frame or bool(stamp_form)) and used_y_mm > 15.0 and (used_y_mm + plot_need_mm > _docx_page_usable_mm(cur_doc_page))
+                if need_pb:
+                    cur_doc_page += 1
+                    used_y_mm = 0.0
+                _add_image_paragraph(body, rid, fig_counter, page_break_before=need_pb)
                 cap = _make_p(body, jc="center", space_before=40, space_after=80)
                 cap_txt = f"Рисунок {fig_counter} — {region.plot_title}" if region.plot_title else f"Рисунок {fig_counter}"
                 _add_run(cap, cap_txt, size_pt=11.0)
                 _add_blank_line(body)
+                used_y_mm += plot_need_mm
+        if used_y_mm > _docx_page_usable_mm(cur_doc_page):
+            cur_doc_page += 1
+            used_y_mm = used_y_mm - _docx_page_usable_mm(cur_doc_page - 1)
 
     if include_checks_summary:
         tbl_counter = _append_gost_checks_summary(body, worksheet, tbl_counter)
@@ -1587,10 +1640,10 @@ def export_docx(
         pgsz.set(f"{_W}h", "16838")
 
     pgmar = etree.SubElement(sect, f"{_W}pgMar")
-    pgmar.set(f"{_W}top", str(int(ps.margin_top_mm * 56.7)))
-    pgmar.set(f"{_W}right", str(int(ps.margin_right_mm * 56.7)))
-    pgmar.set(f"{_W}bottom", str(int(ps.margin_bottom_mm * 56.7)))
-    pgmar.set(f"{_W}left", str(int(ps.margin_left_mm * 56.7)))
+    pgmar.set(f"{_W}top", str(int(max(ps.margin_top_mm, 15.0 if ps.gost_frame else 0.0) * 56.7)))
+    pgmar.set(f"{_W}right", str(int(max(ps.margin_right_mm, 10.0 if ps.gost_frame else 0.0) * 56.7)))
+    pgmar.set(f"{_W}bottom", str(int(max(ps.margin_bottom_mm, 20.0 if ps.gost_frame else 0.0) * 56.7)))
+    pgmar.set(f"{_W}left", str(int(max(ps.margin_left_mm, 20.0 if ps.gost_frame else 0.0) * 56.7)))
     pgmar.set(f"{_W}header", "708")
     pgmar.set(f"{_W}footer", "708")
     pgmar.set(f"{_W}gutter", "0")

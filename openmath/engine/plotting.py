@@ -3102,10 +3102,19 @@ def evaluate_plot_region(
     x_u_str = format_unit_short(x_unit_obj) if x_unit_obj is not None else ""
     y_u_str = format_unit_short(detected_y_unit) if detected_y_unit is not None else ""
     y2_u_str = format_unit_short(detected_y2_unit) if detected_y2_unit is not None else ""
-    xl = f"{region.x_label} [{x_u_str}]" if x_u_str and "[" not in region.x_label else region.x_label
-    yl = f"{region.y_label} [{y_u_str}]" if y_u_str and "[" not in region.y_label else region.y_label
+
+    def _fmt_axis_label(lbl: str, u_str: str) -> str:
+        if not u_str or not lbl:
+            return lbl
+        # Avoid duplicate unit suffix when label already has `[...]` or explicit GOST `, <unit>`
+        if "[" in lbl or ", " in lbl:
+            return lbl
+        return f"{lbl} [{u_str}]"
+
+    xl = _fmt_axis_label(region.x_label, x_u_str)
+    yl = _fmt_axis_label(region.y_label, y_u_str)
     y2l_base = region.y2_label or (region.plot_secondary_exprs[0] if region.plot_secondary_exprs else "")
-    y2l = f"{y2l_base} [{y2_u_str}]" if y2_u_str and y2l_base and "[" not in y2l_base else y2l_base
+    y2l = _fmt_axis_label(y2l_base, y2_u_str)
 
     svg = build_plot_svg(
         series,
