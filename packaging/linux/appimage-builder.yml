@@ -5,7 +5,7 @@ AppDir:
     id: io.github.zuyvladislav.openmath
     name: OpenMath
     icon: openmath
-    version: 4.0.0
+    version: 4.5.0
     exec: usr/bin/openmath
     exec_args: "$@"
   runtime:
@@ -15,7 +15,7 @@ AppDir:
 AppImage:
   arch: x86_64
   update-information: None
-  file_name: dist/linux/OpenMath-4.0.0-x86_64.AppImage
+  file_name: dist/linux/OpenMath-4.5.0-x86_64.AppImage
 target_distributions:
   - "Astra Linux 1.7/1.8"
   - "RED OS 7.3/8"
