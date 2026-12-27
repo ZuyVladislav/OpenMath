@@ -715,6 +715,90 @@ def run_verification_benchmarks() -> VerificationBookReport:
             .define_eval("res := pde_heat_T_center(ht)"),
             "res",
         ),
+        # 46. Winkler elastic foundation beam FEM (long free-free beam under central point load)
+        (
+            "VB-46",
+            "МКЭ основание Винклера",
+            "Макс. прогиб балки L=20м на упругом основании (EI=50 МН*м2, k=20 МН/м2, P=100 кН)",
+            "Winkler: w_0 = P * beta / (2 * k), beta = (k / (4*EI))^(1/4)",
+            "mm",
+            (100.0e3 * ((2.0e7 / (4.0 * 5.0e7)) ** 0.25)) / (2.0 * 2.0e7) * 1e3,
+            0.5,
+            Sheet("VB46")
+            .define("wb := fem_winkler_beam(20 m, 5e7 N*m^2, 2e7 N/m^2, [['point', 10 m, 100 kN]], 'free_free', 80)")
+            .define_eval("res := winkler_w_max(wb)", unit="mm"),
+            "res",
+        ),
+        # 47. Solid rotating turbine disk peak hoop stress (Timoshenko)
+        (
+            "VB-47",
+            "Вращающиеся диски (Тимошенко)",
+            "Макс. окружное напряжение сплошного диска (R=0.25м, 6000 об/мин, rho=7850)",
+            "Timoshenko: sigma_max = ((3+nu)/8) * rho * omega^2 * R^2",
+            "MPa",
+            ((3.0 + 0.3) / 8.0) * 7850.0 * ((6000.0 * 2.0 * math.pi / 60.0) ** 2) * (0.25 ** 2) * 1e-6,
+            0.01,
+            Sheet("VB47")
+            .define("dk := rotating_disk_stress(0, 0.25 m, 6000 rpm, 7850 kg/m^3, 0.3)")
+            .define_eval("res := disk_sigma_theta_max(dk)", unit="MPa"),
+            "res",
+        ),
+        # 48. Elasto-plastic Neuber notch rule (Ramberg-Osgood n=8, sigma_nom=250 MPa, Kt=2.5)
+        (
+            "VB-48",
+            "Упругопластичность (Нейбер)",
+            "Местное напряжение в концентраторе по правилу Нейбера (s_nom=250, Kt=2.5, sy=400 МПа)",
+            "Neuber: s_loc * (s_loc/E + 0.002*(s_loc/sy)^8) = (Kt*s_nom)^2 / E",
+            "MPa",
+            float(
+                __import__("scipy.optimize", fromlist=["brentq"]).brentq(
+                    lambda s: s * (s / 210000.0 + 0.002 * ((s / 400.0) ** 8)) - ((2.5 * 250.0) ** 2) / 210000.0,
+                    0.0,
+                    2.5 * 250.0,
+                    xtol=1e-12,
+                )
+            ),
+            0.1,
+            Sheet("VB48")
+            .define("nb := neuber_notch_stress(250 MPa, 2.5, 210 GPa, 400 MPa, 8)")
+            .define_eval("res := neuber_sigma_loc(nb)", unit="MPa"),
+            "res",
+        ),
+        # 49. Dijkstra shortest path in weighted engineering transport/utility network
+        (
+            "VB-49",
+            "Инженерные сети (Дейкстра)",
+            "Кратчайший путь в направленной сети из 5 узлов (0 -> 2 -> 3 -> 4 = 6.0)",
+            "Dijkstra: d(0->4) = 2 + 3 + 1 = 6.000",
+            "-",
+            6.0,
+            0.01,
+            Sheet("VB49")
+            .define(
+                "adj := [[0, 4, 2, 0, 0], [0, 0, 5, 10, 0], [0, 0, 0, 3, 0], [0, 0, 0, 0, 1], [0, 0, 0, 0, 0]]"
+            )
+            .define("sp := shortest_path_network(adj, 0, 4)")
+            .define_eval("res := network_distance(sp)"),
+            "res",
+        ),
+        # 50. Maximum flow in capacitated pipeline network (CLRS canonical benchmark = 23)
+        (
+            "VB-50",
+            "Потоки в сетях (Макс. поток)",
+            "Максимальный поток в 6-узловой сети трубопроводов (эталон CLRS = 23)",
+            "Max-Flow Min-Cut (CLRS Fig. 26.1): F_max = 23.000",
+            "-",
+            23.0,
+            0.01,
+            Sheet("VB50")
+            .define(
+                "cap := [[0, 16, 13, 0, 0, 0], [0, 0, 10, 12, 0, 0], [0, 4, 0, 0, 14, 0], "
+                "[0, 0, 9, 0, 0, 20], [0, 0, 0, 7, 0, 4], [0, 0, 0, 0, 0, 0]]"
+            )
+            .define("mf := max_flow_network(cap, 0, 5)")
+            .define_eval("res := network_max_flow(mf)"),
+            "res",
+        ),
     ]
 
     results: list[VerificationCaseResult] = []

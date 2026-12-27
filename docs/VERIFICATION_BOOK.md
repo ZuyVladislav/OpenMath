@@ -1,10 +1,10 @@
 # OpenMath Engineering Verification Book
 
-Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 45 classical closed-form engineering solutions and international/GOST standards.
+Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 50 classical closed-form engineering solutions and international/GOST standards.
 
 - **OpenMath version:** `1.4.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **45/45 PASSED** (max relative error `0.0252%`, total runtime `441.2 ms`)
+- **Result:** **50/50 PASSED** (max relative error `0.0252%`, total runtime `1397.8 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|
@@ -53,6 +53,11 @@ Automated analytical verification suite (`openmath verify-benchmarks`) comparing
 | VB-43 | Контактная механика (Герц) | Макс. контактное давление шара R=10мм на плоскость (F=1000Н, E=210ГПа) | `Hertz: p_max = 3*F / (2*pi*a^2)` | MPa | 2953.4694 | 2953.4694 | 0.0000% | 0.01% | **PASS** |
 | VB-44 | Механика разрушения (КИН K_I) | Коэффициент интенсивности напряжений K_I центральной трещины (a=10мм, W=200мм, s=200МПа) | `Feddersen: K_I = sigma * sqrt(pi*a / cos(pi*a/W))` | MPa*m^0.5 | 35.6693 | 35.6693 | 0.0000% | 0.01% | **PASS** |
 | VB-45 | 1D УрЧП теплопроводности (Кранк-Николсон) | Температура центра стержня L=1м при T(x,0)=sin(pi*x/L), alpha=0.01, t=5с | `Fourier: T(L/2, t) = exp(-alpha * (pi/L)^2 * t)` | - | 0.6105 | 0.6107 | 0.0252% | 0.50% | **PASS** |
+| VB-46 | МКЭ основание Винклера | Макс. прогиб балки L=20м на упругом основании (EI=50 МН*м2, k=20 МН/м2, P=100 кН) | `Winkler: w_0 = P * beta / (2 * k), beta = (k / (4*EI))^(1/4)` | mm | 1.4059 | 1.4060 | 0.0082% | 0.50% | **PASS** |
+| VB-47 | Вращающиеся диски (Тимошенко) | Макс. окружное напряжение сплошного диска (R=0.25м, 6000 об/мин, rho=7850) | `Timoshenko: sigma_max = ((3+nu)/8) * rho * omega^2 * R^2` | MPa | 79.8975 | 79.8975 | 0.0000% | 0.01% | **PASS** |
+| VB-48 | Упругопластичность (Нейбер) | Местное напряжение в концентраторе по правилу Нейбера (s_nom=250, Kt=2.5, sy=400 МПа) | `Neuber: s_loc * (s_loc/E + 0.002*(s_loc/sy)^8) = (Kt*s_nom)^2 / E` | MPa | 412.2984 | 412.2984 | 0.0000% | 0.10% | **PASS** |
+| VB-49 | Инженерные сети (Дейкстра) | Кратчайший путь в направленной сети из 5 узлов (0 -> 2 -> 3 -> 4 = 6.0) | `Dijkstra: d(0->4) = 2 + 3 + 1 = 6.000` | - | 6.0000 | 6.0000 | 0.0000% | 0.01% | **PASS** |
+| VB-50 | Потоки в сетях (Макс. поток) | Максимальный поток в 6-узловой сети трубопроводов (эталон CLRS = 23) | `Max-Flow Min-Cut (CLRS Fig. 26.1): F_max = 23.000` | - | 23.0000 | 23.0000 | 0.0000% | 0.01% | **PASS** |
 
 ## Reproducing
 
