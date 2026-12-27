@@ -152,6 +152,51 @@ def _rgb_hex(rgb: tuple[int, int, int]) -> str:
     return f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
 
 
+def detect_curve_extrema(
+    series: list[dict[str, Any]],
+    *,
+    log_x: bool = False,
+    log_y: bool = False,
+) -> list[dict[str, Any]]:
+    """Detect global maximum and minimum points on each curve for vector marker annotation."""
+    found: list[dict[str, Any]] = []
+    for idx, s in enumerate(series):
+        xs = s.get("x", [])
+        ys = s.get("y", [])
+        valid = [
+            (float(xv), float(yv))
+            for xv, yv in zip(xs, ys)
+            if isinstance(xv, (int, float))
+            and isinstance(yv, (int, float))
+            and math.isfinite(xv)
+            and math.isfinite(yv)
+            and (not log_x or xv > 0)
+            and (not log_y or yv > 0)
+        ]
+        if len(valid) < 2:
+            continue
+        label_base = str(s.get("label") or f"y{idx + 1}")
+        p_max = max(valid, key=lambda p: p[1])
+        p_min = min(valid, key=lambda p: p[1])
+        found.append({"series_index": idx, "label": label_base, "kind": "max", "x": p_max[0], "y": p_max[1]})
+        if abs(p_max[1] - p_min[1]) > 1e-12:
+            found.append({"series_index": idx, "label": label_base, "kind": "min", "x": p_min[0], "y": p_min[1]})
+    return found
+
+
+def export_plot_svg_file(svg_text: str, out_path: str | pathlib.Path) -> pathlib.Path:
+    """Write a standalone vector SVG plot file (UTF-8 XML declaration ensured)."""
+    import pathlib as _pl
+
+    dst = _pl.Path(out_path).resolve()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    body = (svg_text or "").strip()
+    if body and not body.startswith("<?xml"):
+        body = '<?xml version="1.0" encoding="UTF-8"?>\n' + body
+    dst.write_text(body + "\n", encoding="utf-8")
+    return dst
+
+
 def build_plot_svg(
     series: list[dict[str, Any]],
     title: str = "",
@@ -164,8 +209,9 @@ def build_plot_svg(
     secondary_series: list[dict[str, Any]] | None = None,
     y2_label: str = "",
     markers: list[dict[str, Any]] | None = None,
+    annotate_extrema: bool = False,
 ) -> str:
-    """Render a crisp 2D vector SVG plot (multi-curve, dual-Y axis, markers, log10 decade grid)."""
+    """Render a crisp 2D vector SVG plot (multi-curve, dual-Y, markers, log10 grid, extrema)."""
     sec = [s for s in (secondary_series or []) if s.get("x") and s.get("y")]
     has_y2 = len(sec) > 0
 
@@ -535,6 +581,30 @@ def build_plot_svg(
                 f'<text x="{tx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
                 f'font-family="Arial, DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#C62828">'
                 f"{html.escape(mk_lbl)}</text>"
+            )
+
+    if annotate_extrema:
+        ext_pts = detect_curve_extrema(series, log_x=log_x, log_y=log_y)
+        for ex in ext_pts:
+            cx = sx(_tx(ex["x"]))
+            cy = sy(_ty(ex["y"]))
+            if not (pad_l - 2 <= cx <= pad_l + plot_w + 2 and pad_t - 2 <= cy <= pad_t + plot_h + 2):
+                continue
+            col = colors[ex["series_index"] % len(colors)]
+            tag = "max" if ex["kind"] == "max" else "min"
+            lbl = f"{tag}: {_fmt_tick(ex['y'])} @ {_fmt_tick(ex['x'])}"
+            dy = -9.0 if ex["kind"] == "max" else 14.0
+            ty = max(pad_t + 11.0, min(pad_t + plot_h - 4.0, cy + dy))
+            anchor = "end" if cx > pad_l + plot_w * 0.72 else ("start" if cx < pad_l + plot_w * 0.28 else "middle")
+            tx = cx - 4.0 if anchor == "end" else (cx + 4.0 if anchor == "start" else cx)
+            lines.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3.4" fill="#FFFFFF" stroke="{col}" stroke-width="1.6" '
+                f'data-extrema="{tag}"/>'
+            )
+            lines.append(
+                f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="{anchor}" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="{col}">'
+                f"{html.escape(lbl)}</text>"
             )
 
     lines.append("</g>")
