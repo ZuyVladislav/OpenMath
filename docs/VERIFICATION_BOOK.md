@@ -2,9 +2,9 @@
 
 Automated analytical verification suite (`openmath verify-benchmarks`) comparing the live OpenMath calculation engine (with Pint physical units) against 200 classical closed-form engineering solutions and international/GOST standards.
 
-- **OpenMath version:** `4.0.0`
+- **OpenMath version:** `4.5.0`
 - **Python runtime:** `3.11.9`
-- **Result:** **200/200 PASSED** (max relative error `0.0300%`, total runtime `701.6 ms`)
+- **Result:** **200/200 PASSED** (max relative error `0.0300%`, total runtime `588.7 ms`)
 
 | ID | Domain | Benchmark | Reference | Unit | Expected | OpenMath | Error (%) | Tol (%) | Status |
 |---|---|---|---|---|---:|---:|---:|---:|---|

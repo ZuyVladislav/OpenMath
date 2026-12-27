@@ -4,6 +4,18 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.5.0] - 2026-12-28
+
+### Added
+- **Native 2-Level Fluent Ribbon & GOST 2.104 Form 2/2a Zero-Overlap Layout (#180)**: `30 px` tab/QAT row + `68 px` grouped ribbon (`24 px` monochrome SVG icons, `0 px` overflow across all 7 tabs at `1280×800` and `1440×900`); strict Form 2 (`55 mm`, sheet 1) and Form 2a (`15 mm`, sheets 2+) safe-bottom pagination with automatic plot/region carry-over and zero stamp collisions on canvas, PDF, and DOCX; localized Russian engineering units (`кН·м`, `МПа`, `мм`) without axis duplicates.
+- **UX-2 Engineering Productivity (#182)**: region-aware right-click `ContextMenu` (number format/precision, quick output units, plot style & `Log X/Y`, SVG/PNG plot export, table row/column CRUD & TSV copy, alignment), `2 mm` smart alignment snap guides, whole-word variable search & replace (`\b`), and client-side transitive dependency chain highlighting (`←N →M` status chip).
+- **200-Case Analytical Verification Book & Stabilized ODE/NLP Solvers (#183)**: expanded `openmath verify-benchmarks` from `150` to **`200/200 PASS`** (`max err 0.03%`, `570.0 ms`); added constraint residual scaling + `trust-constr`/`Nelder-Mead` fallback in `Minimize`/`Maximize` and `RK45/DOP853 -> Radau -> BDF` fallback in `ode_solve_ivp`.
+- **Industrial Template Gallery & GOST PDF/OMML DOCX Verification (#184)**: curated 16-template registry (`openmath/template_gallery.py`) across beams, trusses, shafts, bearings, gears, bolted joints, vessels, heat exchangers, hydraulics, 3-phase electrical drives, RC, 2D/3D FEM, column baseplates, fatigue, and rotating disks (`17/17` tests verifying valid GOST PDF and clean OMML DOCX with `shading_count == 0`, `word365_compatible == True`).
+- **Multi-Sheet `Include Worksheet` & 520-Formula Performance Benchmark (#185)**: `openmath/include_worksheet.py` supporting `metadata["includes"]` and inline `include("path")` directives with cycle detection (`CircularIncludeError`), depth limits, and root traversal guards; benchmarked `520` formulas across `22` A4 pages (`full=186.05 ms`, `incremental=6.56 ms`, `28.3x` speedup).
+
+### Fixed
+- **MCDX Corpus Parity Improvements (#181)**: legacy Mathcad 14 -> Prime `<solveblock>` + `<ml:symEval>` wrappers and multi-target alias vectors, embedded `<cachedWorksheet>` include parts, nested `object`/`Quantity` `min`/`max`, `lsolve` 1-element ndarray guards, ORIGIN-aware string builtins (`isstring`, `search`, `substr`, `strlen`, `num2str`, `str2num`), and bounded Simpson fallback for oscillatory `quad` integrals. Untouched `corpus_benchmark.py`: `open_train` `246/246` readable, `0` timeouts, `119` exact, all cached `79.46% -> 81.21%` (`+74`), self-contained excl. PRNG `93.74% -> 93.89%` (`+24`); `BLIND_105` all cached `74.89% -> 79.15%` (`+58`), self-contained excl. PRNG `91.33% -> 91.42%` (`959/1049`; remaining gap dominated by optional external `CoolProp`/`REFPROP` add-ins and stale author caches); `MCDX-351` all cached `4513/5592` (`+132`), `169` exact.
+
 ## [4.0.0] - 2026-12-27
 
 ### Added
