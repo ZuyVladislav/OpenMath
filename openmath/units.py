@@ -187,6 +187,7 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
     "Hz", "kHz", "MHz", "GHz", "rpm",
     "rad", "deg", "turn",
     "L", "mL", "gal",
+    "acre", "hectare", "ha",
     "K", "degC", "degF", "delta_degC", "delta_degF", "degR",
     "uA", "mA", "A", "uV", "mV", "V", "kV",
     "mohm", "ohm", "kohm", "Mohm", "pF", "nF", "uF", "mF", "F", "uH", "mH", "H",

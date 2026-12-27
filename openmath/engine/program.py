@@ -236,8 +236,17 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         new_vec[: len(vec)] = vec
         vec = new_vec
     if arr_u is not None and val_u is not None:
-        vec[i] = float(val.to(arr_u).magnitude)
-        return ureg.Quantity(vec, arr_u)
+        try:
+            vec[i] = float(val.to(arr_u).magnitude)
+            return ureg.Quantity(vec, arr_u)
+        except pint.DimensionalityError:
+            # Heterogeneous 1D vector (e.g. structural load vector mixing forces N and moments N*m)
+            obj_vec = np.empty(len(vec), dtype=object)
+            for idx_k in range(len(vec)):
+                el_k = vec[idx_k]
+                obj_vec[idx_k] = ureg.Quantity(float(el_k), arr_u) if el_k != 0 else 0.0
+            obj_vec[i] = val
+            return obj_vec
     if arr_u is None and val_u is not None:
         all_zero = (
             bool(np.all(vec == 0))
@@ -248,6 +257,10 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
             vec = np.zeros(len(vec), dtype=float)
             vec[i] = float(val.magnitude)
             return ureg.Quantity(vec, val_u)
+        if vec.dtype != object:
+            vec = vec.astype(object)
+        vec[i] = val
+        return vec
     v_store = float(val.magnitude) if isinstance(val, pint.Quantity) else val
     if isinstance(v_store, (str, np.ndarray, list, dict)) and vec.dtype != object:
         vec = vec.astype(object)
@@ -261,9 +274,16 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
     if isinstance(idx, tuple):
         norm_idx = tuple(_strip_dimless_int(k) - origin for k in idx)
         if isinstance(arr, pint.Quantity):
-            el = arr.magnitude[norm_idx]
+            m = arr.magnitude
+            if isinstance(m, np.ndarray) and m.ndim == 1 and len(norm_idx) == 2 and norm_idx[0] == 0:
+                el = m[norm_idx[1]]
+            else:
+                el = m[norm_idx]
             return ureg.Quantity(el.item() if isinstance(el, np.generic) else el, arr.units)
-        el = arr[norm_idx]
+        if isinstance(arr, np.ndarray) and arr.ndim == 1 and len(norm_idx) == 2 and norm_idx[0] == 0:
+            el = arr[norm_idx[1]]
+        else:
+            el = arr[norm_idx]
         return el.item() if isinstance(el, np.generic) else el
     if isinstance(idx, np.ndarray):
         idxs = np.asarray(idx, dtype=int) - origin
@@ -653,9 +673,50 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         self.origin = origin
         self.assigned_arrays: set[str] = set()
 
+    def _rewrite_body_last_expr(self, stmts: list[ast.stmt], var_name: str) -> list[ast.stmt]:
+        if not stmts:
+            return stmts
+        last = stmts[-1]
+        if isinstance(last, ast.Expr):
+            stmts[-1] = ast.Assign(targets=[ast.Name(id=var_name, ctx=ast.Store())], value=last.value)
+        elif isinstance(last, ast.If):
+            last.body = self._rewrite_body_last_expr(last.body, var_name)
+            if last.orelse:
+                last.orelse = self._rewrite_body_last_expr(last.orelse, var_name)
+        return stmts
+
     def _rewrite_body_return(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
         if not stmts:
             return stmts
+        # Mathcad Prime semantics: a trailing sequence of `if` branches without `else`
+        # evaluates to the value of the LAST matching branch (not `None`).
+        if isinstance(stmts[-1], ast.If) and (
+            not stmts[-1].orelse
+            or (len(stmts) >= 2 and isinstance(stmts[-2], ast.If))
+        ):
+            idx_start = len(stmts) - 1
+            while idx_start > 0 and isinstance(stmts[idx_start - 1], ast.If):
+                idx_start -= 1
+            has_non_empty_trailing = False
+            for j in range(idx_start, len(stmts)):
+                br = stmts[j]
+                if isinstance(br, ast.If) and br.body and isinstance(br.body[-1], (ast.Expr, ast.If)):
+                    has_non_empty_trailing = True
+                    break
+            if has_non_empty_trailing:
+                tmp_var = "__om_last_if__"
+                out: list[ast.stmt] = list(stmts[:idx_start])
+                out.append(ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=ast.Constant(value=None)))
+                for j in range(idx_start, len(stmts)):
+                    br = stmts[j]
+                    assert isinstance(br, ast.If)
+                    br.body = self._rewrite_body_last_expr(br.body, tmp_var)
+                    if br.orelse:
+                        br.orelse = self._rewrite_body_last_expr(br.orelse, tmp_var)
+                    out.append(br)
+                out.append(ast.Return(value=ast.Name(id=tmp_var, ctx=ast.Load())))
+                return out
+
         last = stmts[-1]
         if isinstance(last, ast.Expr):
             stmts[-1] = ast.Return(value=last.value)
@@ -1096,6 +1157,9 @@ def execute_program_block(
         return None, ""
 
     target = (region.program_target or "").strip()
+    if region.program_lang == "mathcad":
+        code = code.replace("∞", "inf")
+        target = target.replace("∞", "inf")
     # Destructuring targets like `matrix([[Xs], [Ys], [n]])` are NOT function definitions
     fn_match = None if target.startswith("matrix(") else _FUNC_TARGET_RE.match(target)
     is_func_def = bool(fn_match)

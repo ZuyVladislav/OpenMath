@@ -516,7 +516,7 @@ def _vectorize_apply(fn: Any, args: list[Any], kwargs: dict[str, Any]) -> Any:
         return fn(*args, **kwargs)
     target_shape = arr_shapes[0]
     n_elems = int(np.prod(target_shape))
-    if n_elems > 2500:
+    if n_elems > 50000:
         raise ValueError(f"Vectorized scalar fallback exceeded limit ({n_elems} elements)")
     results: list[Any] = []
     for idx in range(n_elems):
@@ -847,6 +847,7 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
 
     # Replace math set symbols BEFORE NFKC (since NFKC turns ℤ->Z, ℝ->R, ℂ->C)
     s = s.replace("ℤ", "Z_set").replace("ℝ", "R_set").replace("ℂ", "C_set").replace("ℚ", "Q_set")
+    # Python AST rejects U+221E inside identifiers too, so normalize `∞` -> `inf` consistently on LHS and RHS
     s = s.replace("∞", "inf")
     # Replace Unicode operators
     s = unicodedata.normalize("NFKC", s)
@@ -960,24 +961,41 @@ def _eval_calculus_calls(
             a_num = float(a_val.to(x_unit).magnitude) if x_unit is not None and isinstance(a_val, pint.Quantity) else float(a_val)
             b_num = float(b_val.to(x_unit).magnitude) if x_unit is not None and isinstance(b_val, pint.Quantity) else float(b_val)
 
-            # Probe midpoint to discover integrand unit
+            # Probe interior points to discover integrand unit (avoiding exact-midpoint singularities like sinc)
             integrand_tree = ast.parse(integrand_src, mode="eval")
             dv_int = defined_vars | {var_name}
             use_fast_int = not any(k in integrand_src for k in ("summation(", "mproduct(", "integrate(", "diff("))
-            mid = 0.5 * (a_num + b_num)
-            probe_env = dict(env)
-            probe_env[var_name] = ureg.Quantity(mid, x_unit) if x_unit is not None else mid
-            probe_y = _eval_parsed_ast(integrand_tree, probe_env, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, probe_env, dv_int)
+            probe_y = None
+            probe_err: Exception | None = None
+            for frac in (0.5, 0.37123, 0.62877, 0.21132, 0.78868):
+                pt = a_num + frac * (b_num - a_num)
+                probe_env = dict(env)
+                probe_env[var_name] = ureg.Quantity(pt, x_unit) if x_unit is not None else pt
+                try:
+                    cand_y = _eval_parsed_ast(integrand_tree, probe_env, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, probe_env, dv_int)
+                    cand_mag = float(cand_y.magnitude) if isinstance(cand_y, pint.Quantity) else float(cand_y)
+                    if math.isfinite(cand_mag):
+                        probe_y = cand_y
+                        break
+                except (ZeroDivisionError, ValueError, OverflowError) as exc:
+                    probe_err = exc
+            if probe_y is None:
+                if probe_err is not None:
+                    raise probe_err
+                raise ValueError("Unable to evaluate integrand at interior probe points")
             y_unit = probe_y.units if isinstance(probe_y, pint.Quantity) else None
 
             t0_quad = time.monotonic()
             le_int = dict(env)
 
             def _f(xv: float) -> float:
-                if (time.monotonic() - t0_quad) > 4.0:
-                    raise RuntimeError("Numerical integral exceeded 4.0s time budget")
+                if (time.monotonic() - t0_quad) > 2.0:
+                    raise RuntimeError("Numerical integral exceeded 2.0s time budget")
                 le_int[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
-                yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
+                try:
+                    yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
+                except ZeroDivisionError:
+                    return 0.0
                 return float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
 
             val, _err = sp_integrate.quad(_f, a_num, b_num, limit=40)
@@ -1524,13 +1542,16 @@ def _eval_symbolic_full(
 ) -> tuple[str, str, Any, Any]:
     """Run SymPy symbolic operations and return (display_str, latex_str, optional_numeric_value, raw_sympy_obj)."""
     if "->" in expr_str:
-        lhs, rhs = expr_str.split("->", 1)
+        parts_arrow = [p.strip() for p in expr_str.split("->") if p.strip()]
+        lhs = parts_arrow[0]
+        tokens = []
+        for seg in parts_arrow[1:]:
+            tokens.extend([p.strip() for p in seg.split(",") if p.strip()])
     else:
         lhs, rhs = expr_str, "simplify"
-
-    lhs = lhs.strip()
-    cmd_raw = rhs.strip() or "simplify"
-    tokens = [p.strip() for p in cmd_raw.split(",") if p.strip()]
+        lhs = lhs.strip()
+        cmd_raw = rhs.strip() or "simplify"
+        tokens = [p.strip() for p in cmd_raw.split(",") if p.strip()]
 
     # Parse chained modifiers: e.g. ['solve', 'c1θ', 'substitute', 'α1 == 10 * deg']
     _KEYWORDS = {
@@ -2029,11 +2050,15 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
             _helper_pre_cache[ckey] = (pre, vars_union)
         return _eval_ast_expr(pre, custom_env, vars_union)
 
-    # Evaluate in spatial order while keeping original region list reference
-    ordered = sorted(
-        ws.regions,
-        key=lambda r: (r.page, round(r.y, 2), round(r.x, 2), r.id),
-    )
+    # Evaluate in spatial order, breaking exact-coordinate ties by original document order
+    # (never lexicographical region.id, where "r100" sorts before "r99").
+    ordered = [
+        r
+        for _, r in sorted(
+            enumerate(ws.regions),
+            key=lambda item: (item[1].page, round(item[1].y, 4), round(item[1].x, 2), item[0]),
+        )
+    ]
 
     for region in ordered:
         if region.kind == "text":
@@ -2093,7 +2118,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     sym_input = raw
                     if ":=" in raw and raw.index(":=") < raw.index("->"):
                         lhs_part, sym_input = raw.split(":=", 1)
-                        lhs_assign = unicodedata.normalize("NFKC", lhs_part.strip())
+                        lhs_assign = unicodedata.normalize("NFKC", lhs_part.strip()).replace("∞", "inf")
 
                     # Fast numeric path for `expr -> [substitute, k == val,] float, N` when RHS evaluates directly in Python env
                     num_direct = None
@@ -2219,7 +2244,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 # Split definition vs evaluation
                 if ":=" in raw:
                     lhs_raw, rhs_raw = raw.split(":=", 1)
-                    lhs = unicodedata.normalize("NFKC", lhs_raw.strip())
+                    lhs = unicodedata.normalize("NFKC", lhs_raw.strip()).replace("∞", "inf")
                     rhs = rhs_raw.strip()
                     # Check trailing '=' in define_eval (e.g. "sigma := M / W =")
                     inline_eval = region.operator == "define_eval"
@@ -2615,6 +2640,15 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                     env[lhs] = val
                     defined_vars.add(lhs)
+                    if lhs == "ORIGIN":
+                        try:
+                            new_origin = int(round(float(_strip_if_dimensionless(val))))
+                            env["ORIGIN"] = new_origin
+                            for b_k, b_v in make_mathcad_builtins(origin=new_origin).items():
+                                if b_k not in defined_vars:
+                                    env[b_k] = b_v
+                        except Exception:
+                            pass
                     if "mrange(" in pre_rhs:
                         range_vars.add(lhs)
                     else:
