@@ -111,6 +111,19 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool):
             return _ml_id("true" if node.value else "false", label="VARIABLE")
+        if isinstance(node.value, complex):
+            im = node.value.imag
+            im_el = etree.Element(f"{_ML}imag")
+            im_el.text = str(int(im)) if float(im).is_integer() else repr(im)
+            if node.value.real == 0.0:
+                return im_el
+            re_el = etree.Element(f"{_ML}real")
+            re_el.text = str(int(node.value.real)) if float(node.value.real).is_integer() else repr(node.value.real)
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}plus")
+            app.append(re_el)
+            app.append(im_el)
+            return app
         if isinstance(node.value, (int, float)):
             el = etree.Element(f"{_ML}real")
             val = node.value

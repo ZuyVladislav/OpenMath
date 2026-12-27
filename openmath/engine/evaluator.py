@@ -2606,8 +2606,12 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                     pre_rhs = preprocess_expression(rhs, defined_vars)
                     val = _eval_ast_expr(pre_rhs, env, defined_vars)
+                    fmt_target_unit = region.result_unit
                     if isinstance(val, pint.Quantity) and region.result_unit:
                         val = simplify_quantity(val, region.result_unit)
+                        # If `g` acceleration override already converted to dimensionless g-multiples, avoid re-applying as gram!
+                        if region.result_unit.strip() == "g" and val.dimensionless:
+                            fmt_target_unit = ""
 
                     env[lhs] = val
                     defined_vars.add(lhs)
@@ -2616,7 +2620,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     else:
                         range_vars.discard(lhs)
                     jval, disp, u_short, res_tex = _format_value(
-                        val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                        val, fmt_target_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                     )
                     sub_tex = (
                         _build_substitution_latex(rhs, env, defined_vars - {lhs}, precision)
