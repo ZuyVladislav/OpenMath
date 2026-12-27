@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     image: openmath-studio:latest
     container_name: openmath-studio
+    init: true
     restart: unless-stopped
     ports:
       - "${OPENMATH_PORT:-8000}:8000"
@@ -12,10 +13,19 @@ services:
       TZ: Europe/Moscow
       OPENMATH_HOST: 0.0.0.0
       OPENMATH_PORT: "8000"
+      OPENMATH_ROOT: /app
+      OPENMATH_DATA_DIR: /data
     volumes:
       - openmath_data:/data
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
       interval: 30s

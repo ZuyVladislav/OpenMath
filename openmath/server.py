@@ -52,11 +52,24 @@ from openmath.signoff import sign_worksheet, verify_worksheet
 from openmath.unit_converter import convert_unit_expression, get_units_catalog
 from openmath.verification import VerificationBookReport, run_verification_benchmarks
 
-ROOT_DIR = (
-    pathlib.Path(getattr(sys, "_MEIPASS"))
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
-    else pathlib.Path(__file__).resolve().parent.parent
-)
+def _resolve_root_dir() -> pathlib.Path:
+    env_root = os.environ.get("OPENMATH_ROOT")
+    if env_root:
+        cand = pathlib.Path(env_root)
+        if cand.is_dir():
+            return cand
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return pathlib.Path(getattr(sys, "_MEIPASS"))
+    pkg_parent = pathlib.Path(__file__).resolve().parent.parent
+    if (pkg_parent / "examples").is_dir() or (pkg_parent / "web" / "dist").is_dir():
+        return pkg_parent
+    cwd = pathlib.Path.cwd()
+    if (cwd / "examples").is_dir() or (cwd / "web" / "dist").is_dir():
+        return cwd
+    return pkg_parent
+
+
+ROOT_DIR = _resolve_root_dir()
 EXAMPLES_DIR = ROOT_DIR / "examples"
 WEB_DIST_DIR = ROOT_DIR / "web" / "dist"
 

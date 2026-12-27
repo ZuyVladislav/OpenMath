@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openmath-studio"
-version = "1.4.0"
+version = "2.0.0"
 description = "Open Source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx), with physical units, 2D WYSIWYG canvas, PDF/DOCX (OMML) export, and batch variant generation."
 readme = "README.md"
 license = "Apache-2.0"
@@ -54,12 +54,25 @@ dev = [
     "httpx>=0.27.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ZuyVladislav/OpenMath"
+Repository = "https://github.com/ZuyVladislav/OpenMath"
+Issues = "https://github.com/ZuyVladislav/OpenMath/issues"
+Documentation = "https://github.com/ZuyVladislav/OpenMath/tree/main/docs"
+
 [project.scripts]
 openmath = "openmath.cli:main"
 openmath-mcp = "openmath.mcp_server:main"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 include = ["openmath*"]
+
+[tool.setuptools.package-data]
+openmath = ["py.typed"]
+"openmath.mcdx" = ["xsd/*.xsd"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

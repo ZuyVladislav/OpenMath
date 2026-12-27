@@ -4,6 +4,15 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-27
+
+### Added
+- **50-Case Analytical Verification Book & Excel Checks with Live Formulas** (`openmath/verification.py`, `openmath/exporters/xlsx_exporter.py`, `docs/COOKBOOK.md`): expanded `openmath verify-benchmarks` from `38` -> `50/50` classical engineering benchmarks PASS, added live Excel formula checks sheet in `.xlsx` export, and published practical `docs/COOKBOOK.md`.
+- **Kirsch Circular-Hole FEM Mesh & 40th Official Example Gate** (`openmath/engine/fem_plate_2d.py`, `examples/fem_plate_hole_stress_concentration.omath.json`, `tests/test_w40_engine_robustness_and_all40_examples.py`): added Kirsch stress-concentration CST mesh generator, 40th official example, and pre-v2.0.0 quality gate with corrupt-input robustness checks.
+- **MCDX-351 Pareto Pack 5 (`93.08%` Open Train)**: improved `openmath/mcdx/reader.py`, `openmath/engine/evaluator.py`, and `openmath/engine/excel_io.py` (general construct fixes without per-file tuning).
+- **Web Studio Wizards & Onboarding Hub** (`web/src/components/BearingWizardModal.tsx`, `web/src/components/QuickStartModal.tsx`): added GOST 8338 / ISO 281 bearing wizard with SVG cross-section, 4-section QuickStart hub, HotkeysModal polish, and 1280px E2E verification.
+- **Packaging, Docker Hardening & 25-Case Official Suite** (`MANIFEST.in`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `pyproject.toml`, `openmath/doctor.py`, `openmath/server.py`, `examples/official_suite.omath.test.json`, `docs/PERFORMANCE.md`): hardened distribution/container packaging, expanded official regression suite to 25 cases, and refreshed performance benchmarks.
+
 ## [1.4.0] - 2026-12-26
 
 ### Added

@@ -59,7 +59,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[User Guide (RU)](docs/USER_GUIDE_RU.md)** — practical engineering workflow guide in Russian.
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
-- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0` -> `v1.3.0` -> `v1.4.0`).
+- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0` -> `v1.3.0` -> `v1.4.0` -> `v2.0.0`).
 
 ---
 

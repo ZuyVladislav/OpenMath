@@ -1,0 +1,339 @@
+{
+  "schema_version": "1.0",
+  "title": "2D МКЭ-анализ концентрации напряжений у отверстия (задача Кирша)",
+  "author": "Инженер-прочнист",
+  "description": "Расчет четверти симметричной стальной пластины с центральным круглым отверстием при одноосном растяжении (классическая задача Кирша): сгущающаяся CST-сетка fem_plate_hole_mesh, решение плоского напряженного состояния fem_plane_stress, вычисление коэффициента концентрации напряжений K_t и визуализация поля фон Мизеса (plot_type: mesh2d).",
+  "page_settings": {
+    "paper_size": "A4",
+    "orientation": "portrait",
+    "width_mm": 210.0,
+    "height_mm": 297.0,
+    "margin_top_mm": 18.0,
+    "margin_bottom_mm": 18.0,
+    "margin_left_mm": 20.0,
+    "margin_right_mm": 10.0,
+    "show_grid": true,
+    "grid_step_mm": 5.0,
+    "gost_frame": false,
+    "gost_stamp": {
+      "document_code": "ОМ-МКЭ-40",
+      "title": "Концентрация напряжений у отверстия (Кирш, 2D МКЭ)",
+      "organization": "КБ Прочности и МКЭ",
+      "author": "Инженер-прочнист",
+      "checker": "Гл. специалист",
+      "sheet_number": 1,
+      "sheets_total": 2
+    },
+    "precision": 4,
+    "origin": 0,
+    "header_text": "2D МКЭ-анализ концентрации напряжений у круглого отверстия (задача Кирша)",
+    "footer_text": "КБ Прочности и МКЭ · Расчетная записка",
+    "header_date": "2026",
+    "show_page_numbers": true
+  },
+  "regions": [
+    {
+      "id": "r_h1",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 14.0,
+      "width": 170.0,
+      "text": "1. Геометрия четверти пластины с отверстием и свойства стали 09Г2С",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_W",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 28.0,
+      "width": 78.0,
+      "expression": "W_half := 100 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_H",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 28.0,
+      "width": 82.0,
+      "expression": "H_half := 100 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_R",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 42.0,
+      "width": 78.0,
+      "expression": "R_hole := 15 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_t",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 42.0,
+      "width": 82.0,
+      "expression": "t_pl := 10 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_E",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 56.0,
+      "width": 78.0,
+      "expression": "E_st := 210 GPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_nu",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 56.0,
+      "width": 82.0,
+      "expression": "nu_st := 0.30",
+      "operator": "define"
+    },
+    {
+      "id": "r_snom",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 70.0,
+      "width": 78.0,
+      "expression": "sigma_nom := 80 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_Ry",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 70.0,
+      "width": 82.0,
+      "expression": "R_y := 325 MPa",
+      "operator": "define"
+    },
+    {
+      "id": "r_uadm",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 84.0,
+      "width": 78.0,
+      "expression": "u_adm := 0.15 mm",
+      "operator": "define"
+    },
+    {
+      "id": "r_F",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 84.0,
+      "width": 82.0,
+      "expression": "F_half := sigma_nom * H_half * t_pl",
+      "operator": "define"
+    },
+    {
+      "id": "r_h2",
+      "kind": "text",
+      "page": 1,
+      "x": 20.0,
+      "y": 102.0,
+      "width": 170.0,
+      "text": "2. Сгущающаяся CST-сетка вокруг отверстия и решение плоского НДС",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_mesh",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 116.0,
+      "width": 170.0,
+      "expression": "mesh := fem_plate_hole_mesh(W_half, H_half, R_hole, 10, 20)",
+      "operator": "define"
+    },
+    {
+      "id": "r_nodes",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 130.0,
+      "width": 78.0,
+      "expression": "nodes := fem_mesh_nodes(mesh)",
+      "operator": "define"
+    },
+    {
+      "id": "r_elems",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 130.0,
+      "width": 82.0,
+      "expression": "elems := fem_mesh_elements(mesh)",
+      "operator": "define"
+    },
+    {
+      "id": "r_sup",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 144.0,
+      "width": 98.0,
+      "expression": "sup := [[\"left\", \"roller_x\"], [\"bottom\", \"roller_y\"]]",
+      "operator": "define"
+    },
+    {
+      "id": "r_lds",
+      "kind": "math",
+      "page": 1,
+      "x": 124.0,
+      "y": 144.0,
+      "width": 66.0,
+      "expression": "lds := [[\"right\", F_half, 0]]",
+      "operator": "define"
+    },
+    {
+      "id": "r_sol",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 158.0,
+      "width": 170.0,
+      "expression": "res := fem_plane_stress(nodes, elems, E_st, nu_st, t_pl, sup, lds)",
+      "operator": "define"
+    },
+    {
+      "id": "r_vm",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 176.0,
+      "width": 78.0,
+      "expression": "sigma_vm_max := fem_plate_max_vm(res)",
+      "operator": "define_eval",
+      "result_unit": "MPa",
+      "show_substitution": false
+    },
+    {
+      "id": "r_umax",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 176.0,
+      "width": 82.0,
+      "expression": "u_max := fem_plate_max_disp(res)",
+      "operator": "define_eval",
+      "result_unit": "mm",
+      "show_substitution": false
+    },
+    {
+      "id": "r_kt",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 200.0,
+      "width": 78.0,
+      "expression": "K_t := sigma_vm_max / sigma_nom",
+      "operator": "define_eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_sf",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 200.0,
+      "width": 82.0,
+      "expression": "SF_yield := R_y / sigma_vm_max",
+      "operator": "define_eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk1",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 228.0,
+      "width": 78.0,
+      "expression": "sigma_vm_max <= R_y",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk2",
+      "kind": "math",
+      "page": 1,
+      "x": 108.0,
+      "y": 228.0,
+      "width": 82.0,
+      "expression": "u_max <= u_adm",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_chk3",
+      "kind": "math",
+      "page": 1,
+      "x": 20.0,
+      "y": 256.0,
+      "width": 78.0,
+      "expression": "K_t >= 2.5",
+      "operator": "eval",
+      "show_substitution": false
+    },
+    {
+      "id": "r_p2_h1",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 16.0,
+      "width": 170.0,
+      "text": "3. Карта поля напряжений фон Мизеса вокруг круглого отверстия (mesh2d)",
+      "text_style": "heading"
+    },
+    {
+      "id": "r_p2_desc",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 30.0,
+      "width": 170.0,
+      "text": "Четверть-симметричная сетка (231 узел, 400 CST-элементов) со сгущением к контуру отверстия R = 15 мм. Условия симметрии: u_x = 0 на оси x = 0 и u_y = 0 на оси y = 0; правая кромка x = 100 мм нагружена равномерным растяжением 80 МПа.",
+      "text_style": "body"
+    },
+    {
+      "id": "r_mesh_plot",
+      "kind": "plot",
+      "page": 2,
+      "x": 20.0,
+      "y": 54.0,
+      "width": 170.0,
+      "height": 118.0,
+      "plot_type": "mesh2d",
+      "plot_title": "Поле эквивалентных напряжений фон Мизеса σ_vm [МПа] (задача Кирша)",
+      "plot_exprs": [
+        "res"
+      ]
+    },
+    {
+      "id": "r_p2_out",
+      "kind": "text",
+      "page": 2,
+      "x": 20.0,
+      "y": 184.0,
+      "width": 170.0,
+      "text": "Вывод: максимальное эквивалентное напряжение по Мизесу в полюсе отверстия (x = 0, y = R) достигает 244.9 МПа, что соответствует коэффициенту концентрации K_t = 3.06 (теоретическое значение Кирша для бесконечной пластины равно 3.00). Запас по пределу текучести стали 09Г2С (325 МПа) составляет 1.33, перемещение 0.0425 мм ниже допуска 0.15 мм.",
+      "text_style": "body"
+    }
+  ]
+}
