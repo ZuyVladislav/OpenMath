@@ -7,6 +7,7 @@ interface SearchReplaceBarProps {
   replaceValue: string;
   showReplace: boolean;
   matchCase: boolean;
+  wholeWord?: boolean;
   matchCount: number;
   activeIdx: number;
   replaceNote: string | null;
@@ -14,6 +15,7 @@ interface SearchReplaceBarProps {
   onReplaceChange: (val: string) => void;
   onToggleReplace: () => void;
   onToggleMatchCase: () => void;
+  onToggleWholeWord?: () => void;
   onPrev: () => void;
   onNext: () => void;
   onReplaceOne: () => void;
@@ -27,6 +29,7 @@ export const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
   replaceValue,
   showReplace,
   matchCase,
+  wholeWord = false,
   matchCount,
   activeIdx,
   replaceNote,
@@ -34,6 +37,7 @@ export const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
   onReplaceChange,
   onToggleReplace,
   onToggleMatchCase,
+  onToggleWholeWord,
   onPrev,
   onNext,
   onReplaceOne,
@@ -88,6 +92,18 @@ export const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
         >
           Aa
         </button>
+        {onToggleWholeWord && (
+          <button
+            type="button"
+            className={`om-mini-btn ${wholeWord ? "om-mini-btn-active" : ""}`}
+            title="Целое имя переменной (не задевает подстроки внутри функций)"
+            aria-pressed={wholeWord}
+            data-testid="search-whole-word"
+            onClick={onToggleWholeWord}
+          >
+            \b
+          </button>
+        )}
         <span className="om-search-count">
           {query.trim()
             ? matchCount > 0
