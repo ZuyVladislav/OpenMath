@@ -116,6 +116,9 @@ export interface Region {
   headers: string[];
   rows: Array<Array<string | number>>;
   column_units: string[];
+  excel_xlsx_b64?: string;
+  excel_inputs?: Array<{ sheet?: string; cell?: string; expr?: string; unit?: string }>;
+  excel_outputs?: Array<{ name?: string; sheet?: string; cell_range?: string; unit?: string }>;
 
   plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "truss3d" | "tornado" | "mesh2d";
   plot_title: string;

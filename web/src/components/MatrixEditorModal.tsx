@@ -75,14 +75,31 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
       setError("Вставьте хотя бы одну строку чисел из Excel (TSV/CSV)");
       return;
     }
-    const sep = lines[0].includes("\t") ? "\t" : lines[0].includes(";") ? ";" : /[,\s]+/;
-    const parsed = lines.slice(0, 12).map((l) =>
-      l
-        .split(sep)
-        .map((s) => s.trim().replace(",", "."))
-        .filter((s) => s.length > 0)
-        .slice(0, 12)
-    );
+    const first = lines[0];
+    const unitMatch = first.match(/[\[\(]\s*([A-Za-zА-Яа-яµμ°/^*0-9]+)\s*[\]\)]/);
+    const sep = first.includes("\t") ? "\t" : first.includes(";") ? ";" : /[,\s]+/;
+    const firstParts = first.split(sep).map((s) => s.trim()).filter(Boolean);
+    const startIdx =
+      firstParts.every((p) => !/^-?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?$/.test(p)) && lines.length > 1
+        ? 1
+        : 0;
+    if (startIdx === 1 && unitMatch && unitMatch[1] && !unit.trim()) {
+      setUnit(unitMatch[1].trim());
+    }
+    const parsed = lines
+      .slice(startIdx, startIdx + 12)
+      .map((l) =>
+        l
+          .split(sep)
+          .map((s) => s.trim().replace(/\u00a0/g, "").replace(",", "."))
+          .filter((s) => s.length > 0)
+          .slice(0, 12)
+      )
+      .filter((r) => r.length > 0);
+    if (parsed.length === 0) {
+      setError("Не удалось распознать числовые строки");
+      return;
+    }
     const maxCols = Math.max(1, ...parsed.map((r) => r.length));
     const normalized = parsed.map((r) =>
       Array.from({ length: maxCols }, (_, ci) => r[ci] ?? "0")
@@ -90,6 +107,42 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
     setCells(normalized);
     setShowTsv(false);
     setTsvText("");
+  };
+
+  const handleCopyMatrixForOffice = async () => {
+    const u = unit.trim();
+    const hdr = u ? `${varName.trim() || "M"} [${u}]` : "";
+    const tsvLines = cells.map((r) => r.join("\t"));
+    const tsv = hdr ? [hdr, ...tsvLines].join("\n") : tsvLines.join("\n");
+    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const html =
+      '<table style="border-collapse:collapse;font-family:Times New Roman,serif;font-size:12pt;color:#000;background:#fff;">' +
+      (hdr ? `<thead><tr><th colspan="${nCols}" style="border:1px solid #000;padding:4px 8px;">${esc(hdr)}</th></tr></thead>` : "") +
+      "<tbody>" +
+      cells
+        .map(
+          (r) =>
+            "<tr>" +
+            r.map((v) => `<td style="border:1px solid #000;padding:3px 8px;text-align:right;">${esc(v)}</td>`).join("") +
+            "</tr>"
+        )
+        .join("") +
+      "</tbody></table>";
+    try {
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": new Blob([tsv], { type: "text/plain" }),
+            "text/html": new Blob([html], { type: "text/html" }),
+          }),
+        ]);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(tsv);
+      }
+      setError(null);
+    } catch {
+      setError("Не удалось скопировать в буфер обмена");
+    }
   };
 
   const previewExpr = useMemo(() => {
@@ -201,6 +254,14 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
           </button>
           <button type="button" className="om-mini-btn" onClick={() => setShowTsv((v) => !v)}>
             Вставить TSV из Excel
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            title="Скопировать матрицу в буфер обмена для Excel/Word с сохранением единиц"
+            onClick={() => void handleCopyMatrixForOffice()}
+          >
+            Копировать Excel/Word
           </button>
         </div>
 

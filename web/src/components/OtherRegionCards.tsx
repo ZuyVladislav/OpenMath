@@ -113,33 +113,142 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
     });
   };
 
-  // Excel / CSV clipboard paste (TSV or multi-line CSV paste with auto-expanding grid)
+  // Excel / Word / CSV clipboard paste (HTML <table> or TSV/CSV with unit-header extraction)
   const handleCellPaste = (e: React.ClipboardEvent<HTMLInputElement>, startR: number, startC: number) => {
+    const html = e.clipboardData.getData("text/html");
     const text = e.clipboardData.getData("text/plain");
-    if (!text || (!text.includes("\t") && !text.includes("\n") && !text.includes(";"))) return;
-    e.preventDefault();
-    const lines = text
-      .replace(/\r/g, "")
-      .split("\n")
-      .filter((line) => line.length > 0);
-    if (lines.length === 0) return;
-    const delim = text.includes("\t") ? "\t" : text.includes(";") ? ";" : ",";
-    const pastedRows = lines.map((line) => line.split(delim));
+    let pastedRows: string[][] = [];
 
-    const neededRows = Math.max(region.rows.length, startR + pastedRows.length);
-    const neededCols = Math.max(colCount, startC + Math.max(...pastedRows.map((r) => r.length)));
+    if (html && /<table\b/i.test(html)) {
+      try {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const tbl = doc.querySelector("table");
+        if (tbl) {
+          tbl.querySelectorAll("tr").forEach((tr) => {
+            const cells: string[] = [];
+            tr.querySelectorAll("th, td").forEach((td) => {
+              const span = Math.max(1, parseInt(td.getAttribute("colspan") || "1", 10) || 1);
+              cells.push((td.textContent || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim());
+              for (let k = 1; k < span; k += 1) cells.push("");
+            });
+            if (cells.length > 0) pastedRows.push(cells);
+          });
+        }
+      } catch {
+        pastedRows = [];
+      }
+    }
+
+    if (pastedRows.length === 0) {
+      if (!text || (!text.includes("\t") && !text.includes("\n") && !text.includes(";"))) return;
+      const lines = text
+        .replace(/\r/g, "")
+        .split("\n")
+        .filter((line) => line.length > 0);
+      if (lines.length === 0) return;
+      const delim = text.includes("\t") ? "\t" : text.includes(";") ? ";" : ",";
+      pastedRows = lines.map((line) => line.split(delim).map((c) => c.trim().replace(/\u00a0/g, " ")));
+    }
+
+    if (pastedRows.length === 0) return;
+    e.preventDefault();
+
+    const unitHdrRe = /^(.*?)\s*[\[\(]\s*([^\[\]\(\)]+?)\s*[\]\)]\s*$/;
+    let bodyOffset = 0;
+    const pasteCols = Math.max(...pastedRows.map((r) => r.length));
+    const neededCols = Math.max(colCount, startC + pasteCols);
     const nextHeaders = Array.from({ length: neededCols }, (_, i) => region.headers[i] || `Col_${i + 1}`);
     const nextUnits = Array.from({ length: neededCols }, (_, i) => units[i] || "");
+
+    // Detect full table paste at (0,0) with header row containing units or non-numeric labels
+    if (startR === 0 && startC === 0 && pastedRows.length >= 2) {
+      const firstRow = pastedRows[0];
+      const hasUnitHdr = firstRow.some((c) => unitHdrRe.test(c));
+      const allNonNum = firstRow.every((c) => c === "" || !/^-?\d+(?:[.,]\d+)?$/.test(c.replace(/\s/g, "")));
+      if (hasUnitHdr || allNonNum) {
+        bodyOffset = 1;
+        firstRow.forEach((h, i) => {
+          const m = h.match(unitHdrRe);
+          if (m && m[1].trim()) {
+            nextHeaders[i] = m[1].trim();
+            nextUnits[i] = m[2].trim();
+          } else if (h) {
+            nextHeaders[i] = h;
+          }
+        });
+        // Optional second row with pure bracketed units like [m], [kN], [MPa]
+        if (pastedRows.length >= 3) {
+          const secondRow = pastedRows[1];
+          const looksUnitRow = secondRow.every(
+            (c) => c === "" || /^[\[\(][^\]\)]+[\]\)]$/.test(c)
+          );
+          if (looksUnitRow && secondRow.some((c) => c !== "")) {
+            secondRow.forEach((u, i) => {
+              const cleanU = u.replace(/^[\[\(]|[\]\)]$/g, "").trim();
+              if (cleanU) nextUnits[i] = cleanU;
+            });
+            bodyOffset = 2;
+          }
+        }
+      }
+    }
+
+    const bodyRows = pastedRows.slice(bodyOffset);
+    const neededRows = Math.max(region.rows.length, startR + bodyRows.length);
     const nextRows: Array<Array<string | number>> = Array.from({ length: neededRows }, (_, ri) =>
       Array.from({ length: neededCols }, (_, ci) => region.rows[ri]?.[ci] ?? "")
     );
-    pastedRows.forEach((pRow, dr) => {
+    bodyRows.forEach((pRow, dr) => {
       pRow.forEach((val, dc) => {
-        nextRows[startR + dr][startC + dc] = val.trim();
+        nextRows[startR + dr][startC + dc] = val;
       });
     });
     onChange({ ...region, headers: nextHeaders, column_units: nextUnits, rows: nextRows });
-    setImportNote(`Вставлено из буфера: ${pastedRows.length}×${Math.max(...pastedRows.map((r) => r.length))}`);
+    const hasUnits = nextUnits.some(Boolean);
+    setImportNote(
+      `Вставлено из буфера: ${bodyRows.length}×${pasteCols}${hasUnits ? " (с единицами)" : ""}`
+    );
+  };
+
+  const handleCopyForOffice = async () => {
+    const hdrLine = region.headers.map((h, i) => (units[i] ? `${h} [${units[i]}]` : h));
+    const tsv = [
+      hdrLine.join("\t"),
+      ...region.rows.map((r) => Array.from({ length: colCount }, (_, i) => String(r[i] ?? "")).join("\t")),
+    ].join("\n");
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const htmlTable =
+      '<table style="border-collapse:collapse;font-family:Times New Roman,serif;font-size:12pt;color:#000;background:#fff;">' +
+      "<thead><tr>" +
+      hdrLine
+        .map((h) => `<th style="border:1px solid #000;padding:4px 8px;font-weight:bold;">${esc(h)}</th>`)
+        .join("") +
+      "</tr></thead><tbody>" +
+      region.rows
+        .map(
+          (r) =>
+            "<tr>" +
+            Array.from({ length: colCount }, (_, i) => `<td style="border:1px solid #000;padding:3px 8px;">${esc(String(r[i] ?? ""))}</td>`).join("") +
+            "</tr>"
+        )
+        .join("") +
+      "</tbody></table>";
+    try {
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": new Blob([tsv], { type: "text/plain" }),
+            "text/html": new Blob([htmlTable], { type: "text/html" }),
+          }),
+        ]);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(tsv);
+      }
+      setImportNote("Скопировано для Excel/Word (с единицами)");
+    } catch {
+      setImportErr("Не удалось записать в буфер обмена");
+    }
   };
 
   const runTableImport = async (file: File) => {
@@ -232,6 +341,14 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
             onClick={handleExportCsv}
           >
             Экспорт CSV
+          </button>
+          <button
+            type="button"
+            className="om-mini-btn"
+            title="Копировать таблицу в буфер обмена для Excel/Word с сохранением единиц"
+            onClick={() => void handleCopyForOffice()}
+          >
+            Копировать Excel/Word
           </button>
           <button
             type="button"

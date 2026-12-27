@@ -2071,6 +2071,42 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "table":
             try:
+                # Reactive ExcelComponent recalculation (embedded .xlsx with input/output bindings)
+                if region.excel_xlsx_b64 and (region.excel_inputs or region.excel_outputs):
+                    import base64 as _b64
+                    from openmath.engine.excel_component import recalculate_embedded_xlsx
+
+                    raw_xlsx = _b64.b64decode(region.excel_xlsx_b64)
+                    in_map: dict[str, Any] = {}
+                    for inp in region.excel_inputs:
+                        cell_spec = (inp.get("cell") or "").strip()
+                        sh_spec = (inp.get("sheet") or "").strip()
+                        expr_spec = (inp.get("expr") or "").strip()
+                        unit_spec = (inp.get("unit") or "").strip()
+                        if not cell_spec or not expr_spec:
+                            continue
+                        key = f"{sh_spec}!{cell_spec}" if (sh_spec and "!" not in cell_spec) else cell_spec
+                        val_in = _eval_ast_expr(expr_spec, env, defined_vars)
+                        if isinstance(val_in, pint.Quantity) and unit_spec:
+                            val_in = val_in.to(unit_spec).magnitude
+                        in_map[key] = val_in
+
+                    xl_res = recalculate_embedded_xlsx(raw_xlsx, inputs=in_map, outputs=region.excel_outputs)
+                    for spec in region.excel_outputs:
+                        out_name = (spec.get("name") or "").strip()
+                        out_unit = (spec.get("unit") or "").strip()
+                        if out_name in xl_res["outputs"]:
+                            out_v = xl_res["outputs"][out_name]
+                            if out_unit and isinstance(out_v, (int, float, np.number, np.ndarray)):
+                                out_v = make_quantity(out_v, out_unit)
+                            env[out_name] = out_v
+                            defined_vars.add(out_name)
+                    if xl_res["preview_rows"]:
+                        region.rows = [[str(c) for c in r] for r in xl_res["preview_rows"]]
+                    if xl_res["errors"]:
+                        region.result = EvalResult(ok=False, error="; ".join(xl_res["errors"]))
+                        continue
+
                 # Bind table columns and matrix to environment if table_name is given
                 if region.table_name:
                     num_rows = []
@@ -2095,7 +2131,11 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     if all(all(isinstance(v, (int, float)) for v in row) for row in num_rows) and num_rows:
                         env[region.table_name] = np.array(num_rows, dtype=float)
                         defined_vars.add(region.table_name)
-                region.result = EvalResult(ok=True, display_value=f"{len(region.rows)} rows")
+                if region.excel_outputs:
+                    out_names = ", ".join(o.get("name", "") for o in region.excel_outputs if o.get("name"))
+                    region.result = EvalResult(ok=True, display_value=f"ExcelComponent: {out_names}")
+                else:
+                    region.result = EvalResult(ok=True, display_value=f"{len(region.rows)} rows")
             except Exception as exc:
                 region.result = EvalResult(ok=False, error=str(exc))
             continue
