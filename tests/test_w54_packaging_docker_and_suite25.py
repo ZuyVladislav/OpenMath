@@ -8,7 +8,6 @@ import pathlib
 import tomllib
 
 import pytest
-import setuptools
 import yaml
 
 import openmath
@@ -104,7 +103,6 @@ class TestPackagingCompleteness:
             assert token in manifest_txt
 
     def test_setuptools_discovers_all_openmath_subpackages(self) -> None:
-        found = set(setuptools.find_packages(where=str(REPO_ROOT), include=["openmath*"]))
         expected = {
             "openmath",
             "openmath.cad",
@@ -114,6 +112,15 @@ class TestPackagingCompleteness:
             "openmath.mcdx",
             "openmath.standards",
         }
+        try:
+            import setuptools
+
+            found = set(setuptools.find_packages(where=str(REPO_ROOT), include=["openmath*"]))
+        except ImportError:
+            found = {
+                ".".join(p.parent.relative_to(REPO_ROOT).parts)
+                for p in (REPO_ROOT / "openmath").rglob("__init__.py")
+            }
         assert expected.issubset(found), f"Missing subpackages: {expected - found}"
 
 
