@@ -2,6 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import { MathfieldElement } from "mathlive";
 import { useI18n } from "../i18n";
+import {
+  extractTrailingToken,
+  MATRIX_2X2_LATEX,
+  resolveGreekShortcut,
+  searchMathSuggestions,
+  type MathSuggestion,
+} from "../mathShortcuts";
 import { formatDisplayNumber, type NumberFormatMode } from "../numberFormat";
 import type { Region } from "../types";
 
@@ -65,6 +72,7 @@ interface MathRegionCardProps {
   sliderEnabled?: boolean;
   numberFormat?: NumberFormatMode;
   precision?: number;
+  worksheetVars?: string[];
   onToggleSlider?: () => void;
   onChange: (updated: Region) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
@@ -86,16 +94,23 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   sliderEnabled = false,
   numberFormat = "general",
   precision = 4,
+  worksheetVars = [],
   onToggleSlider,
   onChange,
   onFocusMathField,
 }) => {
   const { t } = useI18n();
   const mfRef = useRef<MathfieldElement | null>(null);
+  const rawRef = useRef<HTMLInputElement | null>(null);
   const didAutoFocusRef = useRef(false);
+  const justAutoColonEqRef = useRef(0);
   const onFocusRef = useRef(onFocusMathField);
   onFocusRef.current = onFocusMathField;
   const [rawMode, setRawMode] = useState(false);
+  const [acItems, setAcItems] = useState<MathSuggestion[]>([]);
+  const [acIndex, setAcIndex] = useState(0);
+  const [acLatencyMs, setAcLatencyMs] = useState<number>(0);
+  const acOpen = acItems.length > 0;
 
   const parsedNum = useMemo(() => parseNumericDefinition(region), [region]);
   const [sliderCfg, setSliderCfg] = useState<{ min: number; max: number; step: number }>(() =>
@@ -187,15 +202,209 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
     });
   };
 
-  // In MathLive, pressing Space immediately after '/' (when denominator is still an empty \placeholder{})
-  // jumps out of the empty denominator. Ignore Space while an empty placeholder is open so both
-  // "a/4" and "a / 4" produce clean \frac{a}{4}, while Space still exits filled fractions (like Mathcad).
+  const triggerAutocomplete = (sourceText: string) => {
+    const t0 = performance.now();
+    const tok = extractTrailingToken(sourceText);
+    const matches = searchMathSuggestions(tok, worksheetVars, 8);
+    setAcLatencyMs(Math.max(0.01, performance.now() - t0));
+    setAcItems(matches);
+    setAcIndex(0);
+  };
+
+  const applySuggestion = (sug: MathSuggestion) => {
+    if (rawMode && rawRef.current) {
+      const inp = rawRef.current;
+      const cur = inp.value;
+      const tok = extractTrailingToken(cur);
+      const next = cur.slice(0, cur.length - tok.length) + sug.insertText;
+      onChange({ ...region, expression: next, latex: "" });
+      setAcItems([]);
+      inp.focus();
+      return;
+    }
+    const mf = mfRef.current;
+    if (!mf) {
+      setAcItems([]);
+      return;
+    }
+    const tok = extractTrailingToken(mf.value);
+    for (let i = 0; i < tok.length; i += 1) {
+      try {
+        mf.executeCommand("deleteBackward");
+      } catch {
+        break;
+      }
+    }
+    try {
+      mf.insert(sug.insertLatex, { focus: true });
+    } catch {
+      mf.value = mf.value + sug.insertLatex;
+    }
+    onChange({ ...region, latex: mf.value, expression: "" });
+    setAcItems([]);
+  };
+
+  // Keyboard-first Mathcad Prime 1-to-1 UX:
+  // - Ctrl+G: convert trailing Latin letter to Greek symbol (a -> α, s -> σ, q -> θ, ...)
+  // - Ctrl+M: insert 2x2 matrix template with placeholders
+  // - Ctrl+Space: open <16ms autocomplete popup (functions, units, sheet variables)
+  // - `:`: auto-insert `:=` definition operator
+  // - Space after `/`: keep empty denominator placeholder open
   const handleMathKeyDown = (e: React.KeyboardEvent<MathfieldElement>) => {
+    const mf = mfRef.current;
+    if (acOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAcIndex((i) => (i + 1) % acItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        applySuggestion(acItems[acIndex] || acItems[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAcItems([]);
+        return;
+      }
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerAutocomplete(mf?.value || region.latex || region.expression);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "g" || e.key === "G")) {
+      if (mf && mf.value.length > 0) {
+        const lastChar = mf.value.slice(-1);
+        const mapped = resolveGreekShortcut(lastChar);
+        if (mapped) {
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            mf.executeCommand("deleteBackward");
+            mf.insert(mapped.latex, { focus: true });
+          } catch {
+            mf.value = mf.value.slice(0, -1) + mapped.latex;
+          }
+          onChange({ ...region, latex: mf.value, expression: "" });
+        }
+      }
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "m" || e.key === "M")) {
+      if (mf) {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          mf.insert(MATRIX_2X2_LATEX, { focus: true });
+        } catch {
+          mf.value = mf.value + MATRIX_2X2_LATEX;
+        }
+        onChange({ ...region, latex: mf.value, expression: "" });
+      }
+      return;
+    }
+
+    if (e.key === "=" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (performance.now() - justAutoColonEqRef.current < 500) {
+        e.preventDefault();
+        e.stopPropagation();
+        justAutoColonEqRef.current = 0;
+        return;
+      }
+    }
+
+    if (e.key === ":" && !e.ctrlKey && !e.metaKey && !e.altKey && mf) {
+      e.preventDefault();
+      e.stopPropagation();
+      const tail = mf.value.slice(-2);
+      if (!tail.endsWith(":=")) {
+        try {
+          mf.insert(":=", { focus: true });
+        } catch {
+          mf.value = mf.value + ":=";
+        }
+        justAutoColonEqRef.current = performance.now();
+        onChange({ ...region, latex: mf.value, expression: "" });
+      }
+      return;
+    }
+
     if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const mf = mfRef.current;
       if (mf && mf.value.includes("\\placeholder{}")) {
         e.preventDefault();
         e.stopPropagation();
+      }
+    }
+  };
+
+  const handleRawKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (acOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setAcIndex((i) => (i + 1) % acItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        applySuggestion(acItems[acIndex] || acItems[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAcItems([]);
+        return;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === " ") {
+      e.preventDefault();
+      triggerAutocomplete(region.expression);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === "g" || e.key === "G")) {
+      const inp = rawRef.current;
+      if (inp && inp.value.length > 0) {
+        const last = inp.value.slice(-1);
+        const mapped = resolveGreekShortcut(last);
+        if (mapped) {
+          e.preventDefault();
+          onChange({ ...region, expression: inp.value.slice(0, -1) + mapped.unicode, latex: "" });
+        }
+      }
+      return;
+    }
+    if (e.key === "=" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (performance.now() - justAutoColonEqRef.current < 500) {
+        e.preventDefault();
+        justAutoColonEqRef.current = 0;
+        return;
+      }
+    }
+    if (e.key === ":" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const cur = region.expression || "";
+      if (!cur.endsWith(":=")) {
+        justAutoColonEqRef.current = performance.now();
+        onChange({ ...region, expression: `${cur}:=`, latex: "" });
       }
     }
   };
@@ -223,12 +432,39 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
           </math-field>
         ) : (
           <input
+            ref={rawRef}
             type="text"
             className="om-raw-input"
             value={region.expression}
-            placeholder="e.g. sigma := M_max / W_x"
+            placeholder="e.g. sigma := M_max / W_x (Ctrl+Space — автодополнение, Ctrl+G — греческие)"
+            onKeyDown={handleRawKeyDown}
             onChange={(e) => onChange({ ...region, expression: e.target.value, latex: "" })}
           />
+        )}
+
+        {acOpen && (
+          <div className="om-ac-popup" role="listbox" aria-label="Автодополнение функций и единиц">
+            {acItems.map((item, idx) => (
+              <button
+                key={`${item.kind}-${item.label}`}
+                type="button"
+                role="option"
+                aria-selected={idx === acIndex}
+                className={`om-ac-item ${idx === acIndex ? "om-ac-item-active" : ""}`}
+                onMouseDown={(ev) => {
+                  ev.preventDefault();
+                  applySuggestion(item);
+                }}
+              >
+                <span className="om-ac-label">{item.label}</span>
+                <span className="om-ac-hint">{item.hint}</span>
+              </button>
+            ))}
+            <div className="om-ac-footer">
+              <span>Enter/Tab — вставить</span>
+              <span>{acLatencyMs.toFixed(1)} мс</span>
+            </div>
+          </div>
         )}
 
         {showResult && res && (

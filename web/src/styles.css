@@ -5152,3 +5152,69 @@ body,
 .om-theme-dark .om-qs-btn:hover {
   background: #334155;
 }
+
+/* Native Mathcad-style keyboard autocomplete popup (< 16 ms) */
+.om-math-row {
+  position: relative;
+}
+
+.om-ac-popup {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  margin-top: 2px;
+  min-width: 220px;
+  max-width: 340px;
+  background: #ffffff;
+  border: 1px solid #8c959f;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  border-radius: 2px;
+  z-index: 60;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.om-ac-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: #1f2328;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.om-ac-item:hover,
+.om-ac-item-active {
+  background: #e6eef8;
+  color: #0b3c75;
+}
+
+.om-ac-label {
+  font-family: "Cambria Math", "STIX Two Math", monospace;
+  font-weight: 600;
+}
+
+.om-ac-hint {
+  font-size: 10.5px;
+  color: #57606a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-ac-footer {
+  padding: 2px 8px;
+  border-top: 1px solid #d0d7de;
+  font-size: 10px;
+  color: #57606a;
+  display: flex;
+  justify-content: space-between;
+  background: #f6f8fa;
+}
