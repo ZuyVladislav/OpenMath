@@ -564,7 +564,7 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
                 title="Единицы вывода (как в Mathcad Prime — кликните и введите MPa, kN*m, mm...)"
                 aria-label="Единицы вывода"
                 placeholder={localizeDisplayUnit(res.unit || "ед.", isRu)}
-                value={region.result_unit ? localizeDisplayUnit(region.result_unit, isRu) : ""}
+                value={region.result_unit}
                 onMouseDown={(e) => e.stopPropagation()}
                 onChange={(e) => onChange({ ...region, result_unit: e.target.value })}
               />
