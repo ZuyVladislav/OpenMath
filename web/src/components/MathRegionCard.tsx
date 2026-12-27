@@ -87,6 +87,55 @@ function renderKatexHtml(tex: string): string {
   }
 }
 
+const RU_UNIT_MAP: Array<[RegExp, string]> = [
+  [/\bkN\*m\b/g, "кН·м"],
+  [/\bN\*m\b/g, "Н·м"],
+  [/\bkN\/m\b/g, "кН/м"],
+  [/\bN\/mm\b/g, "Н/мм"],
+  [/\bkg\/m\^3\b/g, "кг/м³"],
+  [/\bkg\/m³\b/g, "кг/м³"],
+  [/\bMPa\b/g, "МПа"],
+  [/\bGPa\b/g, "ГПа"],
+  [/\bkPa\b/g, "кПа"],
+  [/\bPa\b/g, "Па"],
+  [/\bkN\b/g, "кН"],
+  [/\bMN\b/g, "МН"],
+  [/\bN\b/g, "Н"],
+  [/\bmm\b/g, "мм"],
+  [/\bcm\^4\b/g, "см⁴"],
+  [/\bcm\^3\b/g, "см³"],
+  [/\bcm\^2\b/g, "см²"],
+  [/\bmm\^4\b/g, "мм⁴"],
+  [/\bmm\^2\b/g, "мм²"],
+  [/\bm\^2\b/g, "м²"],
+  [/\bm\^3\b/g, "м³"],
+  [/\bm\^4\b/g, "м⁴"],
+  [/\bcm\b/g, "см"],
+  [/\bkm\b/g, "км"],
+  [/\bkg\b/g, "кг"],
+  [/\brad\/s\b/g, "рад/с"],
+  [/\brpm\b/g, "об/мин"],
+  [/\bdeg\b/g, "град"],
+  [/\bkW\b/g, "кВт"],
+  [/\bMW\b/g, "МВт"],
+  [/\bW\b/g, "Вт"],
+  [/\bHz\b/g, "Гц"],
+  [/\bkHz\b/g, "кГц"],
+  [/\bhour\b/g, "ч"],
+  [/\bmin\b/g, "мин"],
+  [/\bm\b/g, "м"],
+  [/\bs\b/g, "с"],
+];
+
+function localizeDisplayUnit(rawUnit: string, isRu: boolean): string {
+  if (!rawUnit || !isRu) return rawUnit;
+  let s = rawUnit.replace(/\*/g, "·");
+  for (const [re, ru] of RU_UNIT_MAP) {
+    s = s.replace(re, ru);
+  }
+  return s;
+}
+
 const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   region,
   selected,
@@ -99,7 +148,8 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   onChange,
   onFocusMathField,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isRu = lang === "ru";
   const mfRef = useRef<MathfieldElement | null>(null);
   const rawRef = useRef<HTMLInputElement | null>(null);
   const didAutoFocusRef = useRef(false);
@@ -183,10 +233,32 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [autoFocus, region.id]);
 
-  // Keep MathLive element synced when switching examples or importing .mcdx
+  // Keep MathLive element synced when switching examples or importing .mcdx,
+  // and inject clean Mathcad Prime 10 Shadow DOM rules (hide blue toggles unless focused).
   useEffect(() => {
     const mf = mfRef.current;
     if (!mf) return;
+    const sr = mf.shadowRoot;
+    if (sr && !sr.querySelector("style[data-om-prime]")) {
+      const styleEl = document.createElement("style");
+      styleEl.setAttribute("data-om-prime", "1");
+      styleEl.textContent = `
+        :host { border: none !important; background: transparent !important; box-shadow: none !important; }
+        .ML__virtual-keyboard-toggle, .ML__menu-toggle {
+          display: none !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+        :host(:focus-within) .ML__virtual-keyboard-toggle,
+        :host(:focus-within) .ML__menu-toggle {
+          display: inline-flex !important;
+          opacity: 0.65 !important;
+          pointer-events: auto !important;
+        }
+        .ML__container { padding: 1px 2px !important; min-height: auto !important; }
+      `;
+      sr.appendChild(styleEl);
+    }
     const targetVal = region.latex || region.expression;
     if (mf.value !== targetVal && document.activeElement !== mf) {
       mf.value = targetVal;
@@ -491,8 +563,8 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
                 className="om-inline-unit"
                 title="Единицы вывода (как в Mathcad Prime — кликните и введите MPa, kN*m, mm...)"
                 aria-label="Единицы вывода"
-                placeholder={res.unit || "ед."}
-                value={region.result_unit}
+                placeholder={localizeDisplayUnit(res.unit || "ед.", isRu)}
+                value={region.result_unit ? localizeDisplayUnit(region.result_unit, isRu) : ""}
                 onMouseDown={(e) => e.stopPropagation()}
                 onChange={(e) => onChange({ ...region, result_unit: e.target.value })}
               />
