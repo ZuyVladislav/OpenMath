@@ -1534,6 +1534,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "root": root,
         "lsolve": lsolve,
         "rkadapt": rkadapt,
+        "Rkadapt": rkadapt,
         "rkfixed": rkfixed_fn,
         "radau": radau_fn,
         "Radau": radau_fn,
@@ -1570,6 +1571,11 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             max(0, int(round(float(_strip_dimless(pos)))) - origin) : max(0, int(round(float(_strip_dimless(pos)))) - origin) + max(0, int(round(float(_strip_dimless(length_n)))))
         ],
         "strlen": lambda s: len(str(s)),
+        "concat": lambda *args: "".join(
+            a if isinstance(a, str) else (str(int(v)) if isinstance((v := _strip_dimless(a)), float) and v.is_integer() else str(v))
+            for a in args
+        ),
+        "kronecker": lambda i, j: 1.0 if float(_strip_dimless(i)) == float(_strip_dimless(j)) else 0.0,
         "num2str": lambda x: str(_strip_dimless(x)),
         "str2num": lambda s: float(str(s).strip().replace(",", ".")),
         "vhlookup": vhlookup_fn,

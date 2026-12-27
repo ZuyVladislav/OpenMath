@@ -112,6 +112,7 @@ def _sanitize_var_name(name: str) -> str:
         return name
     out = name
     out = out.replace("″", "_pp").replace("′", "_p").replace("'", "_p")
+    out = out.replace("`", "_bt")
     out = out.replace(".", "_dot_")
     out = out.replace(";", "_sc_").replace(",", "_cm_")
     out = out.replace("°", "_deg_").replace("?", "_q_")
@@ -389,10 +390,17 @@ def _parse_ml_node(el: etree._Element | None) -> str:
 
     if tag == "symEval":
         children = list(el)
-        if len(children) >= 2:
-            return f"{_parse_ml_node(children[0])} -> {_parse_ml_node(children[1])}"
         if children:
-            return f"{_parse_ml_node(children[0])} -> simplify"
+            base = _parse_ml_node(children[0])
+            cmds = [
+                _parse_ml_node(ch).strip()
+                for ch in children[1:]
+                if localname(ch.tag) != "symResult"
+            ]
+            cmds = [c for c in cmds if c]
+            if cmds:
+                return f"{base} -> {' -> '.join(cmds)}"
+            return f"{base} -> simplify"
         return ""
 
     if tag == "function":
