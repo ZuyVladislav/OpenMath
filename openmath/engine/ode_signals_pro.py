@@ -109,17 +109,36 @@ def ode_solve_ivp(
     rtol_f = max(1e-12, min(1e-1, float(_scalar_float(rtol))))
     atol_f = max(1e-15, min(1e-2, float(_scalar_float(atol))))
     t_eval = np.linspace(t0, t1, n_pts)
-    sol = sp_integrate.solve_ivp(
-        _wrapped_rhs,
-        (t0, t1),
-        y0_arr,
-        method=scipy_method,
-        t_eval=t_eval,
-        rtol=rtol_f,
-        atol=atol_f,
-    )
-    if not sol.success:
-        raise RuntimeError(f"ode_solve_ivp ({scipy_method}) failed: {sol.message}")
+    methods_to_try = [scipy_method]
+    if scipy_method in ("RK45", "RK23", "DOP853"):
+        methods_to_try.extend(["Radau", "BDF"])
+    elif scipy_method == "Radau":
+        methods_to_try.append("BDF")
+    elif scipy_method == "BDF":
+        methods_to_try.append("Radau")
+
+    sol = None
+    last_msg = ""
+    for cand_m in methods_to_try:
+        try:
+            cand_sol = sp_integrate.solve_ivp(
+                _wrapped_rhs,
+                (t0, t1),
+                y0_arr,
+                method=cand_m,
+                t_eval=t_eval,
+                rtol=rtol_f,
+                atol=atol_f,
+            )
+            if cand_sol.success and np.all(np.isfinite(cand_sol.y)) and cand_sol.y.shape[1] == n_pts:
+                sol = cand_sol
+                break
+            last_msg = str(cand_sol.message)
+        except Exception as exc:
+            last_msg = str(exc)
+
+    if sol is None:
+        raise RuntimeError(f"ode_solve_ivp ({scipy_method}) failed: {last_msg}")
 
     return np.column_stack([sol.t, sol.y.T])
 
