@@ -622,6 +622,10 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                         sliderEnabled={Boolean(sliderRegionIds?.has(region.id))}
                         numberFormat={ps.number_format || "general"}
                         precision={ps.precision || 4}
+                        worksheetVars={worksheet.regions
+                          .filter((r) => r.kind === "math" && r.expression && r.expression.includes(":="))
+                          .map((r) => r.expression.split(":=")[0].replace(/\(.*$/, "").trim())
+                          .filter(Boolean)}
                         onToggleSlider={onToggleSlider ? () => onToggleSlider(region.id) : undefined}
                         onChange={(u) => onUpdateRegion(u, true)}
                         onFocusMathField={onFocusMathField}
