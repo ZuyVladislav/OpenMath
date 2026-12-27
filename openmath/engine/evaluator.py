@@ -2764,7 +2764,14 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "solve":
             try:
-                if region.solve_func_name and region.solve_func_params:
+                is_destructure = bool(
+                    region.solve_func_name
+                    and (
+                        region.solve_func_name.strip() == "matrix"
+                        or region.solve_func_name.strip().startswith("matrix(")
+                    )
+                )
+                if region.solve_func_name and region.solve_func_params and not is_destructure:
                     # Parametric Solve Block function: e.g., f(a, b) := Find(x)
                     sb_reg = region
                     sb_base_env = dict(env)

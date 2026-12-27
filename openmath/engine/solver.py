@@ -64,6 +64,28 @@ def _eval_constraint_residual(
     return ("eq", _strip_quantity(v))
 
 
+def _expand_chained_constraints(constraints: list[str]) -> list[str]:
+    """Split Mathcad chained inequalities like `1 * mm < dw < 5 * mm` into pairwise constraints."""
+    import re as _re
+
+    out: list[str] = []
+    cmp_re = _re.compile(r"\s*(<=|>=|<|>)\s*")
+    for raw in constraints:
+        s = (raw or "").strip()
+        if not s:
+            continue
+        parts = cmp_re.split(s)
+        # Normal single comparison has 3 parts: [lhs, op, rhs]. Chained has 5+: [a, op1, b, op2, c, ...].
+        if len(parts) >= 5 and len(parts) % 2 == 1:
+            # Skip splitting if any segment contains unmatched parentheses
+            if all(p.count("(") == p.count(")") for p in parts[0::2]):
+                for i in range(0, len(parts) - 2, 2):
+                    out.append(f"{parts[i].strip()} {parts[i + 1]} {parts[i + 2].strip()}")
+                continue
+        out.append(s)
+    return out
+
+
 def execute_solve_block(
     region: Region,
     eval_expr: Callable[[str, dict[str, Any]], Any],
@@ -71,15 +93,40 @@ def execute_solve_block(
     precision: int = 4,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Run a Mathcad-style Solve Block and return (updated_env_vars, display_summary)."""
+    import re as _re
+
     ureg = get_ureg()
     targets = list(region.targets) if region.targets else list(region.guesses.keys())
     if not targets:
         raise ValueError("Solve block requires at least one target variable.")
 
+    mode = region.solve_mode or "find"
+    objective = (region.objective or "").strip()
+
+    # Mathcad Prime syntax: `Minimize(W, dw, Dm, N)` where `W(dw, Dm, N) := ...` lives in guesses/constraints
+    if mode in ("minimize", "maximize") and not objective and len(targets) >= 2:
+        fn_name = targets[0].strip()
+        fn_pat = _re.compile(rf"^{_re.escape(fn_name)}\s*\(([^)]*)\)$")
+        for gkey, gexpr in list(region.guesses.items()):
+            m = fn_pat.match(str(gkey).strip())
+            if m and str(gexpr).strip():
+                objective = str(gexpr).strip()
+                targets = targets[1:]
+                break
+        if not objective and fn_name in env and callable(env[fn_name]):
+            args_s = ", ".join(targets[1:])
+            objective = f"{fn_name}({args_s})"
+            targets = targets[1:]
+
+    # Expand chained inequalities (`1*mm < dw < 5*mm`) into SLSQP-compatible pairs
+    expanded_constraints = _expand_chained_constraints(list(region.constraints))
+
     # Evaluate non-target Guess/Given local definitions into a scoped base env
     local_base = dict(env)
     for gvar, gexpr in region.guesses.items():
         if gvar in targets or not str(gexpr).strip():
+            continue
+        if "(" in str(gvar):
             continue
         try:
             local_base[gvar] = eval_expr(str(gexpr), local_base)
@@ -109,16 +156,15 @@ def execute_solve_block(
             local[var] = ureg.Quantity(float(vec[i]), u) if u is not None else float(vec[i])
         return local
 
-    mode = region.solve_mode or "find"
     x0_arr = np.array(x0, dtype=float)
 
     if mode == "find":
         # Check if pure equality system of n equations for n unknowns -> use root / least_squares
         probe_env = _build_env(x0_arr)
-        probe_types = [_eval_constraint_residual(c, eval_expr, probe_env)[0] for c in region.constraints]
+        probe_types = [_eval_constraint_residual(c, eval_expr, probe_env)[0] for c in expanded_constraints]
         has_ineq = any(t == "ineq" for t in probe_types)
 
-        if not has_ineq and len(region.constraints) == len(targets):
+        if not has_ineq and len(expanded_constraints) == len(targets):
             t_start_sb = time.monotonic()
             sb_budget_sec = 4.0
 
@@ -130,7 +176,7 @@ def execute_solve_block(
                     raise _SolveBudgetExceeded()
                 le = _build_env(vec)
                 return np.array(
-                    [_eval_constraint_residual(c, eval_expr, le)[1] for c in region.constraints],
+                    [_eval_constraint_residual(c, eval_expr, le)[1] for c in expanded_constraints],
                     dtype=float,
                 )
 
@@ -205,7 +251,7 @@ def execute_solve_block(
             def _feasibility_obj(vec: np.ndarray) -> float:
                 le = _build_env(vec)
                 pen = 0.0
-                for c in region.constraints:
+                for c in expanded_constraints:
                     kind, r = _eval_constraint_residual(c, eval_expr, le)
                     if kind == "eq":
                         pen += r * r
@@ -214,7 +260,7 @@ def execute_solve_block(
                 return pen
 
             scipy_cons = []
-            for idx_c, c_str in enumerate(region.constraints):
+            for idx_c, c_str in enumerate(expanded_constraints):
                 kind = probe_types[idx_c]
                 scipy_cons.append(
                     {
@@ -226,34 +272,44 @@ def execute_solve_block(
             sol_x = res.x
     else:
         sign = 1.0 if mode == "minimize" else -1.0
-        if not region.objective.strip():
+        if not objective:
             raise ValueError(f"Solve block in '{mode}' mode requires an objective expression.")
 
-        def _obj_fn(vec: np.ndarray) -> float:
-            le = _build_env(vec)
-            val = eval_expr(region.objective, le)
-            return sign * _strip_quantity(val)
+        scale_vec = np.where(np.abs(x0_arr) > 1e-12, np.abs(x0_arr), 1.0)
+        obj0 = abs(_strip_quantity(eval_expr(objective, _build_env(x0_arr))))
+        obj_scale = obj0 if (math.isfinite(obj0) and obj0 > 1e-12) else 1.0
+
+        def _obj_fn(u_vec: np.ndarray) -> float:
+            le = _build_env(u_vec * scale_vec)
+            val = eval_expr(objective, le)
+            return sign * _strip_quantity(val) / obj_scale
 
         probe_env = _build_env(x0_arr)
         scipy_cons = []
-        for c_str in region.constraints:
+        for c_str in expanded_constraints:
             kind, _ = _eval_constraint_residual(c_str, eval_expr, probe_env)
             scipy_cons.append(
                 {
                     "type": kind,
-                    "fun": (lambda vec, cs=c_str: _eval_constraint_residual(cs, eval_expr, _build_env(vec))[1]),
+                    "fun": (
+                        lambda u_vec, cs=c_str: _eval_constraint_residual(cs, eval_expr, _build_env(u_vec * scale_vec))[1]
+                    ),
                 }
             )
+        u0 = x0_arr / scale_vec
+        opt_kwargs: dict[str, Any] = {"maxiter": 500}
+        if scipy_cons:
+            opt_kwargs["ftol"] = 1e-10
         res = optimize.minimize(
             _obj_fn,
-            x0_arr,
+            u0,
             method="SLSQP" if scipy_cons else "BFGS",
             constraints=scipy_cons,
-            options={"ftol": 1e-10, "maxiter": 500},
+            options=opt_kwargs,
         )
         if not np.all(np.isfinite(res.x)):
             raise RuntimeError(f"Optimization failed: {res.message}")
-        sol_x = res.x
+        sol_x = res.x * scale_vec
 
     out_vars: dict[str, Any] = {}
     summary: dict[str, dict[str, Any]] = {}
