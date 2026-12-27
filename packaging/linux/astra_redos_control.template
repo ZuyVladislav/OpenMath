@@ -1,0 +1,15 @@
+Package: openmath
+Version: 3.0.0
+Section: science
+Priority: optional
+Architecture: amd64
+Maintainer: Vladislav Zyuzin <vlados9597@mail.ru>
+Homepage: https://github.com/ZuyVladislav/OpenMath
+Depends: libc6
+Recommends: fonts-dejavu-core, xdg-utils, shared-mime-info
+Description: OpenMath engineering calculation notebook (Astra Linux / RED OS)
+ Standalone open-source engineering calculation notebook compatible with
+ PTC Mathcad Prime (.mcdx) and OpenMath (.omath / .omath.json).
+ Includes bundled Python runtime (zero system Python required), physical units,
+ 2D WYSIWYG canvas, GOST 2.104 DOCX (OMML) and PDF export, and Open Core Bridge API.
+ Target Russian OS compatibility: Astra Linux 1.7/1.8 (Smolensk/Orel), RED OS 7.3/8.
