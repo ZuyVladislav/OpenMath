@@ -457,6 +457,34 @@ def create_app() -> FastAPI:
             include_units_in_header=bool(payload.get("include_units_in_header", True)),
         )
 
+    @app.get("/api/bridge/info")
+    async def api_bridge_info() -> dict[str, Any]:
+        from openmath.bridge_sdk import BRIDGE_PROTOCOL_VERSION, list_bridge_connectors
+        from openmath.plugins import list_plugins
+
+        return {
+            "protocol_version": BRIDGE_PROTOCOL_VERSION,
+            "open_core": True,
+            "connectors": [c.model_dump() for c in list_bridge_connectors()],
+            "plugins_count": len(list_plugins()),
+        }
+
+    @app.post("/api/bridge/sync")
+    async def api_bridge_sync(payload: dict[str, Any]) -> dict[str, Any]:
+        from openmath.bridge_sdk import BridgeSyncRequest, run_bridge_sync
+
+        try:
+            req = BridgeSyncRequest.model_validate(payload)
+            return run_bridge_sync(req).model_dump()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Bridge sync failed: {exc}") from exc
+
+    @app.get("/api/plugins")
+    async def api_plugins_list() -> dict[str, Any]:
+        from openmath.plugins import list_plugins
+
+        return {"plugins": list_plugins()}
+
     @app.post("/api/import/smath", response_model=Worksheet)
     async def api_import_smath(file: UploadFile = File(...)) -> Worksheet:
         data = await file.read()
