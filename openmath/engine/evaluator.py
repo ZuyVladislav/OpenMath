@@ -1343,6 +1343,15 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     left = ureg.Quantity(1.0, "minute")
                 elif isinstance(node.left, ast.Name) and node.left.id == "sec" and callable(left):
                     left = ureg.Quantity(1.0, "s")
+                # Mathcad `bool * Quantity` / `ndarray[bool] * Quantity` (e.g. Macaulay beam step terms `(x >= a) * q * a`)
+                if isinstance(left, (bool, np.bool_)) and isinstance(right, pint.Quantity):
+                    left = float(left)
+                elif isinstance(right, (bool, np.bool_)) and isinstance(left, pint.Quantity):
+                    right = float(right)
+                elif isinstance(left, np.ndarray) and left.dtype == bool and isinstance(right, pint.Quantity):
+                    left = left.astype(float)
+                elif isinstance(right, np.ndarray) and right.dtype == bool and isinstance(left, pint.Quantity):
+                    right = right.astype(float)
                 return left * right
             if isinstance(node.op, ast.MatMult):
                 return _matmul_any(left, right)
@@ -1361,6 +1370,14 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     return _object_array_scale(left, right, op="div", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
                     return _object_array_scale(right, left, op="div", left_scalar=True)
+                if isinstance(left, (bool, np.bool_)) and isinstance(right, pint.Quantity):
+                    left = float(left)
+                elif isinstance(right, (bool, np.bool_)) and isinstance(left, pint.Quantity):
+                    right = float(right)
+                elif isinstance(left, np.ndarray) and left.dtype == bool and isinstance(right, pint.Quantity):
+                    left = left.astype(float)
+                elif isinstance(right, np.ndarray) and right.dtype == bool and isinstance(left, pint.Quantity):
+                    right = right.astype(float)
                 return left / right
             if isinstance(node.op, ast.FloorDiv):
                 return left // right
@@ -1535,6 +1552,8 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "C": sp.Symbol("C"),
         "I": sp.Symbol("I"),
         "E": sp.Symbol("E"),
+        "min": sp.Symbol("min"),
+        "sec": sp.Symbol("sec"),
         "beta": sp.Symbol("beta"),
         "gamma": sp.Symbol("gamma"),
         "sin": sp.sin,
@@ -1583,22 +1602,45 @@ def _eval_symbolic_full(
     skip_vars: set[str] | None = None,
 ) -> tuple[str, str, Any, Any]:
     """Run SymPy symbolic operations and return (display_str, latex_str, optional_numeric_value, raw_sympy_obj)."""
+    def _split_top_level_commas(text_s: str) -> list[str]:
+        parts_out: list[str] = []
+        depth_p = 0
+        buf_c: list[str] = []
+        for ch_c in text_s:
+            if ch_c in "([":
+                depth_p += 1
+            elif ch_c in ")]":
+                depth_p = max(0, depth_p - 1)
+            if ch_c == "," and depth_p == 0:
+                tok_c = "".join(buf_c).strip()
+                if tok_c:
+                    parts_out.append(tok_c)
+                buf_c = []
+            else:
+                buf_c.append(ch_c)
+        if buf_c:
+            tok_c = "".join(buf_c).strip()
+            if tok_c:
+                parts_out.append(tok_c)
+        return parts_out
+
     if "->" in expr_str:
         parts_arrow = [p.strip() for p in expr_str.split("->") if p.strip()]
         lhs = parts_arrow[0]
         tokens = []
         for seg in parts_arrow[1:]:
-            tokens.extend([p.strip() for p in seg.split(",") if p.strip()])
+            tokens.extend(_split_top_level_commas(seg))
     else:
         lhs, rhs = expr_str, "simplify"
         lhs = lhs.strip()
         cmd_raw = rhs.strip() or "simplify"
-        tokens = [p.strip() for p in cmd_raw.split(",") if p.strip()]
+        tokens = _split_top_level_commas(cmd_raw)
 
     # Parse chained modifiers: e.g. ['solve', 'c1θ', 'substitute', 'α1 == 10 * deg']
     _KEYWORDS = {
         "simplify", "expand", "factor", "solve", "diff", "integrate",
-        "series", "substitute", "float", "laplace", "invlaplace", "collect", "explicit",
+        "series", "substitute", "float", "laplace", "invlaplace", "collect",
+        "explicit", "coeffs", "assume",
     }
     ops: list[tuple[str, list[str]]] = []
     cur_op = ""
@@ -1633,8 +1675,9 @@ def _eval_symbolic_full(
     else:
         sym_obj = _sympy_parse_piece(lhs)
 
-    # Separate substitute steps so they run BEFORE solve/numeric evaluation
+    # Separate substitute/assume steps so substitute runs before solve and assume filters solutions
     subs_map: dict[sp.Symbol, sp.Basic] = {}
+    assume_conds: list[str] = []
     other_ops: list[tuple[str, list[str]]] = []
     for op_name, op_args in ops:
         if op_name == "substitute":
@@ -1645,8 +1688,41 @@ def _eval_symbolic_full(
                 elif "=" in arg:
                     k_s, v_s = arg.split("=", 1)
                     subs_map[sp.Symbol(k_s.strip())] = _sympy_parse_piece(v_s.strip())
+        elif op_name == "assume":
+            assume_conds.extend(op_args)
         else:
             other_ops.append((op_name, op_args))
+
+    # Inline simple user-defined functions (e.g. `f(t) -> solve, t` or `f(t) -> coeffs`)
+    def _expand_user_fns_sym(expr_s: Any, depth: int = 0) -> Any:
+        if depth >= 4 or not isinstance(expr_s, sp.Basic):
+            return expr_s
+        undefs = list(expr_s.atoms(sp.core.function.AppliedUndef))
+        if not undefs:
+            return expr_s
+        repl: dict[Any, Any] = {}
+        for ucall in undefs:
+            fn_name_u = str(ucall.func)
+            fn_obj = env.get(fn_name_u)
+            meta = getattr(fn_obj, "_om_fn_meta", None) if callable(fn_obj) else None
+            if meta is None:
+                continue
+            pnames_u, body_u, _base_env_u = meta
+            if len(ucall.args) != len(pnames_u):
+                continue
+            try:
+                body_sym = _sympy_parse_piece(body_u)
+                body_sym = _expand_user_fns_sym(body_sym, depth + 1)
+                arg_map = {sp.Symbol(pn): _expand_user_fns_sym(av, depth + 1) for pn, av in zip(pnames_u, ucall.args)}
+                repl[ucall] = body_sym.subs(arg_map)
+            except Exception:
+                continue
+        return expr_s.xreplace(repl) if repl else expr_s
+
+    if is_system:
+        sym_obj = [_expand_user_fns_sym(eq) for eq in sym_obj]
+    else:
+        sym_obj = _expand_user_fns_sym(sym_obj)
 
     # Apply explicit substitute rules first
     if subs_map:
@@ -1705,8 +1781,70 @@ def _eval_symbolic_full(
             else:
                 var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
                 eq_sub = res.subs(env_subs) if env_subs else res
-                sol = sp.solve(eq_sub, var, simplify=False, check=False)
-                res = sol
+                # Guard against SymPy hanging on mixed transcendental equations (e.g. `a + b*ln(1+x/b) - x = 0`).
+                expr_check = (eq_sub.lhs - eq_sub.rhs) if isinstance(eq_sub, sp.Equality) else eq_sub
+                has_trans = expr_check.has(sp.log, sp.exp)
+                rr_bounds: tuple[float, float] | None = None
+                for cond in assume_conds:
+                    rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", cond, re.IGNORECASE)
+                    if rr_m:
+                        try:
+                            rr_bounds = (
+                                float(sp.sympify(rr_m.group(1)).evalf()),
+                                float(sp.sympify(rr_m.group(2)).evalf()),
+                            )
+                            break
+                        except Exception:
+                            pass
+                # Fast numeric path when equation is transcendental or bounded by RealRange
+                if has_trans and not expr_check.free_symbols - {var}:
+                    sol_num_list: list[sp.Basic] = []
+                    if rr_bounds is not None:
+                        try:
+                            from scipy import optimize as _sp_opt
+
+                            f_num = sp.lambdify(var, expr_check, "math")
+                            lo_b, hi_b = rr_bounds
+                            f_lo, f_hi = float(f_num(lo_b)), float(f_num(hi_b))
+                            if math.isfinite(f_lo) and math.isfinite(f_hi) and f_lo * f_hi <= 0:
+                                r_val = float(_sp_opt.brentq(f_num, lo_b, hi_b, xtol=1e-12))
+                                sol_num_list = [sp.Float(r_val)]
+                        except Exception:
+                            pass
+                    if not sol_num_list:
+                        try:
+                            from scipy import optimize as _sp_opt
+
+                            f_num = sp.lambdify(var, expr_check, "math")
+                            guesses_t = [0.05, 0.5, 1.0, 2.0, -0.5]
+                            if rr_bounds is not None:
+                                guesses_t.insert(0, 0.5 * (rr_bounds[0] + rr_bounds[1]))
+                            for g0 in guesses_t:
+                                try:
+                                    r_val = float(_sp_opt.newton(f_num, g0, tol=1e-11, maxiter=60))
+                                    if math.isfinite(r_val) and abs(float(f_num(r_val))) < 1e-6:
+                                        if rr_bounds is None or (rr_bounds[0] <= r_val <= rr_bounds[1]):
+                                            sol_num_list = [sp.Float(r_val)]
+                                            break
+                                except Exception:
+                                    continue
+                        except Exception:
+                            pass
+                    res = sol_num_list
+                else:
+                    # Also guard general solve against hanging on high-degree / exotic expressions
+                    has_poly_like = expr_check.is_polynomial(var) if isinstance(expr_check, sp.Basic) else False
+                    if has_poly_like or not has_trans:
+                        sol = sp.solve(eq_sub, var, simplify=False, check=False)
+                        res = sol
+                    else:
+                        res = []
+        elif op_name == "coeffs":
+            cand_c = res.subs(env_subs) if env_subs and isinstance(res, sp.Basic) else res
+            var_c = sp.Symbol(op_args[0]) if op_args else (sorted(cand_c.free_symbols, key=str)[0] if cand_c.free_symbols else sp.Symbol("x"))
+            poly_c = sp.Poly(sp.expand(cand_c), var_c)
+            # Mathcad `coeffs` returns column vector from lowest degree (a0) to highest (an) for `polyroots`
+            res = list(reversed(poly_c.all_coeffs()))
         elif op_name == "simplify":
             cand = res.subs(env_subs) if env_subs and not is_system else res
             res = sp.simplify(cand) if (not isinstance(cand, sp.Basic) or sp.count_ops(cand) <= 120) else cand
@@ -1751,7 +1889,7 @@ def _eval_symbolic_full(
         except Exception:
             pass
     elif isinstance(res, list) and res:
-        # Pick the first real numeric solution when solving equations
+        # Pick real numeric solutions (respecting optional `assume` constraints)
         num_sols: list[float] = []
         for item in res:
             if isinstance(item, sp.Basic) and not item.free_symbols:
@@ -1761,8 +1899,41 @@ def _eval_symbolic_full(
                         num_sols.append(float(c.real))
                 except Exception:
                     pass
+        if assume_conds and num_sols:
+            filtered: list[float] = list(num_sols)
+            for cond in assume_conds:
+                c_str = cond.strip()
+                rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", c_str, re.IGNORECASE)
+                if rr_m:
+                    try:
+                        lo_rr = float(sp.sympify(rr_m.group(1)).evalf())
+                        hi_rr = float(sp.sympify(rr_m.group(2)).evalf())
+                        filtered = [v for v in filtered if lo_rr <= v <= hi_rr]
+                    except Exception:
+                        pass
+                elif ">" in c_str or "<" in c_str:
+                    m_cmp = re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*\s*(>=|<=|>|<)\s*(.+)$", c_str)
+                    if m_cmp:
+                        op_c, rhs_c = m_cmp.group(1), m_cmp.group(2)
+                        try:
+                            bnd = float(sp.sympify(rhs_c).evalf())
+                            if op_c == ">":
+                                filtered = [v for v in filtered if v > bnd]
+                            elif op_c == ">=":
+                                filtered = [v for v in filtered if v >= bnd]
+                            elif op_c == "<":
+                                filtered = [v for v in filtered if v < bnd]
+                            elif op_c == "<=":
+                                filtered = [v for v in filtered if v <= bnd]
+                        except Exception:
+                            pass
+            if filtered:
+                num_sols = filtered
         if num_sols:
-            num_val = num_sols[0]
+            if any(op_n == "coeffs" for op_n, _ in other_ops):
+                num_val = np.array([[v] for v in num_sols], dtype=float)
+            else:
+                num_val = num_sols[0]
     elif isinstance(res, dict) and res:
         vals_num = []
         for v in res.values():
@@ -2753,6 +2924,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 if compiled_tree is not None and not is_calc:
                                     return _eval_parsed_ast(compiled_tree, local_e, local_v)
                                 return _eval_ast_expr(pre_b, local_e, local_v)
+                            _user_fn._om_fn_meta = (list(pnames), body_str, base_env)  # type: ignore[attr-defined]
                             return _user_fn
 
                         env[fn_name] = _make_fn(rhs, params, closure_env, closure_vars)
@@ -2908,6 +3080,25 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 for k, v in solved_env.items():
                     env[k] = v
                     defined_vars.add(k)
+                if is_destructure and region.solve_func_params:
+                    try:
+                        ds_expr = f"matrix({', '.join(region.solve_func_params)})"
+                        ds_ast = ast.parse(ds_expr, mode="eval").body
+                        ds_names: list[str] = []
+                        if isinstance(ds_ast, ast.Call) and ds_ast.args and isinstance(ds_ast.args[0], ast.List):
+                            for r_node in ds_ast.args[0].elts:
+                                if isinstance(r_node, ast.List):
+                                    for c_node in r_node.elts:
+                                        if isinstance(c_node, ast.Name):
+                                            ds_names.append(unicodedata.normalize("NFKC", c_node.id))
+                        ordered_vals = [solved_env[t] for t in (region.targets or []) if t in solved_env]
+                        if len(ordered_vals) != len(ds_names):
+                            ordered_vals = list(solved_env.values())
+                        for dst_name, dst_val in zip(ds_names, ordered_vals):
+                            env[dst_name] = dst_val
+                            defined_vars.add(dst_name)
+                    except Exception:
+                        pass
                 if region.alias and solved_env:
                     vals = [solved_env[t] for t in region.targets if t in solved_env]
                     if not vals:
