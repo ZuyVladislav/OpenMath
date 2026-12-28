@@ -8,12 +8,15 @@ Plus helper `parse_uploaded_table(filename, content)` for interactive Table impo
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import csv
 import io
+import os
 import pathlib
 import re
 import zipfile
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 import pint
@@ -25,6 +28,89 @@ _REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 
 _CELL_REF_RE = re.compile(r"^([A-Za-z]+)([0-9]+)$")
+_RANGE_ONLY_RE = re.compile(r"^\$?[A-Za-z]+\$?[0-9]+(?::\$?[A-Za-z]+\$?[0-9]+)?$")
+_WIN_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+)
+
+ALLOWED_EXCEL_EXTENSIONS = frozenset({".xlsx"})
+ALLOWED_CSV_EXTENSIONS = frozenset({".csv", ".tsv", ".txt", ".dat"})
+ALLOWED_IO_EXTENSIONS = ALLOWED_EXCEL_EXTENSIONS | ALLOWED_CSV_EXTENSIONS
+
+_EXCEL_SANDBOX_ROOT: contextvars.ContextVar[pathlib.Path | None] = contextvars.ContextVar(
+    "openmath_excel_sandbox_root",
+    default=None,
+)
+
+
+def get_excel_sandbox_root() -> pathlib.Path | None:
+    """Return active Excel/CSV sandbox directory (ContextVar or OPENMATH_DATA_ROOT env)."""
+    ctx_root = _EXCEL_SANDBOX_ROOT.get()
+    if ctx_root is not None:
+        return ctx_root
+    env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+    if env_root:
+        return pathlib.Path(env_root).resolve()
+    return None
+
+
+def set_excel_sandbox_root(root: str | pathlib.Path | None) -> contextvars.Token[pathlib.Path | None]:
+    """Set active Excel/CSV sandbox directory for the current execution context."""
+    resolved = pathlib.Path(root).resolve() if root is not None else None
+    return _EXCEL_SANDBOX_ROOT.set(resolved)
+
+
+@contextlib.contextmanager
+def excel_sandbox_context(root: str | pathlib.Path | None) -> Iterator[pathlib.Path | None]:
+    """Temporarily bind Excel/CSV I/O functions to a sandbox root directory."""
+    resolved = pathlib.Path(root).resolve() if root is not None else None
+    token = _EXCEL_SANDBOX_ROOT.set(resolved)
+    try:
+        yield resolved
+    finally:
+        _EXCEL_SANDBOX_ROOT.reset(token)
+
+
+def resolve_sandboxed_io_path(
+    path: str | pathlib.Path,
+    *,
+    allowed_extensions: frozenset[str] = ALLOWED_IO_EXTENSIONS,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> pathlib.Path:
+    """Validate and resolve a file path for READEXCEL/WRITEEXCEL/READCSV/WRITECSV.
+
+    Guards against path traversal ('..'), NUL bytes, UNC network paths, Windows device names,
+    disallowed file extensions, and escapes outside the configured sandbox root.
+    """
+    raw = str(path).strip()
+    if not raw:
+        raise ValueError("File path cannot be empty")
+    if "\x00" in raw:
+        raise PermissionError("Access denied: NUL byte in path")
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        raise PermissionError(f"Access denied: UNC network path is not allowed: '{raw}'")
+
+    candidate = pathlib.Path(raw)
+    if candidate.stem.upper() in _WIN_DEVICE_NAMES:
+        raise PermissionError(f"Access denied: reserved device name in path: '{raw}'")
+
+    root = pathlib.Path(sandbox_root).resolve() if sandbox_root is not None else get_excel_sandbox_root()
+    if root is not None:
+        resolved = (candidate if candidate.is_absolute() else (root / candidate)).resolve()
+        if not resolved.is_relative_to(root):
+            raise PermissionError(f"Access denied: path '{raw}' escapes allowed data sandbox")
+    else:
+        if ".." in candidate.parts:
+            raise PermissionError(f"Access denied: path traversal '..' is not allowed in '{raw}'")
+        resolved = candidate.resolve()
+
+    suffix = resolved.suffix.lower()
+    if allowed_extensions and suffix not in allowed_extensions:
+        allowed_str = ", ".join(sorted(allowed_extensions))
+        raise PermissionError(
+            f"Access denied: file extension '{suffix or '<none>'}' is not permitted (allowed: {allowed_str})"
+        )
+    return resolved
 
 
 def _col_to_index(col: str) -> int:
@@ -97,21 +183,32 @@ def _matrix_to_rows(data: Any) -> list[list[Any]]:
     return [[data]]
 
 
-def read_csv_matrix(path: str | pathlib.Path, delimiter: str | None = None) -> np.ndarray:
+def read_csv_matrix(
+    path: str | pathlib.Path,
+    delimiter: str | None = None,
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> np.ndarray:
     """Read a CSV file into a 2D NumPy array (numeric float if possible, else object)."""
-    p = pathlib.Path(path)
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
     text = p.read_text(encoding="utf-8-sig")
     if delimiter is None:
         first_line = text.splitlines()[0] if text.splitlines() else ""
-        delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+        delimiter = ";" if first_line.count(";") > first_line.count(",") else ("\t" if "\t" in first_line else ",")
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     rows = [[_coerce_cell(c) for c in row] for row in reader if any(c.strip() for c in row)]
     return _rows_to_matrix(rows)
 
 
-def write_csv_matrix(path: str | pathlib.Path, data: Any, delimiter: str = ",") -> str:
+def write_csv_matrix(
+    path: str | pathlib.Path,
+    data: Any,
+    delimiter: str = ",",
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> str:
     """Write a matrix/vector/table to CSV and return the written path."""
-    p = pathlib.Path(path)
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
     p.parent.mkdir(parents=True, exist_ok=True)
     rows = _matrix_to_rows(data)
     with p.open("w", encoding="utf-8-sig", newline="") as f:
@@ -237,9 +334,27 @@ def read_excel_matrix(
     path: str | pathlib.Path,
     sheet: str | int = "",
     cell_range: str = "",
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
 ) -> np.ndarray:
-    """Mathcad-compatible READEXCEL(path, sheet, range) returning a 2D array."""
-    rows = read_xlsx_rows(path, sheet=sheet, cell_range=cell_range)
+    """Mathcad-compatible READEXCEL(path, sheet, range) returning a 2D array.
+
+    Supports both `READEXCEL("data.xlsx", "Sheet1", "B2:D3")` and Mathcad Prime shorthand
+    `READEXCEL("data.xlsx", "Sheet1!B2:D3")` or `READEXCEL("data.xlsx", "B2:D3")`.
+    """
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_EXCEL_EXTENSIONS, sandbox_root=sandbox_root)
+    eff_sheet: str | int = sheet
+    eff_range = cell_range.strip() if isinstance(cell_range, str) else ""
+    if isinstance(sheet, str) and not eff_range:
+        s_clean = sheet.strip()
+        if "!" in s_clean:
+            sh_part, rng_part = s_clean.split("!", 1)
+            eff_sheet = sh_part.strip().strip("'\"")
+            eff_range = rng_part.strip()
+        elif _RANGE_ONLY_RE.match(s_clean):
+            eff_sheet = ""
+            eff_range = s_clean
+    rows = read_xlsx_rows(p, sheet=eff_sheet, cell_range=eff_range)
     return _rows_to_matrix(rows)
 
 
@@ -248,9 +363,11 @@ def write_excel_matrix(
     data: Any,
     sheet: str = "Sheet1",
     start_cell: str = "A1",
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
 ) -> str:
     """Mathcad-compatible WRITEEXCEL(path, M, sheet, start_cell) producing a clean OOXML .xlsx."""
-    p = pathlib.Path(path)
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_EXCEL_EXTENSIONS, sandbox_root=sandbox_root)
     p.parent.mkdir(parents=True, exist_ok=True)
     rows = _matrix_to_rows(data)
     r_off, c_off = _parse_cell_ref(start_cell or "A1")
