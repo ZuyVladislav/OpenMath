@@ -1113,15 +1113,16 @@ body,
 .om-math-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  max-width: 100%;
+  max-width: none;
 }
 
 .om-mathfield {
   font-size: 15.5px;
   min-width: 48px;
-  max-width: 100%;
+  max-width: none;
+  flex: 0 0 auto;
   padding: 1px 2px;
   border: none !important;
   outline: none !important;
@@ -1147,7 +1148,9 @@ body,
 .om-math-result {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  flex-shrink: 0;
   gap: 8px;
   margin-left: 4px;
   font-size: 15px;

@@ -728,11 +728,20 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     } ${isUpstream ? "om-region-dep-up" : ""} ${
                       isDownstream ? "om-region-dep-down" : ""
                     } ${hasError ? "om-region-has-error" : ""}`}
-                    style={{
-                      left: `${Math.round(region.x * PX_PER_MM)}px`,
-                      top: `${Math.round(displayY * PX_PER_MM)}px`,
-                      width: `${Math.round(region.width * PX_PER_MM)}px`,
-                    }}
+                    style={
+                      region.kind === "math"
+                        ? {
+                            left: `${Math.round(region.x * PX_PER_MM)}px`,
+                            top: `${Math.round(displayY * PX_PER_MM)}px`,
+                            width: "max-content",
+                            minWidth: "48px",
+                          }
+                        : {
+                            left: `${Math.round(region.x * PX_PER_MM)}px`,
+                            top: `${Math.round(displayY * PX_PER_MM)}px`,
+                            width: `${Math.round(region.width * PX_PER_MM)}px`,
+                          }
+                    }
                     onMouseDown={(e) => {
                       e.stopPropagation();
                       onSelect(region.id, e.ctrlKey || e.metaKey || e.shiftKey);

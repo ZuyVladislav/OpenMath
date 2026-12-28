@@ -1154,6 +1154,7 @@ export const App: React.FC = () => {
   const measureDomA4Overlaps = useCallback(() => {
     const pxPerMm = (96 / 25.4) * Math.max(0.25, zoom);
     const heightsMmById = new Map<string, number>();
+    const widthsMmById = new Map<string, number>();
     const overlappingIds = new Set<string>();
     let pairCount = 0;
     const tol = 2;
@@ -1168,6 +1169,9 @@ export const App: React.FC = () => {
           const rect = el.getBoundingClientRect();
           if (id && rect.height > 0) {
             heightsMmById.set(id, rect.height / pxPerMm);
+          }
+          if (id && rect.width > 0) {
+            widthsMmById.set(id, rect.width / pxPerMm);
           }
           return { id, rect };
         })
@@ -1193,6 +1197,7 @@ export const App: React.FC = () => {
       count: pairCount,
       regionIds: Array.from(overlappingIds),
       heightsMmById,
+      widthsMmById,
     };
   }, [zoom]);
 
@@ -1210,59 +1215,108 @@ export const App: React.FC = () => {
     }
   }, [measureDomA4Overlaps, t, showToast]);
 
-  const handleFixA4Overlaps = useCallback(() => {
-    const { heightsMmById } = measureDomA4Overlaps();
-    const psCur = worksheet.page_settings;
-    const step = psCur.grid_step_mm || 5;
-    const topStart = psCur.gost_frame ? 14 : Math.max(15, psCur.margin_top_mm || 15);
+  const pendingImportReflowRef = useRef(0);
 
-    const updatedMap = new Map<string, Region>();
-    for (const r of worksheet.regions) updatedMap.set(r.id, { ...r });
+  const runReflowA4Overlaps = useCallback(
+    (silent: boolean): number => {
+      const { count, heightsMmById, widthsMmById } = measureDomA4Overlaps();
+      if (silent && count === 0) return 0;
+      const psCur = worksheet.page_settings;
+      const topStart = psCur.gost_frame ? 14 : Math.max(15, psCur.margin_top_mm || 15);
+      const gapMm = silent ? 1.5 : 3;
+      const roundMm = (v: number) =>
+        silent ? Math.ceil(v * 2) / 2 : Math.ceil(v / (psCur.grid_step_mm || 5)) * (psCur.grid_step_mm || 5);
 
-    const pages = Array.from(new Set(worksheet.regions.map((r) => r.page || 1))).sort((a, b) => a - b);
-    let maxPageAfter = Math.max(minPages, ...pages, 1);
+      const updatedMap = new Map<string, Region>();
+      for (const r of worksheet.regions) updatedMap.set(r.id, { ...r });
 
-    for (const pNum of pages) {
-      const bottomLimit = getPageSafeBottomMm(psCur, pNum);
-      const items = worksheet.regions
-        .filter((r) => (r.page || 1) === pNum && r.kind !== "area")
-        .sort((a, b) => a.y - b.y || a.x - b.x);
-      for (let i = 0; i < items.length; i++) {
-        const upper = updatedMap.get(items[i].id)!;
-        const hUpper = Math.max(estimateRegionHeightMm(upper), heightsMmById.get(upper.id) ?? 0) + 3;
-        const upperBottom = upper.y + hUpper;
-        for (let j = i + 1; j < items.length; j++) {
-          const lower = updatedMap.get(items[j].id)!;
-          if ((lower.page || 1) !== (upper.page || 1)) continue;
-          const horizOverlap =
-            upper.x < lower.x + lower.width - 2 && upper.x + upper.width - 2 > lower.x;
-          if (horizOverlap && lower.y < upperBottom) {
-            const hLower = Math.max(estimateRegionHeightMm(lower), heightsMmById.get(lower.id) ?? 0);
-            const nextY = Math.ceil(upperBottom / step) * step;
-            if (nextY + hLower > bottomLimit) {
-              const targetPage = (upper.page || 1) + 1;
-              maxPageAfter = Math.max(maxPageAfter, targetPage);
-              updatedMap.set(lower.id, { ...lower, page: targetPage, y: topStart });
-            } else {
-              updatedMap.set(lower.id, { ...lower, y: nextY });
+      let maxPageAfter = Math.max(minPages, ...worksheet.regions.map((r) => r.page || 1), 1);
+      let changed = false;
+
+      // Process pages dynamically (including newly created overflow pages) until stable
+      for (let pNum = 1; pNum <= maxPageAfter + 2; pNum++) {
+        const bottomLimit = getPageSafeBottomMm(psCur, pNum);
+        const items = Array.from(updatedMap.values())
+          .filter((r) => (r.page || 1) === pNum && r.kind !== "area")
+          .sort((a, b) => a.y - b.y || a.x - b.x);
+        if (items.length === 0) continue;
+        for (let i = 0; i < items.length; i++) {
+          const upper = updatedMap.get(items[i].id)!;
+          if ((upper.page || 1) !== pNum) continue;
+          const hUpper = Math.max(heightsMmById.get(upper.id) ?? 0, silent ? 0 : estimateRegionHeightMm(upper));
+          const wUpper = widthsMmById.get(upper.id) ?? upper.width;
+          const upperBottom = upper.y + hUpper + gapMm;
+          for (let j = i + 1; j < items.length; j++) {
+            const lower = updatedMap.get(items[j].id)!;
+            if ((lower.page || 1) !== pNum) continue;
+            const wLower = widthsMmById.get(lower.id) ?? lower.width;
+            const horizOverlap =
+              upper.x < lower.x + wLower - 0.8 && upper.x + wUpper - 0.8 > lower.x;
+            if (horizOverlap && lower.y < upperBottom - 0.2) {
+              const hLower = Math.max(heightsMmById.get(lower.id) ?? 0, silent ? 0 : estimateRegionHeightMm(lower));
+              const nextY = roundMm(upperBottom);
+              if (nextY + hLower > bottomLimit) {
+                const targetPage = pNum + 1;
+                maxPageAfter = Math.max(maxPageAfter, targetPage);
+                // Place at the top of the next page; next loop iteration resolves collisions there
+                updatedMap.set(lower.id, { ...lower, page: targetPage, y: topStart });
+                changed = true;
+              } else if (nextY > lower.y + 0.1) {
+                updatedMap.set(lower.id, { ...lower, y: nextY });
+                changed = true;
+              }
             }
           }
         }
       }
-    }
 
-    if (maxPageAfter > minPages) setMinPages(maxPageAfter);
-    commitWorksheet((prev) => ({
-      ...prev,
-      regions: paginateRegionsGost(
-        prev.regions.map((r) => updatedMap.get(r.id) ?? r),
-        prev.page_settings
-      ),
-    }));
-    setA4OverlapInfo(null);
-    setStatus(t("a4.fixedToast"));
-    showToast(t("a4.fixedToast"));
-  }, [measureDomA4Overlaps, worksheet, minPages, commitWorksheet, t, showToast]);
+      if (maxPageAfter > minPages) setMinPages(maxPageAfter);
+      if (silent) {
+        if (changed) {
+          setWorksheet((prev) => ({
+            ...prev,
+            regions: paginateRegionsGost(
+              prev.regions.map((r) => updatedMap.get(r.id) ?? r),
+              prev.page_settings
+            ),
+          }));
+        }
+        setA4OverlapInfo(null);
+      } else {
+        commitWorksheet((prev) => ({
+          ...prev,
+          regions: paginateRegionsGost(
+            prev.regions.map((r) => updatedMap.get(r.id) ?? r),
+            prev.page_settings
+          ),
+        }));
+        setA4OverlapInfo(null);
+        setStatus(t("a4.fixedToast"));
+        showToast(t("a4.fixedToast"));
+      }
+      return count;
+    },
+    [measureDomA4Overlaps, worksheet, minPages, commitWorksheet, t, showToast]
+  );
+
+  const handleFixA4Overlaps = useCallback(() => {
+    runReflowA4Overlaps(false);
+  }, [runReflowA4Overlaps]);
+
+  useEffect(() => {
+    if (pendingImportReflowRef.current <= 0) return;
+    pendingImportReflowRef.current -= 1;
+    const timer = window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        const remaining = runReflowA4Overlaps(true);
+        if (remaining > 0 && pendingImportReflowRef.current <= 0) {
+          // Allow one follow-up pass after newly paginated DOM boxes settle
+          pendingImportReflowRef.current = 0;
+        }
+      });
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [worksheet, runReflowA4Overlaps]);
 
   const searchMatchIds = useMemo(() => searchMatches.map((r) => r.id), [searchMatches]);
 
@@ -1776,6 +1830,7 @@ export const App: React.FC = () => {
           const ws = await importMcdxFile(file);
           setPast((h) => [...h.slice(-49), worksheet]);
           setFuture([]);
+          pendingImportReflowRef.current = 3;
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован ${file.name} (${ws.regions.length} блоков)`);
