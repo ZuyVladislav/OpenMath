@@ -717,8 +717,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
                 const isMcdxInline =
-                  region.kind === "math" &&
-                  (worksheet.metadata?.source_format === "mcdx" || region.show_substitution === false);
+                  region.kind === "math" && worksheet.metadata?.source_format === "mcdx";
                 return (
                   <div
                     key={region.id}
