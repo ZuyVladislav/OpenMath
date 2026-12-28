@@ -3,6 +3,10 @@ import React, { createContext, useContext } from "react";
 export type Lang = "ru" | "en";
 
 const DICT: Record<string, { ru: string; en: string }> = {
+  "calc.ready": { ru: "Расчет актуален", en: "Up to date" },
+  "calc.running": { ru: "Пересчет", en: "Calculating" },
+  "calc.failed": { ru: "Сбой расчета", en: "Calculation failed" },
+  "calc.empty": { ru: "Нет данных", en: "No data" },
   // Top bar
   "top.newSheet": { ru: "+ Новый", en: "+ New" },
   "top.examplesPlaceholder": { ru: "Инженерные примеры...", en: "Engineering examples..." },
@@ -73,13 +77,13 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "ctrl.errors": { ru: "Ошибок", en: "Errors" },
 
   // Math tab
-  "math.addMath": { ru: "+ Формула", en: "+ Formula" },
-  "math.addText": { ru: "+ Текст", en: "+ Text" },
-  "math.addSolve": { ru: "+ Solve Block", en: "+ Solve Block" },
-  "math.addProgram": { ru: "+ Программа", en: "+ Program" },
+  "math.addMath": { ru: "Формула", en: "Formula" },
+  "math.addText": { ru: "Текст", en: "Text" },
+  "math.addSolve": { ru: "Solve Block", en: "Solve Block" },
+  "math.addProgram": { ru: "Программа", en: "Program" },
   "math.addArea": { ru: "+ Область (Area)", en: "+ Area" },
-  "math.gostSelect": { ru: "+ ГОСТ-сортамент...", en: "+ GOST Catalog..." },
-  "math.fnCatalog": { ru: "Функции ГОСТ / СП / ОДУ", en: "GOST / SP / ODE Functions" },
+  "math.gostSelect": { ru: "Сортамент ГОСТ", en: "GOST profiles" },
+  "math.fnCatalog": { ru: "Каталог функций", en: "Function catalog" },
   "math.unitsConverter": { ru: "Единицы", en: "Units" },
   "math.optimize": { ru: "Оптимизация", en: "Optimize" },
   "math.depGraph": { ru: "Граф связей", en: "Dep Graph" },
@@ -109,15 +113,15 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "mat.addLsolve": { ru: "+ СЛАУ lsolve", en: "+ Linear lsolve" },
 
   // Plots tab
-  "plot.addXy": { ru: "+ 2D График XY", en: "+ 2D XY Plot" },
-  "plot.addPolar": { ru: "+ Полярный график", en: "+ Polar Plot" },
-  "plot.addHistogram": { ru: "+ Гистограмма", en: "+ Histogram" },
-  "plot.addTruss2d": { ru: "+ МКЭ Ферма", en: "+ FEM Truss 2D" },
-  "plot.addTornado": { ru: "+ Торнадо", en: "+ Tornado" },
-  "plot.addQuiver": { ru: "+ Векторное поле (Quiver)", en: "+ Vector Field (Quiver)" },
-  "plot.addContour": { ru: "+ Контур (Contour)", en: "+ Contour Plot" },
-  "plot.addSurface": { ru: "+ 3D Поверхность", en: "+ 3D Surface" },
-  "plot.addFunc": { ru: "+ Задать f(x)", en: "+ Define f(x)" },
+  "plot.addXy": { ru: "2D График XY", en: "2D XY Plot" },
+  "plot.addPolar": { ru: "Полярный график", en: "Polar Plot" },
+  "plot.addHistogram": { ru: "Гистограмма", en: "Histogram" },
+  "plot.addTruss2d": { ru: "МКЭ Ферма", en: "FEM Truss 2D" },
+  "plot.addTornado": { ru: "Торнадо", en: "Tornado" },
+  "plot.addQuiver": { ru: "Векторное поле (Quiver)", en: "Vector Field (Quiver)" },
+  "plot.addContour": { ru: "Контур (Contour)", en: "Contour Plot" },
+  "plot.addSurface": { ru: "3D Поверхность", en: "3D Surface" },
+  "plot.addFunc": { ru: "Задать f(x)", en: "Define f(x)" },
 
   // Status labels
   "status.ready": { ru: "Готов", en: "Ready" },

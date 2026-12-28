@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { Region } from "../types";
 
@@ -583,7 +583,7 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
           aria-label="Развернуть палитру"
           onClick={() => setCollapsed(false)}
         >
-          <ChevronRight size={14} strokeWidth={1.75} />
+          <PanelLeftOpen size={15} strokeWidth={1.75} />
         </button>
       </aside>
     );
@@ -619,53 +619,49 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
           aria-label="Свернуть палитру"
           onClick={() => setCollapsed(true)}
         >
-          <ChevronLeft size={14} strokeWidth={1.75} />
+          <PanelLeftClose size={15} strokeWidth={1.75} />
         </button>
       </div>
 
       {tab === "ops" ? (
         <>
-          <div className="om-palette-section">
-            <div className="om-palette-title">{t("palette.operators")}</div>
-            <div className="om-palette-grid">
+          <details className="om-palette-section" open>
+            <summary className="om-palette-title">{t("palette.operators")}<ChevronDown size={13} /></summary>
+            <div className="om-palette-grid om-op-grid">
               {OPERATORS.map((op) => (
                 <button
                   key={op.label}
                   type="button"
                   className="om-chip"
                   title={op.title}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    onInsertLatex(op.latex);
-                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onInsertLatex(op.latex)}
                 >
                   {op.label}
                 </button>
               ))}
             </div>
-          </div>
+          </details>
 
-          <div className="om-palette-section">
-            <div className="om-palette-title">{t("palette.greek")}</div>
+          <details className="om-palette-section" open>
+            <summary className="om-palette-title">{t("palette.greek")}<ChevronDown size={13} /></summary>
             <div className="om-palette-grid om-grid-4">
               {GREEK.map((g) => (
                 <button
                   key={g.label}
                   type="button"
                   className="om-chip"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    onInsertLatex(g.latex);
-                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onInsertLatex(g.latex)}
                 >
                   {g.label}
                 </button>
               ))}
             </div>
-          </div>
+          </details>
 
-          <div className="om-palette-section">
-            <div className="om-palette-title">{t("palette.units")}</div>
+          <details className="om-palette-section" open>
+            <summary className="om-palette-title">{t("palette.units")}<ChevronDown size={13} /></summary>
             <div className="om-palette-grid">
               {UNITS.map((u) => (
                 <button
@@ -673,16 +669,14 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
                   type="button"
                   className="om-chip om-chip-unit"
                   title={u}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    onInsertLatex(`\\,\\mathrm{${u}}`);
-                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onInsertLatex(`\\,\\mathrm{${u}}`)}
                 >
                   {isRu ? UNIT_RU_LABELS[u] || u : u}
                 </button>
               ))}
             </div>
-          </div>
+          </details>
         </>
       ) : (
         <div className="om-snippets-panel" aria-label="Библиотека сниппетов">

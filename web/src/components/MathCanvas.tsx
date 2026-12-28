@@ -53,6 +53,7 @@ interface MathCanvasProps {
   sliderRegionIds?: Set<string>;
   onToggleSlider?: (id: string) => void;
   onOpenContextMenu?: (menu: ContextMenuState) => void;
+  onVisiblePageChange: (page: number) => void;
   onZoomChange?: (nextZoom: number) => void;
   onSelect: (id: string | null, additive?: boolean) => void;
   onSelectMany: (ids: string[]) => void;
@@ -85,6 +86,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   sliderRegionIds,
   onToggleSlider,
   onOpenContextMenu,
+  onVisiblePageChange,
   onZoomChange,
   onSelect,
   onSelectMany,
@@ -357,6 +359,18 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
     <div
       ref={scrollRef}
       className="om-canvas-scroll"
+      onScroll={(event) => {
+        const area = event.currentTarget;
+        const first = area.querySelector(".om-page");
+        if (!first) return;
+        const midpoint = area.getBoundingClientRect().top + area.clientHeight / 2;
+        const rect = first.getBoundingClientRect();
+        const step = first.nextElementSibling
+          ? first.nextElementSibling.getBoundingClientRect().top - rect.top
+          : rect.height;
+        const index = Math.round((midpoint - rect.top - rect.height / 2) / step);
+        onVisiblePageChange(Math.min(maxPage, Math.max(1, index + 1)));
+      }}
       onMouseDown={() => {
         onSelect(null);
       }}

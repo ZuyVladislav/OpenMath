@@ -43,6 +43,13 @@ import {
   Minus,
   Moon,
   Network,
+  Orbit,
+  ChartColumn,
+  ChartNoAxesCombined,
+  MoveUpRight,
+  Triangle,
+  Filter,
+  Spline,
   Printer,
   Redo2,
   RefreshCw,
@@ -139,7 +146,7 @@ import { SignoffModal } from "./components/SignoffModal";
 import { UnitConverterModal } from "./components/UnitConverterModal";
 import { UnitsPalette, type SnippetItem } from "./components/UnitsPalette";
 import { VariablesDrawer, extractWorksheetVariables } from "./components/VariablesDrawer";
-import { I18nContext, loadSavedLang, saveLang, translate, type Lang } from "./i18n";
+import { I18nContext, useI18n, loadSavedLang, saveLang, translate, type Lang } from "./i18n";
 import {
   estimateRegionHeightMm,
   getPageSafeBottomMm,
@@ -157,6 +164,68 @@ function enforceGostLayout(ws: Worksheet): Worksheet {
     ...ws,
     regions: paginateRegionsGost(ws.regions, ws.page_settings),
   };
+}
+
+function InsertLabel({ children }: { children: string }) {
+  return <span><span className="om-sr-only">+ </span>{children}</span>;
+}
+
+const GOST_PROFILES = [
+  ['W_b := gost_ibeam("20", "Wx")', "Двутавр №20 Wx (ГОСТ 8239)"],
+  ['N_prof := gost_pick_ibeam(210 cm^3)', "Подбор двутавра по Wx"],
+  ['W_ch := gost_channel("16", "Wx")', "Швеллер №16 Wx (ГОСТ 8240)"],
+  ['A_ang := gost_angle("63x5", "A")', "Уголок 63×5 A (ГОСТ 8509)"],
+  ['R_y := gost_steel("С245", "Ry")', "Сталь С245 Ry (ГОСТ 27772)"],
+] as const;
+
+function GostCatalog({ onPick }: { onPick: (expression: string) => void }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  return (
+    <div
+      className="om-fn-dropdown"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        className="om-rbtn-sm om-catalog-trigger"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Layers size={15} />
+        {t("math.gostSelect")}
+        <ChevronDown size={12} />
+      </button>
+      {open && (
+        <div className="om-gost-catalog">
+          {GOST_PROFILES.map(([expression, label]) => (
+            <button
+              type="button"
+              key={expression}
+              onClick={() => {
+                setOpen(false);
+                onPick(expression);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface SheetTabState {
@@ -322,7 +391,7 @@ export const App: React.FC = () => {
   const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
   const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
-  const [appVersion, setAppVersion] = useState<string>("0.7.2");
+  const [appVersion, setAppVersion] = useState<string>("0.7.3");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
@@ -367,6 +436,7 @@ export const App: React.FC = () => {
   const [showExamplesGallery, setShowExamplesGallery] = useState(false);
   const [showWizardsMenu, setShowWizardsMenu] = useState(false);
   const wizardsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [evaluation, setEvaluation] = useState<"ready" | "running" | "failed">("ready");
   const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
   const [diffTabBaseline, setDiffTabBaseline] = useState<{
     worksheet: Worksheet;
@@ -464,6 +534,7 @@ export const App: React.FC = () => {
   const evalAbortRef = useRef<AbortController | null>(null);
 
   const cancelPendingEval = useCallback(() => {
+    setEvaluation("ready");
     if (evalTimerRef.current) {
       window.clearTimeout(evalTimerRef.current);
       evalTimerRef.current = null;
@@ -482,17 +553,20 @@ export const App: React.FC = () => {
       evalAbortRef.current.abort();
     }
     setStatus("Пересчёт...");
+    setEvaluation("running");
     const runNow = async () => {
       const ctrl = new AbortController();
       evalAbortRef.current = ctrl;
       const t0 = performance.now();
       try {
         const evaluated = await evaluateWorksheet(ws, ctrl.signal);
+        setEvaluation("ready");
         setLastEvalMs(Math.max(1, Math.round(performance.now() - t0)));
         setWorksheet(evaluated);
         setStatus("Пересчитано");
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setEvaluation("failed");
         setStatus(`Ошибка API: ${err instanceof Error ? err.message : String(err)}`);
       }
     };
@@ -3142,6 +3216,209 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <div className="om-titlebar">
+        <div className="om-qat">
+          <span className="om-logo" aria-hidden="true"><Sigma size={17} strokeWidth={2.2} /></span>
+          <strong>OpenMath</strong>
+          <span
+            className="om-app-ver"
+            data-testid="app-version-badge"
+            title={`OpenMath Studio v${appVersion}`}
+          >
+            v{appVersion}
+          </span>
+          <span className="om-qat-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="om-qat-btn"
+            title="Сохранить (.omath.json, Ctrl+S)"
+            aria-label="Сохранить расчет"
+            onClick={handleExportOmath}
+          >
+            <Save size={13} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="om-qat-btn"
+            disabled={past.length === 0}
+            aria-label="Отменить"
+            title="Отменить (Ctrl+Z)"
+            onClick={handleUndo}
+          >
+            <Undo2 size={13} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="om-qat-btn"
+            disabled={future.length === 0}
+            aria-label="Повторить"
+            title="Повторить (Ctrl+Y)"
+            onClick={handleRedo}
+          >
+            <Redo2 size={13} strokeWidth={1.75} />
+          </button>
+          <div className="om-history-wrap">
+            <button
+              type="button"
+              className={`om-qat-btn ${showHistory ? "om-qat-btn-active" : ""}`}
+              aria-label="История правок"
+              aria-expanded={showHistory}
+              title="История правок (последние 15 состояний Undo/Redo)"
+              onClick={() => setShowHistory((v) => !v)}
+            >
+              <History size={13} strokeWidth={1.75} />
+            </button>
+            {showHistory && (
+              <div className="om-history-popover" role="dialog" aria-label="История правок">
+                <div className="om-history-head">
+                  <strong>{t("hist.title")}</strong>
+                  <button
+                    type="button"
+                    className="om-mini-btn"
+                    aria-label="Закрыть"
+                    onClick={() => setShowHistory(false)}
+                  >
+                    <X size={13} strokeWidth={1.75} />
+                  </button>
+                </div>
+                {historyTimeline.all.length <= 1 ? (
+                  <div className="om-fn-empty">{t("hist.empty")}</div>
+                ) : (
+                  <div className="om-history-list">
+                    {[...historyTimeline.entries].reverse().map((item) => (
+                      <button
+                        key={item.index}
+                        type="button"
+                        className={`om-history-item ${
+                          item.isCurrent ? "om-history-item-current" : ""
+                        }`}
+                        onClick={() => jumpToHistoryIndex(item.index)}
+                      >
+                        <span>
+                          {item.isCurrent ? "● " : ""}
+                          {t("hist.step")} #{item.index + 1}
+                          {item.isCurrent ? ` (${t("hist.current")})` : ""}
+                        </span>
+                        <span className="om-history-meta">
+                          {item.ws.regions.length} {lang === "en" ? "blk" : "бл."}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <input
+          className="om-title-input"
+          value={worksheet.title}
+          title={worksheet.title}
+          onChange={(e) => setWorksheet({ ...worksheet, title: e.target.value })}
+          aria-label="Название расчета"
+        />
+        <div className="om-tabs-right">
+          {reportMode && (
+            <>
+              <button
+                type="button"
+                className="om-rbtn-sm om-btn-primary"
+                title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
+                onClick={() => window.print()}
+              >
+                <Printer size={13} strokeWidth={1.75} />
+                <span>{t("ctrl.print")}</span>
+              </button>
+              <button
+                type="button"
+                className="om-rbtn-sm om-tool-active"
+                aria-pressed={reportMode}
+                title="Выйти из режима отчета"
+                onClick={() => setReportMode(false)}
+              >
+                <span>{t("ctrl.reportMode")}</span>
+              </button>
+            </>
+          )}
+          {errorRegions.length > 0 ? (
+            <button
+              type="button"
+              className="om-eval-state om-error-pill om-error-pill-bad"
+              aria-expanded={showErrorsPanel}
+              onClick={() => setShowErrorsPanel((v) => !v)}
+            >
+              {t("ctrl.errors")}: {errorRegions.length}
+            </button>
+          ) : (
+            <span className="om-eval-state om-error-pill om-error-pill-ok" data-state={evaluation} role="status">
+                <span className="om-sr-only">{t("ctrl.errors")}: {errorRegions.length}</span>
+              {evaluation === "failed" ? t("calc.failed")
+                : evaluation === "running" ? t("calc.running")
+                : worksheet.regions.length ? t("calc.ready") : t("calc.empty")}
+            </span>
+          )}
+          <span className="om-qat-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className={`om-qat-btn ${searchOpen ? "om-qat-btn-active" : ""}`}
+            aria-label={t("ctrl.search")}
+            title="Поиск по переменным и тексту листа (Ctrl+F)"
+            onClick={() => {
+              setSearchOpen((v) => !v);
+              window.setTimeout(() => searchInputRef.current?.focus(), 20);
+            }}
+          >
+            <Search size={13} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="om-qat-btn"
+            aria-label="Командная палитра (Ctrl+K)"
+            title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
+            onClick={() => setShowCommandPalette(true)}
+          >
+            <Command size={13} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="om-qat-btn"
+            title="Центр инструментов и быстрого старта"
+            aria-label="Центр инструментов и быстрого старта"
+            onClick={() => setShowQuickStart(true)}
+          >
+            <LayoutGrid size={13} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="om-qat-lang"
+            title={t("top.langToggle")}
+            aria-label="Переключить язык интерфейса (RU / EN)"
+            onClick={() => setLang(lang === "ru" ? "en" : "ru")}
+          >
+            {lang === "ru" ? "RU" : "EN"}
+          </button>
+          <button
+            type="button"
+            className={`om-qat-btn ${darkTheme ? "om-qat-btn-active" : ""}`}
+            title={t("top.themeToggle")}
+            aria-label="Переключить тему интерфейса"
+            aria-pressed={darkTheme}
+            onClick={toggleTheme}
+          >
+            {darkTheme ? <Sun size={13} strokeWidth={1.75} /> : <Moon size={13} strokeWidth={1.75} />}
+          </button>
+          <button
+            type="button"
+            className="om-qat-btn"
+            title={`${t("top.hotkeys")} (F1)`}
+            aria-label="Шпаргалка горячих клавиш"
+            onClick={() => setShowHotkeys(true)}
+          >
+            <HelpCircle size={13} strokeWidth={1.75} />
+          </button>
+        </div>
+      </div>
       <header className="om-ribbon">
         <input
           ref={fileInputRef}
@@ -3150,102 +3427,7 @@ export const App: React.FC = () => {
           style={{ display: "none" }}
           onChange={handleFileOpen}
         />
-        {/* Level 1 (~30px): Quick Access + 7 Native Ribbon Tabs + Title & Compact Utilities */}
         <div className="om-ribbon-tabs">
-          <div className="om-qat">
-            <span className="om-logo" title="OpenMath">∑</span>
-            <span
-              className="om-app-ver"
-              data-testid="app-version-badge"
-              title={`OpenMath Studio v${appVersion}`}
-            >
-              v{appVersion}
-            </span>
-            <button
-              type="button"
-              className="om-qat-btn"
-              title="Сохранить (.omath.json, Ctrl+S)"
-              aria-label="Сохранить расчёт"
-              onClick={handleExportOmath}
-            >
-              <Save size={13} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="om-qat-btn"
-              disabled={past.length === 0}
-              aria-label="Отменить"
-              title="Отменить (Ctrl+Z)"
-              onClick={handleUndo}
-            >
-              <Undo2 size={13} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="om-qat-btn"
-              disabled={future.length === 0}
-              aria-label="Повторить"
-              title="Повторить (Ctrl+Y)"
-              onClick={handleRedo}
-            >
-              <Redo2 size={13} strokeWidth={1.75} />
-            </button>
-            <div className="om-history-wrap">
-              <button
-                type="button"
-                className={`om-qat-btn ${showHistory ? "om-qat-btn-active" : ""}`}
-                aria-label="История правок"
-                aria-expanded={showHistory}
-                title="История правок (последние 15 состояний Undo/Redo)"
-                onClick={() => setShowHistory((v) => !v)}
-              >
-                <History size={13} strokeWidth={1.75} />
-              </button>
-              {showHistory && (
-                <div className="om-history-popover" role="dialog" aria-label="История правок">
-                  <div className="om-history-head">
-                    <strong>{t("hist.title")}</strong>
-                    <button
-                      type="button"
-                      className="om-mini-btn"
-                      aria-label="Закрыть"
-                      onClick={() => setShowHistory(false)}
-                    >
-                      <X size={13} strokeWidth={1.75} />
-                    </button>
-                  </div>
-                  {historyTimeline.all.length <= 1 ? (
-                    <div className="om-fn-empty">{t("hist.empty")}</div>
-                  ) : (
-                    <div className="om-history-list">
-                      {[...historyTimeline.entries].reverse().map((item) => (
-                        <button
-                          key={item.index}
-                          type="button"
-                          className={`om-history-item ${
-                            item.isCurrent ? "om-history-item-current" : ""
-                          }`}
-                          onClick={() => jumpToHistoryIndex(item.index)}
-                        >
-                          <span>
-                            {item.isCurrent ? "● " : ""}
-                            {t("hist.step")} #{item.index + 1}
-                            {item.isCurrent ? ` (${t("hist.current")})` : ""}
-                          </span>
-                          <span className="om-history-meta">
-                            {item.ws.regions.length} {lang === "en" ? "blk" : "бл."}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <span className="om-qat-sep" aria-hidden="true" />
-
           <nav className="om-tab-strip" aria-label="Вкладки ленты">
             {(
               [
@@ -3261,6 +3443,7 @@ export const App: React.FC = () => {
               <button
                 key={id}
                 type="button"
+                aria-pressed={activeTab === id}
                 className={`om-tab ${id === "file" ? "om-tab-file" : ""} ${
                   activeTab === id ? "om-tab-active" : ""
                 }`}
@@ -3273,113 +3456,6 @@ export const App: React.FC = () => {
               </button>
             ))}
           </nav>
-
-          <div className="om-tabs-right">
-            {reportMode && (
-              <>
-                <button
-                  type="button"
-                  className="om-rbtn-sm om-btn-primary"
-                  title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
-                  onClick={() => window.print()}
-                >
-                  <Printer size={13} strokeWidth={1.75} />
-                  <span>{t("ctrl.print")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="om-rbtn-sm om-tool-active"
-                  aria-pressed={reportMode}
-                  title="Выйти из режима отчёта"
-                  onClick={() => setReportMode(false)}
-                >
-                  <span>{t("ctrl.reportMode")}</span>
-                </button>
-              </>
-            )}
-            <input
-              className="om-title-input"
-              value={worksheet.title}
-              title={worksheet.title}
-              onChange={(e) => setWorksheet({ ...worksheet, title: e.target.value })}
-              aria-label="Название расчета"
-            />
-            <span className="om-qat-sep" aria-hidden="true" />
-            <button
-              type="button"
-              className={`om-error-pill ${
-                errorRegions.length > 0 ? "om-error-pill-bad" : "om-error-pill-ok"
-              }`}
-              title="Показать список ошибок расчёта и перейти к проблемным блокам"
-              onClick={() => {
-                if (errorRegions.length > 0) {
-                  setShowErrorsPanel((v) => !v);
-                } else {
-                  setShowErrorsPanel(false);
-                }
-              }}
-            >
-              {t("ctrl.errors")}: {errorRegions.length}
-            </button>
-            <button
-              type="button"
-              className={`om-qat-btn ${searchOpen ? "om-qat-btn-active" : ""}`}
-              aria-label={t("ctrl.search")}
-              title="Поиск по переменным и тексту листа (Ctrl+F)"
-              onClick={() => {
-                setSearchOpen((v) => !v);
-                window.setTimeout(() => searchInputRef.current?.focus(), 20);
-              }}
-            >
-              <Search size={13} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="om-qat-btn"
-              aria-label="Командная палитра (Ctrl+K)"
-              title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
-              onClick={() => setShowCommandPalette(true)}
-            >
-              <Command size={13} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="om-qat-btn"
-              title="Центр инструментов и быстрого старта"
-              aria-label="Центр инструментов и быстрого старта"
-              onClick={() => setShowQuickStart(true)}
-            >
-              <LayoutGrid size={13} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="om-qat-lang"
-              title={t("top.langToggle")}
-              aria-label="Переключить язык интерфейса (RU / EN)"
-              onClick={() => setLang(lang === "ru" ? "en" : "ru")}
-            >
-              {lang === "ru" ? "RU" : "EN"}
-            </button>
-            <button
-              type="button"
-              className={`om-qat-btn ${darkTheme ? "om-qat-btn-active" : ""}`}
-              title={t("top.themeToggle")}
-              aria-label="Переключить тему интерфейса"
-              aria-pressed={darkTheme}
-              onClick={toggleTheme}
-            >
-              {darkTheme ? <Sun size={13} strokeWidth={1.75} /> : <Moon size={13} strokeWidth={1.75} />}
-            </button>
-            <button
-              type="button"
-              className="om-qat-btn"
-              title={`${t("top.hotkeys")} (F1)`}
-              aria-label="Шпаргалка горячих клавиш"
-              onClick={() => setShowHotkeys(true)}
-            >
-              <HelpCircle size={13} strokeWidth={1.75} />
-            </button>
-          </div>
         </div>
 
         {/* Level 2 (~68px): Native Ribbon Working Bar with Named Groups, 24px Monochrome SVG & 2-3 Row Stacks */}
@@ -3694,12 +3770,12 @@ export const App: React.FC = () => {
                         value={zoom}
                         onChange={(e) => setZoom(Number(e.target.value))}
                       >
-                        {[0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].map((z) => (
+                        {[0.5, 0.6, 0.75, 0.85, 0.9, 1.0, 1.15, 1.3, 1.5].map((z) => (
                           <option key={z} value={z}>
                             {Math.round(z * 100)}%
                           </option>
                         ))}
-                        {![0.5, 0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5].includes(zoom) && (
+                        {![0.5, 0.6, 0.75, 0.85, 0.9, 1.0, 1.15, 1.3, 1.5].includes(zoom) && (
                           <option value={zoom}>{Math.round(zoom * 100)}%</option>
                         )}
                       </select>
@@ -3839,20 +3915,20 @@ export const App: React.FC = () => {
                     onClick={() => addRegion("math")}
                   >
                     <Sigma size={24} strokeWidth={1.6} />
-                    <span>{t("math.addMath")}</span>
+                    <InsertLabel>{t("math.addMath")}</InsertLabel>
                   </button>
                   <div className="om-rstack om-rstack-3">
                     <button type="button" className="om-rbtn-sm" onClick={() => addRegion("text")}>
                       <Type size={13} strokeWidth={1.7} />
-                      <span>{t("math.addText")}</span>
+                      <InsertLabel>{t("math.addText")}</InsertLabel>
                     </button>
                     <button type="button" className="om-rbtn-sm" onClick={() => addRegion("solve")}>
                       <Target size={13} strokeWidth={1.7} />
-                      <span>{t("math.addSolve")}</span>
+                      <InsertLabel>{t("math.addSolve")}</InsertLabel>
                     </button>
                     <button type="button" className="om-rbtn-sm" onClick={() => addRegion("program")}>
                       <Code2 size={13} strokeWidth={1.7} />
-                      <span>{t("math.addProgram")}</span>
+                      <InsertLabel>{t("math.addProgram")}</InsertLabel>
                     </button>
                   </div>
                   <div className="om-rstack om-rstack-2">
@@ -3864,7 +3940,7 @@ export const App: React.FC = () => {
                       onClick={() => addRegion("area")}
                     >
                       <SquareDashedBottom size={13} strokeWidth={1.7} />
-                      <span>{lang === "ru" ? "+ Область" : "+ Area"}</span>
+                      <span>{lang === "ru" ? "Область" : "Area"}</span>
                     </button>
                     <button
                       type="button"
@@ -3938,25 +4014,7 @@ export const App: React.FC = () => {
                 <div className="om-rgroup-body">
                   <div className="om-rstack om-rstack-2">
                     <FunctionCatalogDropdown onPick={handlePickCatalogFunction} />
-                    <select
-                      className="om-rselect"
-                      defaultValue=""
-                      aria-label="Сортамент ГОСТ"
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        addRegion("math", e.target.value);
-                        e.target.value = "";
-                      }}
-                    >
-                      <option value="" disabled>
-                        {t("math.gostSelect")}
-                      </option>
-                      <option value='W_b := gost_ibeam("20", "Wx")'>Двутавр №20 Wx (ГОСТ 8239)</option>
-                      <option value='N_prof := gost_pick_ibeam(210 cm^3)'>Подбор двутавра по Wx</option>
-                      <option value='W_ch := gost_channel("16", "Wx")'>Швеллер №16 Wx (ГОСТ 8240)</option>
-                      <option value='A_ang := gost_angle("63x5", "A")'>Уголок 63×5 A (ГОСТ 8509)</option>
-                      <option value='R_y := gost_steel("С245", "Ry")'>Сталь С245 Ry (ГОСТ 27772)</option>
-                    </select>
+                    <GostCatalog onPick={(expression) => addRegion("math", expression)} />
                   </div>
                   <button
                     type="button"
@@ -4290,7 +4348,7 @@ export const App: React.FC = () => {
                     onClick={() => addRegion("plot")}
                   >
                     <LineChart size={24} strokeWidth={1.55} />
-                    <span>{t("plot.addXy")}</span>
+                    <InsertLabel>{t("plot.addXy")}</InsertLabel>
                   </button>
                   <div className="om-rstack om-rstack-2">
                     <button
@@ -4309,7 +4367,8 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <span>{t("plot.addPolar")}</span>
+                      <Orbit size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addPolar")}</InsertLabel>
                     </button>
                     <button
                       type="button"
@@ -4327,7 +4386,8 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <span>{t("plot.addHistogram")}</span>
+                      <ChartColumn size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addHistogram")}</InsertLabel>
                     </button>
                   </div>
                   <div className="om-rstack om-rstack-2">
@@ -4336,7 +4396,8 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
                     >
-                      <span>{t("plot.addFunc")}</span>
+                      <ChartNoAxesCombined size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addFunc")}</InsertLabel>
                     </button>
                     <button
                       type="button"
@@ -4351,7 +4412,8 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <span>{t("plot.addTornado")}</span>
+                      <Filter size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addTornado")}</InsertLabel>
                     </button>
                   </div>
                 </div>
@@ -4381,7 +4443,7 @@ export const App: React.FC = () => {
                     }
                   >
                     <Box size={24} strokeWidth={1.55} />
-                    <span>{t("plot.addSurface")}</span>
+                    <InsertLabel>{t("plot.addSurface")}</InsertLabel>
                   </button>
                   <div className="om-rstack om-rstack-3">
                     <button
@@ -4400,7 +4462,8 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <span>{t("plot.addContour")}</span>
+                      <Spline size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addContour")}</InsertLabel>
                     </button>
                     <button
                       type="button"
@@ -4421,7 +4484,8 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <span>{t("plot.addQuiver")}</span>
+                      <MoveUpRight size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addQuiver")}</InsertLabel>
                     </button>
                     <button
                       type="button"
@@ -4436,7 +4500,8 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <span>{t("plot.addTruss2d")}</span>
+                      <Triangle size={14} strokeWidth={1.7} />
+                      <InsertLabel>{t("plot.addTruss2d")}</InsertLabel>
                     </button>
                   </div>
                 </div>
@@ -5088,6 +5153,7 @@ export const App: React.FC = () => {
           />
         )}
         <MathCanvas
+          onVisiblePageChange={setCurrentPage}
           worksheet={worksheet}
           selectedIds={reportMode ? [] : selectedIds}
           searchMatchIds={reportMode ? [] : searchMatchIds}

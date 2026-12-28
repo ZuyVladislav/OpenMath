@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Pre--Release-v0.7.2-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
+[![Release](https://img.shields.io/badge/Pre--Release-v0.7.3-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
@@ -14,7 +14,7 @@ Write live 2D mathematical formulas on multi-tab A4 calculation sheets with auto
 
 ## Studio Interface
 
-OpenMath Studio provides a native desktop-style 2-level ribbon interface modeled after PTC Mathcad Prime 10 and Windows 11 Fluent, with borderless 2D math typography on A4 sheets, GOST 2.104 Form 2 / Form 2a frames without plot collisions, 2D/3D plots and `\begin{bmatrix}` matrices, interactive dependency tracing, and 40 built-in engineering templates.
+OpenMath Studio 0.7.3 (UI v4) keeps the worksheet title and calculation status above the ribbon. The left palette has collapsible groups for operators, Greek letters and units. Results stay beside their formulas on the A4 sheet. Hover over a plot or focus its toolbar to export it. Explore 40 built-in examples or trace a result back to its inputs in the dependency graph.
 
 ### Beam Flexure, 2D Moment Diagram `M(x)` & GOST 2.104 Frame
 

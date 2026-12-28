@@ -9,6 +9,7 @@ declare global {
         React.HTMLAttributes<MathfieldElement>,
         MathfieldElement
       > & {
+        class?: string;
         "math-virtual-keyboard-policy"?: string;
         "smart-mode"?: boolean;
         "read-only"?: boolean;

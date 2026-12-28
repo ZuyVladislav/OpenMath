@@ -1,6 +1,18 @@
+import { Download } from "lucide-react";
 import React, { useRef, useState } from "react";
 import { importTableFile } from "../api";
 import type { Region } from "../types";
+
+const plotNames: Record<string, string> = {
+  mesh2d: "FEM Mesh 2D",
+  truss3d: "FEM Truss 3D",
+  truss2d: "FEM Truss 2D",
+  tornado: "Tornado",
+  polar: "Polar r(θ)",
+  histogram: "Histogram",
+  quiver: "Quiver 2D",
+  contour: "Contour",
+};
 
 interface CardProps {
   region: Region;
@@ -826,30 +838,15 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     <div className="om-plot-card">
       {region.result?.plot_svg && (
         <div className="om-plot-toolbar" onMouseDown={(e) => e.stopPropagation()}>
-          <span className="om-plot-type-tag">
-            {ptype === "mesh2d"
-              ? "FEM Mesh 2D"
-              : ptype === "truss3d"
-                ? "FEM Truss 3D"
-                : ptype === "truss2d"
-                  ? "FEM Truss 2D"
-              : ptype === "tornado"
-                ? "Tornado"
-                : ptype === "polar"
-                  ? "Polar r(θ)"
-                  : ptype === "histogram"
-                    ? "Histogram"
-                    : ptype === "quiver"
-                      ? "Quiver 2D"
-                      : ptype === "contour"
-                        ? "Contour"
-                        : ptype === "surface3d"
-                          ? "3D Surface"
-                          : region.log_x || region.log_y
-                            ? `XY (${[region.log_x ? "Log X" : "", region.log_y ? "Log Y" : ""].filter(Boolean).join(" / ")})`
-                            : "2D XY"}
-          </span>
-          <div style={{ display: "flex", gap: 4 }}>
+          {ptype !== "surface3d" && (
+            <span className="om-plot-type-tag">
+              {ptype === "xy" || !ptype
+                ? [region.log_x && "Log X", region.log_y && "Log Y"].filter(Boolean).join(" / ")
+                : plotNames[ptype]}
+            </span>
+          )}
+          <div role="group" aria-label="Экспорт графика">
+            <Download size={13} aria-hidden="true" />
             <button
               type="button"
               className="om-mini-btn"
@@ -857,7 +854,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               title="Скачать чистый векторный график (.svg)"
               onClick={handleExportSvg}
             >
-              ↓ SVG
+              SVG
             </button>
             <button
               type="button"
@@ -866,7 +863,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               title="Скачать растровый график 2x HiDPI (.png) для Word / презентаций"
               onClick={handleExportPng}
             >
-              ↓ PNG
+              PNG
             </button>
             {hasCsvData && (
               <button
@@ -876,7 +873,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                 title="Скачать числовые точки (x, y) графика в CSV (UTF-8 BOM для Excel)"
                 onClick={handleExportCsv}
               >
-                ↓ CSV
+                CSV
               </button>
             )}
           </div>
