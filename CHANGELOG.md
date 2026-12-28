@@ -4,6 +4,21 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.0] - 2026-12-28
+
+### Added
+- Orthogonal polynomial built-ins `Leg`, `Her`, `Lag`, `Tcheb`, `Ucheb`, `Jac` and the Gamma function `Γ` in both numeric and symbolic (`SymPy`) evaluation environments.
+- Imperial/US mass unit alias `ton -> short_ton` (verified against Mathcad Prime cached values, keeping `tonne -> metric_ton` and `т -> metric_ton`).
+
+### Fixed
+- Generalize program function name parsing to Unicode identifiers (`[^\W\d_]\w*`) in `evaluator.py` and `program.py` (fixing functions such as `nskär(w)`), handle scalar accumulators in `_om_prog_setcol`, and keep `*` elementwise inside `vectorize(...)`.
+- Support matrix and 1D array-of-square-matrices inversion (`((t)**(-1))[i]`) in Mathcad program blocks via `_om_prog_pow` without wrapping hot positive literal exponents (`x**2`, `x**3`).
+- Protect built-in math functions (`tan`, `sin`, `cos`, etc.) from being shadowed by non-callable scalar variables with the same name.
+- Route `object`-dtype nested arrays through the heterogeneous branch in `_stack_or_augment` instead of raising `ValueError: setting an array element with a sequence`.
+- Add fast paths in `_om_prog_cmp` for plain scalars, same-unit Pint quantities, and cached dimensionless compound units (`_dimless_scale`), dramatically speeding up tight engineering program loops.
+- Skip cached `<FlowDocument>` text inside `<fieldText>` elements containing `<pageNumber .../>` when reading `.mcdx` headers/footers so static values like `"Page 66 of 66"` do not overlap page titles.
+- Detect top-level `<ml:if>`/`<ml:for>`/`<ml:while>` (including `<ml:eval>`-wrapped loops) containing `<ml:program>` or `<ml:localDefine>` inside `<ml:define>` as `kind="program"` (excluding indexed targets), and preserve implicit tail return values from trailing `for`/`while` loops (including nested branches).
+
 ## [5.3.0] - 2026-12-28
 
 ### Added
