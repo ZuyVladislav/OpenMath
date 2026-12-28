@@ -740,8 +740,14 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
                 const hiddenOnPrint = isHiddenOnPrintByArea(region);
-                const isMcdxInline =
-                  region.kind === "math" && worksheet.metadata?.source_format === "mcdx";
+                const sourceFmt = worksheet.metadata?.source_format;
+                const isImportedSheet = sourceFmt === "mcdx" || sourceFmt === "xmcd";
+                const isImportedMath = region.kind === "math" && isImportedSheet;
+                const safeRightMm = pageWmm - (ps.gost_frame ? GOST_BORDER_RIGHT_MM + 2 : (ps.margin_right_mm ?? 6));
+                const clampedXmm = isImportedSheet
+                  ? Math.min(region.x, Math.max(10, safeRightMm - 36))
+                  : region.x;
+                const maxImportedWpx = Math.max(80, Math.round((safeRightMm - clampedXmm) * PX_PER_MM));
                 return (
                   <div
                     key={region.id}
@@ -751,7 +757,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
                       hiddenOnPrint ? "om-print-hidden-by-area" : ""
                     } ${
-                      isMcdxInline ? "om-region-mcdx-inline" : ""
+                      isImportedMath ? "om-region-mcdx-inline" : ""
                     } ${
                       isSelected ? "om-region-selected" : ""
                     } ${isSearchHit ? "om-region-search-hit" : ""} ${
@@ -760,12 +766,20 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       isDownstream ? "om-region-dep-down" : ""
                     } ${hasError ? "om-region-has-error" : ""}`}
                     style={
-                      isMcdxInline
+                      isImportedMath
                         ? {
-                            left: `${Math.round(region.x * PX_PER_MM)}px`,
+                            left: `${Math.round(clampedXmm * PX_PER_MM)}px`,
                             top: `${Math.round(displayY * PX_PER_MM)}px`,
                             width: "max-content",
                             minWidth: "48px",
+                            maxWidth: `${maxImportedWpx}px`,
+                          }
+                        : isImportedSheet
+                        ? {
+                            left: `${Math.round(clampedXmm * PX_PER_MM)}px`,
+                            top: `${Math.round(displayY * PX_PER_MM)}px`,
+                            width: `${Math.min(Math.round(region.width * PX_PER_MM), maxImportedWpx)}px`,
+                            maxWidth: `${maxImportedWpx}px`,
                           }
                         : {
                             left: `${Math.round(region.x * PX_PER_MM)}px`,

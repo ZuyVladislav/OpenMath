@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { importTableFile } from "../api";
 import type { Region } from "../types";
 
@@ -46,9 +46,20 @@ interface CardProps {
 }
 
 export const TextRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [region.text, region.width, region.text_style]);
+
   return (
     <div className={`om-text-card om-text-${region.text_style}`}>
       <textarea
+        ref={taRef}
         className="om-text-area"
         rows={Math.max(1, (region.text || "").split("\n").length)}
         value={region.text}
