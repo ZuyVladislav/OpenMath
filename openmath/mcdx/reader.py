@@ -137,6 +137,7 @@ def _normalize_unit_label(raw: str) -> str:
 
 
 _COLLIDING_SUB_IDS: set[str] = set()
+_BOUND_FN_PARAMS: frozenset[str] = frozenset()
 
 
 def _extract_id_raw_parts(el: etree._Element) -> tuple[str, str, bool]:
@@ -191,7 +192,7 @@ def _extract_id_text(el: etree._Element) -> str:
         ):
             return f'__om_unit__("{u_norm}")'
         return u_norm
-    if lbl == "CONSTANT" and name in _CONSTANT_LABEL_MAP:
+    if lbl == "CONSTANT" and name in _CONSTANT_LABEL_MAP and name not in _BOUND_FN_PARAMS:
         return _CONSTANT_LABEL_MAP[name]
     if name == "∞":
         return "inf"
@@ -345,24 +346,44 @@ def _parse_ml_node(el: etree._Element | None) -> str:
         return last_expr
 
     if tag == "define" or tag == "globalDefine":
+        global _BOUND_FN_PARAMS
         children = list(el)
         if len(children) >= 2:
-            lhs = _parse_ml_node(children[0])
+            lhs_el = children[0]
             rhs_el = children[1]
-            # Mathcad idiom `m := m` where RHS has labels="UNIT" resets variable back to physical unit
-            if (
-                localname(rhs_el.tag) == "id"
-                and "UNIT" in (rhs_el.get("labels") or "").upper()
-            ):
-                raw_u = _normalize_unit_label("".join(rhs_el.itertext()).strip())
-                if raw_u == lhs.strip():
-                    return f'{lhs} := __om_unit__("{raw_u}")'
-            if localname(rhs_el.tag) == "eval":
-                rhs_children = list(rhs_el)
-                rhs_expr = _parse_ml_node(rhs_children[0]) if rhs_children else ""
-                return f"{lhs} := {rhs_expr}"
-            rhs = _parse_ml_node(rhs_el)
-            return f"{lhs} := {rhs}"
+            # Preserve lexical scope for function formal parameters (e.g. `RQ(a, b, c)` must not map `c` -> `c_0`)
+            prev_bound = _BOUND_FN_PARAMS
+            if localname(lhs_el.tag) == "function":
+                param_names: set[str] = set()
+                for ch_f in list(lhs_el)[1:]:
+                    if localname(ch_f.tag) == "boundVars":
+                        for v_el in ch_f:
+                            vn = "".join(v_el.itertext()).strip()
+                            if vn:
+                                param_names.add(vn)
+                    else:
+                        vn = "".join(ch_f.itertext()).strip()
+                        if vn:
+                            param_names.add(vn)
+                _BOUND_FN_PARAMS = prev_bound | frozenset(param_names)
+            try:
+                lhs = _parse_ml_node(lhs_el)
+                # Mathcad idiom `m := m` where RHS has labels="UNIT" resets variable back to physical unit
+                if (
+                    localname(rhs_el.tag) == "id"
+                    and "UNIT" in (rhs_el.get("labels") or "").upper()
+                ):
+                    raw_u = _normalize_unit_label("".join(rhs_el.itertext()).strip())
+                    if raw_u == lhs.strip():
+                        return f'{lhs} := __om_unit__("{raw_u}")'
+                if localname(rhs_el.tag) == "eval":
+                    rhs_children = list(rhs_el)
+                    rhs_expr = _parse_ml_node(rhs_children[0]) if rhs_children else ""
+                    return f"{lhs} := {rhs_expr}"
+                rhs = _parse_ml_node(rhs_el)
+                return f"{lhs} := {rhs}"
+            finally:
+                _BOUND_FN_PARAMS = prev_bound
         return ""
 
     if tag == "range":
@@ -582,6 +603,22 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             if lo_s and hi_s:
                 return f"integrate({body_s}, {var_s}, {lo_s}, {hi_s})"
             return f"integrate({body_s}, {var_s})"
+        if op_tag in ("limit", "leftLimit", "rightLimit") and len(args) >= 2:
+            lam = args[0]
+            var_s, body_s = "x", ""
+            if localname(lam.tag) == "lambda":
+                lch = list(lam)
+                if len(lch) >= 2:
+                    var_s = _parse_ml_node(lch[0]).strip() or "x"
+                    body_s = _parse_ml_node(lch[1]).strip()
+            else:
+                body_s = _parse_ml_node(lam).strip()
+            target_s = _parse_ml_node(args[1]).strip()
+            if op_tag == "leftLimit":
+                return f"limit({body_s}, {var_s}, {target_s}, '-')"
+            if op_tag == "rightLimit":
+                return f"limit({body_s}, {var_s}, {target_s}, '+')"
+            return f"limit({body_s}, {var_s}, {target_s})"
         # Generic fallback
         rendered = ", ".join(_parse_ml_node(a) for a in args)
         return f"{op_tag}({rendered})"
@@ -761,20 +798,23 @@ def _iter_regions(container: etree._Element, y_offset: float = 0.0) -> list[tupl
         reg_top = float(reg.get("top") or 0.0) + y_offset
         area_els = reg.xpath("./*[local-name()='Area']")
         if area_els:
-            area_regions = area_els[0].xpath("./*[local-name()='regions']")
-            if area_regions:
-                sub = _iter_regions(area_regions[0], y_offset=0.0)
-                if sub:
-                    # Keep collapsed/expanded Area children in strict internal order
-                    # strictly before any top-level region below the Area bar.
-                    area_h = float(reg.get("actualHeight") or reg.get("height") or 24.0)
-                    span = max(1.0, min(area_h * 0.8, 18.0))
-                    min_t = min(t for _, t in sub)
-                    max_t = max(t for _, t in sub)
-                    denom = max(1.0, max_t - min_t)
-                    for s_el, s_top in sub:
-                        norm_top = reg_top + 0.05 + span * ((s_top - min_t) / denom)
-                        found.append((s_el, norm_top))
+            a_el = area_els[0]
+            area_regions = a_el.xpath("./*[local-name()='regions']")
+            sub = _iter_regions(area_regions[0], y_offset=0.0) if area_regions else []
+            if sub:
+                # Keep collapsed/expanded Area children in strict internal order
+                # strictly before any top-level region below the Area bar.
+                area_h = float(reg.get("actualHeight") or reg.get("height") or 24.0)
+                span = max(1.0, min(area_h * 0.8, 18.0))
+                min_t = min(t for _, t in sub)
+                max_t = max(t for _, t in sub)
+                denom = max(1.0, max_t - min_t)
+                for s_el, s_top in sub:
+                    norm_top = reg_top + 0.05 + span * ((s_top - min_t) / denom)
+                    found.append((s_el, norm_top))
+            elif a_el.get("name") is not None:
+                # Preserve standalone/section Area headers on round-trip
+                found.append((reg, reg_top))
         else:
             found.append((reg, reg_top))
             # Extract math sub-regions embedded inside text FlowDocument blocks (<text>/<regions>)
@@ -1639,7 +1679,28 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 regions.append(_parse_solveblock(sb_els[0], rid_attr, page_num, x_mm, y_mm, w_mm))
                 continue
 
-            # 2D Plot region (<ws:plot>)
+            # Collapsible Area section (<ws:Area>)
+            area_els = reg_el.xpath("./*[local-name()='Area']")
+            if area_els:
+                a_el = area_els[0]
+                a_h_px = float(a_el.get("height") or 264.0)
+                regions.append(
+                    Region(
+                        id=f"r{rid_attr}",
+                        kind="area",
+                        page=page_num,
+                        x=x_mm,
+                        y=y_mm,
+                        width=max(w_mm, 140.0),
+                        area_title=a_el.get("name") or "Area",
+                        area_collapsed=(a_el.get("is-collapsed") or "").strip().lower() in ("true", "1"),
+                        area_hide_on_export=(a_el.get("hide-on-export") or "").strip().lower() in ("true", "1"),
+                        area_height_mm=round(max(20.0, a_h_px / PX_PER_MM), 2),
+                    )
+                )
+                continue
+
+            # 2D/3D Plot region (<ws:plot>)
             plot_els = reg_el.xpath("./*[local-name()='plot']")
             if plot_els:
                 p_el = plot_els[0]
@@ -1647,6 +1708,12 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 ptitle = "".join(title_els).strip() or "XY Plot"
                 eq_els = p_el.xpath(".//*[local-name()='plotEquation']/*")
                 p_exprs = [_parse_ml_node(e) for e in eq_els if _parse_ml_node(e)] or ["x"]
+                p_type_raw = (p_el.get("plot-type") or "xy").strip().lower()
+                p_type = (
+                    p_type_raw
+                    if p_type_raw in ("xy", "contour", "surface3d", "quiver", "polar", "histogram", "truss2d", "tornado", "mesh2d", "truss3d")
+                    else "xy"
+                )
                 regions.append(
                     Region(
                         id=f"r{rid_attr}",
@@ -1655,9 +1722,20 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         x=x_mm,
                         y=y_mm,
                         width=max(w_mm, 120.0),
+                        plot_type=p_type,
                         plot_title=ptitle,
                         plot_exprs=p_exprs[:4],
-                        plot_var="x",
+                        plot_var=(p_el.get("plot-var") or "x").strip() or "x",
+                        plot_var_y=(p_el.get("plot-var-y") or "y").strip() or "y",
+                        x_min=(p_el.get("x-min") or "0").strip(),
+                        x_max=(p_el.get("x-max") or "10").strip(),
+                        y_min=(p_el.get("y-min") or "-3").strip(),
+                        y_max=(p_el.get("y-max") or "3").strip(),
+                        x_unit=(p_el.get("x-unit") or "").strip(),
+                        y_unit=(p_el.get("y-unit") or "").strip(),
+                        z_unit=(p_el.get("z-unit") or "").strip(),
+                        log_x=(p_el.get("log-x") or "").strip().lower() in ("true", "1"),
+                        log_y=(p_el.get("log-y") or "").strip().lower() in ("true", "1"),
                     )
                 )
                 continue

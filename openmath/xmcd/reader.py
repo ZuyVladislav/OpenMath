@@ -799,7 +799,7 @@ def _parse_xmcd_program(
         elif btag in ("then", "else", "otherwise", "body"):
             for sub in body_el:
                 _emit_body(sub, body_indent)
-        elif btag in ("if", "for", "while", "localDefine", "return", "tryCatch", "tryOnError", "onError", "try", "break", "continue"):
+        elif btag in ("if", "ifThen", "ifOtherwise", "for", "while", "localDefine", "return", "tryCatch", "tryOnError", "onError", "try", "break", "continue"):
             lines.extend(_stmt(body_el, body_indent))
         else:
             s = _parse_xmcd_ml_node(body_el, colliding_subs).strip()
@@ -821,7 +821,7 @@ def _parse_xmcd_program(
             sub_lines.append(f"{spad}return {_parse_xmcd_ml_node(ch[0], colliding_subs)}")
         elif tag in ("break", "continue"):
             sub_lines.append(f"{spad}{tag}")
-        elif tag == "if" and len(ch) >= 2:
+        elif tag in ("if", "ifThen", "ifOtherwise") and len(ch) >= 2:
             tags_in = [localname(c.tag) for c in ch]
             has_else = any(t.lower() in ("else", "otherwise") for t in tags_in)
             if "test" in tags_in or "then" in tags_in:

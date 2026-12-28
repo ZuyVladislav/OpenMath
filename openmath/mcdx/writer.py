@@ -61,26 +61,197 @@ _MC_UNIT_MAP = {
     "mm": "millimeter",
     "cm": "centimeter",
     "km": "kilometer",
+    "um": "micrometer",
+    "µm": "micrometer",
+    "in": "inch",
+    "inch": "inch",
+    "ft": "foot",
     "kg": "kilogram",
     "g": "gram",
+    "t": "tonne",
+    "lb": "pound",
     "s": "second",
+    "ms": "millisecond",
     "min": "minute",
     "h": "hour",
+    "hr": "hour",
     "N": "newton",
     "kN": "kilonewton",
     "MN": "meganewton",
+    "lbf": "pound_force",
     "Pa": "pascal",
     "kPa": "kilopascal",
     "MPa": "megapascal",
     "GPa": "gigapascal",
+    "bar": "bar",
+    "atm": "atmosphere",
+    "psi": "psi",
     "J": "joule",
     "kJ": "kilojoule",
+    "MJ": "megajoule",
     "W": "watt",
     "kW": "kilowatt",
     "MW": "megawatt",
+    "Hz": "hertz",
+    "kHz": "kilohertz",
+    "MHz": "megahertz",
+    "rpm": "rpm",
     "rad": "radian",
     "deg": "degree",
+    "K": "kelvin",
+    "degC": "celsius",
+    "degF": "fahrenheit",
+    "A": "ampere",
+    "V": "volt",
+    "ohm": "ohm",
+    "F": "farad",
+    "H": "henry",
+    "T": "tesla",
+    "mol": "mole",
+    "L": "liter",
+    "l": "liter",
 }
+
+
+def _build_unit_monomial(unit_str: str) -> etree._Element | None:
+    """Convert a simple or compound Pint unit string (e.g. 'kN*m', 'cm^3', 'kg/m^3') into <u:unitMonomial>."""
+    raw = (unit_str or "").strip()
+    if not raw:
+        return None
+    if raw in _MC_UNIT_MAP:
+        um = etree.Element(f"{_U}unitMonomial")
+        ur = etree.SubElement(um, f"{_U}unitReference")
+        ur.set("unit", _MC_UNIT_MAP[raw])
+        ur.set("power-numerator", "1")
+        ur.set("power-denominator", "1")
+        return um
+    try:
+        from openmath.units import get_ureg
+
+        ureg = get_ureg()
+        parsed = ureg.parse_units(raw.replace("^", "**"))
+        units_dict = getattr(parsed, "_units", {})
+        if not units_dict:
+            return None
+        um = etree.Element(f"{_U}unitMonomial")
+        count = 0
+        for u_name, power in units_dict.items():
+            # Map canonical Pint unit name or short symbol to Mathcad unit name
+            short_u = f"{ureg.Unit(u_name):~}"
+            mc_name = _MC_UNIT_MAP.get(short_u) or _MC_UNIT_MAP.get(str(u_name)) or str(u_name)
+            ur = etree.SubElement(um, f"{_U}unitReference")
+            ur.set("unit", mc_name)
+            p_float = float(power)
+            if p_float.is_integer():
+                ur.set("power-numerator", str(int(p_float)))
+                ur.set("power-denominator", "1")
+            else:
+                from fractions import Fraction
+
+                fr = Fraction(p_float).limit_denominator(12)
+                ur.set("power-numerator", str(fr.numerator))
+                ur.set("power-denominator", str(fr.denominator))
+            count += 1
+        return um if count > 0 else None
+    except Exception:
+        return None
+
+
+def _scalar_to_ml_result(val: Any) -> etree._Element | None:
+    if isinstance(val, bool):
+        el = etree.Element(f"{_ML}real")
+        el.text = "1" if val else "0"
+        return el
+    if isinstance(val, (int, float)):
+        fval = float(val)
+        if not math.isfinite(fval):
+            return None
+        el = etree.Element(f"{_ML}real")
+        el.text = repr(fval)
+        return el
+    if isinstance(val, dict) and "real" in val and "imag" in val:
+        try:
+            re_v = float(val["real"])
+            im_v = float(val["imag"])
+        except Exception:
+            return None
+        if not (math.isfinite(re_v) and math.isfinite(im_v)):
+            return None
+        if abs(im_v) < 1e-12:
+            el = etree.Element(f"{_ML}real")
+            el.text = repr(re_v)
+            return el
+        app = etree.Element(f"{_ML}apply")
+        etree.SubElement(app, f"{_ML}plus")
+        re_el = etree.SubElement(app, f"{_ML}real")
+        re_el.text = repr(re_v)
+        im_el = etree.SubElement(app, f"{_ML}imag")
+        im_el.text = repr(im_v)
+        return app
+    return None
+
+
+def _append_ml_result_value(rd: etree._Element, val: Any, unit_str: str) -> None:
+    """Append XSD-valid <ml:result> for scalar, complex, 1D vector, or 2D matrix values with optional units."""
+    if isinstance(val, list) and val:
+        # 2D matrix or 1D column vector (column-major in Mathcad Prime <ml:matrix>)
+        if isinstance(val[0], list):
+            rows = len(val)
+            cols = max((len(r) for r in val if isinstance(r, list)), default=0)
+            if rows > 0 and cols > 0:
+                mat = etree.Element(f"{_ML}matrix", rows=str(rows), cols=str(cols))
+                for c in range(cols):
+                    for r in range(rows):
+                        row_v = val[r] if r < len(val) and isinstance(val[r], list) else []
+                        cell_v = row_v[c] if c < len(row_v) else 0.0
+                        cell_el = _scalar_to_ml_result(cell_v)
+                        if cell_el is None:
+                            cell_el = etree.Element(f"{_ML}real")
+                            cell_el.text = "0"
+                        mat.append(cell_el)
+                ml_res = etree.SubElement(rd, f"{_ML}result")
+                um = _build_unit_monomial(unit_str)
+                if um is not None:
+                    uv = etree.SubElement(ml_res, f"{_ML}unitedValue")
+                    uv.append(mat)
+                    uv.append(um)
+                else:
+                    ml_res.append(mat)
+                return
+        else:
+            rows = len(val)
+            mat = etree.Element(f"{_ML}matrix", rows=str(rows), cols="1")
+            ok_any = False
+            for item in val:
+                cell_el = _scalar_to_ml_result(item)
+                if cell_el is None:
+                    cell_el = etree.Element(f"{_ML}real")
+                    cell_el.text = "0"
+                else:
+                    ok_any = True
+                mat.append(cell_el)
+            if ok_any:
+                ml_res = etree.SubElement(rd, f"{_ML}result")
+                um = _build_unit_monomial(unit_str)
+                if um is not None:
+                    uv = etree.SubElement(ml_res, f"{_ML}unitedValue")
+                    uv.append(mat)
+                    uv.append(um)
+                else:
+                    ml_res.append(mat)
+                return
+
+    sc_el = _scalar_to_ml_result(val)
+    if sc_el is None:
+        return
+    ml_res = etree.SubElement(rd, f"{_ML}result")
+    um = _build_unit_monomial(unit_str)
+    if um is not None:
+        uv = etree.SubElement(ml_res, f"{_ML}unitedValue")
+        uv.append(sc_el)
+        uv.append(um)
+    else:
+        ml_res.append(sc_el)
 
 
 def _xml_bytes(root: etree._Element) -> bytes:
@@ -838,24 +1009,12 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 ev_el.append(_expr_to_ml(eval_rhs, defined_vars))
                 ev_el.append(_build_unit_override(region.result_unit))
 
-            # Add cached result in result.xml
+            # Add cached result in result.xml (scalar, complex, 1D/2D matrix, simple & compound units)
             rd = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
             rd.set("result-id", res_id)
             rd.set("calculation-status", "Synchronized")
-            if region.result and region.result.ok and isinstance(region.result.value, (int, float)):
-                val = float(region.result.value)
-                if math.isfinite(val):
-                    ml_res = etree.SubElement(rd, f"{_ML}result")
-                    if region.result.unit and region.result.unit in _MC_UNIT_MAP:
-                        uv = etree.SubElement(ml_res, f"{_ML}unitedValue")
-                        etree.SubElement(uv, f"{_ML}real").text = repr(val)
-                        um = etree.SubElement(uv, f"{_U}unitMonomial")
-                        ur = etree.SubElement(um, f"{_U}unitReference")
-                        ur.set("unit", _MC_UNIT_MAP[region.result.unit])
-                        ur.set("power-numerator", "1")
-                        ur.set("power-denominator", "1")
-                    else:
-                        etree.SubElement(ml_res, f"{_ML}real").text = repr(val)
+            if region.result and region.result.ok and region.result.value is not None:
+                _append_ml_result_value(rd, region.result.value, region.result.unit or "")
 
             # Integration aliases (Input / Output for Mathcad Automation API)
             if region.alias and region.alias_role in ("input", "output"):
@@ -898,6 +1057,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             area_el = etree.SubElement(reg_el, f"{_WS}Area")
             area_el.set("name", region.area_title or "Area")
             area_el.set("is-collapsed", "true" if region.area_collapsed else "false")
+            area_el.set("hide-on-export", "true" if region.area_hide_on_export else "false")
             area_el.set("height", f"{float(region.area_height_mm or 70.0) * PX_PER_MM:.2f}")
             etree.SubElement(area_el, f"{_WS}regions")
 
@@ -905,14 +1065,26 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             plot_el = etree.SubElement(reg_el, f"{_WS}plot")
             plot_el.set("plot-type", region.plot_type or "xy")
             plot_el.set("plot-var", region.plot_var or "x")
+            if region.plot_var_y:
+                plot_el.set("plot-var-y", str(region.plot_var_y))
             if region.x_min:
                 plot_el.set("x-min", str(region.x_min))
             if region.x_max:
                 plot_el.set("x-max", str(region.x_max))
+            if region.y_min:
+                plot_el.set("y-min", str(region.y_min))
+            if region.y_max:
+                plot_el.set("y-max", str(region.y_max))
             if region.log_x:
                 plot_el.set("log-x", "true")
             if region.log_y:
                 plot_el.set("log-y", "true")
+            if region.x_unit:
+                plot_el.set("x-unit", str(region.x_unit))
+            if region.y_unit:
+                plot_el.set("y-unit", str(region.y_unit))
+            if region.z_unit:
+                plot_el.set("z-unit", str(region.z_unit))
             pt = etree.SubElement(plot_el, f"{_WS}plotTitle")
             pt.text = region.plot_title or "Plot"
             for p_expr in region.plot_exprs:

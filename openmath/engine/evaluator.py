@@ -3690,9 +3690,19 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 if common_u is None:
                                                     common_u = val_ij.units
                                                     le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
-                                                num_ij = float(val_ij.to(common_u).magnitude)
+                                                raw_ij = val_ij.to(common_u).magnitude
                                             else:
-                                                num_ij = float(val_ij)
+                                                raw_ij = val_ij
+                                            if isinstance(raw_ij, (complex, np.complexfloating)):
+                                                if abs(float(raw_ij.imag)) < 1e-12:
+                                                    num_ij: Any = float(raw_ij.real)
+                                                else:
+                                                    if not np.iscomplexobj(live_mat):
+                                                        live_mat = live_mat.astype(complex)
+                                                        le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
+                                                    num_ij = complex(raw_ij)
+                                            else:
+                                                num_ij = float(raw_ij)
                                             if p1 >= 0 and p2 >= 0:
                                                 live_mat[p1, p2] = num_ij
                                 out_mat: Any = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat

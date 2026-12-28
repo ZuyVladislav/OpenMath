@@ -488,9 +488,9 @@ def _om_prog_pow(left: Any, right: Any) -> Any:
 
 def _om_prog_add(left: Any, right: Any) -> Any:
     """Mathcad-compatible `+` inside program blocks supporting zero-initialized arrays + Quantity matrices."""
-    if isinstance(left, (int, float, np.number)) and float(left) == 0.0:
+    if isinstance(left, (int, float, np.integer, np.floating)) and not isinstance(left, bool) and float(left) == 0.0:
         return right
-    if isinstance(right, (int, float, np.number)) and float(right) == 0.0:
+    if isinstance(right, (int, float, np.integer, np.floating)) and not isinstance(right, bool) and float(right) == 0.0:
         return left
     la = left.magnitude if isinstance(left, pint.Quantity) else left
     ra = right.magnitude if isinstance(right, pint.Quantity) else right
@@ -503,9 +503,9 @@ def _om_prog_add(left: Any, right: Any) -> Any:
             for idx in np.ndindex(la.shape):
                 a_el = ureg.Quantity(la[idx], lu) if lu is not None else la[idx]
                 b_el = ureg.Quantity(ra[idx], ru) if ru is not None else ra[idx]
-                if isinstance(a_el, (int, float, np.number)) and float(a_el) == 0.0:
+                if isinstance(a_el, (int, float, np.integer, np.floating)) and not isinstance(a_el, bool) and float(a_el) == 0.0:
                     out[idx] = b_el
-                elif isinstance(b_el, (int, float, np.number)) and float(b_el) == 0.0:
+                elif isinstance(b_el, (int, float, np.integer, np.floating)) and not isinstance(b_el, bool) and float(b_el) == 0.0:
                     out[idx] = a_el
                 else:
                     out[idx] = a_el + b_el

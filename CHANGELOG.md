@@ -5,6 +5,17 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.6] - 2026-12-28
+
+### Added
+- **Windows NSIS `.exe` Installer in Release Workflow (`PR #221`):** upgraded `packaging/windows/openmath_installer.nsi` (NSIS Modern UI 2, Unicode, per-user HKCU, `/S` silent install) to package `OpenMath Desktop.exe` + `openmath-backend` with `.omath`/`.omath.json`/`.mcdx`/`.xmcd` double-click associations, Start Menu/Desktop shortcuts, and clean uninstallation; wired `makensis` build of `OpenMath-Setup-x64.exe` and dual-asset `SHA256SUMS.txt` into `.github/workflows/release-desktop.yml`.
+- **Searchable GOST Engineering Handbooks in API & UI v4 (`PR #222`):** added `openmath/gost_handbook.py` and `GET /api/gost/handbook` / `GET /api/gost/fit`, expanded GOST 24705/8724 metric threads to full `M3..M64` coarse + 16 fine-pitch sizes, added GOST 8509 angles (`140x10..200x12`), steels (`12Х18Н10Т`, `30ХГСА`), GOST 4784 aluminum alloys (`gost_aluminum` / `алюминий`: `АД31`, `АМг2`, `АМг6`, `Д16Т`, `В95`), concrete `rho`/`nu`, and `gost_fit` alias; upgraded UI v4 «Сортамент ГОСТ ▾» to `GostHandbookDropdown` with live search, 4 flat tabs (`Прокат`, `Посадки`, `Резьбы`, `Материалы`), live Ø nominal recalculation (1..500 mm), and single/batch SI formula insertion.
+- **High-Level `.mcdx` Exporter & Lossless Round-Trip Verification (`openmath/mcdx/exporter.py`):** added `export_mcdx(..., validate_xsd=True)` and `verify_mcdx_roundtrip(...)`, extended `writer.py` with 1D/2D matrix and complex cached results in `result.xml`, compound Pint unit monomials (`kN*m`, `cm^3`, `kg/m^3`), `Area` (`area_hide_on_export`, `area_collapsed`, `area_height_mm`), and full 2D/3D `plot` attributes with matching `reader.py` round-trip restoration.
+
+### Fixed
+- **Substitution LaTeX KaTeX Escaping (`PR #222`):** escaped underscores in function names (`iso286\_fit`) and string literals (`"S\_max"`) inside `_build_substitution_latex`.
+- **1 070-File Corpus Parity Improvements (`+191` clean / `+87` all-cached matches, `0` timeouts):** preserved lexical scope of formal `<ml:function>` `boundVars` against constant shadowing (`c -> c_0`), fixed `<ml:limit>`/`<ml:leftLimit>`/`<ml:rightLimit>` XML translation, added Mathcad 15 `.xmcd` `<ml:ifThen>`/`<ml:ifOtherwise>` program parsing (`xmcd`: `96.45% -> 96.82%`), handled complex zero-imag numbers in `READFILE`/`WRITEFILE`, `_om_prog_add`, and 2D range assignments (`open_train`: `93.79% -> 94.50%`, `BLIND_WEB_179` all cached: `84.87% -> 87.25%`).
+
 ## [0.7.5] - 2026-12-28
 
 ### Added
