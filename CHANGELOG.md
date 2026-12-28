@@ -4,6 +4,21 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.0] - 2026-12-28
+
+### Fixed
+- Prevent inline evaluation results in imported `.mcdx` worksheets from wrapping underneath expressions and overlapping subsequent blocks on A4 pages (`.om-region-mcdx-inline` layout scope, multi-pass vertical reflow, Playwright E2E regression test `w53_mcdx_inline_no_overlap.spec.ts`).
+- Rename F-distribution CDF built-in from `pF` to `pf` so it no longer shadows the `pF` (picofarad) SI unit.
+- Unwrap 1x1 `np.ndarray` values (including inside `pint.Quantity`) before comparisons inside Mathcad program blocks (`_om_prog_cmp`).
+- Support summing identical offset temperature units (`degF + degF`, `degC + degC`) via Kelvin so expressions such as `(T1 + T2) / 2` evaluate cleanly.
+- Extract `<math>` regions embedded inside `<text>/<regions>` FlowDocument blocks in `openmath/mcdx/reader.py`.
+- Evaluate `Derivative` via `.doit()` prior to symbolic `solve`, handle 2D matrix indexing and symbolic call indexing (`M(a)[k]`), wrap 1x1 `transpose` / matrix products for scalar arithmetic, vectorize symbolic callables only for free 1D/column parameters, and clean negligible imaginary noise (`<1e-10`) in complex arrays.
+
+### Added
+- Built-in Mathcad Prime functions: `SIUnitsOf`, `LeastSquaresFit`, `vec`, `sign`, `stderr`, `polyfitc`, `Floor`, `Ceil`, 3-argument `Cholesky(M, pivot, upper)`, tuple-returning `LU(M)`, and pivoted 1-argument `QR(M)` returning `[P, Q, R]` (preserving legacy `lu(M)` and 2-argument `QR(M, mode)`).
+- Per-worksheet cumulative numerical `integrate` time budget (10s) to bound pathological sheets.
+- Median-of-5 stabilization for the 520-formula incremental performance test (local median ~5.1 ms).
+
 ## [5.0.0] - 2026-12-28
 
 ### Fixed
