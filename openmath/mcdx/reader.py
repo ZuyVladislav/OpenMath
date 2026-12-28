@@ -1697,18 +1697,18 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 if root_tag == "define" and len(root_expr_el) >= 2:
                     rhs_node = root_expr_el[1]
                     rhs_tag = localname(rhs_node.tag)
+                    inner_rhs = rhs_node[0] if (rhs_tag == "eval" and len(rhs_node)) else rhs_node
+                    inner_tag = localname(inner_rhs.tag)
                     target_preview = _parse_ml_node(root_expr_el[0]).strip()
                     prog_node = None
-                    if rhs_tag == "program":
-                        prog_node = rhs_node
-                    elif rhs_tag == "eval" and len(rhs_node) and localname(rhs_node[0].tag) == "program":
-                        prog_node = rhs_node[0]
+                    if inner_tag == "program":
+                        prog_node = inner_rhs
                     elif (
-                        rhs_tag in ("if", "for", "while")
+                        inner_tag in ("if", "for", "while")
                         and "[" not in target_preview
-                        and rhs_node.xpath(".//*[local-name()='program' or local-name()='localDefine']")
+                        and inner_rhs.xpath(".//*[local-name()='program' or local-name()='localDefine']")
                     ):
-                        prog_node = rhs_node
+                        prog_node = inner_rhs
                     if prog_node is not None:
                         target_name = target_preview
                         prog_lines = _parse_program_node(prog_node)

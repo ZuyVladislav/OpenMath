@@ -827,13 +827,23 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         self.origin = origin
         self.assigned_arrays: set[str] = set()
 
+    def _has_tail_expr(self, stmts: list[ast.stmt]) -> bool:
+        if not stmts:
+            return False
+        last = stmts[-1]
+        if isinstance(last, ast.Expr):
+            return True
+        if isinstance(last, (ast.If, ast.For, ast.While)):
+            return self._has_tail_expr(last.body) or self._has_tail_expr(last.orelse)
+        return False
+
     def _rewrite_body_last_expr(self, stmts: list[ast.stmt], var_name: str) -> list[ast.stmt]:
         if not stmts:
             return stmts
         last = stmts[-1]
         if isinstance(last, ast.Expr):
             stmts[-1] = ast.Assign(targets=[ast.Name(id=var_name, ctx=ast.Store())], value=last.value)
-        elif isinstance(last, ast.If):
+        elif isinstance(last, (ast.If, ast.For, ast.While)):
             last.body = self._rewrite_body_last_expr(last.body, var_name)
             if last.orelse:
                 last.orelse = self._rewrite_body_last_expr(last.orelse, var_name)
@@ -889,6 +899,14 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 last.orelse = self._rewrite_body_return(last.orelse)
             for handler in last.handlers:
                 handler.body = self._rewrite_body_return(handler.body)
+        elif isinstance(last, (ast.For, ast.While)) and (self._has_tail_expr(last.body) or self._has_tail_expr(last.orelse)):
+            tmp_var = "__om_last_loop__"
+            last.body = self._rewrite_body_last_expr(last.body, tmp_var)
+            if last.orelse:
+                last.orelse = self._rewrite_body_last_expr(last.orelse, tmp_var)
+            stmts[-1] = ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=ast.Constant(value=None))
+            stmts.append(last)
+            stmts.append(ast.Return(value=ast.Name(id=tmp_var, ctx=ast.Load())))
         return stmts
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:

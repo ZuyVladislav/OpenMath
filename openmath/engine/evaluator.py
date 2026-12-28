@@ -766,6 +766,14 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "nan": float("nan"),
         "Φ": lambda x: (np.where(np.asarray(x.magnitude if isinstance(x, pint.Quantity) else x) >= 0, 1.0, 0.0) if isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) else (1.0 if float(_strip_if_dimensionless(x)) >= 0.0 else 0.0)),
         "Heaviside": lambda x: (np.where(np.asarray(x.magnitude if isinstance(x, pint.Quantity) else x) >= 0, 1.0, 0.0) if isinstance(x.magnitude if isinstance(x, pint.Quantity) else x, np.ndarray) else (1.0 if float(_strip_if_dimensionless(x)) >= 0.0 else 0.0)),
+        "Γ": lambda x: math.gamma(float(_strip_if_dimensionless(x))),
+        # Orthogonal polynomials (Mathcad Prime builtins)
+        "Leg": lambda n, x: float(sp.legendre(int(round(float(_strip_if_dimensionless(n)))), float(_strip_if_dimensionless(x)))),
+        "Her": lambda n, x: float(sp.hermite(int(round(float(_strip_if_dimensionless(n)))), float(_strip_if_dimensionless(x)))),
+        "Lag": lambda n, x: float(sp.laguerre(int(round(float(_strip_if_dimensionless(n)))), float(_strip_if_dimensionless(x)))),
+        "Tcheb": lambda n, x: float(sp.chebyshevt(int(round(float(_strip_if_dimensionless(n)))), float(_strip_if_dimensionless(x)))),
+        "Ucheb": lambda n, x: float(sp.chebyshevu(int(round(float(_strip_if_dimensionless(n)))), float(_strip_if_dimensionless(x)))),
+        "Jac": lambda n, a, b, x: float(sp.jacobi(int(round(float(_strip_if_dimensionless(n)))), float(_strip_if_dimensionless(a)), float(_strip_if_dimensionless(b)), float(_strip_if_dimensionless(x)))),
         # Math functions
         "sin": lambda x: _math_unary(math.sin, x),
         "Sin": lambda x: _math_unary(math.sin, x),
@@ -1735,6 +1743,13 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "abs": sp.Abs,
         "Φ": sp.Heaviside,
         "Heaviside": sp.Heaviside,
+        "Γ": sp.gamma,
+        "Leg": sp.legendre,
+        "Her": sp.hermite,
+        "Lag": sp.laguerre,
+        "Tcheb": sp.chebyshevt,
+        "Ucheb": sp.chebyshevu,
+        "Jac": sp.jacobi,
         "summation": lambda expr_s_, var_s_, a_s_, b_s_: sp.Sum(expr_s_, (var_s_, a_s_, b_s_)).doit(),
         "mproduct": lambda expr_s_, var_s_, a_s_, b_s_: sp.Product(expr_s_, (var_s_, a_s_, b_s_)).doit(),
         "diff": lambda expr_s_, var_s_, at_or_var=None, order_s_=None: (
