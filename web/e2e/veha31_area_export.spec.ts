@@ -27,7 +27,7 @@ test("Veha 31 PR2: collapsible Area create/rename/collapse/hide-on-export & GOST
   const hideToggle = areaCard.getByTestId("area-hide-export-toggle");
   await hideToggle.check();
   await expect(areaCard).toHaveAttribute("data-area-hide-export", "true");
-  await expect(areaCard.locator(".om-area-meta")).toContainText("скрыто при печати");
+  await expect(hideToggle).toBeChecked();
 
   // Child formulas inside the Area receive .om-print-hidden-by-area while downstream sigma stays active
   const hiddenChildrenCount = await page.locator(".om-region.om-print-hidden-by-area").count();

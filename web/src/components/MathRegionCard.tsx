@@ -78,6 +78,23 @@ interface MathRegionCardProps {
   onFocusMathField: (mf: MathfieldElement | null) => void;
 }
 
+const SYMBOLIC_MODIFIERS: ReadonlyArray<{ id: string; label: string; snippet: string; title: string }> = [
+  { id: "simplify", label: "simplify", snippet: "simplify", title: "Упростить символьное выражение (→ simplify)" },
+  { id: "expand", label: "expand", snippet: "expand", title: "Раскрыть скобки (→ expand)" },
+  { id: "factor", label: "factor", snippet: "factor", title: "Разложить на множители (→ factor)" },
+  { id: "substitute", label: "substitute", snippet: "substitute, x=2", title: "Подставить значения переменных (→ substitute, x=2)" },
+  { id: "float", label: "float", snippet: "float, 4", title: "Десятичная аппроксимация (→ float, 4)" },
+  { id: "solve", label: "solve", snippet: "solve, x", title: "Решить символьное уравнение (→ solve, x)" },
+];
+
+function extractSymbolicModifierLabel(expression: string): string {
+  const idx = (expression || "").indexOf("->");
+  if (idx < 0) return "";
+  const mod = expression.slice(idx + 2).trim();
+  if (!mod || mod.length > 28) return "";
+  return mod.replace(/\\/g, "").replace(/[{}]/g, "");
+}
+
 function renderKatexHtml(tex: string): string {
   if (!tex) return "";
   try {
@@ -296,6 +313,25 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
       mf.value = targetVal;
     }
   }, [region.id, region.latex, region.expression]);
+
+  const applySymbolicModifier = (snippet: string) => {
+    const rawSource = (region.expression || mfRef.current?.value || "").trim();
+    const base = rawSource.includes("->")
+      ? rawSource.split("->", 1)[0].trim()
+      : rawSource.includes("\\rightarrow")
+        ? rawSource.split("\\rightarrow", 1)[0].trim()
+        : rawSource;
+    const nextExpr = base ? `${base} -> ${snippet}` : `(x + 1)^2 -> ${snippet}`;
+    onChange({
+      ...region,
+      operator: "symbolic",
+      expression: nextExpr,
+      latex: "",
+    });
+  };
+
+  const activeSymbolicMod =
+    region.operator === "symbolic" ? extractSymbolicModifierLabel(region.expression || "") : "";
 
   const handleMathInput = (e: React.FormEvent<MathfieldElement>) => {
     const val = (e.target as MathfieldElement).value;
@@ -586,7 +622,9 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
               dangerouslySetInnerHTML={{
                 __html: renderKatexHtml(
                   region.operator === "symbolic"
-                    ? `\\rightarrow ${res.symbolic_latex}`
+                    ? activeSymbolicMod
+                      ? `\\xrightarrow{\\mathrm{${activeSymbolicMod.replace(/_/g, "\\_")}}} ${res.symbolic_latex}`
+                      : `\\rightarrow ${res.symbolic_latex}`
                     : `= ${formatDisplayNumber(res.display_value, numberFormat, precision, res.value).latex}`
                 ),
               }}
@@ -817,6 +855,22 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
           >
             {rawMode ? "2D WYSIWYG" : "Код"}
           </button>
+          <div className="om-sym-mod-bar" data-testid="symbolic-modifiers-bar">
+            <span className="om-sym-mod-label">→</span>
+            {SYMBOLIC_MODIFIERS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={`om-mini-btn ${
+                  activeSymbolicMod.toLowerCase().startsWith(m.id) ? "om-mini-btn-active" : ""
+                }`}
+                title={m.title}
+                onClick={() => applySymbolicModifier(m.snippet)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

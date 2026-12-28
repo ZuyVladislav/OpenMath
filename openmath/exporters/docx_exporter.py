@@ -109,13 +109,16 @@ def _make_p(
     space_after: int = 120,
     line: int = 276,
     keep_next: bool = False,
+    page_break_before: bool = False,
     first_line: int = 0,
 ) -> etree._Element:
-    """Create <w:p> with strict ECMA-376 CT_PPr order: keepNext -> spacing -> ind -> jc."""
+    """Create <w:p> with strict ECMA-376 CT_PPr order: keepNext -> pageBreakBefore -> spacing -> ind -> jc."""
     p = etree.SubElement(body, f"{_W}p")
     ppr = etree.SubElement(p, f"{_W}pPr")
     if keep_next:
         etree.SubElement(ppr, f"{_W}keepNext")
+    if page_break_before:
+        etree.SubElement(ppr, f"{_W}pageBreakBefore")
     sp = etree.SubElement(ppr, f"{_W}spacing")
     sp.set(f"{_W}before", str(space_before))
     sp.set(f"{_W}after", str(space_after))
@@ -1535,6 +1538,38 @@ def export_docx(
                 used_y_mm += max(7.0, (len(region.text or "") / 75.0 + 1.0) * 5.0)
 
         elif region.kind == "math":
+            val_raw = region.result.value if (region.result and region.result.ok) else None
+            is_large_matrix = (
+                isinstance(val_raw, list)
+                and len(val_raw) > 12
+                and region.operator in ("define_eval", "eval")
+            )
+            if is_large_matrix and isinstance(val_raw, list):
+                mat_rows = [
+                    [f"{float(c):.4g}" if isinstance(c, (int, float)) else str(c) for c in (row if isinstance(row, list) else [row])]
+                    for row in val_raw
+                ]
+                ncols = max((len(r) for r in mat_rows), default=1)
+                lhs_name = region.expression.split(":=", 1)[0].strip() if ":=" in region.expression else (region.expression or "M")
+                u_sfx = f", {region.result.unit}" if (region.result and region.result.unit) else ""
+                need_pb_mat = (ps_doc.gost_frame or bool(stamp_form)) and used_y_mm > 15.0 and (used_y_mm + 35.0 > _docx_page_usable_mm(cur_doc_page))
+                if need_pb_mat:
+                    cur_doc_page += 1
+                    used_y_mm = 0.0
+                cap_m = _make_p(
+                    body,
+                    jc="left",
+                    space_before=120,
+                    space_after=60,
+                    keep_next=True,
+                    page_break_before=need_pb_mat,
+                )
+                _add_run(cap_m, f"Матрица {lhs_name} ({len(mat_rows)}×{ncols}{u_sfx})", bold=True, size_pt=11.5)
+                _add_table(body, ["№"] + [f"[{ci}]" for ci in range(ncols)], [[str(ri)] + r for ri, r in enumerate(mat_rows)])
+                _add_blank_line(body)
+                used_y_mm += 18.0 + len(mat_rows) * 6.5
+                continue
+
             lhs_tex = region.latex or expr_to_latex(region.expression)
             full_tex = lhs_tex
             if region.result and region.result.ok:
@@ -1565,7 +1600,18 @@ def export_docx(
 
         elif region.kind == "table":
             tbl_counter += 1
-            cap = _make_p(body, jc="left", space_before=120, space_after=60, keep_next=True)
+            need_pb_tbl = (ps_doc.gost_frame or bool(stamp_form)) and used_y_mm > 15.0 and (used_y_mm + 35.0 > _docx_page_usable_mm(cur_doc_page))
+            if need_pb_tbl:
+                cur_doc_page += 1
+                used_y_mm = 0.0
+            cap = _make_p(
+                body,
+                jc="left",
+                space_before=120,
+                space_after=60,
+                keep_next=True,
+                page_break_before=need_pb_tbl,
+            )
             title_t = f"Таблица {tbl_counter} — {region.table_name}" if region.table_name else f"Таблица {tbl_counter}"
             _add_run(cap, title_t, bold=True, size_pt=11.5)
             hdrs_with_units = [

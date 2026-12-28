@@ -1797,6 +1797,63 @@ def _render_pdf_pass(
             y -= 3.0 * mm
 
         elif region.kind == "math":
+            val_raw = region.result.value if (region.result and region.result.ok) else None
+            is_large_matrix = (
+                isinstance(val_raw, list)
+                and len(val_raw) > 10
+                and region.operator in ("define_eval", "eval")
+            )
+            if is_large_matrix and isinstance(val_raw, list):
+                mat_rows = [
+                    [f"{float(c):.4g}" if isinstance(c, (int, float)) else str(c) for c in (row if isinstance(row, list) else [row])]
+                    for row in val_raw
+                ]
+                ncols = max((len(r) for r in mat_rows), default=1)
+                lhs_name = region.expression.split(":=", 1)[0].strip() if ":=" in region.expression else (region.expression or "M")
+                u_sfx = f", {region.result.unit}" if (region.result and region.result.unit) else ""
+                hdr_cells = ["№"] + [f"[{ci}]" for ci in range(ncols)]
+                numbered_rows = [[str(ri)] + r for ri, r in enumerate(mat_rows)]
+                tbl_font_sz = 8.4
+                col_widths = _compute_pdf_table_col_widths(c, hdr_cells, numbered_rows, ncols + 1, usable_w, tbl_font_sz)
+
+                def _draw_mat_row(cells: list[str], is_hdr: bool) -> None:
+                    nonlocal y
+                    rh = 5.8 * mm
+                    c.setStrokeColor(colors.black)
+                    c.setLineWidth(0.45)
+                    c.setFillColor(colors.black)
+                    c.setFont(_FONT_BOLD if is_hdr else _FONT_REGULAR, tbl_font_sz)
+                    cx = left_margin
+                    for ci in range(ncols + 1):
+                        cw = col_widths[ci]
+                        c.rect(cx, y - rh, cw, rh, stroke=1, fill=0)
+                        txt = cells[ci] if ci < len(cells) else ""
+                        if is_hdr:
+                            c.drawCentredString(cx + cw / 2.0, y - rh + 1.8 * mm, _truncate_pdf_text(c, txt, _FONT_BOLD, tbl_font_sz, cw - 2 * mm))
+                        else:
+                            c.drawString(cx + 1.5 * mm, y - rh + 1.8 * mm, _truncate_pdf_text(c, txt, _FONT_REGULAR, tbl_font_sz, cw - 2.5 * mm))
+                        cx += cw
+                    y -= rh
+
+                _ensure_space(5.5 * mm + 5.8 * mm * 3 + 4 * mm)
+                c.setFont(_FONT_BOLD, 9.6)
+                c.setFillColor(colors.black)
+                mat_title = f"Матрица {lhs_name} ({len(mat_rows)}×{ncols}{u_sfx})"
+                c.drawString(left_margin, y, _truncate_pdf_text(c, mat_title, _FONT_BOLD, 9.6, usable_w))
+                y -= 5.0 * mm
+                _draw_mat_row(hdr_cells, is_hdr=True)
+                for row_cells in numbered_rows:
+                    if y - 5.8 * mm < _cur_bottom():
+                        _new_page()
+                        c.setFont(_FONT_ITALIC, 9.0)
+                        c.setFillColor(colors.black)
+                        c.drawString(left_margin, y, f"Продолжение матрицы {lhs_name}")
+                        y -= 4.6 * mm
+                        _draw_mat_row(hdr_cells, is_hdr=True)
+                    _draw_mat_row(row_cells, is_hdr=False)
+                y -= 4.5 * mm
+                continue
+
             tex = _build_math_latex(region)
             box, scale = math_renderer.measure_latex(c, tex, max_width=usable_w - 6 * mm)
             err_h = (5.0 * mm) if (region.result and not region.result.ok and region.result.error) else 0.0

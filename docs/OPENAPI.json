@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenMath API",
     "description": "Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
-    "version": "0.7.3"
+    "version": "0.7.4"
   },
   "paths": {
     "/api/health": {

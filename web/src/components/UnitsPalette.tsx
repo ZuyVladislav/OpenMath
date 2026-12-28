@@ -44,6 +44,15 @@ export interface SnippetItem {
 
 const SNIPPETS_STORAGE_KEY = "openmath_snippets_v1";
 
+const SYMBOLIC_KEYWORDS: ReadonlyArray<{ label: string; title: string; latex: string }> = [
+  { label: "simplify", title: "Упростить (→ simplify)", latex: "\\rightarrow \\mathrm{simplify}" },
+  { label: "expand", title: "Раскрыть скобки (→ expand)", latex: "\\rightarrow \\mathrm{expand}" },
+  { label: "factor", title: "Разложить на множители (→ factor)", latex: "\\rightarrow \\mathrm{factor}" },
+  { label: "subst", title: "Подставить (→ substitute, x=2)", latex: "\\rightarrow \\mathrm{substitute},\\, x=2" },
+  { label: "float", title: "Десятичная точность (→ float, 4)", latex: "\\rightarrow \\mathrm{float},\\, 4" },
+  { label: "solve", title: "Решить уравнение (→ solve, x)", latex: "\\rightarrow \\mathrm{solve},\\, x" },
+];
+
 const BUILTIN_SNIPPETS: SnippetItem[] = [
   {
     id: "builtin_strength_check",
@@ -673,6 +682,26 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
                   onClick={() => onInsertLatex(`\\,\\mathrm{${u}}`)}
                 >
                   {isRu ? UNIT_RU_LABELS[u] || u : u}
+                </button>
+              ))}
+            </div>
+          </details>
+
+          <details className="om-palette-section" data-testid="palette-symbolic-section">
+            <summary className="om-palette-title">
+              {isRu ? "Символика (→)" : "Symbolic (→)"}<ChevronDown size={13} />
+            </summary>
+            <div className="om-palette-grid om-grid-2">
+              {SYMBOLIC_KEYWORDS.map((kw) => (
+                <button
+                  key={kw.label}
+                  type="button"
+                  className="om-chip"
+                  title={kw.title}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onInsertLatex(kw.latex)}
+                >
+                  {kw.label}
                 </button>
               ))}
             </div>

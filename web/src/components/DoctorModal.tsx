@@ -116,7 +116,7 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ autoRunVerify = false,
 
   const pkgEntries = Object.entries(report?.packages || {});
   const cadEntries = Object.entries(report?.cad_bridges || report?.cad_backends || {});
-  const verStr = report?.openmath_version || report?.version || "0.7.3";
+  const verStr = report?.openmath_version || report?.version || "0.7.4";
 
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>

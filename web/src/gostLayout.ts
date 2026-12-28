@@ -73,7 +73,11 @@ export function estimateRegionHeightMm(r: Region): number {
     const lineH = r.text_style === "title" ? 7.5 : r.text_style === "heading" ? 6.5 : 5.5;
     return 10 + wrappedLines * lineH;
   }
-  // Math region (slightly taller when fraction or substitution is rendered)
+  // Math region (account for multi-row 2D matrices and fractions)
+  const val = r.result?.value;
+  if (Array.isArray(val) && val.length >= 2) {
+    return Math.ceil(10 + Math.min(24, val.length) * 6.5);
+  }
   const expr = r.latex || r.expression || "";
   const hasFrac = expr.includes("/") || expr.includes("\\frac");
   return hasFrac ? 19 : 14;

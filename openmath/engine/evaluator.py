@@ -1859,6 +1859,11 @@ def _eval_symbolic_full(
     if not ops:
         ops = [("simplify", [])]
 
+    # Normalize standalone `=` in symbolic equation LHS (e.g. `x^2 - 2 = 0 -> solve, x`) to `==`
+    if "=" in lhs and "==" not in lhs:
+        lhs = re.sub(r"(?<![<>!:=\s])\s*=\s*(?!=)", " == ", lhs)
+        lhs = re.sub(r"(?<![<>!:=])=(?!=)", " == ", lhs)
+
     # Build SymPy expression or equation system
     is_system = False
     if lhs.startswith("matrix(") and lhs.endswith(")") and "==" in lhs:
@@ -2231,8 +2236,13 @@ def _eval_symbolic_full(
         if vals_num:
             num_val = vals_num if len(vals_num) > 1 else vals_num[0]
 
-    if float_prec is not None and isinstance(res, sp.Basic):
-        res = res.evalf(float_prec)
+    if float_prec is not None:
+        if isinstance(res, sp.Basic):
+            res = res.evalf(float_prec)
+        elif isinstance(res, list):
+            res = [item.evalf(float_prec) if isinstance(item, sp.Basic) else item for item in res]
+        elif isinstance(res, dict):
+            res = {k: (v.evalf(float_prec) if isinstance(v, sp.Basic) else v) for k, v in res.items()}
 
     return str(res), sp.latex(res), num_val, res
 
@@ -2699,9 +2709,13 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
                     # Fast numeric path for `expr -> [substitute, k == val,] float, N` when RHS evaluates directly in Python env
                     num_direct = None
+                    direct_float_prec: int | None = None
                     if "->" in sym_input and "==" not in sym_input.split("->", 1)[0]:
                         body_s, mod_s = sym_input.split("->", 1)
                         mod_low = mod_s.strip().lower()
+                        float_m = re.search(r"\bfloat\s*,\s*(\d+)", mod_s, re.IGNORECASE)
+                        if float_m:
+                            direct_float_prec = max(1, min(15, int(float_m.group(1))))
                         if not mod_low or "float" in mod_low or mod_low.startswith("substitute") or mod_low.startswith("explicit"):
                             try:
                                 eval_env = dict(env)
@@ -2737,8 +2751,9 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                             else:
                                 env[lhs_assign] = val_store
                                 defined_vars.add(lhs_assign)
+                        eff_prec = direct_float_prec if direct_float_prec is not None else precision
                         jval, disp, u_short, res_tex = _format_value(
-                            val_store, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                            val_store, region.result_unit, eff_prec, env, si_base_default=si_base_default, unit_system=unit_system
                         )
                         region.result = EvalResult(
                             ok=True,

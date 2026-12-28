@@ -391,7 +391,7 @@ export const App: React.FC = () => {
   const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
   const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
-  const [appVersion, setAppVersion] = useState<string>("0.7.3");
+  const [appVersion, setAppVersion] = useState<string>("0.7.4");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
@@ -1502,7 +1502,9 @@ export const App: React.FC = () => {
       const target = e.target as HTMLElement | null;
       const inEditable =
         target &&
-        (target.tagName === "INPUT" ||
+        ((target.tagName === "INPUT" &&
+          (target as HTMLInputElement).type !== "checkbox" &&
+          (target as HTMLInputElement).type !== "radio") ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.tagName === "MATH-FIELD" ||
