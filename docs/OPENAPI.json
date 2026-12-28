@@ -5079,6 +5079,11 @@
             "title": "Area Height Mm",
             "default": 70.0
           },
+          "area_hide_on_export": {
+            "type": "boolean",
+            "title": "Area Hide On Export",
+            "default": false
+          },
           "solve_mode": {
             "type": "string",
             "enum": [

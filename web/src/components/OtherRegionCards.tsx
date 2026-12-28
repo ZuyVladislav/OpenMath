@@ -1344,13 +1344,18 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
   onChange,
 }) => {
   const collapsed = Boolean(region.area_collapsed);
+  const hideOnExport = Boolean(region.area_hide_on_export);
   const heightMm = region.area_height_mm ?? 70;
   return (
-    <div className={`om-area-card ${collapsed ? "om-area-collapsed" : "om-area-expanded"}`}>
+    <div
+      className={`om-area-card ${collapsed ? "om-area-collapsed" : "om-area-expanded"}`}
+      data-area-hide-export={hideOnExport ? "true" : "false"}
+    >
       <div className="om-area-bar">
         <button
           type="button"
           className="om-area-toggle"
+          aria-expanded={!collapsed}
           title={collapsed ? "Развернуть область" : "Свернуть область (формулы продолжат вычисляться)"}
           onClick={(e) => {
             e.stopPropagation();
@@ -1361,6 +1366,7 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
         </button>
         <input
           className="om-area-title-input"
+          aria-label="Название области расчёта"
           value={region.area_title ?? "Сворачиваемая область"}
           onChange={(e) => onChange({ ...region, area_title: e.target.value })}
           onMouseDown={(e) => e.stopPropagation()}
@@ -1369,7 +1375,21 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
           {collapsed
             ? `Свёрнуто блоков: ${childCount} (активны в расчёте)`
             : `Область · ${childCount} блок(ов)`}
+          {hideOnExport ? " · скрыто при печати" : ""}
         </span>
+        <label
+          className="om-area-export-check"
+          title="Скрывать промежуточные формулы внутри этой области при печати и экспорте ГОСТ 2.104 PDF / OMML DOCX (расчёт и зависимости сохраняются)"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            data-testid="area-hide-export-toggle"
+            checked={hideOnExport}
+            onChange={(e) => onChange({ ...region, area_hide_on_export: e.target.checked })}
+          />
+          <span>Скрыть при печати</span>
+        </label>
       </div>
       {selected && !collapsed && (
         <div className="om-region-inspector" onMouseDown={(e) => e.stopPropagation()}>
@@ -1386,6 +1406,14 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
                 onChange({ ...region, area_height_mm: Math.max(25, Math.min(240, Number(e.target.value) || 70)) })
               }
             />
+          </label>
+          <label className="om-check-label">
+            <input
+              type="checkbox"
+              checked={hideOnExport}
+              onChange={(e) => onChange({ ...region, area_hide_on_export: e.target.checked })}
+            />
+            Скрывать формулы при экспорте PDF/DOCX
           </label>
         </div>
       )}

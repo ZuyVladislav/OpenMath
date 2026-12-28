@@ -353,7 +353,8 @@
             "define",
             "eval",
             "define_eval",
-            "symbolic"
+            "symbolic",
+            "global_define"
           ],
           "title": "Operator",
           "type": "string"
@@ -621,6 +622,11 @@
           "default": 70.0,
           "title": "Area Height Mm",
           "type": "number"
+        },
+        "area_hide_on_export": {
+          "default": false,
+          "title": "Area Hide On Export",
+          "type": "boolean"
         },
         "solve_mode": {
           "default": "find",

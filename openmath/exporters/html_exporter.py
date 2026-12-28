@@ -272,8 +272,20 @@ def worksheet_to_html(
     if ws.description:
         body_parts.append(f'<p class="om-desc">{html.escape(ws.description)}</p>')
 
+    ordered_regions = ws.sorted_regions()
+    hidden_areas = [
+        r for r in ordered_regions if r.kind == "area" and (r.area_collapsed or r.area_hide_on_export)
+    ]
+
+    def _hidden_in_area(r: Region) -> bool:
+        if r.kind == "area":
+            return False
+        return any(a.page == r.page and a.y < r.y < a.y + (a.area_height_mm or 70.0) for a in hidden_areas)
+
     fig_idx = 0
-    for region in ws.sorted_regions():
+    for region in ordered_regions:
+        if _hidden_in_area(region):
+            continue
         if region.kind == "text":
             txt = (region.text or "").strip()
             if not txt:
@@ -335,7 +347,14 @@ def worksheet_to_html(
                 body_parts.append(f'<p class="om-note">[График: {html.escape(caption)}]</p>')
 
         elif region.kind == "area":
-            body_parts.append(f'<h2 class="om-heading">{html.escape(region.area_title or "Область")}</h2>')
+            suffix = (
+                " [свёрнуто]"
+                if region.area_collapsed
+                else (" [промежуточные вычисления скрыты]" if region.area_hide_on_export else "")
+            )
+            body_parts.append(
+                f'<h2 class="om-heading">{html.escape((region.area_title or "Область расчёта") + suffix)}</h2>'
+            )
 
     if ws.page_settings.gost_frame:
         st = ws.page_settings.gost_stamp

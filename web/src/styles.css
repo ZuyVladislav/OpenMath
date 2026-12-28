@@ -1503,6 +1503,7 @@ details:not([open]) .om-palette-title svg { transform: rotate(-90deg); }
 
 .om-area-title-input {
   flex: 1;
+  min-width: 0;
   border: none;
   font-weight: 700;
   font-size: 12.5px;
@@ -1514,6 +1515,17 @@ details:not([open]) .om-palette-title svg { transform: rotate(-90deg); }
   font-size: 11px;
   color: #4b5563;
   white-space: nowrap;
+}
+
+.om-area-export-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #475569;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .om-marquee-rect {
@@ -2545,7 +2557,9 @@ details:not([open]) .om-palette-title svg { transform: rotate(-90deg); }
 .om-report-mode .om-prog-snippets,
 .om-report-mode .om-page-badge,
 .om-report-mode .om-mathcad-crosshair,
-.om-report-mode .om-area-boundary {
+.om-report-mode .om-area-boundary,
+.om-report-mode .om-area-export-check,
+.om-report-mode .om-print-hidden-by-area {
   display: none !important;
 }
 
@@ -2604,7 +2618,9 @@ details:not([open]) .om-palette-title svg { transform: rotate(-90deg); }
   .om-prog-snippets,
   .om-page-badge,
   .om-mathcad-crosshair,
-  .om-area-boundary {
+  .om-area-boundary,
+  .om-area-export-check,
+  .om-print-hidden-by-area {
     display: none !important;
   }
 
