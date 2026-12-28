@@ -1209,8 +1209,18 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
         except ValueError:
             width_pt = 360.0
 
-        # Clamp negative Mathcad 15 `top` (which would wrap via modulo to the bottom of page 1)
-        safe_top_pt = max(0.0, top_pt)
+        # Use Mathcad 15 `align-y` baseline (when present) so fractions on the right of an
+        # assignment do not sort ahead of definitions on the same row during evaluation.
+        eff_y_pt = top_pt
+        ay_raw = reg_el.get("align-y")
+        if ay_raw:
+            try:
+                raw_top_attr = float(reg_el.get("top") or 0.0)
+                eff_y_pt = (top_pt - raw_top_attr) + float(ay_raw)
+            except ValueError:
+                pass
+        # Clamp negative Mathcad 15 coordinates (which would wrap via modulo to page bottom)
+        safe_top_pt = max(0.0, eff_y_pt)
         page_num = max(1, int(safe_top_pt // page_height_pt) + 1)
         y_mm = round((safe_top_pt % page_height_pt) * _PT_TO_MM, 3)
         x_mm = round(left_pt * _PT_TO_MM, 2)
