@@ -1321,6 +1321,17 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
         if isinstance(node, ast.BinOp):
             left = _visit(node.left)
             right = _visit(node.right)
+            # Recover physical units (e.g. `kg`, `h`, `s`, `m`) when shadowed by a user function in arithmetic
+            if callable(left) and isinstance(node.left, ast.Name) and node.left.id in KNOWN_UNIT_SYMBOLS:
+                try:
+                    left = ureg.Quantity(1.0, parse_unit(node.left.id))
+                except Exception:
+                    pass
+            if callable(right) and isinstance(node.right, ast.Name) and node.right.id in KNOWN_UNIT_SYMBOLS:
+                try:
+                    right = ureg.Quantity(1.0, parse_unit(node.right.id))
+                except Exception:
+                    pass
             if isinstance(node.op, (ast.Add, ast.Sub)):
                 # Prevent NumPy outer-broadcast `(n,) +/- (n, 1) -> (n, n)`; preserve column vector `(n, 1)`
                 l_arr_p = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
@@ -2519,6 +2530,20 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     si_base_default = (ws.metadata or {}).get("source_format") == "mcdx"
     unit_system = str((ws.metadata or {}).get("unit_system") or "si").lower()
     env = _make_base_env(origin=origin)
+    from openmath.engine.iapws_if97 import make_if97_env, props1_si, props_si
+
+    all_exprs = [r.expression or "" for r in ws.regions]
+    has_if97 = any("if97_" in e for e in all_exprs)
+    if has_if97:
+        if97_si_units = any(
+            "if97_" in e and ("/ (Pa)" in e or "* (Pa)**(-1)" in e or "Pa)**(-1)" in e)
+            for e in all_exprs
+        )
+        env.update(make_if97_env(si_units=if97_si_units))
+    else:
+        env.update(make_if97_env(si_units=False))
+    env["PropsSI"] = props_si
+    env["Props1SI"] = props1_si
     env["_om_int_deadline"] = time.monotonic() + 10.0
     defined_vars: set[str] = set()
     range_vars: set[str] = set()
@@ -3456,9 +3481,40 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "program":
             try:
-                val, stdout_txt = execute_program_block(region, env)
                 target = (region.program_target or "").strip()
-                if target:
+                idx_tgt_m = re.match(r"^([^\W\d_]\w*)\s*\[\s*([^\W\d_]\w*)\s*\]$", target)
+                if idx_tgt_m and idx_tgt_m.group(2) in env and (
+                    idx_tgt_m.group(2) in range_vars
+                    or (isinstance(env[idx_tgt_m.group(2)], np.ndarray) and env[idx_tgt_m.group(2)].ndim == 1)
+                    or isinstance(env[idx_tgt_m.group(2)], (int, float, np.number))
+                ):
+                    arr_name, idx_name = idx_tgt_m.group(1), idx_tgt_m.group(2)
+                    raw_r = env[idx_name]
+                    seq = np.asarray([raw_r]).ravel() if isinstance(raw_r, (int, float, np.number)) else np.asarray(raw_r).ravel()
+                    existing = env.get(arr_name)
+                    out_list: list[Any] = list(np.asarray(existing, dtype=object).ravel()) if isinstance(existing, np.ndarray) else []
+                    stdout_parts: list[str] = []
+                    last_val: Any = None
+                    sub_reg = region.model_copy(update={"program_target": ""})
+                    for raw_idx in seq:
+                        pos = int(round(float(raw_idx.magnitude if isinstance(raw_idx, pint.Quantity) else raw_idx))) - origin
+                        if pos < 0:
+                            continue
+                        sub_env = dict(env)
+                        sub_env[idx_name] = raw_idx.item() if isinstance(raw_idx, np.generic) else raw_idx
+                        v_i, s_i = execute_program_block(sub_reg, sub_env)
+                        if s_i:
+                            stdout_parts.append(s_i)
+                        while len(out_list) <= pos:
+                            out_list.append(0.0)
+                        out_list[pos] = v_i
+                        last_val = v_i
+                    env[arr_name] = np.array(out_list, dtype=object)
+                    defined_vars.add(arr_name)
+                    val, stdout_txt = env[arr_name], "\n".join(stdout_parts)
+                else:
+                    val, stdout_txt = execute_program_block(region, env)
+                if target and not idx_tgt_m:
                     if target.startswith("matrix(") and target.endswith(")"):
                         rhs_u = val.units if isinstance(val, pint.Quantity) else None
                         rhs_arr = np.asarray(val.magnitude if isinstance(val, pint.Quantity) else val, dtype=object)

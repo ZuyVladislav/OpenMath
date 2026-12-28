@@ -53,6 +53,7 @@ UNIT_ALIASES: dict[str, str] = {
     "бар": "bar",
     "атм": "atm",
     "мм_рт_ст": "mmHg",
+    "in_Hg": "inHg",
     # Energy / Torque / Work
     "Дж": "J",
     "кДж": "kJ",
@@ -186,7 +187,8 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
     "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr",
     "cN", "daN", "N", "newton", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef",
     "mph", "kph", "fps",
-    "uPa", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "mbar", "atm", "torr", "mmHg",
+    "uPa", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "mbar", "atm", "torr", "mmHg", "inHg", "in_Hg",
+    "stokes", "St", "mSt", "cSt", "poise", "cP",
     "psi", "ksi", "psf", "ksf", "pcf", "plf", "klf",
     "J", "kJ", "MJ", "GJ", "Wh", "kWh", "cal", "kcal", "Btu", "BTU", "eV",
     "mW", "W", "kW", "MW", "GW", "hp", "kVA", "MVA",
