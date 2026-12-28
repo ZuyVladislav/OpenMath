@@ -78,6 +78,7 @@ import {
   importIpynbFile,
   importMatlabFile,
   importMcdxFile,
+  importXmcdFile,
   importSmathFile,
   importXlsxFile,
   lintWorksheetApi,
@@ -1867,6 +1868,14 @@ export const App: React.FC = () => {
           setWorksheet(ws);
           setSelectedIds([]);
           setStatus(`Импортирован ${file.name} (${ws.regions.length} блоков)`);
+        } else if (lower.endsWith(".xmcd")) {
+          const ws = await importXmcdFile(file);
+          setPast((h) => [...h.slice(-49), worksheet]);
+          setFuture([]);
+          pendingImportReflowRef.current = 3;
+          setWorksheet(ws);
+          setSelectedIds([]);
+          setStatus(`Импортирован Mathcad 15 ${file.name} (${ws.regions.length} блоков)`);
         } else if (lower.endsWith(".ipynb")) {
           const ws = await importIpynbFile(file);
           setPast((h) => [...h.slice(-49), worksheet]);
@@ -1954,6 +1963,7 @@ export const App: React.FC = () => {
     // Intercept worksheet & data files (.mcdx / .omath.json / .json / .ipynb / .sm / .m / .csv / .tsv)
     if (
       lower.endsWith(".mcdx") ||
+      lower.endsWith(".xmcd") ||
       lower.endsWith(".omath.json") ||
       lower.endsWith(".json") ||
       lower.endsWith(".ipynb") ||
@@ -3129,7 +3139,7 @@ export const App: React.FC = () => {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".mcdx,.json,.omath.json,.ipynb,.sm,.m,.xlsx,.csv,.tsv"
+          accept=".mcdx,.xmcd,.json,.omath.json,.ipynb,.sm,.m,.xlsx,.csv,.tsv"
           style={{ display: "none" }}
           onChange={handleFileOpen}
         />
@@ -3377,7 +3387,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="om-rbtn-lg"
-                    title="Открыть или импортировать .mcdx, .omath.json, .xlsx, .csv, .ipynb, .sm, .m"
+                    title="Открыть или импортировать .mcdx, .xmcd, .omath.json, .xlsx, .csv, .ipynb, .sm, .m"
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <FolderOpen size={24} strokeWidth={1.55} />

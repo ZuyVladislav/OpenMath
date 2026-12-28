@@ -101,6 +101,7 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `GET /api/scaffold/templates` | List GOST scaffold wizard templates. |
 | `POST /api/scaffold/create` | Create a new scaffolded GOST worksheet from wizard parameters. |
 | `POST /api/import/mcdx` | Upload and parse a Mathcad Prime `.mcdx` archive into OpenMath JSON. |
+| `POST /api/import/xmcd` | Upload and parse a Mathcad 12/13/14/15 `.xmcd` XML worksheet into OpenMath JSON. |
 | `POST /api/import/smath` | Upload and parse an SMath Studio `.sm` XML worksheet into OpenMath JSON. |
 | `POST /api/import/matlab` | Upload and parse a MATLAB / GNU Octave `.m` script into OpenMath JSON. |
 | `POST /api/import/xlsx` | Upload and parse an Excel `.xlsx` calculation sheet or data table into OpenMath JSON. |
@@ -108,6 +109,7 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/import/ipynb` | Upload and parse a Jupyter Notebook `.ipynb` into OpenMath JSON. |
 | `POST /api/import/table` | Upload a `.csv` or `.xlsx` file as a structured `TableRegion`. |
 | `POST /api/inspect/mcdx` | Inspect `.mcdx` metadata and OPC/XSD structure. |
+| `POST /api/inspect/xmcd` | Inspect `.xmcd` metadata, settings, and region summary. |
 | `POST /api/export/mcdx` | Export `Worksheet` to `.mcdx`. |
 | `POST /api/export/pdf` | Export `Worksheet` to monochrome vector A4/GOST `.pdf` (`?signed=true` for SHA-256 stamp & barcode). |
 | `POST /api/export/docx` | Export `Worksheet` to Word `.docx` with native OMML equations and GOST Design Checks table. |

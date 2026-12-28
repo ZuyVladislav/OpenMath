@@ -41,6 +41,7 @@ from openmath.importers.xlsx_reader import parse_xlsx_bytes
 from openmath.linter import LintReport, lint_worksheet
 from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
+from openmath.xmcd.reader import inspect_xmcd, parse_xmcd_xml
 from openmath.mcp_server import handle_jsonrpc_message
 from openmath.models import Worksheet
 from openmath.optimize_sheet import OptimizeRequest, OptimizeResult, optimize_worksheet
@@ -426,6 +427,30 @@ def create_app() -> FastAPI:
             return evaluate_worksheet(ws)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse .mcdx: {exc}") from exc
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.post("/api/import/xmcd", response_model=Worksheet)
+    async def api_import_xmcd(file: UploadFile = File(...)) -> Worksheet:
+        data = await file.read()
+        try:
+            fname = file.filename or "sheet.xmcd"
+            stem = pathlib.Path(fname).stem
+            ws = parse_xmcd_xml(data, title=stem, source_file=fname)
+            return evaluate_worksheet(ws)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse Mathcad 15 .xmcd: {exc}") from exc
+
+    @app.post("/api/inspect/xmcd")
+    async def api_inspect_xmcd(file: UploadFile = File(...)) -> dict[str, Any]:
+        data = await file.read()
+        with tempfile.NamedTemporaryFile(suffix=".xmcd", delete=False) as tf:
+            tf.write(data)
+            tmp_path = pathlib.Path(tf.name)
+        try:
+            return inspect_xmcd(tmp_path)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to inspect .xmcd: {exc}") from exc
         finally:
             tmp_path.unlink(missing_ok=True)
 
