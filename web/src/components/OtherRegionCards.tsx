@@ -21,7 +21,7 @@ const PLOT_UNIT_RU_MAP: ReadonlyArray<[RegExp, string]> = [
 
 function formatPlotUnitRu(unitRaw: string): string {
   if (!unitRaw) return "";
-  let s = unitRaw.replace(/\*/g, "·");
+  let s = unitRaw.replace(/[*⋅]/g, "·");
   for (const [re, ru] of PLOT_UNIT_RU_MAP) {
     s = s.replace(re, ru);
   }

@@ -89,7 +89,7 @@ def test_2d_and_3d_plot_axis_and_marker_units() -> None:
 
     assert p2d is not None and p2d.ok
     assert p2d.plot_series and p2d.plot_series[0]["x_unit"] == "m"
-    assert p2d.plot_series[0]["y_unit"] in ("kN·m", "kN*m")
+    assert p2d.plot_series[0]["y_unit"] in ("kN·m", "kN⋅m", "kN*m")
     assert "[m]" in (p2d.plot_svg or "")
     assert "M_adm = 40" in (p2d.plot_svg or "")
 
