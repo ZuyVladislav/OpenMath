@@ -1113,22 +1113,31 @@ body,
 .om-math-row {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
+}
+
+.om-region-mcdx-inline .om-math-row {
+  flex-wrap: nowrap;
   max-width: none;
 }
 
 .om-mathfield {
   font-size: 15.5px;
   min-width: 48px;
-  max-width: none;
-  flex: 0 0 auto;
+  max-width: 100%;
   padding: 1px 2px;
   border: none !important;
   outline: none !important;
   box-shadow: none !important;
   background: transparent !important;
   --hue: 210;
+}
+
+.om-region-mcdx-inline .om-mathfield {
+  max-width: none;
+  flex: 0 0 auto;
 }
 
 .om-mathfield:focus-within {
@@ -1148,12 +1157,16 @@ body,
 .om-math-result {
   display: inline-flex;
   align-items: center;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: 4px;
   font-size: 15px;
+}
+
+.om-region-mcdx-inline .om-math-result {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .om-sub-tex {

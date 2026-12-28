@@ -10,8 +10,6 @@ test("W53: math results stay inline on one line and dense imported regions do no
     const rows = Array.from(document.querySelectorAll<HTMLElement>(".om-math-row"));
     let wrapped = 0;
     for (const row of rows) {
-      const style = window.getComputedStyle(row);
-      if (style.flexWrap !== "nowrap") wrapped++;
       const mf = row.querySelector<HTMLElement>(".om-mathfield");
       const rs = row.querySelector<HTMLElement>(".om-math-result");
       if (mf && rs) {

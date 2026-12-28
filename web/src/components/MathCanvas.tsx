@@ -716,12 +716,17 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const isDownstream = !isSelected && downstreamSet.has(region.id);
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
+                const isMcdxInline =
+                  region.kind === "math" &&
+                  (worksheet.metadata?.source_format === "mcdx" || region.show_substitution === false);
                 return (
                   <div
                     key={region.id}
                     data-region-id={region.id}
                     data-dep-role={isUpstream ? "upstream" : isDownstream ? "downstream" : undefined}
                     className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
+                      isMcdxInline ? "om-region-mcdx-inline" : ""
+                    } ${
                       isSelected ? "om-region-selected" : ""
                     } ${isSearchHit ? "om-region-search-hit" : ""} ${
                       isOverlap ? "om-region-overlap" : ""
@@ -729,7 +734,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                       isDownstream ? "om-region-dep-down" : ""
                     } ${hasError ? "om-region-has-error" : ""}`}
                     style={
-                      region.kind === "math"
+                      isMcdxInline
                         ? {
                             left: `${Math.round(region.x * PX_PER_MM)}px`,
                             top: `${Math.round(displayY * PX_PER_MM)}px`,
