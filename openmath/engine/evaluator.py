@@ -620,7 +620,10 @@ def _stack_or_augment(args: tuple[Any, ...], axis: int) -> Any:
                     break
             else:
                 v_raw = np.asarray(a)
-                if v_raw.dtype != object and np.all(v_raw == 0):
+                if v_raw.dtype == object:
+                    all_compat = False
+                    break
+                if np.all(v_raw == 0):
                     v = np.zeros_like(v_raw, dtype=float)
                 elif u0 == ureg.dimensionless:
                     v = np.asarray(v_raw, dtype=float)
@@ -1552,6 +1555,17 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             fn = _visit(node.func)
             args = [_visit(a) for a in node.args]
             kwargs = {kw.arg: _visit(kw.value) for kw in node.keywords if kw.arg}
+            # Mathcad keeps built-in math functions distinct from scalar variables of the same name (e.g. `tan := tan(θ)`).
+            if not callable(fn) and isinstance(node.func, ast.Name):
+                _fn_key = node.func.id
+                if _fn_key in {
+                    "sin", "cos", "tan", "cot", "sec", "csc",
+                    "asin", "acos", "atan", "acot", "sinh", "cosh", "tanh",
+                    "sqrt", "exp", "ln", "log", "abs", "Abs", "floor", "ceil", "round",
+                }:
+                    _base_fn = _make_base_env(int(env.get("ORIGIN", 0))).get(_fn_key)
+                    if callable(_base_fn):
+                        fn = _base_fn
             # Mathcad legacy/smart vector indexing written as `V(i)` on a non-callable vector/Quantity[ndarray]
             if (
                 not callable(fn)
@@ -3446,7 +3460,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                             env[vname] = get_ureg().Quantity(el, rhs_u) if (rhs_u is not None and not isinstance(el, pint.Quantity)) else el
                                             defined_vars.add(vname)
                     else:
-                        fn_m = re.match(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(", target)
+                        fn_m = re.match(r"^([^\W\d_]\w*)\s*\(", target)
                         key_name = fn_m.group(1) if fn_m else target
                         env[key_name] = val
                         defined_vars.add(key_name)

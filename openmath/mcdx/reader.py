@@ -916,6 +916,8 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
                 sub_lines.append(f"{spad}{s}")
         return sub_lines
 
+    if localname(prog_el.tag) != "program":
+        return _parse_program_node_stmt(prog_el, indent)
     for stmt in prog_el:
         lines.extend(_parse_program_node_stmt(stmt, indent))
     return lines
@@ -1119,6 +1121,8 @@ def _read_header_footer_text(zf: zipfile.ZipFile, part_name: str, rels_name: str
     root = etree.fromstring(zf.read(part_name))
     parts: list[str] = []
     for t_el in root.xpath(".//*[local-name()='text']"):
+        if t_el.xpath("ancestor::*[local-name()='fieldText' and .//*[local-name()='pageNumber']]"):
+            continue
         ref = t_el.get("item-idref")
         txt = _read_xaml_package(zf, rels[ref]) if (ref and ref in rels) else "".join(t_el.itertext()).strip()
         if txt:
@@ -1692,11 +1696,21 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 # Detect native <ml:program> inside <ml:define>
                 if root_tag == "define" and len(root_expr_el) >= 2:
                     rhs_node = root_expr_el[1]
-                    prog_node = rhs_node if localname(rhs_node.tag) == "program" else (
-                        rhs_node[0] if localname(rhs_node.tag) == "eval" and len(rhs_node) and localname(rhs_node[0].tag) == "program" else None
-                    )
+                    rhs_tag = localname(rhs_node.tag)
+                    target_preview = _parse_ml_node(root_expr_el[0]).strip()
+                    prog_node = None
+                    if rhs_tag == "program":
+                        prog_node = rhs_node
+                    elif rhs_tag == "eval" and len(rhs_node) and localname(rhs_node[0].tag) == "program":
+                        prog_node = rhs_node[0]
+                    elif (
+                        rhs_tag in ("if", "for", "while")
+                        and "[" not in target_preview
+                        and rhs_node.xpath(".//*[local-name()='program' or local-name()='localDefine']")
+                    ):
+                        prog_node = rhs_node
                     if prog_node is not None:
-                        target_name = _parse_ml_node(root_expr_el[0]).strip()
+                        target_name = target_preview
                         prog_lines = _parse_program_node(prog_node)
                         regions.append(
                             Region(
