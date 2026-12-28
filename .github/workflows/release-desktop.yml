@@ -1,4 +1,4 @@
-name: Desktop Release (Standalone Windows Portable)
+name: Desktop Release (Windows Portable & NSIS Installer)
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Standalone OpenMath Desktop (Windows x64, zero Python required)
+    name: Build Standalone OpenMath Desktop (Windows x64, Portable + NSIS Setup)
     runs-on: windows-latest
     timeout-minutes: 35
 
@@ -83,15 +83,54 @@ jobs:
             }
           }
           Compress-Archive -Path "dist-portable/*" -DestinationPath "OpenMath-Windows-x64.zip" -Force
-          $hash = (Get-FileHash -Algorithm SHA256 -Path "OpenMath-Windows-x64.zip").Hash.ToLowerInvariant()
-          "$hash  OpenMath-Windows-x64.zip" | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+
+      - name: Build Windows NSIS installer (OpenMath-Setup-x64.exe)
+        shell: pwsh
+        run: |
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not (Test-Path $makensis)) {
+            throw "makensis.exe not found after NSIS installation"
+          }
+          $appVer = python -c "import openmath; print(openmath.__version__)"
+          $stageDir = (Resolve-Path "dist-portable").Path
+          $licenseFile = (Resolve-Path "LICENSE").Path
+          $outExe = Join-Path (Get-Location).Path "OpenMath-Setup-x64.exe"
+          & $makensis /V3 `
+            "/DAPP_VERSION=$appVer" `
+            "/DSTAGE_DIR=$stageDir" `
+            "/DLICENSE_FILE=$licenseFile" `
+            "/DOUT_FILE=$outExe" `
+            "packaging/windows/openmath_installer.nsi"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outExe)) {
+            throw "NSIS build failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $lines = foreach ($asset in @("OpenMath-Setup-x64.exe", "OpenMath-Windows-x64.zip")) {
+            if (-not (Test-Path $asset)) {
+              throw "Missing release asset: $asset"
+            }
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $asset).Hash.ToLowerInvariant()
+            "$hash  $asset"
+          }
+          $lines | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
           Get-Content "SHA256SUMS.txt"
 
-      - name: Upload standalone Windows portable bundle
+      - name: Upload Windows portable & NSIS installer artifacts
         uses: actions/upload-artifact@v4
         with:
           name: OpenMath-Windows-x64
           path: |
+            OpenMath-Setup-x64.exe
             OpenMath-Windows-x64.zip
             SHA256SUMS.txt
           if-no-files-found: error
@@ -101,6 +140,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            OpenMath-Setup-x64.exe
             OpenMath-Windows-x64.zip
             SHA256SUMS.txt
           prerelease: ${{ contains(github.ref, '-') }}
