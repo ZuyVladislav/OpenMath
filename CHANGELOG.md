@@ -5,6 +5,13 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.2] - 2026-12-28
+
+### Added
+- **Studio UI v3 (Win11 Fluent / Mathcad Prime 10 Polish):** refined 2-level Ribbon (`31 px` tabs + `70 px` command bar) with live `v0.7.2` version badge, rounded tabs/buttons/menus (`4–6 px`), elevated modal and context-menu flyout surfaces (`8 px`, zero backdrop blur), custom SVG-chevron `<select>` and `<input type="checkbox">` controls, spacious left operator/unit palette cards, and subtle accent-bordered Solve / Program cards.
+- **Native 2D Matrix Result Rendering (`\begin{bmatrix}`):** 2D numeric matrix evaluation results (`2×2` up to `8×8`) in `web/src/numberFormat.ts` now render directly as 2D bracketed KaTeX matrices alongside `matrix([[...]])` definitions on the worksheet canvas.
+- **Studio Screenshot Showcase (`docs/images/`, `README.md`):** added `1440×900` screenshots covering beam calculation with 2D `M(x)` diagram and GOST 2.104 frame, 2D stiffness matrix with 3D plate deflection surface, interactive dependency graph, and the 40-sheet engineering examples gallery.
+
 ## [0.7.1] - 2026-12-28
 
 ### Added

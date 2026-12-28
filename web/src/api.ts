@@ -80,6 +80,17 @@ export async function fetchInitialFile(): Promise<{
   return handleJson(res);
 }
 
+export async function fetchServerVersion(): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/health`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { version?: string };
+    return data.version || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function importMcdxFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
@@ -1170,7 +1181,7 @@ export async function fetchDoctorReport(): Promise<DoctorReport> {
   const health = (await hRes.json()) as { status?: string; version?: string };
   return {
     ok: health.status === "ok",
-    openmath_version: health.version || "1.2.0",
+    openmath_version: health.version || "0.7.2",
     packages: {
       numpy: "installed",
       scipy: "installed",
@@ -1482,7 +1493,7 @@ export async function fetchVerificationBenchmarks(): Promise<VerificationBookRep
   const maxErr = cases.reduce((acc, c) => Math.max(acc, c.rel_error_pct), 0);
   return {
     ok: passedCases === cases.length,
-    openmath_version: "1.2.0",
+    openmath_version: "0.7.2",
     python_version: "live",
     total_cases: cases.length,
     passed_cases: passedCases,

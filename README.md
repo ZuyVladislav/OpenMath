@@ -3,12 +3,32 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Pre--Release-v0.7.1-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
+[![Release](https://img.shields.io/badge/Pre--Release-v0.7.2-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
 
-Write live 2D mathematical formulas on multi-tab A4 calculation sheets with automatic physical unit checking, symbolic algebra & Laplace transforms, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D/3D structural, modal, buckling, dynamic (Newmark-beta) & thermal FEM (`mesh2d`/`truss3d` SVG), control/LQR/Kalman/DSP, DoE/RSM/Sobol/Kriging, elastoplasticity/Hertz contact/1D transient PDEs, universal worksheet optimization (`openmath optimize`), 42 engineering standards domains (200 canonical functions), Mathcad & Python program blocks, GOST 2.104 PDF (title page, TOC, `/Outlines`, merged batch albums, monochrome diff reports), Word 365-audited native OMML (`<m:oMath>`) DOCX, bidirectional Jupyter `.ipynb`, LaTeX/Markdown/HTML/Gallery/Excel/Python/MATLAB/BOM export, `.mcdx` / `.sm` / `.m` / `.xlsx` / `.csv` / `.ipynb` import & parallel directory migration (`openmath convert-dir`), bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, watertight 3D STL including gears & vessels, layered 2D DXF R12 drawings, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks, Quality Audit (`openmath audit`), declarative CI test runner (`openmath test` + `openmath ci-init`), 38-case Analytical Verification Book (`openmath verify-benchmarks`), SHA-256 sign-off, Python SDK & plugins (`py.typed`), and an 18-tool Model Context Protocol (`openmath-mcp`) server.
+Write live 2D mathematical formulas on multi-tab A4 calculation sheets with automatic physical unit checking, symbolic algebra & Laplace transforms, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D/3D structural, modal, buckling, dynamic (Newmark-beta) & thermal FEM (`mesh2d`/`truss3d` SVG), control/LQR/Kalman/DSP, DoE/RSM/Sobol/Kriging, elastoplasticity/Hertz contact/1D transient PDEs, universal worksheet optimization (`openmath optimize`), 42 engineering standards domains (200 canonical functions), Mathcad & Python program blocks, GOST 2.104 PDF (title page, TOC, `/Outlines`, merged batch albums, monochrome diff reports), Word 365-audited native OMML (`<m:oMath>`) DOCX, bidirectional Jupyter `.ipynb`, LaTeX/Markdown/HTML/Gallery/Excel/Python/MATLAB/BOM export, `.mcdx` / `.xmcd` (Mathcad 12–15) / `.sm` / `.m` / `.xlsx` / `.csv` / `.ipynb` import & parallel directory migration (`openmath convert-dir`), bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, watertight 3D STL including gears & vessels, layered 2D DXF R12 drawings, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks, Quality Audit (`openmath audit`), declarative CI test runner (`openmath test` + `openmath ci-init`), 250-case Analytical Verification Book (`openmath verify-benchmarks`), SHA-256 sign-off, Python SDK & plugins (`py.typed`), and an 18-tool Model Context Protocol (`openmath-mcp`) server.
+
+---
+
+## Studio Interface
+
+OpenMath Studio provides a native desktop-style 2-level ribbon interface modeled after PTC Mathcad Prime 10 and Windows 11 Fluent, with borderless 2D math typography on A4 sheets, GOST 2.104 Form 2 / Form 2a frames without plot collisions, 2D/3D plots and `\begin{bmatrix}` matrices, interactive dependency tracing, and 40 built-in engineering templates.
+
+### Beam Flexure, 2D Moment Diagram `M(x)` & GOST 2.104 Frame
+
+![OpenMath Studio — Beam calculation with 2D bending moment diagram M(x) and GOST 2.104 stamp](docs/images/openmath-beam-gost.png)
+
+### 2D Stiffness Matrix & 3D Plate Deflection Surface `w(x, y)`
+
+![OpenMath Studio — 2D cylindrical stiffness matrix and 3D plate deflection surface](docs/images/openmath-3d-surface-matrix.png)
+
+### Formula Dependency Graph & Built-in Engineering Examples Gallery
+
+| Interactive Formula Dependency Graph | Built-in Engineering Templates Gallery |
+| --- | --- |
+| ![Formula Dependency Graph](docs/images/openmath-dependency-graph.png) | ![Engineering Examples Gallery](docs/images/openmath-examples-gallery.png) |
 
 ---
 
@@ -51,7 +71,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 
 - **[Architecture Overview](docs/ARCHITECTURE.md)** — core modules, data flow, Service API, and storage layout.
 - **[Function Reference Handbook](docs/FUNCTION_REFERENCE.md)** — auto-generated catalog of 42 engineering domains and 200 canonical functions.
-- **[Analytical Verification Book](docs/VERIFICATION_BOOK.md)** — 38 classical analytical benchmarks (`openmath verify-benchmarks`, max error `0.0006%`).
+- **[Analytical Verification Book](docs/VERIFICATION_BOOK.md)** — 250 classical analytical benchmarks (`openmath verify-benchmarks`, max error `0.03%`).
 - **[Migration Guide from PTC Mathcad Prime](docs/MIGRATION_FROM_MATHCAD.md)** — practical transition guide from Mathcad Prime 4–11 / SMath / MATLAB / Excel to OpenMath.
 - **[Performance & Stress Report](docs/PERFORMANCE.md)** — 500/1000 Pint formula benchmarks & 50-client concurrency report.
 - **[Python SDK & Plugins Guide](docs/SDK_AND_PLUGINS.md)** — fluent typed `Sheet` API (`py.typed`), Jupyter notebooks, and `@plugin_function` / `entry_points` extensions.
@@ -62,7 +82,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
 - **[Roadmap](docs/ROADMAP.md)** — pre-1.0 development roadmap and engineering milestones.
-- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.0` -> `v0.7.1`).
+- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.0` -> `v0.7.1` -> `v0.7.2`).
 
 ---
 

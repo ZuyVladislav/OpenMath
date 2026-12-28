@@ -1,15 +1,27 @@
 :root {
   --bg-desk: #e6e8ec;
   --bg-surface: #ffffff;
-  --bg-chrome: #f3f4f6;
-  --border-subtle: #d0d5dd;
-  --border-page: #c9cdd4;
-  --border-strong: #111827;
-  --text-main: #111827;
-  --text-muted: #4b5563;
-  --accent: #1d4ed8;
-  --accent-soft: #eff6ff;
+  --bg-subtle: #f7f9fc;
+  --bg-chrome: #f3f5f9;
+  --border-subtle: #d6dce6;
+  --border-control: #c3cddb;
+  --border-page: #c6cdd8;
+  --border-strong: #1e293b;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --accent: #0f6cbd;
+  --accent-hover: #115ea3;
+  --accent-soft: #ebf3fc;
+  --accent-border: #b4d6fa;
   --danger: #991b1b;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-flyout: 0 10px 28px rgba(15, 23, 42, 0.13), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 22px 52px rgba(15, 23, 42, 0.19), 0 4px 14px rgba(15, 23, 42, 0.08);
+  --shadow-sheet: 0 4px 16px rgba(15, 23, 42, 0.085), 0 1px 3px rgba(15, 23, 42, 0.045);
 }
 
 * {
@@ -34,12 +46,12 @@ body,
   overflow: hidden;
 }
 
-/* Ribbon — Native PTC Mathcad Prime 10 / Win11 Fluent 2-level Ribbon (~30px tabs + ~68px bar) */
+/* Ribbon — Native PTC Mathcad Prime 10 / Win11 Fluent / Office 2024 2-level Ribbon */
 .om-ribbon {
   background: #ffffff;
-  border-bottom: 1px solid #cfd5de;
+  border-bottom: 1px solid #cfd6e2;
   z-index: 30;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
   flex-shrink: 0;
   user-select: none;
 }
@@ -49,9 +61,9 @@ body,
   align-items: stretch;
   gap: 0;
   padding: 0 8px;
-  height: 30px;
-  background: #f3f5f8;
-  border-bottom: 1px solid #d4d9e2;
+  height: 31px;
+  background: #f2f5f9;
+  border-bottom: 1px solid #d5dce6;
   flex-wrap: nowrap;
   overflow: visible;
 }
@@ -69,14 +81,32 @@ body,
   justify-content: center;
   width: 20px;
   height: 20px;
-  margin-right: 4px;
+  margin-right: 3px;
   flex-shrink: 0;
-  border: 1.5px solid #0067c0;
-  color: #0067c0;
-  background: #ffffff;
+  border: 1px solid #0d5ea8;
+  color: #ffffff;
+  background: #0f6cbd;
   font-weight: 700;
-  font-size: 13px;
-  border-radius: 2px;
+  font-size: 12.5px;
+  border-radius: 5px;
+  box-shadow: var(--shadow-xs);
+}
+
+.om-app-ver {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  margin-right: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #3b4a5e;
+  background: #e5ebf4;
+  border: 1px solid #cfd8e6;
+  border-radius: 4px;
+  letter-spacing: 0.01em;
+  flex-shrink: 0;
 }
 
 .om-qat-btn {
@@ -84,19 +114,25 @@ body,
   align-items: center;
   justify-content: center;
   width: 24px;
-  height: 22px;
+  height: 23px;
   padding: 0;
   border: 1px solid transparent;
   background: transparent;
   color: #334155;
-  border-radius: 3px;
+  border-radius: 5px;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .om-qat-btn:hover:not(:disabled) {
-  background: #e2e8f0;
+  background: #e4ebf5;
+  border-color: #cfd9e8;
   color: #0f172a;
+}
+
+.om-qat-btn:active:not(:disabled) {
+  background: #d8e2f0;
 }
 
 .om-qat-btn:disabled {
@@ -105,37 +141,39 @@ body,
 }
 
 .om-qat-btn-active {
-  background: #dbeafe;
-  color: #005a9e;
-  border-color: #93c5fd;
+  background: #e2effc;
+  color: #0c4a82;
+  border-color: #a8cef5;
 }
 
 .om-qat-lang {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
+  height: 23px;
   padding: 0 6px;
   border: 1px solid transparent;
   background: transparent;
   color: #334155;
   font-size: 10.5px;
   font-weight: 600;
-  border-radius: 3px;
+  border-radius: 5px;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .om-qat-lang:hover {
-  background: #e2e8f0;
+  background: #e4ebf5;
+  border-color: #cfd9e8;
   color: #0f172a;
 }
 
 .om-qat-sep {
   display: inline-block;
   width: 1px;
-  height: 16px;
-  background: #d0d5dd;
+  height: 15px;
+  background: #cfd7e3;
   margin: 0 5px;
   align-self: center;
   flex-shrink: 0;
@@ -144,11 +182,12 @@ body,
 .om-tab-strip {
   display: flex;
   align-items: flex-end;
-  gap: 1px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .om-tab {
+  position: relative;
   font-size: 11.5px;
   font-weight: 500;
   height: 26px;
@@ -159,41 +198,54 @@ body,
   color: #334155;
   cursor: pointer;
   white-space: nowrap;
-  border-radius: 3px 3px 0 0;
+  border-radius: 6px 6px 0 0;
   display: inline-flex;
   align-items: center;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .om-tab:hover {
-  background: #e7ebf2;
+  background: #e5ebf4;
   color: #0f172a;
 }
 
 .om-tab-file {
-  background: #0067c0;
+  align-self: center;
+  height: 23px;
+  padding: 0 11px;
+  background: #0f6cbd;
   color: #ffffff;
   font-weight: 600;
   margin-right: 3px;
+  border-radius: 5px;
+  border: 1px solid #0d5ea8;
+  box-shadow: var(--shadow-xs);
 }
 
 .om-tab-file:hover {
-  background: #0055a0;
+  background: #115ea3;
   color: #ffffff;
 }
 
 .om-tab-active {
   background: #ffffff;
-  color: #0067c0;
+  color: #0f6cbd;
   font-weight: 600;
-  border-color: #d4d9e2;
-  border-top: 2px solid #0067c0;
+  border-color: #d5dce6;
+  border-top: 2px solid #0f6cbd;
   margin-bottom: -1px;
   height: 27px;
 }
 
 .om-tab-file.om-tab-active {
+  align-self: flex-end;
+  height: 27px;
+  border-radius: 6px 6px 0 0;
   background: #ffffff;
-  color: #0067c0;
+  color: #0f6cbd;
+  border-color: #d5dce6;
+  border-top: 2px solid #0f6cbd;
+  box-shadow: none;
 }
 
 .om-tabs-right {
@@ -207,36 +259,38 @@ body,
 
 .om-title-input {
   border: 1px solid transparent;
-  padding: 2px 6px;
+  padding: 2px 7px;
   font-size: 11.5px;
   font-weight: 600;
-  width: clamp(130px, 16vw, 240px);
-  min-width: 110px;
+  width: clamp(120px, 15vw, 226px);
+  min-width: 104px;
   color: #1e293b;
   background: transparent;
   text-overflow: ellipsis;
-  border-radius: 3px;
+  border-radius: 5px;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .om-title-input:hover {
-  background: rgba(255, 255, 255, 0.7);
-  border-color: #d0d5dd;
+  background: rgba(255, 255, 255, 0.82);
+  border-color: #cbd5e1;
 }
 
 .om-title-input:focus {
   outline: none;
-  border-color: #0067c0;
+  border-color: #0f6cbd;
   background: #ffffff;
-  width: clamp(180px, 22vw, 310px);
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.14);
+  width: clamp(170px, 21vw, 290px);
 }
 
-/* Level 2: Ribbon Working Bar (~68px, single row, named groups + vertical separators) */
+/* Level 2: Ribbon Working Bar (~70px, single row, named groups + refined 1px separators) */
 .om-ribbon-bar {
   display: flex;
   align-items: stretch;
   justify-content: flex-start;
-  padding: 2px 8px 1px 8px;
-  height: 68px;
+  padding: 3px 8px 2px 8px;
+  height: 70px;
   background: #ffffff;
   gap: 0;
   flex-wrap: nowrap;
@@ -248,8 +302,8 @@ body,
   flex-direction: column;
   justify-content: space-between;
   align-items: stretch;
-  height: 64px;
-  padding: 0 2px;
+  height: 65px;
+  padding: 0 3px;
   flex-shrink: 0;
 }
 
@@ -264,6 +318,7 @@ body,
   height: 13px;
   line-height: 13px;
   font-size: 9.5px;
+  font-weight: 500;
   color: #64748b;
   text-align: center;
   white-space: nowrap;
@@ -273,9 +328,9 @@ body,
 .om-rgroup-sep {
   display: inline-block;
   width: 1px;
-  height: 54px;
+  height: 46px;
   background: #e2e8f0;
-  margin: 4px 3px 0 3px;
+  margin: 7px 3px 0 3px;
   flex-shrink: 0;
 }
 
@@ -294,24 +349,30 @@ body,
   font-size: 10.5px;
   line-height: 1.1;
   text-align: center;
-  border-radius: 3px;
+  border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .om-rbtn-lg svg {
   color: #334155;
   flex-shrink: 0;
+  transition: color 120ms ease;
 }
 
 .om-rbtn-lg:hover:not(:disabled) {
-  background: #eef4fb;
-  border-color: #c2d7ef;
+  background: #ebf3fc;
+  border-color: #c2dcf8;
   color: #0b3c75;
 }
 
+.om-rbtn-lg:active:not(:disabled) {
+  background: #dcebfb;
+}
+
 .om-rbtn-lg:hover:not(:disabled) svg {
-  color: #0067c0;
+  color: #0f6cbd;
 }
 
 .om-rbtn-caret {
@@ -341,37 +402,44 @@ body,
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  height: 21px;
-  padding: 0 6px;
+  height: 22px;
+  padding: 0 7px;
   border: 1px solid transparent;
   background: transparent;
   color: #1e293b;
   font-size: 11px;
   line-height: 1;
-  border-radius: 2px;
+  border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .om-rstack-3 .om-rbtn-sm {
   height: 16px;
   font-size: 10.5px;
   padding: 0 5px;
+  border-radius: 4px;
 }
 
 .om-rbtn-sm svg {
   color: #475569;
   flex-shrink: 0;
+  transition: color 120ms ease;
 }
 
 .om-rbtn-sm:hover:not(:disabled) {
-  background: #eef4fb;
-  border-color: #c2d7ef;
+  background: #ebf3fc;
+  border-color: #c2dcf8;
   color: #0b3c75;
 }
 
+.om-rbtn-sm:active:not(:disabled) {
+  background: #dcebfb;
+}
+
 .om-rbtn-sm:hover:not(:disabled) svg {
-  color: #0067c0;
+  color: #0f6cbd;
 }
 
 .om-rbtn-sm:disabled {
@@ -381,18 +449,30 @@ body,
 
 .om-rselect {
   height: 22px;
-  padding: 0 4px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
+  padding: 0 22px 0 6px;
+  border: 1px solid #c3cddb;
+  border-bottom-color: #9ba7b8;
+  background-color: #ffffff;
   color: #1e293b;
   font-size: 11px;
-  border-radius: 2px;
-  max-width: 138px;
+  border-radius: 5px;
+  max-width: 156px;
   cursor: pointer;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.om-rselect:hover {
+  border-color: #96adc9;
+}
+
+.om-rselect:focus {
+  outline: none;
+  border-color: #0f6cbd;
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.14);
 }
 
 .om-rselect-sm {
-  max-width: 72px;
+  max-width: 74px;
 }
 
 .om-rfield {
@@ -406,14 +486,26 @@ body,
 }
 
 .om-rinput {
-  height: 21px;
+  height: 22px;
   width: 132px;
-  padding: 1px 5px;
-  border: 1px solid #cbd5e1;
+  padding: 1px 6px;
+  border: 1px solid #c3cddb;
+  border-bottom-color: #9ba7b8;
   background: #ffffff;
   color: #1e293b;
   font-size: 11px;
-  border-radius: 2px;
+  border-radius: 5px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.om-rinput:hover {
+  border-color: #96adc9;
+}
+
+.om-rinput:focus {
+  outline: none;
+  border-color: #0f6cbd;
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.14);
 }
 
 .om-rinput-sm {
@@ -425,6 +517,7 @@ body,
   width: 112px;
   font-size: 10px;
   padding: 0 4px;
+  border-radius: 4px;
 }
 
 /* Function catalog trigger compact inside 2-row Ribbon stack */
@@ -434,19 +527,20 @@ body,
 
 .om-rstack .om-fn-trigger {
   height: 22px;
-  padding: 0 5px;
+  padding: 0 6px;
   font-size: 10.5px;
   max-width: 138px;
   width: 100%;
   justify-content: space-between;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #c3cddb;
+  border-bottom-color: #9ba7b8;
   background: #ffffff;
-  border-radius: 2px;
+  border-radius: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Wizards Dropdown Popover (2-column Win11 Fluent Grid) */
+/* Wizards Dropdown Popover (2-column Win11 Fluent Flyout) */
 .om-wizards-wrap {
   position: relative;
   display: flex;
@@ -456,11 +550,11 @@ body,
   position: absolute;
   top: 52px;
   left: 0;
-  width: 296px;
+  width: 304px;
   background: #ffffff;
   border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  border-radius: 8px;
+  box-shadow: var(--shadow-flyout);
   padding: 6px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -477,10 +571,11 @@ body,
   background: transparent;
   color: #1e293b;
   font-size: 11.5px;
-  border-radius: 3px;
+  border-radius: 5px;
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
+  transition: background-color 110ms ease, border-color 110ms ease;
 }
 
 .om-wiz-item svg {
@@ -489,13 +584,13 @@ body,
 }
 
 .om-wiz-item:hover {
-  background: #eef4fb;
-  border-color: #c2d7ef;
+  background: #ebf3fc;
+  border-color: #c2dcf8;
   color: #0b3c75;
 }
 
 .om-wiz-item:hover svg {
-  color: #0067c0;
+  color: #0f6cbd;
 }
 
 .om-select,
@@ -507,12 +602,15 @@ body,
   gap: 5px;
   font-size: 12px;
   line-height: 1.25;
-  padding: 4px 9px;
-  border: 1px solid var(--border-subtle);
+  padding: 4px 10px;
+  border: 1px solid var(--border-control);
+  border-bottom-color: #a6b2c2;
   background: #ffffff;
   color: var(--text-main);
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: 5px;
+  box-shadow: var(--shadow-xs);
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .om-btn svg,
@@ -534,17 +632,25 @@ body,
 
 .om-btn:hover,
 .om-tool:hover {
-  background: #f3f4f6;
+  background: #f4f7fb;
+  border-color: #9fb3cc;
+}
+
+.om-btn:active,
+.om-tool:active {
+  background: #e9eff7;
 }
 
 .om-btn-primary {
-  background: #0067c0;
+  background: #0f6cbd;
   color: #ffffff;
-  border-color: #0067c0;
+  border-color: #0d5ea8;
+  border-bottom-color: #0a4e8c;
 }
 
 .om-btn-primary:hover {
-  background: #0055a0;
+  background: #115ea3;
+  border-color: #0c4a82;
 }
 
 .om-inline-field {
@@ -556,14 +662,14 @@ body,
 }
 
 .om-tool-active {
-  border-color: #93c5fd !important;
-  background: #eff6ff !important;
-  color: #005a9e !important;
+  border-color: #9ec8f5 !important;
+  background: #ebf3fc !important;
+  color: #0c4a82 !important;
   font-weight: 600;
 }
 
 .om-tool-active svg {
-  color: #0067c0 !important;
+  color: #0f6cbd !important;
 }
 
 .om-status {
@@ -579,19 +685,19 @@ body,
   min-height: 0;
 }
 
-/* Left Palette — clean, collapsible Mathcad Prime / Win11 Fluent panel */
+/* Left Palette — airy Mathcad Prime 10 / Win11 Fluent instrument panel */
 .om-palette {
-  width: 174px;
-  background: #f6f7f9;
-  border-right: 1px solid #d4d9e2;
-  padding: 6px 7px;
+  width: 186px;
+  background: #f7f9fc;
+  border-right: 1px solid #d5dce6;
+  padding: 9px 9px 14px;
   overflow-y: auto;
   flex-shrink: 0;
 }
 
 .om-palette-collapsed {
-  width: 28px;
-  padding: 6px 3px;
+  width: 30px;
+  padding: 8px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -600,8 +706,8 @@ body,
 .om-palette-head {
   display: flex;
   align-items: center;
-  gap: 3px;
-  margin-bottom: 8px;
+  gap: 4px;
+  margin-bottom: 10px;
 }
 
 .om-palette-head .om-palette-tabs {
@@ -609,9 +715,9 @@ body,
   margin-bottom: 0;
   display: flex;
   gap: 2px;
-  background: #e9edf3;
-  padding: 2px;
-  border-radius: 3px;
+  background: #e5ebf3;
+  padding: 2.5px;
+  border-radius: 6px;
 }
 
 .om-palette-tab {
@@ -621,54 +727,61 @@ body,
   color: #475569;
   font-size: 10.5px;
   font-weight: 500;
-  padding: 3px 4px;
-  border-radius: 2px;
+  padding: 4px 5px;
+  border-radius: 4px;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.om-palette-tab:hover {
+  color: #0f172a;
 }
 
 .om-palette-tab-active {
   background: #ffffff;
-  color: #0067c0;
+  color: #0f6cbd;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
 }
 
 .om-palette-collapse-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: 1px solid transparent;
   background: transparent;
   color: #64748b;
-  border-radius: 3px;
+  border-radius: 5px;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .om-palette-collapse-btn:hover {
-  background: #e2e8f0;
+  background: #e4ebf5;
   color: #0f172a;
 }
 
 .om-palette-section {
-  margin-bottom: 9px;
+  margin-bottom: 12px;
 }
 
 .om-palette-title {
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: 10px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #64748b;
-  margin-bottom: 4px;
+  letter-spacing: 0.045em;
+  color: #5b6778;
+  margin-bottom: 5px;
+  padding-left: 1px;
 }
 
 .om-palette-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
+  gap: 4px;
 }
 
 .om-grid-4 {
@@ -676,25 +789,33 @@ body,
 }
 
 .om-chip {
-  padding: 3px 2px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #1f2328;
+  min-height: 27px;
+  padding: 4px 3px;
+  border: 1px solid #e1e7f0;
+  background: #ffffff;
+  color: #1e293b;
   font-size: 11.5px;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: 5px;
   text-align: center;
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.02);
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
 }
 
 .om-chip:hover {
-  background: #e6eef8;
-  border-color: #b6cde6;
+  background: #ebf3fc;
+  border-color: #9ec8f5;
   color: #0b3c75;
+  box-shadow: 0 1px 3px rgba(15, 108, 189, 0.1);
+}
+
+.om-chip:active {
+  background: #dcebfb;
 }
 
 .om-chip-unit {
   font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
-  color: #003399;
+  color: #0b4a99;
 }
 
 /* 2D A4 Canvas */
@@ -712,7 +833,8 @@ body,
   position: relative;
   background-color: #ffffff;
   border: 1px solid var(--border-page);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+  box-shadow: var(--shadow-sheet);
+  border-radius: 2px;
   flex-shrink: 0;
 }
 
@@ -966,7 +1088,7 @@ body,
   border: 1px solid transparent;
   padding: 2px 6px;
   min-height: 26px;
-  border-radius: 1px;
+  border-radius: 4px;
 }
 
 .om-region:hover {
@@ -976,8 +1098,8 @@ body,
 
 .om-region-selected {
   background: rgba(255, 255, 255, 0.98) !important;
-  border: 1px solid #0067c0 !important;
-  box-shadow: 0 0 0 1px rgba(0, 103, 192, 0.14);
+  border: 1px solid #0f6cbd !important;
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.13);
   z-index: 10;
 }
 
@@ -987,16 +1109,17 @@ body,
   left: -1px;
   right: -1px;
   height: 19px;
-  padding: 0 4px;
-  background: #f8fafc;
+  padding: 0 5px;
+  background: #f4f7fb;
   border: 1px solid #cbd5e1;
   border-bottom: none;
+  border-radius: 4px 4px 0 0;
   display: flex;
   align-items: center;
   gap: 6px;
   cursor: move;
   font-size: 11px;
-  color: #6b7280;
+  color: #64748b;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s;
@@ -1428,13 +1551,14 @@ body,
 }
 
 .om-mini-btn.om-btn-primary {
-  background: #111827;
+  background: #0f6cbd;
   color: #ffffff;
-  border-color: #111827;
+  border-color: #0d5ea8;
 }
 
 .om-mini-btn.om-btn-primary:hover {
-  background: #1f2937;
+  background: #115ea3;
+  border-color: #0c4a82;
 }
 
 .om-check-label {
@@ -1564,16 +1688,21 @@ body,
 
 .om-solve-card,
 .om-program-card {
-  border: 1px solid #000000;
-  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-left: 3px solid #0f6cbd;
+  border-radius: 6px;
+  padding: 8px 10px;
   background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .om-block-badge {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
-  margin-bottom: 4px;
+  letter-spacing: 0.03em;
+  color: #0f6cbd;
+  margin-bottom: 5px;
 }
 
 .om-solve-grid {
@@ -1585,7 +1714,7 @@ body,
 .om-sublabel {
   font-size: 11px;
   color: var(--text-muted);
-  margin-bottom: 2px;
+  margin-bottom: 3px;
 }
 
 .om-code-area,
@@ -1594,10 +1723,21 @@ body,
   font-family: Consolas, "Courier New", monospace;
   font-size: 12px;
   line-height: 1.4;
-  border: 1px solid #d1d5db;
-  padding: 4px 6px;
+  border: 1px solid #cfd8e3;
+  border-radius: 5px;
+  background: #f8fafc;
+  padding: 5px 7px;
   overflow: hidden;
   resize: vertical;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.om-code-area:focus,
+.om-raw-input:focus {
+  outline: none;
+  border-color: #0f6cbd;
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.12);
 }
 
 .om-program-header {
@@ -1614,7 +1754,8 @@ body,
 
 .om-program-bar {
   width: 3px;
-  background: #000000;
+  border-radius: 2px;
+  background: #1e293b;
   flex-shrink: 0;
 }
 
@@ -1625,11 +1766,11 @@ body,
   font-weight: 600;
 }
 
-/* Batch modal */
+/* Batch & Studio modals — Win11 Fluent 8px dialog surface (0% glassmorphism blur) */
 .om-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(17, 24, 39, 0.55);
+  background: rgba(15, 23, 42, 0.34);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1638,11 +1779,13 @@ body,
 
 .om-modal {
   background: #ffffff;
-  border: 1px solid #111827;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
   width: min(820px, 94vw);
   max-height: 88vh;
   overflow: auto;
-  padding: 16px;
+  padding: 16px 18px;
 }
 
 .om-modal-header {
@@ -1697,15 +1840,16 @@ body,
 .om-error-pill {
   display: inline-flex;
   align-items: center;
-  height: 21px;
+  height: 22px;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 0 7px;
-  border-radius: 3px;
+  padding: 0 8px;
+  border-radius: 5px;
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .om-error-pill-ok {
@@ -1830,45 +1974,61 @@ body,
 
 .om-fn-popover {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 5px);
   left: 0;
   width: 440px;
   max-width: 90vw;
   background: #ffffff;
-  border: 1.5px solid #111827;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: var(--shadow-flyout);
   z-index: 40;
-  padding: 8px;
+  padding: 10px;
 }
 
 .om-fn-search-row {
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 
 .om-fn-search-input {
   width: 100%;
   font-size: 12px;
-  padding: 5px 8px;
-  border: 1px solid var(--border-subtle);
+  padding: 5px 9px;
+  border: 1px solid var(--border-control);
+  border-bottom-color: #9ba7b8;
+  border-radius: 5px;
+}
+
+.om-fn-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.14);
 }
 
 .om-fn-cats {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 
 .om-fn-cat-btn {
   font-size: 11px;
-  padding: 2px 6px;
+  padding: 3px 8px;
   border: 1px solid var(--border-subtle);
+  border-radius: 5px;
   background: #ffffff;
   cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.om-fn-cat-btn:hover {
+  background: #f4f7fb;
+  border-color: #b4c6dc;
 }
 
 .om-fn-cat-active {
-  border-color: var(--accent);
+  border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
@@ -1879,19 +2039,21 @@ body,
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .om-fn-item {
   text-align: left;
-  padding: 5px 7px;
-  border: 1px solid #e5e7eb;
+  padding: 6px 8px;
+  border: 1px solid #e6ebf2;
+  border-radius: 6px;
   background: #ffffff;
   cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
 }
 
 .om-fn-item:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-border);
   background: var(--accent-soft);
 }
 
@@ -2916,17 +3078,17 @@ body,
   background: #0f172a;
 }
 
-/* Context Menu (Right-click on canvas and cards) */
+/* Context Menu (Right-click on canvas and cards — Win11 Fluent Flyout) */
 .om-context-menu {
   position: fixed;
   z-index: 1200;
-  min-width: 210px;
+  min-width: 220px;
   background: #ffffff;
-  color: #111827;
+  color: #0f172a;
   border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
-  padding: 4px;
+  border-radius: 8px;
+  box-shadow: var(--shadow-flyout);
+  padding: 5px;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -2936,9 +3098,9 @@ body,
   font-size: 11px;
   font-weight: 600;
   color: #64748b;
-  padding: 4px 8px 5px;
-  border-bottom: 1px solid #eef0f3;
-  margin-bottom: 2px;
+  padding: 5px 9px 6px;
+  border-bottom: 1px solid #eef2f6;
+  margin-bottom: 3px;
 }
 
 .om-ctx-item {
@@ -2946,15 +3108,17 @@ body,
   text-align: left;
   background: transparent;
   border: none;
-  border-radius: 3px;
-  padding: 6px 9px;
-  font-size: 12.5px;
+  border-radius: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
   color: inherit;
   cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .om-ctx-item:hover {
-  background: #f1f5f9;
+  background: #ebf3fc;
+  color: #0b3c75;
 }
 
 .om-ctx-danger {
@@ -3199,16 +3363,19 @@ body,
   text-align: left;
   padding: 6px 8px;
   font-size: 11.5px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid #dfe6f0;
   background: #ffffff;
   color: var(--text-main);
-  border-radius: 3px;
+  border-radius: 6px;
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.02);
   cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
 }
 
 .om-snippet-card:hover {
-  background: #f1f5f9;
-  border-color: var(--border-strong);
+  background: #ebf3fc;
+  border-color: #9ec8f5;
+  box-shadow: 0 1px 3px rgba(15, 108, 189, 0.1);
 }
 
 .om-theme-dark .om-snippet-card {
@@ -4796,8 +4963,8 @@ body,
 .om-sheet-tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px 10px 0;
+  gap: 3px;
+  padding: 3px 10px 0;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-subtle);
   overflow-x: auto;
@@ -4809,18 +4976,25 @@ body,
   align-items: center;
   gap: 2px;
   max-width: 240px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid #d2dae6;
   border-bottom: none;
-  border-radius: 4px 4px 0 0;
-  background: transparent;
+  border-radius: 6px 6px 0 0;
+  background: #eaEEF5;
   padding: 0 4px 0 0;
   color: var(--text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.om-sheet-tab:hover {
+  background: #f4f7fb;
+  color: var(--text-main);
 }
 
 .om-sheet-tab-active {
   background: var(--bg-surface);
   color: var(--text-main);
-  border-color: var(--border-strong);
+  border-color: #cbd5e1;
+  border-top: 2px solid var(--accent);
   font-weight: 600;
 }
 
@@ -5328,16 +5502,19 @@ body,
 
 .om-gallery-card {
   border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--bg-surface);
-  padding: 9px 10px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .om-gallery-card:hover {
-  border-color: var(--border-strong);
+  border-color: #9ec8f5;
+  box-shadow: var(--shadow-sm);
 }
 
 .om-gallery-card-head {
@@ -5966,4 +6143,214 @@ body,
   background: #1e3a5f;
   color: #93c5fd;
   border-color: #60a5fa;
+}
+
+/* === UI v3: Win11 Fluent / PTC Mathcad Prime 10 / Office 2024 Custom Controls & Flyouts === */
+.om-rselect,
+.om-select,
+.om-statusbar-select,
+.om-modal select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 11px 11px;
+  padding-right: 22px;
+  border-radius: 5px;
+}
+
+.om-statusbar-select {
+  border: 1px solid var(--border-control);
+  border-bottom-color: #9ba7b8;
+  padding: 1px 22px 1px 7px;
+}
+
+.om-theme-dark .om-rselect,
+.om-theme-dark .om-select,
+.om-theme-dark .om-statusbar-select,
+.om-theme-dark .om-modal select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+/* Native Win11 Fluent Checkboxes */
+.om-app input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 0 4px 0 0;
+  vertical-align: -2px;
+  border: 1.5px solid #64748b;
+  border-radius: 4px;
+  background-color: #ffffff;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.om-app input[type="checkbox"]:hover:not(:disabled) {
+  border-color: #0f6cbd;
+  background-color: #f4f8fd;
+}
+
+.om-app input[type="checkbox"]:checked {
+  background-color: #0f6cbd;
+  border-color: #0f6cbd;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
+}
+
+.om-app input[type="checkbox"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.22);
+}
+
+.om-theme-dark input[type="checkbox"] {
+  background-color: #0f172a;
+  border-color: #64748b;
+}
+
+.om-theme-dark input[type="checkbox"]:checked {
+  background-color: #3b82f6;
+  border-color: #3b82f6;
+}
+
+/* Fluent TextBoxes, Mini Buttons, Popovers & Modals refinement */
+.om-mini-input,
+.om-search-input,
+.om-modal input[type="text"],
+.om-modal input[type="number"],
+.om-modal select,
+.om-modal textarea {
+  border-radius: 5px;
+  border: 1px solid var(--border-control);
+  border-bottom-color: #9ba7b8;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.om-mini-input:focus,
+.om-search-input:focus,
+.om-modal input[type="text"]:focus,
+.om-modal input[type="number"]:focus,
+.om-modal select:focus,
+.om-modal textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(15, 108, 189, 0.14);
+}
+
+.om-mini-btn {
+  border-radius: 5px;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.om-statusbar-btn {
+  border-radius: 4px;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.om-ctx-pill {
+  border-radius: 5px;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.om-ctx-pill-active {
+  background: #e2effc;
+  color: #0c4a82;
+  border-color: #0f6cbd;
+}
+
+.om-ac-popup,
+.om-quick-units-popover,
+.om-history-popover {
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  box-shadow: var(--shadow-flyout);
+  overflow: hidden;
+}
+
+.om-ac-item,
+.om-qunit-btn,
+.om-qs-btn,
+.om-tpl-card {
+  border-radius: 5px;
+}
+
+.om-qs-section {
+  border-radius: 6px;
+}
+
+.om-depgraph-canvas {
+  border-radius: 6px;
+  border-color: #d2dae6;
+  background: #fcfdff;
+}
+
+.om-depgraph-inspector {
+  border-radius: 6px;
+  border-color: #c5d2e3;
+  background: #f7f9fc;
+}
+
+.om-plot-tooltip {
+  border-radius: 6px;
+  border-color: #cbd5e1;
+  box-shadow: var(--shadow-sm);
+}
+
+.om-theme-dark .om-app-ver {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+.om-theme-dark .om-sheet-tab {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+.om-theme-dark .om-sheet-tab-active {
+  background: #1e293b;
+  border-color: #475569;
+  border-top-color: #3b82f6;
+}
+
+.om-theme-dark .om-depgraph-canvas,
+.om-theme-dark .om-depgraph-inspector {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+/* Subtle Desktop Scrollbars */
+.om-palette::-webkit-scrollbar,
+.om-canvas-scroll::-webkit-scrollbar,
+.om-modal::-webkit-scrollbar,
+.om-gallery-grid::-webkit-scrollbar,
+.om-fn-list::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.om-palette::-webkit-scrollbar-thumb,
+.om-canvas-scroll::-webkit-scrollbar-thumb,
+.om-modal::-webkit-scrollbar-thumb,
+.om-gallery-grid::-webkit-scrollbar-thumb,
+.om-fn-list::-webkit-scrollbar-thumb {
+  background-color: #c3ccd9;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.om-palette::-webkit-scrollbar-thumb:hover,
+.om-canvas-scroll::-webkit-scrollbar-thumb:hover,
+.om-modal::-webkit-scrollbar-thumb:hover,
+.om-gallery-grid::-webkit-scrollbar-thumb:hover,
+.om-fn-list::-webkit-scrollbar-thumb:hover {
+  background-color: #9aa7ba;
 }
