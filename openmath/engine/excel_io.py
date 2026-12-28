@@ -34,7 +34,7 @@ _WIN_DEVICE_NAMES = frozenset(
 )
 
 ALLOWED_EXCEL_EXTENSIONS = frozenset({".xlsx"})
-ALLOWED_CSV_EXTENSIONS = frozenset({".csv", ".tsv", ".txt", ".dat"})
+ALLOWED_CSV_EXTENSIONS = frozenset({".csv", ".tsv", ".txt", ".dat", ".prn"})
 ALLOWED_IO_EXTENSIONS = ALLOWED_EXCEL_EXTENSIONS | ALLOWED_CSV_EXTENSIONS
 
 _EXCEL_SANDBOX_ROOT: contextvars.ContextVar[pathlib.Path | None] = contextvars.ContextVar(
@@ -475,11 +475,188 @@ def parse_uploaded_table(filename: str, content: bytes, sheet: str = "") -> dict
     }
 
 
+def _parse_delimited_text(text: str, delimiter: str | None = None) -> np.ndarray:
+    """Parse delimited or whitespace-separated text into a 2D/1D NumPy matrix."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return np.empty((0, 0), dtype=float)
+    if delimiter == "\n":
+        vals = [_coerce_cell(ln) for ln in lines]
+        if all(isinstance(v, (int, float)) for v in vals):
+            return np.array(vals, dtype=float)
+        return np.array(vals, dtype=object)
+    if delimiter is None or delimiter in ("", "delimited", "prn", "fixed"):
+        first = lines[0]
+        if ";" in first and first.count(";") >= first.count(","):
+            rows = [[_coerce_cell(c) for c in row] for row in csv.reader(io.StringIO(text), delimiter=";") if any(c.strip() for c in row)]
+        elif "," in first:
+            rows = [[_coerce_cell(c) for c in row] for row in csv.reader(io.StringIO(text), delimiter=",") if any(c.strip() for c in row)]
+        elif "\t" in first:
+            rows = [[_coerce_cell(c) for c in row] for row in csv.reader(io.StringIO(text), delimiter="\t") if any(c.strip() for c in row)]
+        else:
+            rows = [[_coerce_cell(tok) for tok in ln.split()] for ln in lines]
+    else:
+        rows = [[_coerce_cell(c) for c in row] for row in csv.reader(io.StringIO(text), delimiter=delimiter) if any(c.strip() for c in row)]
+    if rows and all(len(r) == 1 for r in rows):
+        flat = [r[0] for r in rows]
+        if all(isinstance(v, (int, float)) for v in flat):
+            return np.array(flat, dtype=float)
+        return np.array(flat, dtype=object)
+    return _rows_to_matrix(rows)
+
+
+def read_file_mathcad(
+    path: str | pathlib.Path,
+    file_type: str = "delimited",
+    colwidths: Any = None,
+    rows: Any = None,
+    cols: Any = None,
+    emptyfill: Any = None,
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> np.ndarray:
+    """Mathcad-compatible READFILE(path, type, ...) strictly confined to the data sandbox."""
+    ft_raw = str(file_type) if file_type is not None else "delimited"
+    ft_low = ft_raw.strip().lower()
+    raw_path = str(path).strip()
+    if ft_low in ("excel", "xlsx") or raw_path.lower().endswith(".xlsx"):
+        arr = read_excel_matrix(path, sandbox_root=sandbox_root)
+    else:
+        p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+        text = p.read_text(encoding="utf-8-sig")
+        if ft_low in ("delimited", "csv", "prn", "fixed", "text", ""):
+            delim = "," if ft_low == "csv" else None
+        elif ft_raw in ("\n", "\\n"):
+            delim = "\n"
+        elif ft_raw in ("\t", "\\t"):
+            delim = "\t"
+        else:
+            delim = ft_raw
+        arr = _parse_delimited_text(text, delimiter=delim)
+    # Apply optional Mathcad row/col slicing
+    if rows is not None and arr.ndim >= 1:
+        if isinstance(rows, (list, tuple, np.ndarray)) and len(rows) >= 2:
+            r0, r1 = int(round(float(rows[0]))), int(round(float(rows[1])))
+            arr = arr[max(0, r0) : r1 + 1]
+        elif isinstance(rows, (int, float, np.number)):
+            arr = arr[max(0, int(round(float(rows)))) :]
+    if cols is not None and arr.ndim == 2:
+        if isinstance(cols, (list, tuple, np.ndarray)) and len(cols) >= 2:
+            c0, c1 = int(round(float(cols[0]))), int(round(float(cols[1])))
+            arr = arr[:, max(0, c0) : c1 + 1]
+        elif isinstance(cols, (int, float, np.number)):
+            arr = arr[:, max(0, int(round(float(cols)))) :]
+    return arr
+
+
+def write_file_mathcad(
+    path: str | pathlib.Path,
+    data: Any,
+    file_type: str = "delimited",
+    *extra_args: Any,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> Any:
+    """Mathcad-compatible WRITEFILE(path, data, type, ...) strictly confined to the data sandbox."""
+    ft_raw = str(file_type) if file_type is not None else "delimited"
+    ft_low = ft_raw.strip().lower()
+    raw_path = str(path).strip()
+    if ft_low in ("excel", "xlsx") or raw_path.lower().endswith(".xlsx"):
+        write_excel_matrix(path, data, sandbox_root=sandbox_root)
+        return data
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows = _matrix_to_rows(data)
+    sep = "\t" if ft_low in ("delimited", "prn", "text", "") else ("," if ft_low == "csv" else ("\n" if ft_raw in ("\n", "\\n") else ft_raw))
+    with p.open("w", encoding="utf-8", newline="") as f:
+        for row in rows:
+            f.write(sep.join(str(v) for v in row) + "\n")
+    return data
+
+
+def read_text_mathcad(
+    path: str | pathlib.Path,
+    delimiter: str | None = None,
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> np.ndarray:
+    """Mathcad-compatible READTEXT(path) strictly confined to the data sandbox."""
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+    text = p.read_text(encoding="utf-8-sig")
+    return _parse_delimited_text(text, delimiter=delimiter)
+
+
+def write_text_mathcad(
+    path: str | pathlib.Path,
+    data: Any,
+    delimiter: str = "\t",
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> Any:
+    """Mathcad-compatible WRITETEXT(path, data) strictly confined to the data sandbox."""
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows = _matrix_to_rows(data)
+    with p.open("w", encoding="utf-8", newline="") as f:
+        for row in rows:
+            f.write(delimiter.join(str(v) for v in row) + "\n")
+    return data
+
+
+def read_prn_matrix(
+    path: str | pathlib.Path,
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> np.ndarray:
+    """Mathcad-compatible READPRN(path) strictly confined to the data sandbox."""
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+    text = p.read_text(encoding="utf-8-sig")
+    return _parse_delimited_text(text, delimiter="prn")
+
+
+def write_prn_matrix(
+    path: str | pathlib.Path,
+    data: Any,
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> Any:
+    """Mathcad-compatible WRITEPRN(path, M) strictly confined to the data sandbox."""
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows = _matrix_to_rows(data)
+    with p.open("w", encoding="utf-8", newline="") as f:
+        for row in rows:
+            f.write(" ".join(str(v) for v in row) + "\n")
+    return data
+
+
+def append_prn_matrix(
+    path: str | pathlib.Path,
+    data: Any,
+    *,
+    sandbox_root: str | pathlib.Path | None = None,
+) -> Any:
+    """Mathcad-compatible APPENDPRN(path, M) strictly confined to the data sandbox."""
+    p = resolve_sandboxed_io_path(path, allowed_extensions=ALLOWED_CSV_EXTENSIONS, sandbox_root=sandbox_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows = _matrix_to_rows(data)
+    with p.open("a", encoding="utf-8", newline="") as f:
+        for row in rows:
+            f.write(" ".join(str(v) for v in row) + "\n")
+    return data
+
+
 def make_excel_builtins() -> dict[str, Any]:
-    """Return Mathcad-compatible Excel/CSV functions for the OpenMath engine."""
+    """Return Mathcad-compatible Excel/CSV/File I/O functions for the OpenMath engine."""
     return {
         "READCSV": read_csv_matrix,
         "WRITECSV": write_csv_matrix,
         "READEXCEL": read_excel_matrix,
         "WRITEEXCEL": write_excel_matrix,
+        "READFILE": read_file_mathcad,
+        "WRITEFILE": write_file_mathcad,
+        "READTEXT": read_text_mathcad,
+        "WRITETEXT": write_text_mathcad,
+        "READPRN": read_prn_matrix,
+        "WRITEPRN": write_prn_matrix,
+        "APPENDPRN": append_prn_matrix,
     }

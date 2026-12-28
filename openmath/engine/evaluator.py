@@ -12,6 +12,8 @@ Supports:
 from __future__ import annotations
 
 import ast
+import contextlib
+import contextvars
 import copy
 import functools
 import math
@@ -29,7 +31,28 @@ from scipy import interpolate as sp_interp
 from openmath.engine.builtins_mathcad import make_mathcad_builtins
 from openmath.engine.latex_parser import expr_to_latex, identifier_to_latex, latex_to_expr
 from openmath.engine.plotting import evaluate_plot_region
-from openmath.engine.program import _om_prog_setcol, _om_prog_setitem, _om_prog_setrow, execute_program_block
+from openmath.engine.program import (
+    _om_prog_setcol,
+    _om_prog_setitem,
+    _om_prog_setrow,
+    execute_program_block,
+    get_active_deadline,
+    worksheet_heavy_deadline_context,
+)
+
+_GL16_X, _GL16_W = np.polynomial.legendre.leggauss(16)
+_GL32_X, _GL32_W = np.polynomial.legendre.leggauss(32)
+_GL64_X, _GL64_W = np.polynomial.legendre.leggauss(64)
+_VECTORIZE_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar("openmath_vectorize_mode", default=False)
+
+
+@contextlib.contextmanager
+def _vectorize_mode_context(enabled: bool = True):
+    tok = _VECTORIZE_MODE.set(enabled)
+    try:
+        yield
+    finally:
+        _VECTORIZE_MODE.reset(tok)
 from openmath.engine.solver import execute_solve_block
 from openmath.models import EvalResult, Region, Worksheet
 from openmath.units import (
@@ -1025,7 +1048,56 @@ def _eval_calculus_calls(
 
             t0_quad = time.monotonic()
             int_deadline = env.get("_om_int_deadline")
+            active_dl = get_active_deadline()
+            if active_dl is not None:
+                int_deadline = min(int_deadline, active_dl) if int_deadline is not None else active_dl
             le_int = dict(env)
+
+            # Fast vectorized 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for finite smooth integrals
+            val: float | None = None
+            if use_fast_int and math.isfinite(a_num) and math.isfinite(b_num) and abs(b_num - a_num) < 1e12:
+                try:
+                    if abs(b_num - a_num) < 1e-15:
+                        val = 0.0
+                    else:
+                        half_ab = 0.5 * (b_num - a_num)
+                        mid_ab = 0.5 * (a_num + b_num)
+                        le_vec = dict(env)
+                        le_vec["__vectorize_mode__"] = True
+                        x16 = mid_ab + half_ab * _GL16_X
+                        le_vec[var_name] = ureg.Quantity(x16, x_unit) if x_unit is not None else x16
+                        y16_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
+                        if y_unit is not None and isinstance(y16_raw, pint.Quantity):
+                            y16_arr = np.asarray(y16_raw.to(y_unit).magnitude)
+                        else:
+                            y16_arr = np.asarray(y16_raw.magnitude if isinstance(y16_raw, pint.Quantity) else y16_raw)
+                        if y16_arr.shape == (16,) and np.all(np.isfinite(y16_arr)):
+                            if np.iscomplexobj(y16_arr):
+                                if np.max(np.abs(y16_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y16_arr.real)))):
+                                    y16_arr = y16_arr.real
+                                else:
+                                    y16_arr = np.array([])
+                        if y16_arr.shape == (16,):
+                            i16 = float(half_ab * np.dot(_GL16_W, y16_arr))
+                            x32 = mid_ab + half_ab * _GL32_X
+                            le_vec[var_name] = ureg.Quantity(x32, x_unit) if x_unit is not None else x32
+                            y32_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
+                            if y_unit is not None and isinstance(y32_raw, pint.Quantity):
+                                y32_arr = np.asarray(y32_raw.to(y_unit).magnitude)
+                            else:
+                                y32_arr = np.asarray(y32_raw.magnitude if isinstance(y32_raw, pint.Quantity) else y32_raw)
+                            if y32_arr.shape == (32,) and np.all(np.isfinite(y32_arr)):
+                                if np.iscomplexobj(y32_arr):
+                                    if np.max(np.abs(y32_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y32_arr.real)))):
+                                        y32_arr = y32_arr.real
+                                    else:
+                                        y32_arr = np.array([])
+                            if y32_arr.shape == (32,):
+                                i32 = float(half_ab * np.dot(_GL32_W, y32_arr))
+                                if math.isfinite(i32) and abs(i32 - i16) <= 1e-5 * max(1e-12, abs(i32)):
+                                    val = i32
+                except Exception:
+                    val = None
 
             def _f(xv: float) -> float:
                 now_t = time.monotonic()
@@ -1042,30 +1114,33 @@ def _eval_calculus_calls(
                     return float(yv.real)
                 return float(yv)
 
-            try:
-                import warnings as _warnings
-                with _warnings.catch_warnings():
-                    _warnings.simplefilter("ignore")
-                    val, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
-            except TimeoutError:
-                # Fast bounded composite Simpson fallback for strongly oscillatory integrands
-                n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
-                xs = np.linspace(a_num, b_num, n_pts)
-                ys = np.zeros_like(xs)
-                t0_simp = time.monotonic()
-                for idx_i, xv in enumerate(xs):
-                    if (time.monotonic() - t0_simp) > 0.4 or (int_deadline is not None and idx_i >= 11 and time.monotonic() > int_deadline):
-                        xs = xs[: max(idx_i, 3)]
-                        ys = ys[: max(idx_i, 3)]
-                        break
-                    le_int[var_name] = ureg.Quantity(float(xv), x_unit) if x_unit is not None else float(xv)
-                    try:
-                        yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
-                        ym = float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
-                        ys[idx_i] = ym if math.isfinite(ym) else 0.0
-                    except (ZeroDivisionError, ValueError, OverflowError):
-                        ys[idx_i] = 0.0
-                val = float(sp_integrate.simpson(ys, x=xs))
+            if val is None:
+                try:
+                    import warnings as _warnings
+                    with _warnings.catch_warnings():
+                        _warnings.simplefilter("ignore")
+                        val, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
+                except TimeoutError:
+                    if active_dl is not None and time.monotonic() > active_dl:
+                        raise RuntimeError("Program/integral execution exceeded time budget")
+                    # Fast bounded composite Simpson fallback for strongly oscillatory integrands
+                    n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
+                    xs = np.linspace(a_num, b_num, n_pts)
+                    ys = np.zeros_like(xs)
+                    t0_simp = time.monotonic()
+                    for idx_i, xv in enumerate(xs):
+                        if (time.monotonic() - t0_simp) > 0.4 or (int_deadline is not None and idx_i >= 11 and time.monotonic() > int_deadline):
+                            xs = xs[: max(idx_i, 3)]
+                            ys = ys[: max(idx_i, 3)]
+                            break
+                        le_int[var_name] = ureg.Quantity(float(xv), x_unit) if x_unit is not None else float(xv)
+                        try:
+                            yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
+                            ym = float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
+                            ys[idx_i] = ym if math.isfinite(ym) else 0.0
+                        except (ZeroDivisionError, ValueError, OverflowError):
+                            ys[idx_i] = 0.0
+                    val = float(sp_integrate.simpson(ys, x=xs))
             if y_unit is not None and x_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, y_unit * x_unit))
             if y_unit is not None:
@@ -1075,67 +1150,76 @@ def _eval_calculus_calls(
             return float(val)
 
         if fname == "diff" and len(tree.body.args) in (2, 3, 4):
-            body_src = ast.unparse(tree.body.args[0])
+            body_node = tree.body.args[0]
+            body_tree = ast.Expression(body=body_node)
+            body_src = ast.unparse(body_node)
             var_name = ast.unparse(tree.body.args[1]).strip()
+            use_fast_diff = not any(k in body_src for k in ("summation(", "mproduct(", "integrate(", "diff("))
             if len(tree.body.args) in (3, 4):
-                at_val = _eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)
-                order = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars))))) if len(tree.body.args) == 4 else 1
+                at_val = _eval_parsed_ast(ast.Expression(body=tree.body.args[2]), env, defined_vars)
+                order = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(body=tree.body.args[3]), env, defined_vars))))) if len(tree.body.args) == 4 else 1
                 x_unit = at_val.units if isinstance(at_val, pint.Quantity) else None
-                x0 = float(at_val.magnitude) if isinstance(at_val, pint.Quantity) else float(at_val)
+                at_mag = at_val.magnitude if isinstance(at_val, pint.Quantity) else at_val
+                is_vec_at = isinstance(at_mag, np.ndarray)
+                x0: Any = np.asarray(at_mag, dtype=float) if is_vec_at else float(at_mag)
+                dv_d = defined_vars | {var_name}
+
+                def _eval_d(x_arg: Any) -> Any:
+                    le_k = dict(env)
+                    le_k[var_name] = ureg.Quantity(x_arg, x_unit) if x_unit is not None else x_arg
+                    return _eval_parsed_ast(body_tree, le_k, dv_d) if use_fast_diff else _eval_ast_expr(body_src, le_k, dv_d)
+
                 if order == 2:
-                    h = max(2e-3, abs(x0) * 2e-3)
-                    le_p2, le_p1, le_0, le_m1, le_m2 = dict(env), dict(env), dict(env), dict(env), dict(env)
-                    for le_k, dx in ((le_p2, 2 * h), (le_p1, h), (le_0, 0.0), (le_m1, -h), (le_m2, -2 * h)):
-                        le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
-                    dv_d = defined_vars | {var_name}
-                    yp2 = _eval_ast_expr(body_src, le_p2, dv_d)
-                    yp1 = _eval_ast_expr(body_src, le_p1, dv_d)
-                    y0 = _eval_ast_expr(body_src, le_0, dv_d)
-                    ym1 = _eval_ast_expr(body_src, le_m1, dv_d)
-                    ym2 = _eval_ast_expr(body_src, le_m2, dv_d)
+                    h = np.maximum(2e-3, np.abs(x0) * 2e-3) if is_vec_at else max(2e-3, abs(x0) * 2e-3)
+                    yp2 = _eval_d(x0 + 2 * h)
+                    yp1 = _eval_d(x0 + h)
+                    y0 = _eval_d(x0)
+                    ym1 = _eval_d(x0 - h)
+                    ym2 = _eval_d(x0 - 2 * h)
                     denom = ureg.Quantity(12.0 * h * h, x_unit ** 2) if x_unit is not None else (12.0 * h * h)
                     res = (-yp2 + 16.0 * yp1 - 30.0 * y0 + 16.0 * ym1 - ym2) / denom
+                    if is_vec_at:
+                        return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
                     return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
                 if order >= 3:
-                    h = max(1.0, abs(x0)) * (2.22e-16 ** (1.0 / (order + 2)))
-                    dv_d = defined_vars | {var_name}
+                    h = (np.maximum(1.0, np.abs(x0)) if is_vec_at else max(1.0, abs(x0))) * (2.22e-16 ** (1.0 / (order + 2)))
                     acc: Any = None
                     for k_i in range(order + 1):
                         coeff = ((-1) ** k_i) * math.comb(order, k_i)
                         dx = (0.5 * order - k_i) * h
-                        le_k = dict(env)
-                        le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
-                        yk = _eval_ast_expr(body_src, le_k, dv_d)
+                        yk = _eval_d(x0 + dx)
                         term = coeff * yk
                         acc = term if acc is None else (acc + term)
                     denom = ureg.Quantity(h ** order, x_unit ** order) if x_unit is not None else (h ** order)
                     res = acc / denom
+                    if is_vec_at:
+                        return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
                     return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
                 def _is_complex_num(v_chk: Any) -> bool:
                     raw_c = v_chk.magnitude if isinstance(v_chk, pint.Quantity) else v_chk
+                    if isinstance(raw_c, np.ndarray):
+                        return bool(np.iscomplexobj(raw_c) and np.max(np.abs(raw_c.imag)) > 1e-12)
                     return isinstance(raw_c, (complex, np.complexfloating)) and abs(float(raw_c.imag)) > 1e-12
 
                 # 4-point O(h^4) central difference with one-sided domain-boundary fallback
-                h = max(2e-3, abs(x0) * 2e-3)
-                dv_d = defined_vars | {var_name}
-                le_p2, le_p1, le_0, le_m1, le_m2 = dict(env), dict(env), dict(env), dict(env), dict(env)
-                for le_k, dx in ((le_p2, 2 * h), (le_p1, h), (le_0, 0.0), (le_m1, -h), (le_m2, -2 * h)):
-                    le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
-                yp2 = _eval_ast_expr(body_src, le_p2, dv_d)
-                yp1 = _eval_ast_expr(body_src, le_p1, dv_d)
-                ym1 = _eval_ast_expr(body_src, le_m1, dv_d)
-                ym2 = _eval_ast_expr(body_src, le_m2, dv_d)
-                if (_is_complex_num(yp2) or _is_complex_num(yp1)) and not (_is_complex_num(ym1) or _is_complex_num(ym2)):
-                    y0 = _eval_ast_expr(body_src, le_0, dv_d)
+                h = np.maximum(2e-3, np.abs(x0) * 2e-3) if is_vec_at else max(2e-3, abs(x0) * 2e-3)
+                yp2 = _eval_d(x0 + 2 * h)
+                yp1 = _eval_d(x0 + h)
+                ym1 = _eval_d(x0 - h)
+                ym2 = _eval_d(x0 - 2 * h)
+                if not is_vec_at and (_is_complex_num(yp2) or _is_complex_num(yp1)) and not (_is_complex_num(ym1) or _is_complex_num(ym2)):
+                    y0 = _eval_d(x0)
                     denom = ureg.Quantity(2.0 * h, x_unit) if x_unit is not None else (2.0 * h)
                     res = (3.0 * y0 - 4.0 * ym1 + ym2) / denom
-                elif (_is_complex_num(ym2) or _is_complex_num(ym1)) and not (_is_complex_num(yp1) or _is_complex_num(yp2)):
-                    y0 = _eval_ast_expr(body_src, le_0, dv_d)
+                elif not is_vec_at and (_is_complex_num(ym2) or _is_complex_num(ym1)) and not (_is_complex_num(yp1) or _is_complex_num(yp2)):
+                    y0 = _eval_d(x0)
                     denom = ureg.Quantity(2.0 * h, x_unit) if x_unit is not None else (2.0 * h)
                     res = (-3.0 * y0 + 4.0 * yp1 - yp2) / denom
                 else:
                     denom = ureg.Quantity(12.0 * h, x_unit) if x_unit is not None else (12.0 * h)
                     res = (-yp2 + 8.0 * yp1 - 8.0 * ym1 + ym2) / denom
+                if is_vec_at:
+                    return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
                 return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
             else:
                 sym_x = sp.Symbol(var_name)
@@ -1368,7 +1452,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     if isinstance(right, np.ndarray):
                         return ureg.Quantity(np.asarray(right, dtype=float), left.unit_name)
                     return ureg.Quantity(float(right), left.unit_name)
-                if not env.get("__vectorize_mode__"):
+                # Mathcad `bool * Quantity` / `ndarray[bool] * array` (step masks like `(x >= a) * q * (x - a)`)
+                l_is_bool_arr = isinstance(left, np.ndarray) and left.dtype == bool
+                r_is_bool_arr = isinstance(right, np.ndarray) and right.dtype == bool
+                if l_is_bool_arr or r_is_bool_arr:
+                    if l_is_bool_arr:
+                        left = left.astype(float)
+                    if r_is_bool_arr:
+                        right = right.astype(float)
+                    return left * right
+                if not (env.get("__vectorize_mode__") or _VECTORIZE_MODE.get()):
                     l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
                     r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
                     if l_is_arr and r_is_arr:
@@ -1461,7 +1554,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     if not right.dimensionless:
                         raise pint.DimensionalityError(right.units, "dimensionless")
                     right = float(right.to(ureg.dimensionless).magnitude)
-                if not env.get("__vectorize_mode__"):
+                if not (env.get("__vectorize_mode__") or _VECTORIZE_MODE.get()):
                     l_arr = left.magnitude if isinstance(left, pint.Quantity) else left
                     if (
                         isinstance(l_arr, np.ndarray)
@@ -1516,25 +1609,30 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         return left == right
                     if isinstance(op, ast.NotEq):
                         return left != right
+            acc_cmp: Any = True
             for op, comp in zip(node.ops, node.comparators):
                 right = _visit(comp)
-                ok = False
                 if isinstance(op, ast.Lt):
-                    ok = bool(left < right)
+                    step_res = left < right
                 elif isinstance(op, ast.LtE):
-                    ok = bool(left <= right)
+                    step_res = left <= right
                 elif isinstance(op, ast.Gt):
-                    ok = bool(left > right)
+                    step_res = left > right
                 elif isinstance(op, ast.GtE):
-                    ok = bool(left >= right)
+                    step_res = left >= right
                 elif isinstance(op, ast.Eq):
-                    ok = bool(left == right)
+                    step_res = left == right
                 elif isinstance(op, ast.NotEq):
-                    ok = bool(left != right)
-                if not ok:
-                    return False
+                    step_res = left != right
+                else:
+                    step_res = False
+                if isinstance(step_res, np.ndarray) or isinstance(acc_cmp, np.ndarray):
+                    acc_cmp = np.logical_and(acc_cmp, step_res)
+                else:
+                    if not bool(step_res):
+                        return False
                 left = right
-            return True
+            return acc_cmp
         if isinstance(node, ast.IfExp):
             return _visit(node.body) if _visit(node.test) else _visit(node.orelse)
         if isinstance(node, ast.List):
@@ -1551,6 +1649,17 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 res = target[idx]
                 return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
             raw_idx_s = _strip_if_dimensionless(idx)
+            if isinstance(raw_idx_s, np.ndarray) and raw_idx_s.ndim == 1 and raw_idx_s.size > 1:
+                idx_arr = np.rint(raw_idx_s).astype(int) - orig
+                if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
+                    arr_t = target.magnitude
+                    if arr_t.ndim == 2 and (arr_t.shape[1] == 1 or arr_t.shape[0] == 1):
+                        return ureg.Quantity(arr_t.ravel()[idx_arr], target.units)
+                    return ureg.Quantity(arr_t[idx_arr], target.units)
+                if isinstance(target, np.ndarray):
+                    if target.ndim == 2 and (target.shape[1] == 1 or target.shape[0] == 1):
+                        return target.ravel()[idx_arr]
+                    return target[idx_arr]
             if isinstance(raw_idx_s, np.ndarray) and raw_idx_s.size == 1:
                 raw_idx_s = raw_idx_s.item()
             i0 = int(raw_idx_s) - orig
@@ -1570,7 +1679,8 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 vec_env = dict(env)
                 vec_env["__vectorize_mode__"] = True
                 inner_src = ast.unparse(node.args[0])
-                return _eval_ast_expr(inner_src, vec_env, defined_vars)
+                with _vectorize_mode_context(True):
+                    return _eval_ast_expr(inner_src, vec_env, defined_vars)
             if isinstance(node.func, ast.Name) and node.func.id in _CALCULUS_CALL_NAMES:
                 sub_res = _eval_calculus_calls(ast.unparse(node), env, defined_vars)
                 if sub_res is not None:
@@ -1614,6 +1724,15 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         el_v = el_v.item()
                     return ureg.Quantity(el_v, u_arr) if u_arr is not None else el_v
             try:
+                _rvars = env.get("_om_range_vars")
+                _call_has_rvar = bool(
+                    _rvars
+                    and getattr(fn, "_om_fn_meta", None) is not None
+                    and any(isinstance(a_node, ast.Name) and a_node.id in _rvars for a_node in node.args)
+                )
+                if _call_has_rvar or env.get("__vectorize_mode__"):
+                    with _vectorize_mode_context(True):
+                        return fn(*args, **kwargs)
                 return fn(*args, **kwargs)
             except (ValueError, TypeError) as exc:
                 msg = str(exc)
@@ -2540,6 +2659,11 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
 
     Returns a new Worksheet copy with `.result` populated on every region.
     """
+    with worksheet_heavy_deadline_context(13.0):
+        return _evaluate_worksheet_impl(worksheet)
+
+
+def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
     ws = copy.deepcopy(worksheet)
     precision = ws.page_settings.precision or 4
     origin = int(ws.page_settings.origin or 0)
@@ -2565,6 +2689,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     env["_om_int_deadline"] = time.monotonic() + 10.0
     defined_vars: set[str] = set()
     range_vars: set[str] = set()
+    env["_om_range_vars"] = range_vars
     plot_time_used = 0.0
 
     _helper_pre_cache: dict[tuple[str, int, tuple[str, ...]], tuple[str, set[str]]] = {}
@@ -3031,8 +3156,58 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 idx_tree = ast.parse(pre_idx, mode="eval")
                                 rhs_tree_i = ast.parse(pre_rhs_i, mode="eval")
                                 use_fast_rhs = not any(k in pre_rhs_i for k in ("summation(", "mproduct(", "integrate(", "diff("))
-                                le = dict(env)
                                 dv_i = defined_vars | {ivar, arr_name}
+
+                                # Vectorized NumPy fast path for large non-recurrent 1D range assignments (e.g. N=15000)
+                                rng_arr = np.asarray(rng)
+                                rhs_refs_arr = arr_name in set(re.findall(r"[^\W\d_]\w*", pre_rhs_i))
+                                if (
+                                    use_fast_rhs
+                                    and not rhs_refs_arr
+                                    and idx_expr.strip() == ivar
+                                    and rng_arr.ndim == 1
+                                    and rng_arr.size >= 32
+                                    and np.issubdtype(rng_arr.dtype, np.number)
+                                ):
+                                    try:
+                                        rng_int = np.rint(rng_arr).astype(int)
+                                        positions = rng_int - orig
+                                        if np.all(positions >= 0):
+                                            le_vec = dict(env)
+                                            le_vec[ivar] = rng_int
+                                            le_vec["__vectorize_mode__"] = True
+                                            vec_val = _eval_parsed_ast(rhs_tree_i, le_vec, dv_i)
+                                            vec_u = vec_val.units if isinstance(vec_val, pint.Quantity) else None
+                                            vec_raw = vec_val.magnitude if isinstance(vec_val, pint.Quantity) else vec_val
+                                            if isinstance(vec_raw, (int, float, np.number, complex)):
+                                                vec_np = np.full(rng_arr.size, vec_raw)
+                                            elif isinstance(vec_raw, np.ndarray) and vec_raw.size == rng_arr.size and vec_raw.dtype != object:
+                                                vec_np = vec_raw.ravel()
+                                            else:
+                                                vec_np = None
+                                            if vec_np is not None:
+                                                max_pos_v = max(int(np.max(positions)), max(buf.keys()) if buf else -1)
+                                                out_dtype = complex if np.iscomplexobj(vec_np) else float
+                                                base_mags = np.zeros(max_pos_v + 1, dtype=out_dtype)
+                                                for bk, bv in buf.items():
+                                                    if vec_u is not None and isinstance(bv, pint.Quantity):
+                                                        base_mags[bk] = bv.to(vec_u).magnitude
+                                                    else:
+                                                        base_mags[bk] = bv.magnitude if isinstance(bv, pint.Quantity) else bv
+                                                base_mags[positions] = vec_np
+                                                out_vec: Any = get_ureg().Quantity(base_mags, vec_u) if vec_u is not None else base_mags
+                                                disp_vec: Any = get_ureg().Quantity(vec_np, vec_u) if vec_u is not None else vec_np
+                                                env[arr_name] = out_vec
+                                                defined_vars.add(arr_name)
+                                                jval, disp, u_short, res_tex = _format_value(
+                                                    disp_vec, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                                                )
+                                                region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
+                                                continue
+                                    except Exception:
+                                        pass
+
+                                le = dict(env)
                                 # Maintain a live array view inside `le[arr_name]` so recurrent assignments
                                 # like `y[i + 1] := 2 * y[i]` immediately see previously computed elements.
                                 live_arr: list[Any] = []
@@ -3175,7 +3350,112 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
                                 t0_rng2 = time.monotonic()
                                 r_cnt2 = 0
-                                if iv1 is not None and iv1 == iv2:
+                                gram_done = False
+                                # Separable 2D Gram-matrix fast path: M[i, j] := integrate(f(t, i) * g(t, j), t, a, b)
+                                if (
+                                    iv1 is not None
+                                    and iv2 is not None
+                                    and iv1 != iv2
+                                    and len(coords_r) >= 4
+                                    and len(coords_c) >= 4
+                                    and isinstance(t_rhs2.body, ast.Call)
+                                    and isinstance(t_rhs2.body.func, ast.Name)
+                                    and t_rhs2.body.func.id in ("integrate", "integral")
+                                    and len(t_rhs2.body.args) == 4
+                                    and isinstance(t_rhs2.body.args[0], ast.BinOp)
+                                    and isinstance(t_rhs2.body.args[0].op, ast.Mult)
+                                ):
+                                    try:
+                                        _ig_l, _ig_r = t_rhs2.body.args[0].left, t_rhs2.body.args[0].right
+                                        _ig_v = ast.unparse(t_rhs2.body.args[1]).strip()
+                                        _ig_a_node, _ig_b_node = t_rhs2.body.args[2], t_rhs2.body.args[3]
+                                        _l_names = {n.id for n in ast.walk(_ig_l) if isinstance(n, ast.Name)}
+                                        _r_names = {n.id for n in ast.walk(_ig_r) if isinstance(n, ast.Name)}
+                                        _ab_names = {n.id for n in ast.walk(_ig_a_node) if isinstance(n, ast.Name)} | {
+                                            n.id for n in ast.walk(_ig_b_node) if isinstance(n, ast.Name)
+                                        }
+                                        if (
+                                            iv2 not in _l_names
+                                            and iv1 not in _r_names
+                                            and iv1 not in _ab_names
+                                            and iv2 not in _ab_names
+                                            and arr_name not in (_l_names | _r_names)
+                                        ):
+                                            _a_g = _eval_parsed_ast(ast.Expression(body=_ig_a_node), le2, dv_2)
+                                            _b_g = _eval_parsed_ast(ast.Expression(body=_ig_b_node), le2, dv_2)
+                                            if not isinstance(_a_g, pint.Quantity) and not isinstance(_b_g, pint.Quantity):
+                                                _a_f, _b_f = float(_a_g), float(_b_g)
+                                                if math.isfinite(_a_f) and math.isfinite(_b_f):
+                                                    _half_g = 0.5 * (_b_f - _a_f)
+                                                    _mid_g = 0.5 * (_a_f + _b_f)
+                                                    _x32 = _mid_g + _half_g * _GL32_X
+                                                    _x16 = _mid_g + _half_g * _GL16_X
+                                                    _lt = ast.Expression(body=_ig_l)
+                                                    _rt = ast.Expression(body=_ig_r)
+                                                    _dv_g = dv_2 | {_ig_v}
+                                                    _le_g = dict(le2)
+                                                    _le_g["__vectorize_mode__"] = True
+
+                                                    def _eval_factor_rows(tree_f: ast.Expression, var_i: str, coords_list: list[tuple[Any, int]], x_nodes: np.ndarray) -> np.ndarray | None:
+                                                        mat_f = np.empty((len(coords_list), x_nodes.size), dtype=float)
+                                                        _le_g[_ig_v] = x_nodes
+                                                        for row_k, (vv, _) in enumerate(coords_list):
+                                                            _le_g[var_i] = int(round(float(vv)))
+                                                            yv = _eval_parsed_ast(tree_f, _le_g, _dv_g)
+                                                            if isinstance(yv, pint.Quantity):
+                                                                return None
+                                                            ya = np.asarray(yv, dtype=float)
+                                                            if ya.ndim == 0:
+                                                                ya = np.full(x_nodes.size, float(ya))
+                                                            elif ya.shape != (x_nodes.size,):
+                                                                return None
+                                                            if not np.all(np.isfinite(ya)):
+                                                                return None
+                                                            mat_f[row_k] = ya
+                                                        return mat_f
+
+                                                    _L32 = _eval_factor_rows(_lt, iv1, coords_r, _x32)
+                                                    if _L32 is not None:
+                                                        _same_sym = (
+                                                            coords_r == coords_c
+                                                            and ast.unparse(_ig_r).replace(iv2, iv1) == ast.unparse(_ig_l)
+                                                        )
+                                                        _R32 = _L32 if _same_sym else _eval_factor_rows(_rt, iv2, coords_c, _x32)
+                                                        if _R32 is not None:
+                                                            # Convergence check on sample entry using 16 vs 32 nodes
+                                                            _L16_0 = _eval_factor_rows(_lt, iv1, coords_r[:1], _x16)
+                                                            _R16_0 = _L16_0 if _same_sym else _eval_factor_rows(_rt, iv2, coords_c[:1], _x16)
+                                                            if _L16_0 is not None and _R16_0 is not None:
+                                                                _c16 = float(_half_g * np.dot(_GL16_W, _L16_0[0] * _R16_0[0]))
+                                                                _c32 = float(_half_g * np.dot(_GL32_W, _L32[0] * _R32[0]))
+                                                                if abs(_c32 - _c16) <= 1e-4 * max(1e-12, abs(_c32)):
+                                                                    _G = (_L32 * (_half_g * _GL32_W)) @ _R32.T
+                                                                else:
+                                                                    _x64 = _mid_g + _half_g * _GL64_X
+                                                                    _L64 = _eval_factor_rows(_lt, iv1, coords_r, _x64)
+                                                                    _R64 = _L64 if (_same_sym and _L64 is not None) else (_eval_factor_rows(_rt, iv2, coords_c, _x64) if _L64 is not None else None)
+                                                                    if _L64 is not None and _R64 is not None:
+                                                                        _c64 = float(_half_g * np.dot(_GL64_W, _L64[0] * _R64[0]))
+                                                                        if abs(_c64 - _c32) <= 5e-3 * max(1e-12, abs(_c64)):
+                                                                            _G = (_L64 * (_half_g * _GL64_W)) @ _R64.T
+                                                                        else:
+                                                                            _G = None
+                                                                    else:
+                                                                        _G = None
+                                                                if _G is not None:
+                                                                    for r_k, (_, p1) in enumerate(coords_r):
+                                                                        if p1 < 0:
+                                                                            continue
+                                                                        for c_k, (_, p2) in enumerate(coords_c):
+                                                                            if p2 >= 0:
+                                                                                live_mat[p1, p2] = float(_G[r_k, c_k])
+                                                                    gram_done = True
+                                    except Exception:
+                                        gram_done = False
+
+                                if gram_done:
+                                    pass
+                                elif iv1 is not None and iv1 == iv2:
                                     # Same range variable in both indices (e.g. diagonal `M[n, n] := 3*n + 0.1`)
                                     for (v1, p1), (_, p2) in zip(coords_r, coords_c):
                                         r_cnt2 += 1
@@ -3295,6 +3575,8 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                 if len(call_args) != len(pnames):
                                     raise TypeError(f"{fn_name}() expects {len(pnames)} arguments, got {len(call_args)}")
                                 local_e = dict(base_env)
+                                if _VECTORIZE_MODE.get():
+                                    local_e["__vectorize_mode__"] = True
                                 for pname, aval in zip(pnames, call_args):
                                     local_e[pname] = aval
                                 if compiled_tree is not None and not is_calc:

@@ -56,7 +56,9 @@ _BUILTIN_AND_KEYWORDS: frozenset[str] = frozenset(
         "polyfit", "regress", "predict", "fft", "ifft", "FFT", "IFFT", "cfft", "icfft",
         "lookup", "vlookup", "hlookup", "match", "Find", "Minimize", "Maximize", "root",
         "polyroots", "Odesolve", "rkfixed", "Rkadapt", "num2str", "str2num", "concat", "substr",
-        "READEXCEL", "WRITEEXCEL", "READCSV", "WRITECSV", "to", "magnitude", "units",
+        "READEXCEL", "WRITEEXCEL", "READCSV", "WRITECSV",
+        "READFILE", "WRITEFILE", "READTEXT", "WRITETEXT", "READPRN", "WRITEPRN", "APPENDPRN",
+        "to", "magnitude", "units",
     }
 )
 
