@@ -1216,6 +1216,21 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return ureg.Quantity(1.0, x.to_base_units().units)
         return 1.0
 
+    def sign_fn(x: Any) -> Any:
+        raw = _mag(x)
+        if isinstance(raw, np.ndarray):
+            return np.sign(np.asarray(raw, dtype=float))
+        v = float(raw)
+        return 1.0 if v > 0 else (-1.0 if v < 0 else 0.0)
+
+    def stderr_fn(v: Any) -> Any:
+        u = _unit_of(v)
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        if arr.size <= 1:
+            return ureg.Quantity(0.0, u) if u is not None else 0.0
+        val = float(np.std(arr, ddof=1) / math.sqrt(arr.size))
+        return ureg.Quantity(val, u) if u is not None else val
+
     def geninv_fn(M: Any) -> np.ndarray:
         return np.linalg.pinv(np.asarray(_mag(M), dtype=float))
 
@@ -1361,6 +1376,24 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return out
         return np.hstack([Q_mat, R_mat])
 
+    def qr_tuple_fn(M: Any, mode: Any = None) -> np.ndarray:
+        """Mathcad Prime QR(M): returns [P, Q, R] for 1-arg call or [Q, R] when 2-arg mode is passed."""
+        if mode is not None:
+            return qr_fn(M, mode)
+        from scipy import linalg as sp_linalg
+
+        arr = np.asarray(_mag(M), dtype=float)
+        Q_mat, R_mat, piv = sp_linalg.qr(arr, pivoting=True)
+        n_cols = arr.shape[1]
+        P_mat = np.zeros((n_cols, n_cols), dtype=float)
+        for j_c, p_idx in enumerate(piv):
+            P_mat[p_idx, j_c] = 1.0
+        out = np.empty(3, dtype=object)
+        out[0] = P_mat
+        out[1] = Q_mat
+        out[2] = R_mat
+        return out
+
     def lu_fn(M: Any) -> np.ndarray:
         """Mathcad lu(M): LU decomposition returning [P | L | U] with P @ M = L @ U."""
         from scipy import linalg as sp_linalg
@@ -1492,6 +1525,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "cholesky": cholesky_fn,
         "Cholesky": cholesky_fn,
         "SIUnitsOf": si_units_of_fn,
+        "sign": sign_fn,
+        "stderr": stderr_fn,
         "geninv": geninv_fn,
         "rref": rref_fn,
         "hlookup": hlookup_fn,
@@ -1714,7 +1749,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "icfft": icfft,
         "ICFFT": icfft,
         "qr": qr_fn,
-        "QR": qr_fn,
+        "QR": qr_tuple_fn,
         "lu": lu_fn,
         "LU": lu_tuple_fn,
         "Minimize": minimize_fn,

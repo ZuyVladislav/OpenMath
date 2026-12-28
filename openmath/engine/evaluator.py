@@ -2227,9 +2227,12 @@ def _format_value(
 
     if isinstance(val, np.ndarray):
         if np.iscomplexobj(val):
-            arr_list = [{"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)} for z in val.ravel()]
-            disp = "[" + ", ".join(f"{z['real']:g}{'+' if z['imag']>=0 else ''}{z['imag']:g}i" for z in arr_list[:8]) + ("]" if len(arr_list) <= 8 else ", ...]")
-            return arr_list, disp, "", disp
+            if np.all(np.isfinite(val)) and np.all(np.abs(np.imag(val)) < 1e-10):
+                val = np.real(val).astype(float)
+            else:
+                arr_list = [{"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)} for z in val.ravel()]
+                disp = "[" + ", ".join(f"{z['real']:g}{'+' if z['imag']>=0 else ''}{z['imag']:g}i" for z in arr_list[:8]) + ("]" if len(arr_list) <= 8 else ", ...]")
+                return arr_list, disp, "", disp
         if np.issubdtype(val.dtype, np.number):
             arr_list = np.round(val, precision).tolist()
             return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
@@ -2253,7 +2256,9 @@ def _format_value(
             if isinstance(x, list):
                 return [_to_nested(el) for el in x]
             if isinstance(x, np.generic):
-                return x.item()
+                x = x.item()
+            if isinstance(x, complex) and abs(x.imag) < 1e-10:
+                return float(x.real)
             return x
         arr_list = _to_nested(val)
         return arr_list, str(arr_list), target_unit if target_unit else "", str(arr_list)
@@ -2273,7 +2278,9 @@ def _format_value(
             if isinstance(x, (list, tuple)):
                 return [_to_json_nested(el) for el in x]
             if isinstance(x, np.generic):
-                return x.item()
+                x = x.item()
+            if isinstance(x, complex) and abs(x.imag) < 1e-10:
+                return float(x.real)
             return x
         clean_list = _to_json_nested(val)
         return clean_list, str(clean_list), target_unit if target_unit else "", str(clean_list)
@@ -2672,6 +2679,21 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                     raw_av = av.magnitude if isinstance(av, pint.Quantity) else av
                                     if isinstance(raw_av, np.ndarray):
                                         idx_pat = re.compile(rf"^{re.escape(pn_s)}__idx_(\d+)_(\d+)$")
+                                        has_idx_ref = any(idx_pat.match(str(fs)) for fs in free_all)
+                                        if not has_idx_ref:
+                                            if ps in free_all and (raw_av.ndim == 1 or (raw_av.ndim == 2 and 1 in raw_av.shape)):
+                                                # Elementwise evaluation for 1D/column vector inputs (e.g. `Fp(nx)`)
+                                                arg_i = p_names.index(pn_s)
+                                                flat_res = [
+                                                    _sym_callable(*(el if j_a == arg_i else call_args[j_a] for j_a in range(len(call_args))))
+                                                    for el in raw_av.ravel()
+                                                ]
+                                                out_arr = np.array(
+                                                    flat_res,
+                                                    dtype=complex if any(isinstance(v, complex) for v in flat_res) else float,
+                                                )
+                                                return out_arr.reshape(raw_av.shape)
+                                            continue
                                         for fs in free_all:
                                             m_idx = idx_pat.match(str(fs))
                                             if m_idx:
