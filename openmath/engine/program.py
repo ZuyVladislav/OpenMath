@@ -562,8 +562,16 @@ def _om_prog_summation(fn: Any, a: Any, b: Any = None, is_prod: bool = False) ->
 
 
 def _om_prog_cmp(op_code: str, left: Any, right: Any) -> bool:
-    """Pint-safe comparison inside Mathcad program blocks (handles Quantity vs 0)."""
+    """Pint-safe comparison inside Mathcad program blocks (handles Quantity vs 0 and 1x1 arrays)."""
     ureg = get_ureg()
+    if isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray) and left.magnitude.size == 1:
+        left = ureg.Quantity(left.magnitude.item(), left.units)
+    elif isinstance(left, np.ndarray) and left.size == 1:
+        left = left.item()
+    if isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray) and right.magnitude.size == 1:
+        right = ureg.Quantity(right.magnitude.item(), right.units)
+    elif isinstance(right, np.ndarray) and right.size == 1:
+        right = right.item()
     if isinstance(left, pint.Quantity) and not isinstance(right, pint.Quantity):
         if isinstance(right, (int, float, np.number)) and float(right) == 0.0:
             right = ureg.Quantity(0.0, left.units)
