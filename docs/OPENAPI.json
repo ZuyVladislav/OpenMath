@@ -814,6 +814,84 @@
         }
       }
     },
+    "/api/import/xmcd": {
+      "post": {
+        "summary": "Api Import Xmcd",
+        "operationId": "api_import_xmcd_api_import_xmcd_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_import_xmcd_api_import_xmcd_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inspect/xmcd": {
+      "post": {
+        "summary": "Api Inspect Xmcd",
+        "operationId": "api_inspect_xmcd_api_inspect_xmcd_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_inspect_xmcd_api_inspect_xmcd_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api Inspect Xmcd Api Inspect Xmcd Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/import/table": {
       "post": {
         "summary": "Api Import Table",
@@ -2792,6 +2870,21 @@
         ],
         "title": "Body_api_import_xlsx_api_import_xlsx_post"
       },
+      "Body_api_import_xmcd_api_import_xmcd_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_import_xmcd_api_import_xmcd_post"
+      },
       "Body_api_inspect_mcdx_api_inspect_mcdx_post": {
         "properties": {
           "file": {
@@ -2806,6 +2899,21 @@
           "file"
         ],
         "title": "Body_api_inspect_mcdx_api_inspect_mcdx_post"
+      },
+      "Body_api_inspect_xmcd_api_inspect_xmcd_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_inspect_xmcd_api_inspect_xmcd_post"
       },
       "CadBatchRequest": {
         "properties": {
