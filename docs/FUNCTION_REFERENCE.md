@@ -4,11 +4,11 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 
 - **OpenMath version:** `0.7.5`
 - **Domains covered:** **42**
-- **Canonical engineering functions:** **203** (plus Russian aliases, full Pint physical-unit support)
+- **Canonical engineering functions:** **204** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
-1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798) (17)
+1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798) (18)
 2. Eurocode 3 (EN 1993: IPE, HEA, HEB, стали S235–S460) (5)
 3. Геометрические характеристики сечений (прямоугольник, круг, труба, тавр, короб) (5)
 4. Конструкционные материалы (стали, алюминий, титан, медь, полимеры) (1)
@@ -55,6 +55,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 
 | Function & Signature | RU / Extra Aliases | Description |
 |---|---|---|
+| `gost_aluminum(grade: 'Any', prop: 'str' = 'Ry') -> 'Any'` | `алюминий` | Встроенная инженерная функция OpenMath. |
 | `gost_angle(profile: 'Any', prop: 'str' = 'A') -> 'Any'` | `уголок` | Встроенная инженерная функция OpenMath. |
 | `gost_bent_channel(profile: 'Any', prop: 'str' = 'Wx') -> 'Any'` | `гнутый_швеллер` | Встроенная инженерная функция OpenMath. |
 | `gost_bolt(size: 'Any', prop: 'str' = 'Abn') -> 'Any'` | `болт` | Встроенная инженерная функция OpenMath. |
@@ -149,7 +150,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `bearing_life(C: 'Any', P: 'Any', rpm: 'Any', p: 'Any' = 3.0) -> 'pint.Quantity'` | `bearing_life_l10`, `bearing_life_l10h`, `ресурс_подшипника` | Compute basic rating bearing life L10h [hour] per ISO 281 / GOST 18855. |
 | `gost_bearing(designation: 'Any', prop: 'str' = 'C') -> 'Any'` | `подшипник` | Return GOST 8338 / ISO 6200-6300 deep-groove ball bearing parameter with Pint units. |
 | `gost_key(d_shaft: 'Any', prop: 'str' = 'b') -> 'pint.Quantity'` | `шпонка` | Return GOST 23360-78 parallel key dimensions (`b`, `h`, `t1`, `t2`) in mm for shaft diameter `d_shaft`. |
-| `gost_thread(size: 'Any', prop: 'str' = 'P') -> 'pint.Quantity'` | `резьба` | Return GOST 24705-2004 / ISO 724 metric coarse thread geometry with Pint units. |
+| `gost_thread(size: 'Any', prop: 'str' = 'P') -> 'pint.Quantity'` | `резьба` | Return GOST 24705-2004 / GOST 8724-2002 metric coarse or fine thread geometry with Pint units. |
 
 ## 11. Приводы и передачи (ГОСТ 21354 зубчатые, ГОСТ 1284 ремни, двигатели АИР)
 
@@ -404,7 +405,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | Function & Signature | RU / Extra Aliases | Description |
 |---|---|---|
 | `battery_pack_design(V_cell: 'Any', Ah_cell: 'Any', n_series: 'Any', n_parallel: 'Any', C_rate: 'Any' = 1.0, mass_cell_g: 'Any' = 48.0, R_int_mOhm: 'Any' = 20.0, prop: 'str' = 'E_kWh') -> 'pint.Quantity \| float'` | `акб_сборка` | Compute series-parallel traction/industrial battery pack electrical, gravimetric & thermal parameters. |
-| `iso286_fit(nominal_mm: 'Any', hole_zone: 'str' = 'H7', shaft_zone: 'str' = 'g6', prop: 'str' = 'summary') -> 'pint.Quantity \| str'` | `посадка_исо286` | Compute ISO 286 / GOST 25346 hole/shaft limit deviations, clearances/interferences, and fit type. |
+| `gost_fit(nominal_mm: 'Any', hole_zone: 'str' = 'H7', shaft_zone: 'str' = 'g6', prop: 'str' = 'summary') -> 'pint.Quantity \| str'` | `iso286_fit`, `посадка`, `посадка_исо286` | Compute ISO 286 / GOST 25346 hole/shaft limit deviations, clearances/interferences, and fit type. |
 
 ## 36. Технология машиностроения (ЧПУ фрезерование, точение и листовая гибка)
 
