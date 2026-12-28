@@ -2535,11 +2535,13 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     all_exprs = [r.expression or "" for r in ws.regions]
     has_if97 = any("if97_" in e for e in all_exprs)
     if has_if97:
-        if97_si_units = any(
-            "if97_" in e and ("/ (Pa)" in e or "* (Pa)**(-1)" in e or "Pa)**(-1)" in e)
-            for e in all_exprs
+        pa_votes = sum(
+            1 for e in all_exprs if "if97_" in e and ("/ (Pa)" in e or "* (Pa)**(-1)" in e)
         )
-        env.update(make_if97_env(si_units=if97_si_units))
+        mpa_votes = sum(
+            1 for e in all_exprs if "if97_" in e and ("/ (MPa)" in e or "* (MPa)**(-1)" in e)
+        )
+        env.update(make_if97_env(si_units=(pa_votes > mpa_votes)))
     else:
         env.update(make_if97_env(si_units=False))
     env["PropsSI"] = props_si
