@@ -716,23 +716,36 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const isDownstream = !isSelected && downstreamSet.has(region.id);
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
+                const isMcdxInline =
+                  region.kind === "math" && worksheet.metadata?.source_format === "mcdx";
                 return (
                   <div
                     key={region.id}
                     data-region-id={region.id}
                     data-dep-role={isUpstream ? "upstream" : isDownstream ? "downstream" : undefined}
                     className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
+                      isMcdxInline ? "om-region-mcdx-inline" : ""
+                    } ${
                       isSelected ? "om-region-selected" : ""
                     } ${isSearchHit ? "om-region-search-hit" : ""} ${
                       isOverlap ? "om-region-overlap" : ""
                     } ${isUpstream ? "om-region-dep-up" : ""} ${
                       isDownstream ? "om-region-dep-down" : ""
                     } ${hasError ? "om-region-has-error" : ""}`}
-                    style={{
-                      left: `${Math.round(region.x * PX_PER_MM)}px`,
-                      top: `${Math.round(displayY * PX_PER_MM)}px`,
-                      width: `${Math.round(region.width * PX_PER_MM)}px`,
-                    }}
+                    style={
+                      isMcdxInline
+                        ? {
+                            left: `${Math.round(region.x * PX_PER_MM)}px`,
+                            top: `${Math.round(displayY * PX_PER_MM)}px`,
+                            width: "max-content",
+                            minWidth: "48px",
+                          }
+                        : {
+                            left: `${Math.round(region.x * PX_PER_MM)}px`,
+                            top: `${Math.round(displayY * PX_PER_MM)}px`,
+                            width: `${Math.round(region.width * PX_PER_MM)}px`,
+                          }
+                    }
                     onMouseDown={(e) => {
                       e.stopPropagation();
                       onSelect(region.id, e.ctrlKey || e.metaKey || e.shiftKey);
