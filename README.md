@@ -3,6 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/Pre--Release-v0.7.0-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
@@ -19,11 +20,11 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | --- | --- |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
 | **External Corpus `MCDX-351` — Open Train (246 `.mcdx`)** | **93.86%** (`3254/3467`) self-contained excl. PRNG (**96.30%** excl. 27 `Pending`-cache templates; **117 exact 100%**, **0 timeouts**, **57 s**) |
-| **External Corpus `MCDX-351` — Blind Validation (105 `.mcdx`)** | **82.32%** (`866/1052`) self-contained excl. PRNG (**105/105 readable**, **47 exact 100%**, **0 timeouts**) |
+| **External Corpus `MCDX-351` — Blind Validation (105 `.mcdx`)** | **94.59%** self-contained excl. PRNG (**105/105 readable**, **58 exact 100%**, **0 timeouts**) |
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
-| **Analytical Verification Book (`openmath verify-benchmarks`)** | **38/38** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.0006%`**) |
+| **Analytical Verification Book (`openmath verify-benchmarks`)** | **250/250** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.03%`**) |
 | **Official Engineering Suite (38 `.omath.json`)** | **38/38** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **499+ `pytest`** unit/integration/contract tests + **40 Playwright E2E** live-browser scenarios |
+| **Automated Test Suites** | **747+ `pytest`** unit/integration/contract tests + **48+ Playwright E2E** live-browser scenarios |
 | **Stress & Scale (`tools/stress_benchmark.py`)** | **1000 Pint formulas in 1.38 s** (`5.47 MB` RAM), **50 concurrent `/api/evaluate` requests** `p50=115 ms` / `p95=221 ms` (**0 errors**), PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**, **0% GPL/AGPL/LGPL/SSPL** runtime dependencies (enforced by `tests/test_licenses_and_hygiene.py`) |
 
@@ -60,8 +61,8 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[User Guide (RU)](docs/USER_GUIDE_RU.md)** — practical engineering workflow guide in Russian.
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
-- **[Roadmap](docs/ROADMAP.md)** — release milestones (`v1.0` -> `v2.5`) and post-2.5 engineering priorities.
-- **[Changelog](CHANGELOG.md)** — release history (`v1.0.0` -> `v1.1.0` -> `v1.2.0` -> `v1.3.0` -> `v1.4.0` -> `v2.0.0` -> `v2.5.0`).
+- **[Roadmap](docs/ROADMAP.md)** — pre-1.0 development roadmap and engineering milestones.
+- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.5.0` -> `v0.6.0` -> `v0.7.0`).
 
 ---
 
