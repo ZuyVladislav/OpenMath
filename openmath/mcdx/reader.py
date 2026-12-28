@@ -1061,6 +1061,7 @@ def _extract_cached_include_regions(
                     Region(
                         id=f"r{parent_id}_inc{seq}",
                         kind="math",
+                        show_substitution=False,
                         page=page_num,
                         x=round(x_mm + 0.001 * seq, 4),
                         y=round(y_mm + 0.0001 * seq, 5),
@@ -1393,6 +1394,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                 Region(
                                     id=f"r{rid_attr}_ex{sub_i}",
                                     kind="math",
+                        show_substitution=False,
                                     page=page_num,
                                     x=x_mm,
                                     y=round(y_mm + 0.01 * sub_i, 3),
@@ -1496,6 +1498,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                     Region(
                                         id=f"r{rid_attr}_ex{sub_i}",
                                         kind="math",
+                        show_substitution=False,
                                         page=page_num,
                                         x=x_mm,
                                         y=round(y_mm + 0.01 * sub_i, 3),
@@ -1573,6 +1576,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         Region(
                             id=f"r{rid_attr}_st{col_i}",
                             kind="math",
+                        show_substitution=False,
                             page=page_num,
                             x=round(x_mm + 0.01 * col_i, 3),
                             y=y_mm,
@@ -1725,6 +1729,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     Region(
                         id=f"r{rid_attr}",
                         kind="math",
+                        show_substitution=False,
                         page=page_num,
                         x=x_mm,
                         y=y_mm,

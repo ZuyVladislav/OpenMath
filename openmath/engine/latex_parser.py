@@ -356,9 +356,18 @@ def _ast_expr_to_latex(expr: str) -> str | None:
                     l_s = rf"\left({l_s}\right)"
                 if _prec(node.right) < 2:
                     r_s = rf"\left({r_s}\right)"
-                # Omit \cdot between number and unit for cleaner engineering typography
-                if isinstance(node.left, ast.Constant) and isinstance(node.right, ast.Name) and (
-                    node.right.id in KNOWN_UNIT_SYMBOLS or node.right.id in UNIT_ALIASES
+                # Omit \cdot between number and unit (including __om_unit__("...")) for cleaner typography
+                r_is_om_unit = (
+                    isinstance(node.right, ast.Call)
+                    and isinstance(node.right.func, ast.Name)
+                    and node.right.func.id == "__om_unit__"
+                )
+                if isinstance(node.left, ast.Constant) and (
+                    r_is_om_unit
+                    or (
+                        isinstance(node.right, ast.Name)
+                        and (node.right.id in KNOWN_UNIT_SYMBOLS or node.right.id in UNIT_ALIASES)
+                    )
                 ):
                     return rf"{l_s}\,{r_s}"
                 return rf"{l_s} \cdot {r_s}"
@@ -369,13 +378,35 @@ def _ast_expr_to_latex(expr: str) -> str | None:
                 if isinstance(node.right, ast.BinOp) and isinstance(node.right.op, (ast.Add, ast.Sub)):
                     r_s = rf"\left({r_s}\right)"
                 return f"{_emit(node.left)} - {r_s}"
+        if isinstance(node, ast.BoolOp):
+            op_tex = r" \;\mathrm{and}\; " if isinstance(node.op, ast.And) else r" \;\mathrm{or}\; "
+            return op_tex.join(_emit(v) for v in node.values)
+        if isinstance(node, ast.Compare):
+            cmp_map = {
+                ast.Lt: " < ",
+                ast.LtE: r" \le ",
+                ast.Gt: " > ",
+                ast.GtE: r" \ge ",
+                ast.Eq: " = ",
+                ast.NotEq: r" \ne ",
+            }
+            parts_cmp = [_emit(node.left)]
+            for op_c, rhs_c in zip(node.ops, node.comparators):
+                parts_cmp.append(cmp_map.get(type(op_c), " "))
+                parts_cmp.append(_emit(rhs_c))
+            return "".join(parts_cmp)
         if isinstance(node, ast.Call):
             fn = ast.unparse(node.func)
+            if fn == "__om_unit__" and len(node.args) == 1 and isinstance(node.args[0], ast.Constant):
+                u_tok = str(node.args[0].value).replace("_", r"\_")
+                return rf"\mathrm{{{u_tok}}}"
             args = [_emit(a) for a in node.args]
             if fn == "sqrt" and len(args) == 1:
                 return rf"\sqrt{{{args[0]}}}"
             if fn == "abs" and len(args) == 1:
                 return rf"\left|{args[0]}\right|"
+            if fn == "if_cond":
+                return rf"\mathrm{{if}}\left({', '.join(args)}\right)"
             if fn == "matrix" and len(node.args) == 1 and isinstance(node.args[0], ast.List):
                 if node.args[0].elts and isinstance(node.args[0].elts[0], ast.List):
                     rows = [" & ".join(_emit(c) for c in r.elts) for r in node.args[0].elts if isinstance(r, ast.List)]
