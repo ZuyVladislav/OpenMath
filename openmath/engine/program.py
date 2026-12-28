@@ -397,6 +397,8 @@ def _om_prog_mul(left: Any, right: Any) -> Any:
 
 def _om_prog_pow(left: Any, right: Any) -> Any:
     """Mathcad-compatible `**` inside program blocks supporting matrix / array-of-matrix inversion."""
+    if not isinstance(left, np.ndarray):
+        return left**right
     exp_i: int | None = None
     if isinstance(right, (int, np.integer)) and not isinstance(right, bool):
         exp_i = int(right)
@@ -595,9 +597,119 @@ def _om_prog_summation(fn: Any, a: Any, b: Any = None, is_prod: bool = False) ->
     return acc if acc is not None else (1.0 if is_prod else 0.0)
 
 
+_DIMLESS_SCALE_CACHE: dict[Any, float | None] = {}
+
+
+def _dimless_scale(u: Any, ureg: Any) -> float | None:
+    """Return cached conversion factor to dimensionless, or None if unit is dimensional."""
+    val = _DIMLESS_SCALE_CACHE.get(u)
+    if val is not None or u in _DIMLESS_SCALE_CACHE:
+        return val
+    try:
+        q = ureg.Quantity(1.0, u)
+        factor: float | None = float(q.to(ureg.dimensionless).magnitude) if q.dimensionless else None
+    except Exception:
+        factor = None
+    if len(_DIMLESS_SCALE_CACHE) < 512:
+        _DIMLESS_SCALE_CACHE[u] = factor
+    return factor
+
+
 def _om_prog_cmp(op_code: str, left: Any, right: Any) -> bool:
     """Pint-safe comparison inside Mathcad program blocks (handles Quantity vs 0 and 1x1 arrays)."""
+    # Fast path for plain Python scalars
+    if type(left) in (int, float) and type(right) in (int, float):
+        if op_code == "<":
+            return left < right
+        if op_code == "<=":
+            return left <= right
+        if op_code == ">":
+            return left > right
+        if op_code == ">=":
+            return left >= right
+        if op_code == "==":
+            return left == right
+        if op_code == "!=":
+            return left != right
+    # Fast path for same-unit scalar Pint quantities (skips Pint Quantity.__new__ & unit validation)
+    if (
+        isinstance(left, pint.Quantity)
+        and isinstance(right, pint.Quantity)
+        and left._units == right._units
+        and isinstance(left._magnitude, (int, float, np.number))
+        and isinstance(right._magnitude, (int, float, np.number))
+    ):
+        left, right = left._magnitude, right._magnitude
+        if op_code == "<":
+            return bool(left < right)
+        if op_code == "<=":
+            return bool(left <= right)
+        if op_code == ">":
+            return bool(left > right)
+        if op_code == ">=":
+            return bool(left >= right)
+        if op_code == "==":
+            return bool(left == right)
+        if op_code == "!=":
+            return bool(left != right)
     ureg = get_ureg()
+    # Fast path for scalar dimensionless-compound Quantity vs scalar (avoids 100k Pint conversions in loops)
+    if (
+        isinstance(left, pint.Quantity)
+        and isinstance(right, (int, float, np.number))
+        and isinstance(left._magnitude, (int, float, np.number))
+    ):
+        sc = _dimless_scale(left._units, ureg)
+        if sc is not None:
+            left = left._magnitude * sc
+            if op_code == "<":
+                return bool(left < right)
+            if op_code == "<=":
+                return bool(left <= right)
+            if op_code == ">":
+                return bool(left > right)
+            if op_code == ">=":
+                return bool(left >= right)
+            if op_code == "==":
+                return bool(left == right)
+            if op_code == "!=":
+                return bool(left != right)
+    elif (
+        isinstance(right, pint.Quantity)
+        and isinstance(left, (int, float, np.number))
+        and isinstance(right._magnitude, (int, float, np.number))
+    ):
+        sc = _dimless_scale(right._units, ureg)
+        if sc is not None:
+            right = right._magnitude * sc
+            if op_code == "<":
+                return bool(left < right)
+            if op_code == "<=":
+                return bool(left <= right)
+            if op_code == ">":
+                return bool(left > right)
+            if op_code == ">=":
+                return bool(left >= right)
+            if op_code == "==":
+                return bool(left == right)
+            if op_code == "!=":
+                return bool(left != right)
+    # Fast path for scalar Quantity vs 0 (multiplicative units share sign with magnitude)
+    if isinstance(left, pint.Quantity) and type(right) in (int, float) and right == 0 and isinstance(left._magnitude, (int, float, np.number)):
+        if left._units and all(u not in ("degree_Celsius", "degree_Fahrenheit", "degC", "degF") for u in left._units):
+            left = left._magnitude
+            if op_code == "<":
+                return bool(left < 0)
+            if op_code == "<=":
+                return bool(left <= 0)
+            if op_code == ">":
+                return bool(left > 0)
+            if op_code == ">=":
+                return bool(left >= 0)
+            if op_code == "==":
+                return bool(left == 0)
+            if op_code == "!=":
+                return bool(left != 0)
     if isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray) and left.magnitude.size == 1:
         left = ureg.Quantity(left.magnitude.item(), left.units)
     elif isinstance(left, np.ndarray) and left.size == 1:
@@ -929,11 +1041,19 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 keywords=[],
             )
         if isinstance(node.op, ast.Pow) and getattr(self, "_in_vectorize", 0) == 0:
-            return ast.Call(
-                func=ast.Name(id="__om_pow__", ctx=ast.Load()),
-                args=[node.left, node.right],
-                keywords=[],
+            # Skip wrapping common positive literal exponents (e.g. x**2, x**3) to keep hot loops fast.
+            is_pos_const = (
+                isinstance(node.right, ast.Constant)
+                and isinstance(node.right.value, (int, float))
+                and not isinstance(node.right.value, bool)
+                and node.right.value >= 0
             )
+            if not is_pos_const:
+                return ast.Call(
+                    func=ast.Name(id="__om_pow__", ctx=ast.Load()),
+                    args=[node.left, node.right],
+                    keywords=[],
+                )
         return node
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
