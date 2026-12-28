@@ -185,17 +185,22 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         arr_u = arr.units if isinstance(arr, pint.Quantity) else None
         raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
         val_u = val.units if isinstance(val, pint.Quantity) else None
+        val_mag_raw = val.magnitude if isinstance(val, pint.Quantity) else val
+        val_is_complex = isinstance(val_mag_raw, (complex, np.complexfloating))
         if raw_arr is None or callable(raw_arr):
-            mat = np.zeros((r + 1, c + 1), dtype=object if isinstance(val, (str, np.ndarray, list)) else float)
+            init_dt = object if isinstance(val, (str, np.ndarray, list)) else (complex if val_is_complex else float)
+            mat = np.zeros((r + 1, c + 1), dtype=init_dt)
             u_out = val_u
         else:
             mat = np.asarray(raw_arr)
             if mat.ndim == 0:
-                mat = np.zeros((r + 1, c + 1), dtype=float)
+                mat = np.zeros((r + 1, c + 1), dtype=complex if val_is_complex else float)
             elif mat.ndim == 1:
                 mat = mat.reshape(-1, 1)
-            if np.issubdtype(mat.dtype, np.integer) and isinstance(
-                val.magnitude if isinstance(val, pint.Quantity) else val, (float, np.floating)
+            if val_is_complex and mat.dtype != object and not np.iscomplexobj(mat):
+                mat = mat.astype(complex)
+            elif np.issubdtype(mat.dtype, np.integer) and isinstance(
+                val_mag_raw, (float, np.floating)
             ):
                 mat = mat.astype(float)
             u_out = arr_u
@@ -245,13 +250,16 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
     val_u = val.units if isinstance(val, pint.Quantity) else None
 
+    val_mag_1d = val.magnitude if isinstance(val, pint.Quantity) else val
+    val_is_complex_1d = isinstance(val_mag_1d, (complex, np.complexfloating))
     if raw_arr is None or callable(raw_arr) or (isinstance(raw_arr, (int, float, np.number, bool)) and not isinstance(raw_arr, np.ndarray)):
         val_is_nested_arr = isinstance(val, (str, np.ndarray, list, dict)) or (
             isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size > 1
         )
-        vec = np.zeros(i + 1, dtype=object if val_is_nested_arr else float)
+        init_dt_1d = object if val_is_nested_arr else (complex if val_is_complex_1d else float)
+        vec = np.zeros(i + 1, dtype=init_dt_1d)
         if val_u is not None and not val_is_nested_arr:
-            vec[i] = float(val.magnitude)
+            vec[i] = complex(val.magnitude) if val_is_complex_1d else float(val.magnitude)
             return ureg.Quantity(vec, val_u)
         vec[i] = val
         return vec
@@ -272,8 +280,10 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
             vec = new_vec
         vec[i] = val
         return vec
-    if np.issubdtype(vec.dtype, np.integer) and isinstance(
-        val.magnitude if isinstance(val, pint.Quantity) else val, (float, np.floating)
+    if val_is_complex_1d and vec.dtype != object and not np.iscomplexobj(vec):
+        vec = vec.astype(complex)
+    elif np.issubdtype(vec.dtype, np.integer) and isinstance(
+        val_mag_1d, (float, np.floating)
     ):
         vec = vec.astype(float)
     if len(vec) <= i:
