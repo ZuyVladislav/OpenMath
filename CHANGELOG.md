@@ -5,6 +5,13 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.4] - 2026-12-28
+
+### Added
+- **Sandboxed Excel/CSV I/O & Keyboard Matrix/Table Editor (`PR #213`):** added `resolve_sandboxed_io_path`, `excel_sandbox_context`, `OPENMATH_DATA_ROOT`, and per-request HTTP sandbox middleware in `create_app()` guarding `READEXCEL`/`WRITEEXCEL`/`READCSV`/`WRITECSV` against path traversal, UNC paths, NUL bytes, and disallowed extensions; added Mathcad shorthand range syntax (`Sheet1!B2:D3`, `B2:D3`); bound `Ctrl+M` on canvas to open the Matrix Editor with `Tab`/arrow/`Enter`/`Ctrl+Enter` cell navigation and direct `Ctrl+V` Excel range paste with unit extraction in both matrices and tables.
+- **Collapsible Areas with Print/Export Hide Option (`PR #214`):** added `Region.area_hide_on_export` so intermediate calculation sections can stay expanded on screen while remaining hidden in browser print, Report mode, GOST 2.104 PDF, OMML DOCX (`shd=0`, Word 365 compatible), and standalone HTML reports without breaking downstream dependencies.
+- **Interactive Symbolic Modifiers, Plot Units & Large Matrix/Table A4 Pagination:** added on-sheet symbolic modifier buttons (`simplify`, `expand`, `factor`, `substitute`, `float`, `solve`) with Mathcad-style labeled arrow rendering (`\xrightarrow`), flat UI v4 Symbolic palette group, `float` precision rounding for `solve` lists/dicts, localized auto-detected units in 2D plot hover tooltips and 3D/contour `Ед. Z` inspector, and multi-page GOST 2.104/2.105 pagination for large tables and matrices (`> 10–12` rows) across PDF, DOCX (`<w:tblHeader/>`), and A4 layout.
+
 ## [0.7.3] - 2026-12-28
 
 ### Changed

@@ -41,7 +41,14 @@ export interface EvalResult {
   symbolic_latex: string;
   error?: string | null;
   plot_svg?: string | null;
-  plot_series?: Array<{ label: string; x: number[]; y: number[]; axis?: "y1" | "y2" }> | null;
+  plot_series?: Array<{
+    label: string;
+    x: number[];
+    y: number[];
+    axis?: "y1" | "y2";
+    x_unit?: string;
+    y_unit?: string;
+  }> | null;
   plot_grid?: {
     type: "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado";
     x?: number[];

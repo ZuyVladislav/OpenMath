@@ -3137,13 +3137,15 @@ def evaluate_plot_region(
         try:
             mv = eval_expr(mk_expr, env)
             if isinstance(mv, pint.Quantity):
-                m_num = float(mv.to(detected_y_unit).magnitude) if detected_y_unit is not None else float(mv.magnitude)
+                m_unit = detected_y_unit if detected_y_unit is not None else mv.units
+                m_num = float(mv.to(m_unit).magnitude)
+                u_txt = format_unit_short(m_unit)
             else:
                 m_num = float(mv)
-            if math.isfinite(m_num):
                 u_txt = format_unit_short(detected_y_unit) if detected_y_unit is not None else ""
+            if math.isfinite(m_num):
                 lbl = f"{mk_expr} = {_fmt_tick(m_num)} {u_txt}".strip()
-                marker_objs.append({"label": lbl, "value": round(m_num, 6)})
+                marker_objs.append({"label": lbl, "value": round(m_num, 6), "unit": u_txt})
         except Exception:
             _logger.debug("Пропущена отметка оси", exc_info=True)
             continue
@@ -3151,6 +3153,13 @@ def evaluate_plot_region(
     x_u_str = format_unit_short(x_unit_obj) if x_unit_obj is not None else ""
     y_u_str = format_unit_short(detected_y_unit) if detected_y_unit is not None else ""
     y2_u_str = format_unit_short(detected_y2_unit) if detected_y2_unit is not None else ""
+
+    for s_item in series:
+        s_item["x_unit"] = x_u_str
+        s_item["y_unit"] = y_u_str
+    for s_item in sec_series:
+        s_item["x_unit"] = x_u_str
+        s_item["y_unit"] = y2_u_str
 
     def _fmt_axis_label(lbl: str, u_str: str) -> str:
         if not u_str or not lbl:

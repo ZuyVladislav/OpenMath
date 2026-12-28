@@ -1181,7 +1181,7 @@ export async function fetchDoctorReport(): Promise<DoctorReport> {
   const health = (await hRes.json()) as { status?: string; version?: string };
   return {
     ok: health.status === "ok",
-    openmath_version: health.version || "0.7.3",
+    openmath_version: health.version || "0.7.4",
     packages: {
       numpy: "installed",
       scipy: "installed",
@@ -1493,7 +1493,7 @@ export async function fetchVerificationBenchmarks(): Promise<VerificationBookRep
   const maxErr = cases.reduce((acc, c) => Math.max(acc, c.rel_error_pct), 0);
   return {
     ok: passedCases === cases.length,
-    openmath_version: "0.7.3",
+    openmath_version: "0.7.4",
     python_version: "live",
     total_cases: cases.length,
     passed_cases: passedCases,

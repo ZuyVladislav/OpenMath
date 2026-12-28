@@ -3,6 +3,31 @@ import React, { useRef, useState } from "react";
 import { importTableFile } from "../api";
 import type { Region } from "../types";
 
+const PLOT_UNIT_RU_MAP: ReadonlyArray<[RegExp, string]> = [
+  [/\bkN\*m\b|\bkN·m\b/g, "кН·м"],
+  [/\bN\*m\b|\bN·m\b/g, "Н·м"],
+  [/\bkN\/m\b/g, "кН/м"],
+  [/\bMPa\b/g, "МПа"],
+  [/\bGPa\b/g, "ГПа"],
+  [/\bkPa\b/g, "кПа"],
+  [/\bPa\b/g, "Па"],
+  [/\bkN\b/g, "кН"],
+  [/\bmm\b/g, "мм"],
+  [/\bcm\b/g, "см"],
+  [/\bm\b/g, "м"],
+  [/\bdeg\b/g, "град"],
+  [/\bs\b/g, "с"],
+];
+
+function formatPlotUnitRu(unitRaw: string): string {
+  if (!unitRaw) return "";
+  let s = unitRaw.replace(/\*/g, "·");
+  for (const [re, ru] of PLOT_UNIT_RU_MAP) {
+    s = s.replace(re, ru);
+  }
+  return s;
+}
+
 const plotNames: Record<string, string> = {
   mesh2d: "FEM Mesh 2D",
   truss3d: "FEM Truss 3D",
@@ -714,12 +739,14 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       } else {
         idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
       }
+      const xUnitEff = formatPlotUnitRu(region.x_unit || series[0].x_unit || "");
       const out: string[] = [
-        `${region.plot_var || "x"} = ${xs[idx].toPrecision(4)}${region.x_unit ? " " + region.x_unit : ""}`,
+        `${region.plot_var || "x"} = ${xs[idx].toPrecision(4)}${xUnitEff ? " " + xUnitEff : ""}`,
       ];
       for (const s of series) {
         const yv = s.y[Math.min(idx, s.y.length - 1)] ?? 0;
-        const u = s.axis === "y2" ? region.y2_unit || "" : region.y_unit || "";
+        const uRaw = (s.axis === "y2" ? region.y2_unit : region.y_unit) || s.y_unit || "";
+        const u = formatPlotUnitRu(uRaw);
         const tag = s.axis === "y2" ? " [Y2]" : "";
         out.push(`${s.label}${tag} = ${yv.toPrecision(4)}${u ? " " + u : ""}`);
       }
@@ -1275,6 +1302,17 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               onChange={(e) => onChange({ ...region, y_unit: e.target.value })}
             />
           </label>
+          {(ptype === "surface3d" || ptype === "contour") && (
+            <label>
+              Ед. Z:
+              <input
+                className="om-mini-input om-w-45"
+                placeholder="mm, MPa"
+                value={region.z_unit || ""}
+                onChange={(e) => onChange({ ...region, z_unit: e.target.value })}
+              />
+            </label>
+          )}
           {ptype === "xy" && (
             <>
               <label>
@@ -1374,8 +1412,7 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
         <span className="om-area-meta">
           {collapsed
             ? `Свёрнуто блоков: ${childCount} (активны в расчёте)`
-            : `Область · ${childCount} блок(ов)`}
-          {hideOnExport ? " · скрыто при печати" : ""}
+            : `${childCount} блок(ов)`}
         </span>
         <label
           className="om-area-export-check"

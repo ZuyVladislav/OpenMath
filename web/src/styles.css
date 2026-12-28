@@ -1069,6 +1069,26 @@ details:not([open]) .om-palette-title svg { transform: rotate(-90deg); }
   font-weight: 700;
 }
 
+.om-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.om-sym-mod-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  padding-left: 4px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.om-sym-mod-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 1px;
+}
+
 /* Region container — Mathcad Prime 10 clean borderless sheet style */
 .om-region {
   position: absolute;
