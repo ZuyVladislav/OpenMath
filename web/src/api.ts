@@ -90,6 +90,16 @@ export async function importMcdxFile(file: File): Promise<Worksheet> {
   return handleJson<Worksheet>(res);
 }
 
+export async function importXmcdFile(file: File): Promise<Worksheet> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/import/xmcd`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<Worksheet>(res);
+}
+
 export async function importIpynbFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);

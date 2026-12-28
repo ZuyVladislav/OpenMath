@@ -43,9 +43,10 @@ from openmath.importers.matlab_reader import read_matlab
 from openmath.importers.smath_reader import read_smath
 from openmath.importers.xlsx_reader import read_xlsx
 from openmath.linter import format_lint_report_text, lint_worksheet
-from openmath.mcdx.reader import inspect_mcdx, read_mcdx
+from openmath.mcdx.reader import inspect_mcdx
 from openmath.mcdx.validator import validate_mcdx_archive
 from openmath.mcdx.writer import write_mcdx
+from openmath.xmcd.reader import read_xmcd
 from openmath.optimize_sheet import (
     OptimizeConstraintSpec,
     optimize_worksheet,
@@ -70,7 +71,7 @@ from openmath.verification import (
 )
 from openmath.watcher import watch_worksheet
 
-_CONVERT_DIR_EXTS = (".mcdx", ".sm", ".m", ".xlsx", ".ipynb", ".csv", ".tsv", ".omath.json")
+_CONVERT_DIR_EXTS = (".mcdx", ".xmcd", ".sm", ".m", ".xlsx", ".ipynb", ".csv", ".tsv", ".omath.json")
 _CONVERT_DIR_TARGET_EXT: dict[str, str] = {
     "omath": ".omath.json",
     "pdf": ".pdf",
@@ -83,6 +84,8 @@ _CONVERT_DIR_TARGET_EXT: dict[str, str] = {
 
 def _load_any_supported_sheet(in_path: pathlib.Path) -> Any:
     in_suf = in_path.suffix.lower()
+    if in_suf == ".xmcd":
+        return read_xmcd(in_path)
     if in_suf == ".ipynb":
         return import_jupyter_notebook(in_path)
     if in_suf == ".sm":
