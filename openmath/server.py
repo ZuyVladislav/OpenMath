@@ -766,6 +766,28 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             return run_sheet_tests([default_suite])
         raise HTTPException(status_code=400, detail="Provide 'cases' or 'paths' to run engineering regression tests.")
 
+    @app.get("/api/gost/handbook")
+    def api_gost_handbook(
+        category: str = "",
+        q: str = "",
+        nominal_mm: float = 50.0,
+        limit: int = 120,
+    ) -> dict[str, Any]:
+        from openmath.gost_handbook import get_gost_handbook
+
+        if nominal_mm <= 0 or nominal_mm > 500:
+            raise HTTPException(status_code=400, detail="nominal_mm must be in (0, 500] mm")
+        return get_gost_handbook(category=category, q=q, nominal_mm=nominal_mm, limit=limit)
+
+    @app.get("/api/gost/fit")
+    def api_gost_fit(nominal_mm: float = 50.0, hole: str = "H7", shaft: str = "g6") -> dict[str, Any]:
+        from openmath.gost_handbook import compute_gost_fit
+
+        try:
+            return compute_gost_fit(nominal_mm=nominal_mm, hole=hole, shaft=shaft)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     app.include_router(cad_router)
 
     @app.post("/mcp")

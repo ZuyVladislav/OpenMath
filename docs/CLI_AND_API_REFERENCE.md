@@ -133,6 +133,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/table/format-clipboard` | Format a table/matrix into Excel TSV and monochrome Word HTML `<table>` with units. |
 | `GET /api/bridge/info` | Open Core Local Bridge API version, registered connectors, and active plugin count. |
 | `POST /api/bridge/sync` | Synchronize typed parameters with physical units between external CAD/CAE tools and a worksheet. |
+| `GET /api/gost/handbook` | Searchable GOST engineering handbook (rolled steel profiles, ESDP fits, M3..M64 metric threads, steels, aluminum, concrete, rebar) with SI formula snippets. |
+| `GET /api/gost/fit` | Compute GOST 25346 / 25347 (ISO 286) hole/shaft deviations, clearances/interferences, and ready-to-insert SI formulas for a nominal diameter (1..500 mm). |
 | `GET /api/plugins` | List currently registered OpenMath plugin functions. |
 | `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (18 engineering tools). |
 

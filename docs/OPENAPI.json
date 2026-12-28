@@ -1903,6 +1903,140 @@
         }
       }
     },
+    "/api/gost/handbook": {
+      "get": {
+        "summary": "Api Gost Handbook",
+        "operationId": "api_gost_handbook_api_gost_handbook_get",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Category"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "nominal_mm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "default": 50.0,
+              "title": "Nominal Mm"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 120,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Api Gost Handbook Api Gost Handbook Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gost/fit": {
+      "get": {
+        "summary": "Api Gost Fit",
+        "operationId": "api_gost_fit_api_gost_fit_get",
+        "parameters": [
+          {
+            "name": "nominal_mm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "default": 50.0,
+              "title": "Nominal Mm"
+            }
+          },
+          {
+            "name": "hole",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "H7",
+              "title": "Hole"
+            }
+          },
+          {
+            "name": "shaft",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "g6",
+              "title": "Shaft"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Api Gost Fit Api Gost Fit Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cad/inspect": {
       "post": {
         "tags": [

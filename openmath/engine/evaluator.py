@@ -2760,6 +2760,9 @@ def _build_substitution_latex(rhs_raw: str, env: dict[str, Any], defined_vars: s
         if isinstance(node, ast.Expression):
             return _to_sub(node.body)
         if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                safe_s = node.value.replace("\\", r"\textbackslash ").replace("_", r"\_").replace("%", r"\%")
+                return rf'\text{{"{safe_s}"}}'
             return str(node.value)
         if isinstance(node, ast.Name):
             if node.id in env and not callable(env[node.id]):
@@ -2795,7 +2798,8 @@ def _build_substitution_latex(rhs_raw: str, env: dict[str, Any], defined_vars: s
             args_tex = ", ".join(_to_sub(a) for a in node.args)
             if fn_name == "sqrt" and len(node.args) == 1:
                 return rf"\sqrt{{{args_tex}}}"
-            return rf"\mathrm{{{fn_name}}}\left({args_tex}\right)"
+            safe_fn = fn_name.replace("_", r"\_")
+            return rf"\mathrm{{{safe_fn}}}\left({args_tex}\right)"
         return ast.unparse(node)
 
     try:

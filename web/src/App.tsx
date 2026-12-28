@@ -118,6 +118,7 @@ import {
 } from "./components/ExamplesGalleryModal";
 import { FitsCalculatorModal } from "./components/FitsCalculatorModal";
 import { FunctionCatalogDropdown, ENGINEERING_FUNCTIONS, type FunctionEntry } from "./components/FunctionCatalogDropdown";
+import { GostHandbookDropdown } from "./components/GostHandbookDropdown";
 import { GearWizardModal } from "./components/GearWizardModal";
 import { SpringWizardModal } from "./components/SpringWizardModal";
 import { PipeFlowWizardModal } from "./components/PipeFlowWizardModal";
@@ -168,64 +169,6 @@ function enforceGostLayout(ws: Worksheet): Worksheet {
 
 function InsertLabel({ children }: { children: string }) {
   return <span><span className="om-sr-only">+ </span>{children}</span>;
-}
-
-const GOST_PROFILES = [
-  ['W_b := gost_ibeam("20", "Wx")', "Двутавр №20 Wx (ГОСТ 8239)"],
-  ['N_prof := gost_pick_ibeam(210 cm^3)', "Подбор двутавра по Wx"],
-  ['W_ch := gost_channel("16", "Wx")', "Швеллер №16 Wx (ГОСТ 8240)"],
-  ['A_ang := gost_angle("63x5", "A")', "Уголок 63×5 A (ГОСТ 8509)"],
-  ['R_y := gost_steel("С245", "Ry")', "Сталь С245 Ry (ГОСТ 27772)"],
-] as const;
-
-function GostCatalog({ onPick }: { onPick: (expression: string) => void }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-
-  return (
-    <div
-      className="om-fn-dropdown"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
-      onKeyDown={(event) => {
-        if (open && event.key === "Escape") {
-          event.stopPropagation();
-          setOpen(false);
-          trigger.current?.focus();
-        }
-      }}
-    >
-      <button
-        type="button"
-        ref={trigger}
-        className="om-rbtn-sm om-catalog-trigger"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Layers size={15} />
-        {t("math.gostSelect")}
-        <ChevronDown size={12} />
-      </button>
-      {open && (
-        <div className="om-gost-catalog">
-          {GOST_PROFILES.map(([expression, label]) => (
-            <button
-              type="button"
-              key={expression}
-              onClick={() => {
-                setOpen(false);
-                onPick(expression);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 interface SheetTabState {
@@ -1052,6 +995,44 @@ export const App: React.FC = () => {
       commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }));
       setSelectedIds([reg.id]);
       setCursor(null);
+    },
+    [minPages, worksheet.regions, worksheet.page_settings, cursor, commitWorksheet]
+  );
+
+  const addMathRegionBatch = useCallback(
+    (expressions: string[]) => {
+      const cleaned = expressions.map((e) => e.trim()).filter(Boolean);
+      if (cleaned.length === 0) return;
+      const added: Region[] = [];
+      let curPage = cursor?.page ?? Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
+      const onPage = worksheet.regions.filter((r) => (r.page || 1) === curPage);
+      const maxY = onPage.reduce((acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)), 15);
+      let curY = cursor?.y ?? (Math.ceil(maxY / 5) * 5 + 5);
+      const baseX = cursor?.x ?? 20;
+
+      for (const expr of cleaned) {
+        const probe = makeBlankRegion("math", 20, curPage, expr);
+        const estH = estimateRegionHeightMm(probe);
+        const safeBot = getPageSafeBottomMm(worksheet.page_settings, curPage);
+        if (curY + estH > safeBot) {
+          curPage += 1;
+          curY = 18;
+        }
+        const reg = makeBlankRegion("math", curY, curPage, expr);
+        reg.x = baseX;
+        added.push(reg);
+        curY += Math.max(12, Math.ceil((estH + 3) / 5) * 5);
+      }
+
+      commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, ...added] }));
+      setSelectedIds([added[added.length - 1].id]);
+      setCursor(null);
+      window.requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-region-id="${added[0].id}"]`);
+        if (el instanceof HTMLElement) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      });
     },
     [minPages, worksheet.regions, worksheet.page_settings, cursor, commitWorksheet]
   );
@@ -4021,7 +4002,10 @@ export const App: React.FC = () => {
                 <div className="om-rgroup-body">
                   <div className="om-rstack om-rstack-2">
                     <FunctionCatalogDropdown onPick={handlePickCatalogFunction} />
-                    <GostCatalog onPick={(expression) => addRegion("math", expression)} />
+                    <GostHandbookDropdown
+                      onPick={(expression) => addRegion("math", expression)}
+                      onPickMany={(expressions) => addMathRegionBatch(expressions)}
+                    />
                   </div>
                   <button
                     type="button"

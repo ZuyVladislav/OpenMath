@@ -1504,3 +1504,49 @@ export async function fetchVerificationBenchmarks(): Promise<VerificationBookRep
     fallback: true,
   };
 }
+
+export interface GostHandbookCategory {
+  id: "rolled" | "fits" | "threads" | "materials";
+  label: string;
+  standard: string;
+  count: number;
+}
+
+export interface GostHandbookItem {
+  id: string;
+  category: "rolled" | "fits" | "threads" | "materials";
+  subkind: string;
+  title: string;
+  standard: string;
+  summary: string;
+  snippet: string;
+  multi_snippets: string[];
+  keywords?: string;
+}
+
+export interface GostHandbookResponse {
+  nominal_mm: number;
+  categories: GostHandbookCategory[];
+  total: number;
+  items: GostHandbookItem[];
+}
+
+export async function fetchGostHandbook(params: {
+  category?: string;
+  q?: string;
+  nominal_mm?: number;
+  limit?: number;
+}): Promise<GostHandbookResponse> {
+  const qs = new URLSearchParams();
+  if (params.category) qs.set("category", params.category);
+  if (params.q) qs.set("q", params.q);
+  if (params.nominal_mm != null && Number.isFinite(params.nominal_mm)) {
+    qs.set("nominal_mm", String(params.nominal_mm));
+  }
+  if (params.limit != null) qs.set("limit", String(params.limit));
+  const res = await fetch(`${API_BASE}/api/gost/handbook?${qs.toString()}`);
+  if (!res.ok) {
+    throw new Error(`GOST handbook HTTP ${res.status}`);
+  }
+  return (await res.json()) as GostHandbookResponse;
+}

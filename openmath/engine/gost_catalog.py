@@ -69,6 +69,9 @@ _ANGLE_GOST_8509: dict[str, dict[str, float]] = {
     "90x7":   {"b": 90,  "t": 7,  "A": 12.28,"m": 9.64, "Ix": 94.3,  "ix": 2.77},
     "100x8":  {"b": 100, "t": 8,  "A": 15.59,"m": 12.24,"Ix": 147.0, "ix": 3.07},
     "125x10": {"b": 125, "t": 10, "A": 24.33,"m": 19.10,"Ix": 359.0, "ix": 3.84},
+    "140x10": {"b": 140, "t": 10, "A": 27.33,"m": 21.45,"Ix": 512.0, "ix": 4.33},
+    "160x10": {"b": 160, "t": 10, "A": 31.43,"m": 24.67,"Ix": 774.0, "ix": 4.96},
+    "200x12": {"b": 200, "t": 12, "A": 47.10,"m": 36.97,"Ix": 1823.0,"ix": 6.22},
 }
 
 # GOST 10704-91 / GOST 8732-78 steel round pipes:
@@ -138,17 +141,17 @@ _BOLT_CLASS_SP16: dict[str, dict[str, float]] = {
     "12.9": {"Rbun": 1200, "Rbt": 560, "Rbs": 450},
 }
 
-# SP 63.13330.2018 Concrete classes (MPa):
+# SP 63.13330.2018 Concrete classes (MPa, kg/m^3, nu):
 _CONCRETE_SP63: dict[str, dict[str, float]] = {
-    "B15": {"Rb": 8.5,  "Rbt": 0.75, "Rbn": 11.0, "Eb": 24000},
-    "B20": {"Rb": 11.5, "Rbt": 0.90, "Rbn": 15.0, "Eb": 27500},
-    "B25": {"Rb": 14.5, "Rbt": 1.05, "Rbn": 18.5, "Eb": 30000},
-    "B30": {"Rb": 17.0, "Rbt": 1.15, "Rbn": 22.0, "Eb": 32500},
-    "B35": {"Rb": 19.5, "Rbt": 1.30, "Rbn": 25.5, "Eb": 34500},
-    "B40": {"Rb": 22.0, "Rbt": 1.40, "Rbn": 29.0, "Eb": 36000},
-    "B45": {"Rb": 25.0, "Rbt": 1.50, "Rbn": 32.0, "Eb": 37000},
-    "B50": {"Rb": 27.5, "Rbt": 1.60, "Rbn": 36.0, "Eb": 38000},
-    "B60": {"Rb": 33.0, "Rbt": 1.80, "Rbn": 43.0, "Eb": 39500},
+    "B15": {"Rb": 8.5,  "Rbt": 0.75, "Rbn": 11.0, "Eb": 24000, "rho": 2400, "nu": 0.20},
+    "B20": {"Rb": 11.5, "Rbt": 0.90, "Rbn": 15.0, "Eb": 27500, "rho": 2400, "nu": 0.20},
+    "B25": {"Rb": 14.5, "Rbt": 1.05, "Rbn": 18.5, "Eb": 30000, "rho": 2400, "nu": 0.20},
+    "B30": {"Rb": 17.0, "Rbt": 1.15, "Rbn": 22.0, "Eb": 32500, "rho": 2400, "nu": 0.20},
+    "B35": {"Rb": 19.5, "Rbt": 1.30, "Rbn": 25.5, "Eb": 34500, "rho": 2400, "nu": 0.20},
+    "B40": {"Rb": 22.0, "Rbt": 1.40, "Rbn": 29.0, "Eb": 36000, "rho": 2400, "nu": 0.20},
+    "B45": {"Rb": 25.0, "Rbt": 1.50, "Rbn": 32.0, "Eb": 37000, "rho": 2400, "nu": 0.20},
+    "B50": {"Rb": 27.5, "Rbt": 1.60, "Rbn": 36.0, "Eb": 38000, "rho": 2400, "nu": 0.20},
+    "B60": {"Rb": 33.0, "Rbt": 1.80, "Rbn": 43.0, "Eb": 39500, "rho": 2400, "nu": 0.20},
 }
 
 # SP 63.13330.2018 Rebar classes (MPa):
@@ -188,8 +191,27 @@ _STEEL_GOST: dict[str, dict[str, float]] = {
     "09Г2С": {"Ry": 325, "Ru": 470, "sigma_T": 345, "sigma_B": 490, "E": 206, "G": 79, "rho": 7850, "nu": 0.30},
     "20":    {"Ry": 245, "Ru": 410, "sigma_T": 245, "sigma_B": 410, "E": 206, "G": 80, "rho": 7850, "nu": 0.30},
     "35":    {"Ry": 315, "Ru": 530, "sigma_T": 315, "sigma_B": 530, "E": 206, "G": 80, "rho": 7850, "nu": 0.30},
-    "45":    {"Ry": 355, "Ru": 600, "sigma_T": 355, "sigma_B": 600, "E": 210, "G": 81, "rho": 7850, "nu": 0.30},
-    "40Х":   {"Ry": 785, "Ru": 980, "sigma_T": 785, "sigma_B": 980, "E": 212, "G": 81, "rho": 7850, "nu": 0.30},
+    "45":        {"Ry": 355, "Ru": 600, "sigma_T": 355, "sigma_B": 600, "E": 210, "G": 81, "rho": 7850, "nu": 0.30},
+    "40Х":       {"Ry": 785, "Ru": 980, "sigma_T": 785, "sigma_B": 980, "E": 212, "G": 81, "rho": 7850, "nu": 0.30},
+    "30ХГСА":    {"Ry": 830, "Ru": 1080,"sigma_T": 830, "sigma_B": 1080,"E": 210, "G": 81, "rho": 7850, "nu": 0.30},
+    "12Х18Н10Т": {"Ry": 200, "Ru": 510, "sigma_T": 200, "sigma_B": 510, "E": 198, "G": 77, "rho": 7900, "nu": 0.30},
+}
+
+# Aluminum alloys (GOST 4784-2019 / GOST 21631 / SP 128.13330):
+_ALUMINUM_GOST: dict[str, dict[str, float]] = {
+    "АД31": {"Ry": 150, "Ru": 205, "sigma_T": 150, "sigma_B": 205, "E": 70, "G": 26, "rho": 2710, "nu": 0.33},
+    "АМг2": {"Ry": 100, "Ru": 195, "sigma_T": 100, "sigma_B": 195, "E": 71, "G": 27, "rho": 2680, "nu": 0.33},
+    "АМг6": {"Ry": 155, "Ru": 315, "sigma_T": 155, "sigma_B": 315, "E": 71, "G": 27, "rho": 2640, "nu": 0.33},
+    "Д16Т": {"Ry": 290, "Ru": 430, "sigma_T": 290, "sigma_B": 430, "E": 72, "G": 27, "rho": 2780, "nu": 0.33},
+    "В95":  {"Ry": 440, "Ru": 530, "sigma_T": 440, "sigma_B": 530, "E": 72, "G": 27, "rho": 2850, "nu": 0.33},
+}
+
+_ALUMINUM_ALIASES: dict[str, str] = {
+    "ad31": "АД31", "ад31": "АД31", "6063": "АД31",
+    "amg2": "АМг2", "амг2": "АМг2", "5052": "АМг2",
+    "amg6": "АМг6", "амг6": "АМг6",
+    "d16t": "Д16Т", "д16т": "Д16Т", "d16": "Д16Т", "2024": "Д16Т",
+    "v95": "В95", "в95": "В95", "7075": "В95",
 }
 
 # Latin aliases for steel grades
@@ -201,8 +223,12 @@ _STEEL_ALIASES: dict[str, str] = {
     "c345": "С345", "s345": "С345", "с345": "С345",
     "c390": "С390", "s390": "С390", "с390": "С390",
     "09g2s": "09Г2С", "09г2с": "09Г2С",
-    "20": "20", "35": "35", "45": "45",
+    "20": "20", "st20": "20", "ст20": "20",
+    "35": "35", "st35": "35", "ст35": "35",
+    "45": "45", "st45": "45", "ст45": "45",
     "40x": "40Х", "40kh": "40Х", "40х": "40Х",
+    "30xgsa": "30ХГСА", "30khgsa": "30ХГСА", "30хгса": "30ХГСА",
+    "12x18n10t": "12Х18Н10Т", "12kh18n10t": "12Х18Н10Т", "12х18н10т": "12Х18Н10Т", "aisi321": "12Х18Н10Т",
 }
 
 _PROP_UNITS: dict[str, str] = {
@@ -310,6 +336,11 @@ def make_gost_builtins() -> dict[str, Any]:
         canonical = _STEEL_ALIASES.get(raw.lower(), raw)
         return _lookup_prop(_STEEL_GOST, canonical, str(prop), "GOST Steel")
 
+    def gost_aluminum(grade: Any, prop: str = "Ry") -> Any:
+        raw = str(grade).strip()
+        canonical = _ALUMINUM_ALIASES.get(raw.lower(), raw)
+        return _lookup_prop(_ALUMINUM_GOST, canonical, str(prop), "GOST 4784 Aluminum Alloy")
+
     def gost_pipe(profile: Any, prop: str = "Wx") -> Any:
         return _lookup_prop(_PIPE_GOST_10704, _norm_profile_key(profile), str(prop), "GOST 10704-91 Pipe")
 
@@ -385,14 +416,20 @@ def make_gost_builtins() -> dict[str, Any]:
             return list(_BOLT_GOST_7798.keys())
         if k in ("steel", "сталь"):
             return list(_STEEL_GOST.keys())
+        if k in ("aluminum", "aluminium", "алюминий"):
+            return list(_ALUMINUM_GOST.keys())
         if k in ("concrete", "бетон"):
             return list(_CONCRETE_SP63.keys())
         if k in ("rebar", "арматура"):
             return list(_REBAR_SP63.keys())
+        if k in ("thread", "резьба"):
+            from openmath.standards.machine_elements import _THREADS_FINE_GOST_8724, _THREADS_GOST_24705
+            return list(_THREADS_GOST_24705.keys()) + list(_THREADS_FINE_GOST_8724.keys())
         raise ValueError(f"Unknown GOST catalog '{kind}'.")
 
     from openmath.plugins import get_plugin_builtins
     from openmath.standards import make_standards_builtins
+    from openmath.standards.fits_and_batteries import iso286_fit
 
     builtins_map = {
         "gost_ibeam": gost_ibeam,
@@ -406,6 +443,8 @@ def make_gost_builtins() -> dict[str, Any]:
         "gost_bolt": gost_bolt,
         "gost_bolt_class": gost_bolt_class,
         "gost_steel": gost_steel,
+        "gost_aluminum": gost_aluminum,
+        "gost_fit": iso286_fit,
         "gost_list": gost_list,
         "sp_phi": sp_phi,
         "sp_concrete": sp_concrete,
@@ -424,6 +463,8 @@ def make_gost_builtins() -> dict[str, Any]:
         "болт": gost_bolt,
         "класс_болта": gost_bolt_class,
         "сталь": gost_steel,
+        "алюминий": gost_aluminum,
+        "посадка": iso286_fit,
         "бетон": sp_concrete,
         "арматура": sp_rebar,
     }
