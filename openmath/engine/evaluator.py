@@ -1333,8 +1333,12 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 return left - right
             if isinstance(node.op, ast.Mult):
                 if isinstance(right, _OffsetUnitToken):
+                    if isinstance(left, np.ndarray):
+                        return ureg.Quantity(np.asarray(left, dtype=float), right.unit_name)
                     return ureg.Quantity(float(left), right.unit_name)
                 if isinstance(left, _OffsetUnitToken):
+                    if isinstance(right, np.ndarray):
+                        return ureg.Quantity(np.asarray(right, dtype=float), left.unit_name)
                     return ureg.Quantity(float(right), left.unit_name)
                 if not env.get("__vectorize_mode__"):
                     l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
@@ -1839,7 +1843,15 @@ def _eval_symbolic_full(
         elif op_name == "assume":
             assume_conds.extend(op_args)
         else:
-            other_ops.append((op_name, op_args))
+            # Support implicit `substitute` pairs chained after `->` (e.g. `-> substitute, K == 4 -> b == 2, float, 5`)
+            rem_args: list[str] = []
+            for arg in op_args:
+                if op_name in ("simplify", "float") and "==" in arg:
+                    k_s, v_s = arg.split("==", 1)
+                    subs_map[sp.Symbol(k_s.strip())] = _sympy_parse_piece(v_s.strip())
+                else:
+                    rem_args.append(arg)
+            other_ops.append((op_name, rem_args))
 
     # Inline simple user-defined functions (e.g. `f(t) -> solve, t`, `P(N, q) -> solve, q`)
     def _resolve_sym_arg(av: Any) -> Any:
@@ -2002,8 +2014,11 @@ def _eval_symbolic_full(
             else:
                 var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
                 eq_sub = res.subs(env_subs) if env_subs else res
-                # Guard against SymPy hanging on mixed transcendental equations (e.g. `a + b*ln(1+x/b) - x = 0`).
+                # Guard against SymPy BooleanTrue/BooleanFalse after env substitution
                 expr_check = (eq_sub.lhs - eq_sub.rhs) if isinstance(eq_sub, sp.Equality) else eq_sub
+                if not isinstance(expr_check, sp.Basic) or not hasattr(expr_check, "is_polynomial"):
+                    res = []
+                    continue
                 has_trans = expr_check.has(sp.log, sp.exp)
                 rr_bounds: tuple[float, float] | None = None
                 for cond in assume_conds:
