@@ -160,7 +160,28 @@ def _coerce_cell(val: str) -> Any:
     try:
         return float(s.replace(",", "."))
     except ValueError:
-        return s
+        pass
+    # Handle complex numbers written by Python/Mathcad (e.g. "(0.98987-0j)" or "1.5+2.3i")
+    if "j" in s.lower() or "i" in s.lower():
+        try:
+            c_txt = s.replace("i", "j").replace("I", "j").replace(" ", "")
+            c_val = complex(c_txt)
+            if abs(c_val.imag) < 1e-12:
+                return float(c_val.real)
+            return c_val
+        except ValueError:
+            pass
+    return s
+
+
+def _clean_io_scalar(v: Any) -> Any:
+    if isinstance(v, (complex, np.complexfloating)):
+        if abs(float(v.imag)) < 1e-12:
+            return float(v.real)
+        return complex(v)
+    if isinstance(v, np.generic):
+        return v.item()
+    return v
 
 
 def _rows_to_matrix(rows: list[list[Any]]) -> np.ndarray:
@@ -171,6 +192,9 @@ def _rows_to_matrix(rows: list[list[Any]]) -> np.ndarray:
     all_num = all(isinstance(v, (int, float)) for r in padded for v in r)
     if all_num:
         return np.array(padded, dtype=float)
+    all_cplx = all(isinstance(v, (int, float, complex)) for r in padded for v in r)
+    if all_cplx:
+        return np.array(padded, dtype=complex)
     return np.array(padded, dtype=object)
 
 
@@ -179,13 +203,13 @@ def _matrix_to_rows(data: Any) -> list[list[Any]]:
         data = data.magnitude
     if isinstance(data, np.ndarray):
         if data.ndim == 1:
-            return [[v] for v in data.tolist()]
-        return [list(r) for r in data.tolist()]
+            return [[_clean_io_scalar(v)] for v in data.tolist()]
+        return [[_clean_io_scalar(v) for v in r] for r in data.tolist()]
     if isinstance(data, (list, tuple)):
         if data and isinstance(data[0], (list, tuple)):
-            return [list(r) for r in data]
-        return [[v] for v in data]
-    return [[data]]
+            return [[_clean_io_scalar(v) for v in r] for r in data]
+        return [[_clean_io_scalar(v)] for v in data]
+    return [[_clean_io_scalar(data)]]
 
 
 def read_csv_matrix(
