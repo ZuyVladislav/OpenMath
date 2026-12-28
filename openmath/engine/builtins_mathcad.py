@@ -1256,16 +1256,45 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         yv = float(_strip_dimless(y))
         return float(fn(xv / yv)) * yv
 
+    def str2vec_fn(s: Any) -> np.ndarray:
+        """Mathcad Prime str2vec(s): convert string into column vector of Unicode code points."""
+        txt = str(s)
+        if not txt:
+            return np.zeros((0, 1), dtype=float)
+        return np.array([[float(ord(ch))] for ch in txt], dtype=float)
+
+    def vec2str_fn(v: Any) -> str:
+        """Mathcad Prime vec2str(v): convert vector of Unicode code points into a string."""
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        return "".join(chr(int(round(c))) for c in arr)
+
     def polyfitc_fn(vx: Any, vy: Any, deg: Any) -> np.ndarray:
-        """Mathcad Prime polyfitc(vx, vy, deg): returns (deg+1, 2) matrix [coeff, std_err] from a0..an."""
-        x_arr = np.asarray(_mag(vx), dtype=float).ravel()
+        """Mathcad Prime polyfitc(vx, vy, deg): returns (deg+2, 3) headered table with a_k at [k+1, 1]."""
+        x_q = vx.to("K") if isinstance(vx, pint.Quantity) and str(vx.units) in ("degree_Celsius", "degree_Fahrenheit") else vx
+        x_u = x_q.units if isinstance(x_q, pint.Quantity) else None
+        y_u = vy.units if isinstance(vy, pint.Quantity) else None
+        x_arr = np.asarray(_mag(x_q), dtype=float).ravel()
         y_arr = np.asarray(_mag(vy), dtype=float).ravel()
         k = int(round(float(_strip_dimless(deg))))
         coeffs_hi, cov = np.polyfit(x_arr, y_arr, k, cov=True)
         se_hi = np.sqrt(np.maximum(np.diag(cov), 0.0)) if cov is not None else np.zeros_like(coeffs_hi)
         coeffs_lo = coeffs_hi[::-1]
         se_lo = se_hi[::-1]
-        return np.column_stack([coeffs_lo, se_lo])
+        out = np.empty((k + 2, 3), dtype=object)
+        out[0, 0] = "Term"
+        out[0, 1] = "Value"
+        out[0, 2] = "Std. Error"
+        for idx_c in range(k + 1):
+            out[idx_c + 1, 0] = f"c{idx_c}"
+            c_val: Any = float(coeffs_lo[idx_c])
+            se_val: Any = float(se_lo[idx_c])
+            if y_u is not None or x_u is not None:
+                c_unit = (y_u if y_u is not None else ureg.dimensionless) / ((x_u ** idx_c) if x_u is not None else 1)
+                c_val = ureg.Quantity(c_val, c_unit)
+                se_val = ureg.Quantity(se_val, c_unit)
+            out[idx_c + 1, 1] = c_val
+            out[idx_c + 1, 2] = se_val
+        return out
 
     def geninv_fn(M: Any) -> np.ndarray:
         return np.linalg.pinv(np.asarray(_mag(M), dtype=float))
@@ -1563,6 +1592,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "SIUnitsOf": si_units_of_fn,
         "sign": sign_fn,
         "stderr": stderr_fn,
+        "str2vec": str2vec_fn,
+        "vec2str": vec2str_fn,
         "polyfitc": polyfitc_fn,
         "Floor": lambda x, y=None: _round_step_fn(x, y, math.floor),
         "Ceil": lambda x, y=None: _round_step_fn(x, y, math.ceil),

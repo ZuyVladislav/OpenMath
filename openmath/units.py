@@ -25,6 +25,8 @@ UNIT_ALIASES: dict[str, str] = {
     "кг": "kg",
     "т": "metric_ton",
     "tonne": "metric_ton",
+    "lbm": "lb",
+    "gm": "g",
     # Time
     "мс": "ms",
     "с": "s",
