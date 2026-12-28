@@ -624,7 +624,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def csort(M: Any, col: Any) -> Any:
         u = _unit_of(M)
-        arr = np.atleast_2d(np.asarray(_mag(M)))
+        raw = np.asarray(_mag(M))
+        arr = raw.reshape(-1, 1) if raw.ndim == 1 else np.atleast_2d(raw)
         j = int(_strip_dimless(col)) - origin
         if arr.dtype == object:
             def _key(x: Any) -> float:
