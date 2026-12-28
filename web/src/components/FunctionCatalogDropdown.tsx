@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, FunctionSquare } from "lucide-react";
 import { useI18n } from "../i18n";
 
 export type FunctionCategoryId =
@@ -2365,11 +2365,12 @@ export const FunctionCatalogDropdown: React.FC<FunctionCatalogDropdownProps> = (
     <div className="om-fn-dropdown" ref={rootRef}>
       <button
         type="button"
-        className={`om-tool ${open ? "om-tool-active" : ""}`}
+        className={`om-rbtn-sm om-catalog-trigger ${open ? "om-tool-active" : ""}`}
         aria-expanded={open}
         aria-label="Справочник инженерных и ГОСТ/СП функций"
         onClick={() => setOpen((v) => !v)}
       >
+        <FunctionSquare size={15} />
         <span>{t("math.fnCatalog")}</span>
         <ChevronDown size={13} strokeWidth={1.75} />
       </button>

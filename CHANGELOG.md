@@ -5,6 +5,15 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.3] - 2026-12-28
+
+### Changed
+- Studio UI v4 separates the document title from the ribbon, groups palette tools in collapsible sections and simplifies the examples gallery and dependency graph.
+- A4 sheets have finer rulers and grid lines. Plot export controls appear on hover or keyboard focus.
+
+### Fixed
+- Comparison results stay inline with the expression. The 3D surface and its axis labels fit inside the plot.
+
 ## [0.7.2] - 2026-12-28
 
 ### Added

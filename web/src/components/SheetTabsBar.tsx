@@ -1,3 +1,4 @@
+import { Copy, FileText, Plus, X } from "lucide-react";
 import React from "react";
 import { useI18n } from "../i18n";
 
@@ -47,6 +48,7 @@ export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
               title={shortTitle}
               onClick={() => onSelectTab(tab.id)}
             >
+              <FileText size={14} aria-hidden="true" />
               <span className="om-sheet-tab-title">{shortTitle}</span>
               {tab.dirty && (
                 <span className="om-sheet-tab-dirty" aria-label="Есть несохранённые изменения">
@@ -64,7 +66,7 @@ export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
                 onDuplicateTab(tab.id);
               }}
             >
-              ⧉
+              <Copy size={12} />
             </button>
             {tabs.length > 1 && (
               <button
@@ -77,7 +79,7 @@ export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
                   onCloseTab(tab.id);
                 }}
               >
-                ×
+                <X size={13} />
               </button>
             )}
           </div>
@@ -90,7 +92,7 @@ export const SheetTabsBar: React.FC<SheetTabsBarProps> = ({
         title={t("tabs.newTab")}
         onClick={onNewTab}
       >
-        +
+        <Plus size={15} />
       </button>
       {tabs.length >= 2 && onCompareTabs && (
         <button

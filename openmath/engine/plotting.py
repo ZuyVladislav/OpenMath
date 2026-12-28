@@ -5,8 +5,11 @@ Polar r(theta), Histogram, 2D FEM Truss, Tornado Sensitivity, Contour, and 3D Su
 from __future__ import annotations
 
 import html
+import logging
 import math
-from typing import Any, Callable
+import pathlib
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pint
@@ -14,6 +17,7 @@ import pint
 from openmath.models import Region
 from openmath.units import format_unit_short, get_ureg, parse_unit
 
+_logger = logging.getLogger(__name__)
 
 _SUPERSCRIPT_MAP = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
 
@@ -141,9 +145,9 @@ def _colormap_engineering(t: float) -> tuple[int, int, int]:
         if t <= t1:
             f = (t - t0) / max(t1 - t0, 1e-9)
             return (
-                int(round(c0[0] + f * (c1[0] - c0[0]))),
-                int(round(c0[1] + f * (c1[1] - c0[1]))),
-                int(round(c0[2] + f * (c1[2] - c0[2]))),
+                round(c0[0] + f * (c1[0] - c0[0])),
+                round(c0[1] + f * (c1[1] - c0[1])),
+                round(c0[2] + f * (c1[2] - c0[2])),
             )
     return stops[-1][1]
 
@@ -186,9 +190,7 @@ def detect_curve_extrema(
 
 def export_plot_svg_file(svg_text: str, out_path: str | pathlib.Path) -> pathlib.Path:
     """Write a standalone vector SVG plot file (UTF-8 XML declaration ensured)."""
-    import pathlib as _pl
-
-    dst = _pl.Path(out_path).resolve()
+    dst = pathlib.Path(out_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)
     body = (svg_text or "").strip()
     if body and not body.startswith("<?xml"):
@@ -289,7 +291,7 @@ def build_plot_svg(
         y2_min_d, y2_max_d = min(y2min, y2_ticks[0]), max(y2max, y2_ticks[-1])
 
     # Dynamic left/right margins so tick labels never collide with axis titles
-    y_tick_strs = [_fmt_decade_unicode(int(round(yt))) if log_y else _fmt_tick(yt) for yt in yticks]
+    y_tick_strs = [_fmt_decade_unicode(round(yt)) if log_y else _fmt_tick(yt) for yt in yticks]
     max_y_chars = max((len(s) for s in y_tick_strs), default=3)
     pad_l = max(64, min(92, int(28 + max_y_chars * 5.8)))
 
@@ -318,7 +320,7 @@ def build_plot_svg(
                 lbl = lbl[:28] + "…"
             legend_items.append((lbl, colors[idx % len(colors)], dash_patterns[idx % len(dash_patterns)], "#111111"))
         for idx, s in enumerate(sec):
-            lbl = f"{str(s.get('label', f'y2_{idx+1}'))} [Y2]"
+            lbl = f"{s.get('label', f'y2_{idx+1}')!s} [Y2]"
             if len(lbl) > 34:
                 lbl = lbl[:28] + "… [Y2]"
             legend_items.append((lbl, sec_colors[idx % len(sec_colors)], "6,3", "#B02A37"))
@@ -340,7 +342,7 @@ def build_plot_svg(
             legend_rows.append(cur_row)
 
     legend_block_h = (len(legend_rows) * 15 + 6) if legend_rows else 0
-    pad_t = int(round(title_block_h + legend_block_h + 6))
+    pad_t = round(title_block_h + legend_block_h + 6)
     pad_b = 46
     eff_height = max(height, pad_t + pad_b + 175)
     plot_h = eff_height - pad_t - pad_b
@@ -432,7 +434,7 @@ def build_plot_svg(
                 f'stroke="#000000" stroke-width="0.9"/>'
             )
             if log_x:
-                exp_i = int(round(xt))
+                exp_i = round(xt)
                 plain = f"10^{exp_i}"
                 est_w = len(plain) * 5.6
                 if xp - est_w / 2 >= last_x_lbl_right + 5:
@@ -467,7 +469,7 @@ def build_plot_svg(
             )
             if abs(last_y_lbl_pos - yp) >= 12.5:
                 if log_y:
-                    exp_i = int(round(yt))
+                    exp_i = round(yt)
                     lines.append(
                         f'<text x="{pad_l - 7}" y="{yp + 3.8:.1f}" text-anchor="end" '
                         f'data-decade="10^{exp_i}" font-family="Arial, DejaVu Sans, sans-serif" '
@@ -668,7 +670,7 @@ def build_quiver_svg(
     pad_l = max(62, min(88, int(28 + max_y_chars * 5.8)))
     pad_r = 92
     title_lines, title_fs = _wrap_svg_title(title, width - 28)
-    pad_t = int(round((len(title_lines) * (title_fs + 3.5) + 24) if title_lines else 26))
+    pad_t = round((len(title_lines) * (title_fs + 3.5) + 24) if title_lines else 26)
     pad_b = 46
     eff_height = max(height, pad_t + pad_b + 190)
     plot_w = width - pad_l - pad_r
@@ -1026,18 +1028,10 @@ def build_surface3d_svg(
     cos_a, sin_a = math.cos(az), math.sin(az)
     cos_e, sin_e = math.cos(el), math.sin(el)
 
-    cx = width * 0.45
-    cy = height * 0.59
-    scale = min(width, height) * 0.34
-
-    def proj(nx: float, ny: float, nz: float) -> tuple[float, float, float]:
-        # Normalized [-1, 1] coordinates
+    def project_unit(nx: float, ny: float, nz: float) -> tuple[float, float, float]:
         xr = nx * cos_a - ny * sin_a
         yr = nx * sin_a + ny * cos_a
-        sx_p = cx + xr * scale
-        sy_p = cy - (nz * cos_e - yr * sin_e) * scale
-        depth = yr * cos_e + nz * sin_e
-        return sx_p, sy_p, depth
+        return xr, yr * sin_e - nz * cos_e, yr * cos_e + nz * sin_e
 
     def norm_pt(xv: float, yv: float, zv: float) -> tuple[float, float, float]:
         return (
@@ -1045,6 +1039,28 @@ def build_surface3d_svg(
             2.0 * (yv - ymin) / yspan - 1.0,
             1.4 * (zv - zmin) / zspan - 0.7,
         )
+
+    # Вписываем видимую поверхность, основание и ось Z между заголовком и подписями.
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+    rear = min(corners, key=lambda p: project_unit(*p, -0.7)[1])
+    bounds = [project_unit(*p, -0.7) for p in corners] + [project_unit(*rear, 0.7)]
+    bounds.extend(
+        project_unit(*norm_pt(x, y, z))
+        for y, row in zip(ys, z_mat)
+        for x, z in zip(xs, row)
+        if math.isfinite(z)
+    )
+    left, right = min(p[0] for p in bounds), max(p[0] for p in bounds)
+    top, bottom = min(p[1] for p in bounds), max(p[1] for p in bounds)
+    plot_top = 54 if title else 30
+    plot_bottom = height - 34
+    scale = max(1.0, min((width - 112) / (right - left), (plot_bottom - plot_top) / (bottom - top)))
+    cx = (width - 74 - (left + right) * scale) / 2
+    cy = (plot_top + plot_bottom - (top + bottom) * scale) / 2
+
+    def proj(nx: float, ny: float, nz: float) -> tuple[float, float, float]:
+        x, y, depth = project_unit(nx, ny, nz)
+        return cx + x * scale, cy + y * scale, depth
 
     lines: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}">',
@@ -1058,12 +1074,11 @@ def build_surface3d_svg(
         )
 
     # Back 3D wireframe box edges (base plane at z=-0.7)
-    base_corners = [proj(-1, -1, -0.7), proj(1, -1, -0.7), proj(1, 1, -0.7), proj(-1, 1, -0.7)]
+    base_corners = [proj(*p, -0.7) for p in corners]
     base_pts = " ".join(f"{p[0]:.1f},{p[1]:.1f}" for p in base_corners)
     lines.append(f'<polygon points="{base_pts}" fill="#FAFAFA" stroke="#BDBDBD" stroke-width="0.9"/>')
-    # Vertical z-axis at (-1, -1)
-    zb0 = proj(-1, -1, -0.7)
-    zb1 = proj(-1, -1, 0.7)
+    zb0 = proj(*rear, -0.7)
+    zb1 = proj(*rear, 0.7)
     lines.append(f'<line x1="{zb0[0]:.1f}" y1="{zb0[1]:.1f}" x2="{zb1[0]:.1f}" y2="{zb1[1]:.1f}" stroke="#555555" stroke-width="1"/>')
 
     # Collect quads & sort back-to-front (painter's algorithm)
@@ -1087,20 +1102,27 @@ def build_surface3d_svg(
             pts_str = f"{p00[0]:.1f},{p00[1]:.1f} {p10[0]:.1f},{p10[1]:.1f} {p11[0]:.1f},{p11[1]:.1f} {p01[0]:.1f},{p01[1]:.1f}"
             quads.append((avg_depth, pts_str, col))
 
-    quads.sort(key=lambda q: q[0], reverse=True)
+    quads.sort(key=lambda q: q[0])
     for _d, pts_str, col in quads:
         lines.append(
-            f'<polygon points="{pts_str}" fill="{col}" fill-opacity="0.86" stroke="#1A1A1A" stroke-width="0.45"/>'
+            f'<polygon points="{pts_str}" fill="{col}" stroke="#263b4e" stroke-width="0.48" stroke-linejoin="round"/>'
         )
 
-    # Axis labels
-    px_lbl = proj(0.0, -1.25, -0.75)
-    py_lbl = proj(1.25, 0.0, -0.75)
-    pz_lbl = proj(-1.12, -1.12, 0.82)
-    pz_y = max(40.0, pz_lbl[1])
-    lines.append(f'<text x="{px_lbl[0]:.1f}" y="{px_lbl[1]:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" fill="#111111">{html.escape(x_label)} [{_fmt_tick(xmin)}..{_fmt_tick(xmax)}]</text>')
-    lines.append(f'<text x="{py_lbl[0]:.1f}" y="{py_lbl[1]:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" fill="#111111">{html.escape(y_label)} [{_fmt_tick(ymin)}..{_fmt_tick(ymax)}]</text>')
-    lines.append(f'<text x="{pz_lbl[0]:.1f}" y="{pz_y:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#111111">{html.escape(z_label)}</text>')
+    # Подписи под передними ребрами остаются вне сетки при вращении.
+    x_is_left = cos_a * sin_a >= 0
+    offset = (right - left) * scale * 0.29
+    for label, lo, hi, is_left in ((x_label, xmin, xmax, x_is_left), (y_label, ymin, ymax, not x_is_left)):
+        label_x = cx + (-offset if is_left else offset)
+        lines.append(
+            f'<text x="{label_x:.1f}" y="{height - 12}" text-anchor="middle" '
+            f'font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#334155">'
+            f'{html.escape(label)} [{_fmt_tick(lo)}..{_fmt_tick(hi)}]</text>'
+        )
+    lines.append(
+        f'<text x="{zb1[0]:.1f}" y="{plot_top - 9}" text-anchor="middle" '
+        f'font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" '
+        f'fill="#334155">{html.escape(z_label)}</text>'
+    )
 
     # Colorbar on the right
     cb_x = width - 74
@@ -1115,11 +1137,11 @@ def build_surface3d_svg(
             f'<rect x="{cb_x}" y="{cy_s:.2f}" width="{cb_w}" height="{cb_h / steps + 0.5:.2f}" '
             f'fill="{_rgb_hex(_colormap_engineering(t))}" fill-opacity="0.88"/>'
         )
-    lines.append(f'<rect x="{cb_x}" y="{cb_y}" width="{cb_w}" height="{cb_h}" fill="none" stroke="#000000" stroke-width="0.9"/>')
+    lines.append(f'<rect x="{cb_x}" y="{cb_y}" width="{cb_w}" height="{cb_h}" fill="none" stroke="#64748b" stroke-width="0.6"/>')
     for frac in (0.0, 0.5, 1.0):
         zv = zmin + frac * zspan
         zy = cb_y + cb_h - frac * cb_h
-        lines.append(f'<text x="{cb_x + cb_w + 5}" y="{zy + 3.5:.1f}" font-family="Arial, sans-serif" font-size="9.5" fill="#111111">{_fmt_tick(zv)}</text>')
+        lines.append(f'<text x="{cb_x + cb_w + 5}" y="{zy + 3.5:.1f}" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" fill="#111111">{_fmt_tick(zv)}</text>')
 
     lines.append("</svg>")
     return "\n".join(lines)
@@ -1162,7 +1184,7 @@ def build_polar_svg(
             legend_items.append((lbl, colors[idx % len(colors)], dash_patterns[idx % len(dash_patterns)], item_w))
 
     legend_h = 18 if legend_items else 0
-    pad_t = int(round(title_block_h + legend_h + 18))
+    pad_t = round(title_block_h + legend_h + 18)
     pad_b = 26
     eff_height = max(height, pad_t + pad_b + 260)
     avail_h = eff_height - pad_t - pad_b
@@ -1302,7 +1324,7 @@ def build_histogram_svg(
     pad_l = max(56, min(84, int(26 + max_y_chars * 5.8)))
     pad_r = 22
     title_lines, title_fs = _wrap_svg_title(title, width - 28)
-    pad_t = int(round((len(title_lines) * (title_fs + 3.5) + 12) if title_lines else 18))
+    pad_t = round((len(title_lines) * (title_fs + 3.5) + 12) if title_lines else 18)
     pad_b = 46
     eff_height = max(height, pad_t + pad_b + 185)
     plot_w = width - pad_l - pad_r
@@ -1435,6 +1457,7 @@ def _flatten_numeric_samples(val: Any) -> tuple[list[float], pint.Unit | None]:
                     q_arr = get_ureg().Quantity(sub, sub_u).to(unit_obj).magnitude
                     out.extend(float(v) for v in q_arr if math.isfinite(float(v)))
                 except Exception:
+                    _logger.debug("Не удалось привести выборку к общей единице измерения", exc_info=True)
                     out.extend(sub)
             else:
                 out.extend(sub)
@@ -1452,14 +1475,14 @@ def _force_color_hex(force_kn: float, max_abs_kn: float) -> str:
     ratio = min(1.0, abs(force_kn) / max_abs_kn)
     if force_kn > 0:
         # Tension: light coral -> deep crimson
-        r = int(round(190 + 20 * ratio))
-        g = int(round(115 - 75 * ratio))
-        b = int(round(115 - 70 * ratio))
+        r = round(190 + 20 * ratio)
+        g = round(115 - 75 * ratio)
+        b = round(115 - 70 * ratio)
         return f"#{r:02X}{g:02X}{b:02X}"
     # Compression: muted slate blue -> deep engineering navy
-    r = int(round(105 - 78 * ratio))
-    g = int(round(145 - 66 * ratio))
-    b = int(round(195 - 55 * ratio))
+    r = round(105 - 78 * ratio)
+    g = round(145 - 66 * ratio)
+    b = round(195 - 55 * ratio)
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
@@ -1479,9 +1502,9 @@ def _vm_color_hex(val: float, vmin: float, vmax: float) -> str:
         t1, c1 = stops[idx + 1]
         if t <= t1:
             u = (t - t0) / max(t1 - t0, 1e-9)
-            r = int(round(c0[0] + u * (c1[0] - c0[0])))
-            g = int(round(c0[1] + u * (c1[1] - c0[1])))
-            b = int(round(c0[2] + u * (c1[2] - c0[2])))
+            r = round(c0[0] + u * (c1[0] - c0[0]))
+            g = round(c0[1] + u * (c1[1] - c0[1]))
+            b = round(c0[2] + u * (c1[2] - c0[2]))
             return f"#{r:02X}{g:02X}{b:02X}"
     return "#DC2626"
 
@@ -1531,7 +1554,7 @@ def build_mesh2d_svg(
     pad_l, pad_r = 36.0, 96.0
     pad_t = title_h + 26.0
     pad_b = 34.0
-    eff_height = max(height, int(round(pad_t + pad_b + 190)))
+    eff_height = max(height, round(pad_t + pad_b + 190))
     avail_w = width - pad_l - pad_r
     avail_h = eff_height - pad_t - pad_b
 
@@ -1699,7 +1722,7 @@ def build_truss2d_svg(
     pad_l, pad_r = 44.0, 30.0
     pad_t = title_h + 24.0
     pad_b = 58.0
-    eff_height = max(height, int(round(pad_t + pad_b + 200)))
+    eff_height = max(height, round(pad_t + pad_b + 200))
     avail_w = width - pad_l - pad_r
     avail_h = eff_height - pad_t - pad_b
 
@@ -1894,7 +1917,7 @@ def build_truss3d_svg(
     pad_l, pad_r = 48.0, 34.0
     pad_t = title_h + 24.0
     pad_b = 62.0
-    eff_height = max(height, int(round(pad_t + pad_b + 220)))
+    eff_height = max(height, round(pad_t + pad_b + 220))
     avail_w = width - pad_l - pad_r
     avail_h = eff_height - pad_t - pad_b
 
@@ -2116,7 +2139,7 @@ def build_tornado_svg(
     pad_r = 66
     title_lines, title_fs = _wrap_svg_title(title, width - 28)
     title_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 8
-    pad_t = int(round(title_h + 20))
+    pad_t = round(title_h + 20)
     pad_b = 46
     row_h = max(24, min(38, int(200 / max(len(items), 1))))
     eff_height = max(height, pad_t + pad_b + len(items) * row_h + 16)
@@ -2253,6 +2276,7 @@ def evaluate_plot_region(
     """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Polar, Histogram, Contour, or 3D Surface plots."""
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
+    sample_error_logged = False
 
     # --- 2D FEM Continuum Mesh plot (von Mises stress OR steady-state temperature field) ---
     if ptype == "mesh2d":
@@ -2262,6 +2286,7 @@ def evaluate_plot_region(
             try:
                 val = eval_expr(ex, env)
             except Exception:
+                _logger.debug("Не удалось вычислить данные плоской сетки", exc_info=True)
                 continue
             if isinstance(val, dict) and "nodes" in val and "elements" in val and (
                 "von_mises" in val or "temperature" in val
@@ -2371,6 +2396,7 @@ def evaluate_plot_region(
             try:
                 val = eval_expr(ex, env)
             except Exception:
+                _logger.debug("Не удалось вычислить данные пространственной фермы", exc_info=True)
                 continue
             if isinstance(val, dict) and val.get("kind") in ("fem_truss_3d", "fem_frame_3d"):
                 res_obj_3d = val
@@ -2496,6 +2522,7 @@ def evaluate_plot_region(
             try:
                 val = eval_expr(ex, env)
             except Exception:
+                _logger.debug("Не удалось вычислить данные плоской фермы", exc_info=True)
                 continue
             if isinstance(val, dict) and ("disp" in val or "forces" in val or "nodes" in val):
                 res_obj = val
@@ -2530,8 +2557,8 @@ def evaluate_plot_region(
             try:
                 nodes_m = [[r[0], r[1]] for r in _to_float_rows(nodes_raw, "m") if len(r) >= 2]
                 raw_el = _to_float_rows(elems_raw)
-                origin_shift = 1 if (raw_el and min(min(int(round(r[0])), int(round(r[1]))) for r in raw_el) >= 1 and max(max(int(round(r[0])), int(round(r[1]))) for r in raw_el) == len(nodes_m)) else 0
-                elems_idx = [[int(round(r[0])) - origin_shift, int(round(r[1])) - origin_shift] for r in raw_el if len(r) >= 2]
+                origin_shift = 1 if (raw_el and min(min(round(r[0]), round(r[1])) for r in raw_el) >= 1 and max(max(round(r[0]), round(r[1])) for r in raw_el) == len(nodes_m)) else 0
+                elems_idx = [[round(r[0]) - origin_shift, round(r[1]) - origin_shift] for r in raw_el if len(r) >= 2]
                 disp_m = [[r[0], r[1]] for r in _to_float_rows(res_obj.get("disp"), "m") if len(r) >= 2]
                 raw_f = res_obj.get("forces") or []
                 forces_kn = [
@@ -2541,7 +2568,7 @@ def evaluate_plot_region(
                 if sup_raw is not None:
                     for row in np.asarray(sup_raw, dtype=object).tolist():
                         if isinstance(row, list) and len(row) >= 2:
-                            ni = int(round(float(row[0]))) - origin_shift
+                            ni = round(float(row[0])) - origin_shift
                             if len(row) >= 3 and not isinstance(row[1], str):
                                 supports_list.append([ni, int(bool(row[1])), int(bool(row[2]))])
                             else:
@@ -2554,6 +2581,7 @@ def evaluate_plot_region(
                         if rx or ry:
                             supports_list.append([ni, int(rx), int(ry)])
             except Exception:
+                _logger.debug("Не удалось разобрать узлы и опоры фермы", exc_info=True)
                 nodes_m = []
 
         # Built-in engineering demo truss when user clicks "+ FEM Truss" before defining variables
@@ -2651,6 +2679,7 @@ def evaluate_plot_region(
                                 }
                             )
             except Exception:
+                _logger.debug("Не удалось вычислить параметры диаграммы чувствительности", exc_info=True)
                 tornado_items = []
 
         if not tornado_items:
@@ -2731,6 +2760,9 @@ def evaluate_plot_region(
                         th_rad_list.append(round(th_rad, 6))
                         r_list.append(round(r_num, 6))
                 except Exception:
+                    if not sample_error_logged:
+                        sample_error_logged = True
+                        _logger.debug("Пропущена точка полярного графика", exc_info=True)
                     continue
             curves.append({"label": expr, "theta_rad": th_rad_list, "r": r_list})
 
@@ -2769,6 +2801,7 @@ def evaluate_plot_region(
                             detected_u = direct_u
                         samples_list = direct_nums
             except Exception:
+                _logger.debug("Прямое вычисление выборки недоступно, используется сетка", exc_info=True)
                 samples_list = []
 
         # 2) Fallback: sample expression as f(x) across [x_min, x_max]
@@ -2792,6 +2825,9 @@ def evaluate_plot_region(
                     if math.isfinite(num):
                         samples_list.append(num)
                 except Exception:
+                    if not sample_error_logged:
+                        sample_error_logged = True
+                        _logger.debug("Пропущено значение выборки", exc_info=True)
                     continue
 
         if not samples_list:
@@ -2808,7 +2844,7 @@ def evaluate_plot_region(
         if 3 <= raw_bins <= 45:
             bins_n = raw_bins
         else:
-            bins_n = max(5, min(28, int(round(1.0 + 3.322 * math.log10(max(n_tot, 2))))))
+            bins_n = max(5, min(28, round(1.0 + 3.322 * math.log10(max(n_tot, 2)))))
 
         counts_arr, edges_arr = np.histogram(arr, bins=bins_n)
         counts = [int(c) for c in counts_arr.tolist()]
@@ -2899,6 +2935,9 @@ def evaluate_plot_region(
                         row_v.append(float("nan"))
                         row_m.append(float("nan"))
                 except Exception:
+                    if not sample_error_logged:
+                        sample_error_logged = True
+                        _logger.debug("Пропущена точка векторного поля", exc_info=True)
                     row_u.append(float("nan"))
                     row_v.append(float("nan"))
                     row_m.append(float("nan"))
@@ -2977,6 +3016,9 @@ def evaluate_plot_region(
                         z_num = float(zv)
                     row_z.append(round(z_num, 6) if math.isfinite(z_num) else float("nan"))
                 except Exception:
+                    if not sample_error_logged:
+                        sample_error_logged = True
+                        _logger.debug("Пропущена точка поверхности", exc_info=True)
                     row_z.append(float("nan"))
             z_mat.append(row_z)
 
@@ -3053,6 +3095,9 @@ def evaluate_plot_region(
                     xs_c.append(round(float(xv), 6))
                     ys_c.append(round(y_num, 6))
             except Exception:
+                if not sample_error_logged:
+                    sample_error_logged = True
+                    _logger.debug("Пропущена точка основной кривой", exc_info=True)
                 continue
         series.append({"label": expr, "x": xs_c, "y": ys_c, "axis": "y1"})
 
@@ -3080,6 +3125,9 @@ def evaluate_plot_region(
                     xs_c.append(round(float(xv), 6))
                     ys_c.append(round(y_num, 6))
             except Exception:
+                if not sample_error_logged:
+                    sample_error_logged = True
+                    _logger.debug("Пропущена точка дополнительной кривой", exc_info=True)
                 continue
         sec_series.append({"label": expr, "x": xs_c, "y": ys_c, "axis": "y2"})
 
@@ -3097,6 +3145,7 @@ def evaluate_plot_region(
                 lbl = f"{mk_expr} = {_fmt_tick(m_num)} {u_txt}".strip()
                 marker_objs.append({"label": lbl, "value": round(m_num, 6)})
         except Exception:
+            _logger.debug("Пропущена отметка оси", exc_info=True)
             continue
 
     x_u_str = format_unit_short(x_unit_obj) if x_unit_obj is not None else ""

@@ -1,3 +1,4 @@
+import { Network, X } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import type { Region, Worksheet } from "../types";
@@ -90,7 +91,7 @@ function buildDependencyGraph(regions: Region[]): {
       rawItems.push({
         id: r.id,
         region: r,
-        name: (r.plot_title || "График").trim().slice(0, 28),
+        name: (r.plot_title || "График").trim(),
         rhs: [...(r.plot_exprs || []), r.x_min || "", r.x_max || ""].join(" "),
         isPlot: true,
       });
@@ -156,10 +157,10 @@ function buildDependencyGraph(regions: Region[]): {
     byLayer.get(l)!.push(it);
   }
 
-  const colW = 185;
-  const rowH = 58;
-  const padX = 24;
-  const padY = 26;
+  const colW = 208;
+  const rowH = 64;
+  const padX = 10;
+  const padY = 16;
   const maxRows = Math.max(1, ...Array.from(byLayer.values()).map((arr) => arr.length));
   const width = Math.max(640, (maxLayer + 1) * colW + padX * 2);
   const height = Math.max(260, maxRows * rowH + padY * 2);
@@ -189,7 +190,7 @@ function buildDependencyGraph(regions: Region[]): {
         role,
         hasError: Boolean(res && !res.ok),
         layer: l,
-        x: padX + l * colW + 72,
+        x: padX + (l + 0.5) * colW,
         y: startY + idx * rowH,
       });
     });
@@ -213,8 +214,8 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
         onClose();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   const graph = useMemo(() => buildDependencyGraph(worksheet.regions), [worksheet.regions]);
@@ -257,8 +258,13 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
     return id === selectedNodeId || chain.ancestors.has(id) || chain.descendants.has(id);
   };
 
-  const nodeW = 144;
-  const nodeH = 40;
+  const nodeW = 158;
+  const nodeH = 46;
+  const layerExtent = useMemo(() => {
+    const bottom = new Map<number, number>();
+    for (const n of graph.nodes) bottom.set(n.layer, Math.max(bottom.get(n.layer) ?? 0, n.y));
+    return bottom;
+  }, [graph.nodes]);
 
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
@@ -270,9 +276,9 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="om-modal-header">
-          <h3>{t("depGraph.title")}</h3>
-          <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+          <h3><Network size={20} />{t("depGraph.title")}</h3>
+          <button type="button" className="om-mini-btn" onClick={onClose} aria-label="Закрыть">
+            <X size={16} />
           </button>
         </div>
 
@@ -329,7 +335,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#185abd" />
                 </marker>
                 <marker
                   id="om-dep-arrow-desc"
@@ -340,7 +346,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#147660" />
                 </marker>
               </defs>
 
@@ -353,6 +359,18 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                 const x2 = b.x - nodeW / 2;
                 const y2 = b.y;
                 const mx = (x1 + x2) / 2;
+                // Длинная связь проходит над или под промежуточными колонками.
+                let bottom = 0;
+                for (let layer = a.layer + 1; layer < b.layer; layer++) {
+                  bottom = Math.max(bottom, layerExtent.get(layer) ?? 0);
+                }
+                const track = y1 + y2 > graph.height
+                  ? bottom + nodeH / 2 + 14
+                  : graph.height - bottom - nodeH / 2 - 14;
+                const route = b.layer > a.layer + 1
+                  ? `M ${x1} ${y1} C ${x1 + 28} ${y1}, ${x1 + 12} ${track}, ${x1 + 40} ${track}
+                     H ${x2 - 40} C ${x2 - 12} ${track}, ${x2 - 28} ${y2}, ${x2} ${y2}`
+                  : `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
 
                 const isAncEdge =
                   selectedNodeId !== null &&
@@ -367,9 +385,9 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                 return (
                   <path
                     key={`${e.from}_${e.to}_${idx}`}
-                    d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                    d={route}
                     fill="none"
-                    stroke={isAncEdge ? "#1d4ed8" : isDescEdge ? "#b91c1c" : "#9ca3af"}
+                    stroke={isAncEdge ? "#185abd" : isDescEdge ? "#147660" : "#9ca3af"}
                     strokeWidth={isAncEdge || isDescEdge ? 1.9 : 1.1}
                     opacity={active ? 1 : 0.16}
                     markerEnd={
@@ -386,26 +404,26 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
 
               {graph.nodes.map((node) => {
                 const active = isNodeHighlighted(node.id);
+                const plotBreak = node.role === "plot" ? node.name.lastIndexOf(" ", 19) : -1;
+                const label = plotBreak > 0 ? node.name.slice(0, plotBreak) : node.name;
+                const value = plotBreak > 0
+                  ? node.name.slice(plotBreak + 1)
+                  : node.displayValue
+                    ? [node.displayValue, node.unit].join(" ").trim()
+                    : node.role === "plot" ? "График" : "Стр. " + (node.region.page || 1);
                 const isSel = node.id === selectedNodeId;
                 const isAnc = chain.ancestors.has(node.id);
                 const isDesc = chain.descendants.has(node.id);
-                const strokeColor = node.hasError
-                  ? "#dc2626"
-                  : isSel
-                    ? "#111111"
-                    : isAnc
-                      ? "#1d4ed8"
-                      : isDesc
-                        ? "#b91c1c"
-                        : node.role === "in"
-                          ? "#374151"
-                          : "#111827";
+                const strokeColor = node.hasError ? "#b43131"
+                  : isSel ? "#17478d"
+                  : node.role === "in" ? "#788da8"
+                  : node.role === "mid" ? "#4879bf" : "#26816e";
                 return (
                   <g
                     key={node.id}
                     transform={`translate(${node.x - nodeW / 2}, ${node.y - nodeH / 2})`}
                     style={{ cursor: "pointer" }}
-                    opacity={active ? 1 : 0.25}
+                    className={active ? undefined : "om-dep-muted"}
                     data-dep-node={node.name}
                     data-dep-state={
                       isSel ? "selected" : isAnc ? "ancestor" : isDesc ? "descendant" : "idle"
@@ -416,39 +434,36 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                       onClose();
                     }}
                   >
+                    <title>{node.name}</title>
                     <rect
                       x={0}
                       y={0}
                       width={nodeW}
                       height={nodeH}
-                      rx={4}
-                      fill="#ffffff"
-                      stroke={strokeColor}
-                      strokeWidth={isSel ? 2.4 : isAnc || isDesc ? 1.8 : 1.1}
-                      strokeDasharray={node.role === "in" ? "4,2" : undefined}
+                      rx={6}
+                      fill={isSel ? "#e9f1fd" : "#ffffff"}
+                      stroke={active ? strokeColor : "#cbd5e1"}
+                      strokeWidth={isSel ? 2 : isAnc || isDesc ? 1.4 : 1}
+                      strokeDasharray={node.role === "in" ? "4,3" : undefined}
                     />
                     <text
-                      x={8}
-                      y={16}
+                      x={11}
+                      y={18}
                       fontFamily="Consolas, monospace"
-                      fontSize={11}
-                      fontWeight={700}
-                      fill={node.hasError ? "#dc2626" : "#111111"}
+                      fontSize={12}
+                      fontWeight={600}
+                      fill={node.hasError ? "#b43131" : "#111111"}
                     >
-                      {node.name.length > 19 ? `${node.name.slice(0, 18).trimEnd()}…` : node.name}
+                      {label.length > 19 ? label.slice(0, 18).trimEnd() + "…" : label}
                     </text>
                     <text
-                      x={8}
-                      y={31}
-                      fontFamily="Arial, sans-serif"
-                      fontSize={9.5}
+                      x={11}
+                      y={35}
+                      fontFamily="Segoe UI, sans-serif"
+                      fontSize={11.5}
                       fill="#4b5563"
                     >
-                      {node.displayValue
-                        ? `${node.displayValue} ${node.unit}`.trim().slice(0, 20)
-                        : node.role === "plot"
-                          ? "График"
-                          : `Стр. ${node.region.page || 1}`}
+                      {value.length > 20 ? value.slice(0, 19).trimEnd() + "…" : value}
                     </text>
                   </g>
                 );

@@ -158,6 +158,7 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
 }) => {
   const { t, lang } = useI18n();
   const isRu = lang === "ru";
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const mfRef = useRef<MathfieldElement | null>(null);
   const rawRef = useRef<HTMLInputElement | null>(null);
   const didAutoFocusRef = useRef(false);
@@ -169,6 +170,29 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   const [acIndex, setAcIndex] = useState(0);
   const [acLatencyMs, setAcLatencyMs] = useState<number>(0);
   const acOpen = acItems.length > 0;
+
+  // Размер строки зависит от загрузки шрифтов, единиц вывода и результата пересчета.
+  useEffect(() => {
+    const row = rowRef.current;
+    const card = row?.parentElement;
+    if (!row || !card || rawMode || row.closest(".om-region-mcdx-inline")) return;
+    const fit = () => {
+      const room = card.clientWidth;
+      const natural = row.offsetWidth;
+      if (!room || !natural) return;
+      const scale = Math.min(1, (room - 1) / natural);
+      row.style.zoom = String(Math.max(0.75, scale));
+      card.classList.toggle("om-math-scroll", scale < 0.75);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(card);
+    observer.observe(row);
+    return () => {
+      observer.disconnect();
+      row.style.removeProperty("zoom");
+      card.classList.remove("om-math-scroll");
+    };
+  }, [rawMode]);
 
   const parsedNum = useMemo(() => parseNumericDefinition(region), [region]);
   const [sliderCfg, setSliderCfg] = useState<{ min: number; max: number; step: number }>(() =>
@@ -498,11 +522,11 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
 
   return (
     <div className="om-math-card">
-      <div className="om-math-row">
+      <div ref={rowRef} className="om-math-row">
         {!rawMode ? (
           <math-field
             ref={mfRef}
-            className="om-mathfield"
+            class="om-mathfield"
             math-virtual-keyboard-policy="manual"
             onFocus={() => onFocusRef.current(mfRef.current)}
             onKeyDown={handleMathKeyDown}

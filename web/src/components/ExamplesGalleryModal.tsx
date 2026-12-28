@@ -1,3 +1,4 @@
+import { Activity, BookOpen, Building2, Cog, Droplets, LayoutGrid, Search, X, Zap } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { ExampleMeta } from "../types";
@@ -23,6 +24,15 @@ export const EXAMPLE_GROUP_I18N: Record<ExampleGroupId, string> = {
   thermalFluid: "exGroup.thermalFluid",
   electrical: "exGroup.electrical",
   controlPlots: "exGroup.controlPlots",
+};
+
+const groupIcons = {
+  all: LayoutGrid,
+  structural: Building2,
+  mechanical: Cog,
+  thermalFluid: Droplets,
+  electrical: Zap,
+  controlPlots: Activity,
 };
 
 export function classifyExampleGroup(ex: ExampleMeta): ExampleGroupId {
@@ -78,6 +88,7 @@ export const ExamplesGalleryModal: React.FC<ExamplesGalleryModalProps> = ({
   const [query, setQuery] = useState("");
   const [activeGroup, setActiveGroup] = useState<"all" | ExampleGroupId>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -130,6 +141,8 @@ export const ExamplesGalleryModal: React.FC<ExamplesGalleryModalProps> = ({
     });
   }, [enriched, activeGroup, query, t]);
 
+  const selectedId = picked ?? filtered[0]?.id;
+
   const handleOpen = async (id: string, inNewTab: boolean) => {
     if (busyId) return;
     setBusyId(id);
@@ -155,23 +168,19 @@ export const ExamplesGalleryModal: React.FC<ExamplesGalleryModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="om-modal-header">
-          <div>
-            <h3>{t("gallery.title")}</h3>
-            <div className="om-hint">
-              {t("gallery.shown")}: <strong>{filtered.length}</strong> / {examples.length}
-            </div>
-          </div>
+          <h3><BookOpen size={20} />{t("gallery.title")}</h3>
           <button
             type="button"
             className="om-mini-btn"
             aria-label="Закрыть"
             onClick={onClose}
           >
-            ✕
+            <X size={16} />
           </button>
         </div>
 
         <div className="om-gallery-search-row">
+          <Search size={16} />
           <input
             ref={inputRef}
             type="text"
@@ -179,13 +188,13 @@ export const ExamplesGalleryModal: React.FC<ExamplesGalleryModalProps> = ({
             placeholder={t("gallery.searchPlaceholder")}
             aria-label={t("gallery.searchPlaceholder")}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setPicked(null); setQuery(e.target.value); }}
           />
           {query && (
             <button
               type="button"
               className="om-mini-btn"
-              onClick={() => setQuery("")}
+              onClick={() => { setPicked(null); setQuery(""); }}
               title={lang === "en" ? "Clear search" : "Очистить поиск"}
             >
               {lang === "en" ? "Clear" : "Сброс"}
@@ -193,67 +202,70 @@ export const ExamplesGalleryModal: React.FC<ExamplesGalleryModalProps> = ({
           )}
         </div>
 
-        <div className="om-gallery-filters" role="tablist" aria-label="Отрасли примеров">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeGroup === "all"}
-            className={`om-fn-cat-btn ${activeGroup === "all" ? "om-fn-cat-active" : ""}`}
-            onClick={() => setActiveGroup("all")}
-          >
-            {t("gallery.all")} ({examples.length})
-          </button>
-          {EXAMPLE_GROUP_ORDER.map((gid) => (
-            <button
-              key={gid}
-              type="button"
-              role="tab"
-              aria-selected={activeGroup === gid}
-              className={`om-fn-cat-btn ${activeGroup === gid ? "om-fn-cat-active" : ""}`}
-              onClick={() => setActiveGroup(gid)}
-            >
-              {t(EXAMPLE_GROUP_I18N[gid])} ({groupCounts[gid]})
-            </button>
-          ))}
-        </div>
-
-        <div className="om-gallery-grid">
-          {filtered.length === 0 ? (
-            <div className="om-gallery-empty">{t("gallery.empty")}</div>
-          ) : (
-            filtered.map((ex) => (
+        <div className="om-gallery-body">
+          <div className="om-gallery-filters" role="tablist" aria-orientation="vertical" aria-label="Отрасли примеров">
+            {(["all", ...EXAMPLE_GROUP_ORDER] as const).map((gid) => {
+              const Icon = groupIcons[gid];
+              return (
+                <button
+                  key={gid}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeGroup === gid}
+                  onClick={() => {
+                    setActiveGroup(gid);
+                    setPicked(null);
+                  }}
+                >
+                  <Icon size={17} />
+                  {gid === "all" ? t("gallery.all") : t(EXAMPLE_GROUP_I18N[gid])}
+                  <span>{gid === "all" ? examples.length : groupCounts[gid]}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="om-gallery-grid" key={activeGroup + query}>
+            {!filtered.length && <div className="om-gallery-empty">{t("gallery.empty")}</div>}
+            {filtered.map((ex) => (
               <article key={ex.id} className="om-gallery-card" data-example-id={ex.id}>
-                <div className="om-gallery-card-head">
-                  <strong className="om-gallery-card-title">{ex.title}</strong>
-                  <span className="om-fn-badge">{t(EXAMPLE_GROUP_I18N[ex.group])}</span>
-                </div>
-                {ex.description && (
-                  <p className="om-gallery-card-desc">{ex.description}</p>
-                )}
-                <div className="om-gallery-card-foot">
-                  <code className="om-gallery-card-id">{ex.id}</code>
-                  <div className="om-gallery-card-actions">
-                    <button
-                      type="button"
-                      className="om-mini-btn"
-                      disabled={busyId !== null}
-                      onClick={() => void handleOpen(ex.id, false)}
-                    >
-                      {busyId === ex.id ? "..." : t("gallery.open")}
-                    </button>
-                    <button
-                      type="button"
-                      className="om-mini-btn om-btn-primary"
-                      disabled={busyId !== null}
-                      onClick={() => void handleOpen(ex.id, true)}
-                    >
-                      {t("gallery.openNewTab")}
-                    </button>
+                <button
+                  type="button"
+                  className="om-gallery-pick"
+                  aria-expanded={selectedId === ex.id}
+                  title={ex.id}
+                  onClick={() => setPicked(selectedId === ex.id ? "" : ex.id)}
+                >
+                  {ex.title}
+                </button>
+                {selectedId === ex.id && (
+                  <div className="om-gallery-details">
+                    <p>{ex.description}</p>
+                    <div className="om-gallery-card-actions">
+                      <button
+                        type="button"
+                        className="om-btn om-btn-primary"
+                        disabled={busyId !== null}
+                        onClick={() => void handleOpen(ex.id, false)}
+                      >
+                        {busyId === ex.id ? "..." : t("gallery.open")}
+                      </button>
+                      <button
+                        type="button"
+                        className="om-btn"
+                        disabled={busyId !== null}
+                        onClick={() => void handleOpen(ex.id, true)}
+                      >
+                        {t("gallery.openNewTab")}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </article>
-            ))
-          )}
+            ))}
+          </div>
+        </div>
+        <div className="om-gallery-count" role="status">
+          {t("gallery.shown")} {filtered.length} / {examples.length}
         </div>
       </div>
     </div>
