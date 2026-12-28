@@ -1231,6 +1231,17 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         val = float(np.std(arr, ddof=1) / math.sqrt(arr.size))
         return ureg.Quantity(val, u) if u is not None else val
 
+    def polyfitc_fn(vx: Any, vy: Any, deg: Any) -> np.ndarray:
+        """Mathcad Prime polyfitc(vx, vy, deg): returns (deg+1, 2) matrix [coeff, std_err] from a0..an."""
+        x_arr = np.asarray(_mag(vx), dtype=float).ravel()
+        y_arr = np.asarray(_mag(vy), dtype=float).ravel()
+        k = int(round(float(_strip_dimless(deg))))
+        coeffs_hi, cov = np.polyfit(x_arr, y_arr, k, cov=True)
+        se_hi = np.sqrt(np.maximum(np.diag(cov), 0.0)) if cov is not None else np.zeros_like(coeffs_hi)
+        coeffs_lo = coeffs_hi[::-1]
+        se_lo = se_hi[::-1]
+        return np.column_stack([coeffs_lo, se_lo])
+
     def geninv_fn(M: Any) -> np.ndarray:
         return np.linalg.pinv(np.asarray(_mag(M), dtype=float))
 
@@ -1527,6 +1538,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "SIUnitsOf": si_units_of_fn,
         "sign": sign_fn,
         "stderr": stderr_fn,
+        "polyfitc": polyfitc_fn,
+        "Floor": lambda x, y=None: math.floor(float(_strip_dimless(x))) if y is None else math.floor(float(_strip_dimless(x)) / float(_strip_dimless(y))) * float(_strip_dimless(y)),
+        "Ceil": lambda x, y=None: math.ceil(float(_strip_dimless(x))) if y is None else math.ceil(float(_strip_dimless(x)) / float(_strip_dimless(y))) * float(_strip_dimless(y)),
         "geninv": geninv_fn,
         "rref": rref_fn,
         "hlookup": hlookup_fn,

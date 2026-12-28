@@ -1321,7 +1321,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         left = ureg.Quantity(la_p.reshape(-1, 1), left.units) if isinstance(left, pint.Quantity) else la_p.reshape(-1, 1)
                     elif ra_p.ndim == 1 and la_p.ndim == 2 and la_p.shape[1] == 1 and ra_p.shape[0] == la_p.shape[0]:
                         right = ureg.Quantity(ra_p.reshape(-1, 1), right.units) if isinstance(right, pint.Quantity) else ra_p.reshape(-1, 1)
-                return (left + right) if isinstance(node.op, ast.Add) else (left - right)
+                if isinstance(node.op, ast.Add):
+                    if isinstance(left, pint.Quantity) and isinstance(right, pint.Quantity):
+                        try:
+                            return left + right
+                        except pint.errors.OffsetUnitCalculusError:
+                            if str(left.units) == str(right.units):
+                                return left.to("K") + right.to("K")
+                            raise
+                    return left + right
+                return left - right
             if isinstance(node.op, ast.Mult):
                 if isinstance(right, _OffsetUnitToken):
                     return ureg.Quantity(float(left), right.unit_name)

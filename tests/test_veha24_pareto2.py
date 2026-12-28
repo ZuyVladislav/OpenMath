@@ -98,3 +98,24 @@ def test_complex_array_zero_imag_cleaned_to_real() -> None:
     assert isinstance(val, list)
     assert isinstance(val[0][0], float)
     assert abs(val[0][0] - 3.0) < 1e-9
+
+
+def test_polyfitc_floor_ceil_and_offset_temp_average() -> None:
+    ws = Worksheet(
+        regions=[
+            Region(id="r1", kind="math", page=1, x=10, y=10, expression="vx := matrix([[0], [1], [2], [3]])"),
+            Region(id="r2", kind="math", page=1, x=10, y=30, expression="vy := matrix([[1], [3], [7], [13]])"),
+            Region(id="r3", kind="math", page=1, x=10, y=50, expression="cf := polyfitc(vx, vy, 2)"),
+            Region(id="r4", kind="math", page=1, x=10, y=70, expression="cf[0, 0]"),
+            Region(id="r5", kind="math", page=1, x=10, y=90, expression="cf[2, 0]"),
+            Region(id="r6", kind="math", page=1, x=10, y=110, expression="Floor(3.7) + Ceil(3.2)"),
+            Region(id="r7", kind="math", page=1, x=10, y=130, expression='t1 := 100 * __om_unit__("degF")'),
+            Region(id="r8", kind="math", page=1, x=10, y=150, expression='t2 := 140 * __om_unit__("degF")'),
+            Region(id="r9", kind="math", page=1, x=10, y=170, expression="(t1 + t2) / 2", result_unit="degF"),
+        ]
+    )
+    ev = evaluate_worksheet(ws)
+    assert ev.regions[3].result.ok and abs(float(ev.regions[3].result.value) - 1.0) < 1e-6
+    assert ev.regions[4].result.ok and abs(float(ev.regions[4].result.value) - 1.0) < 1e-6
+    assert ev.regions[5].result.ok and abs(float(ev.regions[5].result.value) - 7.0) < 1e-9
+    assert ev.regions[8].result.ok and abs(float(ev.regions[8].result.value) - 120.0) < 1e-6

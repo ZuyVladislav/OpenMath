@@ -115,14 +115,23 @@ def test_incremental_benchmark_520_formulas_22_pages_under_10ms() -> None:
     assert inc.last_stats["evaluated_count"] == 520
 
     # Warmed incremental edit of 1 input variable (F_in: 120 -> 180 kN)
-    ws2 = _build_520_formula_22_page_sheet(base_load=180.0)
-    out2 = inc.evaluate(ws2)
-    stats = inc.last_stats
-    assert stats["mode"] == "incremental"
-    assert stats["evaluated_count"] == 3
-    assert stats["skipped_count"] == 517
-    # Local target is <10 ms (measured ~6.6 ms); allow headroom on shared CI runners
-    assert stats["elapsed_ms"] < 25.0, f"Incremental eval took {stats['elapsed_ms']:.2f} ms (>= 25 ms)"
+    # Take median across 5 edits to avoid single-sample CPU steal spikes on shared CI runners.
+    import statistics
+
+    samples_ms: list[float] = []
+    out2 = None
+    stats = {}
+    for load_val in (180.0, 200.0, 220.0, 240.0, 180.0):
+        ws2 = _build_520_formula_22_page_sheet(base_load=load_val)
+        out2 = inc.evaluate(ws2)
+        stats = inc.last_stats
+        assert stats["mode"] == "incremental"
+        assert stats["evaluated_count"] == 3
+        assert stats["skipped_count"] == 517
+        samples_ms.append(float(stats["elapsed_ms"]))
+    median_ms = statistics.median(samples_ms)
+    # Local target is <10 ms (measured ~5.1 ms median); allow headroom on shared CI runners
+    assert median_ms < 25.0, f"Incremental eval median took {median_ms:.2f} ms (samples={samples_ms})"
 
     # Accuracy match against full evaluation
     full2 = evaluate_worksheet(ws2)
