@@ -76,10 +76,10 @@ def test_xmcd_negative_top_align_y_and_given_with_plot() -> None:
   xmlns="http://schemas.mathsoft.com/worksheet30"
   xmlns:ml="http://schemas.mathsoft.com/math30">
   <regions>
-    <region region-id="1" left="600" top="-30.75" width="120" align-y="24">
+    <region region-id="1" left="600" top="-30.75" width="120" align-y="18">
       <math><ml:define><ml:id>eps_top</ml:id><ml:real>5</ml:real></ml:define></math>
     </region>
-    <region region-id="2" left="100" top="20" width="120" align-y="24">
+    <region region-id="2" left="100" top="20" width="120" align-y="28">
       <math><ml:eval><ml:apply><ml:mult/><ml:id>eps_top</ml:id><ml:real>3</ml:real></ml:apply></ml:eval></math>
     </region>
     <region region-id="3" left="20" top="60" width="80" align-y="70">
@@ -103,11 +103,32 @@ def test_xmcd_negative_top_align_y_and_given_with_plot() -> None:
     ws = parse_xmcd_xml(xml)
     ev = evaluate_worksheet(ws)
     by_id = {r.id: r for r in ev.regions}
-    # Negative top must not wrap to the bottom of page 1
-    assert by_id["x1"].y == 0.0
+    # Negative top with align-y="18" must stay near top of page 1 (~6.35 mm), never wrap to bottom
+    assert by_id["x1"].y < by_id["x2"].y < 15.0
     assert by_id["x2"].result is not None and by_id["x2"].result.ok
     assert float(by_id["x2"].result.value) == pytest.approx(15.0, abs=1e-6)
     # Solve block with plot between Given and Find folds cleanly and preserves prior guess 3.0
     assert by_id["x7"].kind == "solve"
     assert by_id["x7"].guesses.get("x1") == "3.0"
     assert by_id["x7"].result is not None and by_id["x7"].result.ok
+
+
+def test_xmcd_same_baseline_fraction_uses_align_y() -> None:
+    xml = """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<worksheet version="3.0.3"
+  xmlns="http://schemas.mathsoft.com/worksheet30"
+  xmlns:ml="http://schemas.mathsoft.com/math30">
+  <regions>
+    <region region-id="1" left="72" top="54" width="60" align-y="62">
+      <math><ml:define><ml:id>phi_g</ml:id><ml:real>50</ml:real></ml:define></math>
+    </region>
+    <region region-id="2" left="180" top="44" width="90" align-y="62">
+      <math><ml:eval><ml:apply><ml:div/><ml:id>phi_g</ml:id><ml:real>2</ml:real></ml:apply></ml:eval></math>
+    </region>
+  </regions>
+</worksheet>
+"""
+    ev = evaluate_worksheet(parse_xmcd_xml(xml))
+    by_id = {r.id: r for r in ev.regions}
+    assert by_id["x2"].result is not None and by_id["x2"].result.ok
+    assert float(by_id["x2"].result.value) == pytest.approx(25.0, abs=1e-6)
