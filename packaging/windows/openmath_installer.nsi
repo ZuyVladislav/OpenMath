@@ -3,7 +3,7 @@
 ; associations for `.omath`, `.omath.json`, and `.mcdx`.
 
 !ifndef APP_VERSION
-  !define APP_VERSION "5.4.0"
+  !define APP_VERSION "5.5.0"
 !endif
 !ifndef STAGE_DIR
   !define STAGE_DIR "..\..\build\windows-portable\dist-portable"
