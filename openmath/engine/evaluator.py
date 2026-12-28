@@ -600,6 +600,11 @@ def _fderiv_fn(fn: Any, order: Any = 1):
     def _deriv(x: Any) -> Any:
         xu = x.units if isinstance(x, pint.Quantity) else None
         x0 = float(x.magnitude) if isinstance(x, pint.Quantity) else float(x)
+
+        def _is_cpx(v_chk: Any) -> bool:
+            raw_c = v_chk.magnitude if isinstance(v_chk, pint.Quantity) else v_chk
+            return isinstance(raw_c, (complex, np.complexfloating)) and abs(float(raw_c.imag)) > 1e-12
+
         if ord_i == 2:
             h = max(1e-4, abs(x0) * 1e-4)
             xp = ureg.Quantity(x0 + h, xu) if xu is not None else (x0 + h)
@@ -611,7 +616,17 @@ def _fderiv_fn(fn: Any, order: Any = 1):
         xp = ureg.Quantity(x0 + h, xu) if xu is not None else (x0 + h)
         xm = ureg.Quantity(x0 - h, xu) if xu is not None else (x0 - h)
         denom = ureg.Quantity(2.0 * h, xu) if xu is not None else (2.0 * h)
-        return (fn(xp) - fn(xm)) / denom
+        fp = fn(xp)
+        fm = fn(xm)
+        if _is_cpx(fm) and not _is_cpx(fp):
+            x_mid = ureg.Quantity(x0, xu) if xu is not None else x0
+            xp2 = ureg.Quantity(x0 + 2.0 * h, xu) if xu is not None else (x0 + 2.0 * h)
+            return (-3.0 * fn(x_mid) + 4.0 * fp - fn(xp2)) / denom
+        if _is_cpx(fp) and not _is_cpx(fm):
+            x_mid = ureg.Quantity(x0, xu) if xu is not None else x0
+            xm2 = ureg.Quantity(x0 - 2.0 * h, xu) if xu is not None else (x0 - 2.0 * h)
+            return (3.0 * fn(x_mid) - 4.0 * fm + fn(xm2)) / denom
+        return (fp - fm) / denom
 
     return _deriv
 
@@ -980,7 +995,7 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
             return UNIT_ALIASES[tok]
         return tok
 
-    s = re.sub(r"[A-Za-zА-Яа-яЁёΑ-Ωα-ω°_][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_°]*", _unit_alias_sub, s)
+    s = re.sub(r"(?:[^\W\d]|°)(?:[\w°])*", _unit_alias_sub, s)
     for idx, lit in enumerate(str_literals):
         s = s.replace(f"__OMSTR_{idx}__", lit)
     return s
@@ -1019,8 +1034,15 @@ def _eval_calculus_calls(
             use_fast_int = not any(k in integrand_src for k in ("summation(", "mproduct(", "integrate(", "diff("))
             probe_y = None
             probe_err: Exception | None = None
-            for frac in (0.5, 0.37123, 0.62877, 0.21132, 0.78868):
-                pt = a_num + frac * (b_num - a_num)
+            if math.isfinite(a_num) and math.isfinite(b_num):
+                probe_pts = [a_num + frac * (b_num - a_num) for frac in (0.5, 0.37123, 0.62877, 0.21132, 0.78868)]
+            elif not math.isfinite(a_num) and math.isfinite(b_num):
+                probe_pts = [b_num - d for d in (1.0, 2.0, 0.5, 5.0, 10.0)]
+            elif math.isfinite(a_num) and not math.isfinite(b_num):
+                probe_pts = [a_num + d for d in (1.0, 2.0, 0.5, 5.0, 10.0)]
+            else:
+                probe_pts = [0.0, 1.0, -1.0, 2.0, -2.0]
+            for pt in probe_pts:
                 probe_env = dict(env)
                 probe_env[var_name] = ureg.Quantity(pt, x_unit) if x_unit is not None else pt
                 # Guard real-domain integrand probes against tiny complex residuals
@@ -1121,7 +1143,10 @@ def _eval_calculus_calls(
                         _warnings.simplefilter("ignore")
                         val, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
                 except TimeoutError:
-                    if active_dl is not None and time.monotonic() > active_dl:
+                    from openmath.engine.program import _ACTIVE_DEADLINE as _OM_PROG_DL
+
+                    prog_dl = _OM_PROG_DL.get()
+                    if prog_dl is not None and time.monotonic() > prog_dl:
                         raise RuntimeError("Program/integral execution exceeded time budget")
                     # Fast bounded composite Simpson fallback for strongly oscillatory integrands
                     n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
@@ -1662,7 +1687,9 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     return target[idx_arr]
             if isinstance(raw_idx_s, np.ndarray) and raw_idx_s.size == 1:
                 raw_idx_s = raw_idx_s.item()
-            i0 = int(raw_idx_s) - orig
+            if isinstance(raw_idx_s, (complex, np.complexfloating)) and abs(float(raw_idx_s.imag)) < 1e-9:
+                raw_idx_s = float(raw_idx_s.real)
+            i0 = int(round(float(raw_idx_s))) - orig
             # Mathcad 1-index subscript on column (N,1) or row (1,N) vector returns scalar element
             if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
                 arr = target.magnitude
@@ -1697,6 +1724,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     "sin", "cos", "tan", "cot", "sec", "csc",
                     "asin", "acos", "atan", "acot", "sinh", "cosh", "tanh",
                     "sqrt", "exp", "ln", "log", "abs", "Abs", "floor", "ceil", "round",
+                    "pF", "dF", "qF",
                 }:
                     _base_fn = _make_base_env(int(env.get("ORIGIN", 0))).get(_fn_key)
                     if callable(_base_fn):
@@ -1764,7 +1792,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
     return _visit(tree)
 
 
-def _sympy_parse_piece(expr_s: str) -> sp.Basic:
+def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Basic:
     """Parse an OpenMath expression or equality (`a == b`) into a SymPy object."""
     s = expr_s.strip().replace("^", "**")
     # Convert __om_unit__("deg") -> pi/180, other __om_unit__("...") -> base SI factor
@@ -1792,9 +1820,21 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         r"__om_sym_idx__(\1, \2)",
         s,
     )
+    # Translate 1D literal vector indexing inside symbolic definitions (e.g. `T[1]` -> `T__idx_1`)
+    s = re.sub(
+        r"(?<!\))\b([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[\s*(\d+)\s*\]",
+        r"\1__idx_\2",
+        s,
+    )
+    # Preserve symbolic variable indexing (e.g. `zp[i]` inside `mproduct`/`summation`) as `__om_sym_idx__(zp, i)`
+    s = re.sub(
+        r"(?<!\))\b([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[\s*([^\[\],]+)\s*\]",
+        r"__om_sym_idx__(\1, \2)",
+        s,
+    )
     s = s.replace("π", "pi")
     def _sym_matrix(rows: Any) -> Any:
-        class _SymMcadMatrix(sp.MutableDenseMatrix):
+        class _SymMcadMatrix(sp.ImmutableDenseMatrix):
             def __mul__(self, other: Any) -> Any:
                 if (
                     isinstance(other, sp.MatrixBase)
@@ -1844,6 +1884,46 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
             return m.det()
         return sp.Abs(m)
 
+    def _sym_resolve_bound(bound_s: Any) -> int | None:
+        if isinstance(bound_s, sp.Integer):
+            return int(bound_s)
+        if isinstance(bound_s, sp.Symbol) and env is not None:
+            v_b = env.get(str(bound_s))
+            if isinstance(v_b, (int, float, np.number)) and not isinstance(v_b, bool):
+                return int(round(float(v_b)))
+        return None
+
+    def _sym_expand_indexed(expr_in: Any) -> Any:
+        if env is None or not isinstance(expr_in, sp.Basic):
+            return expr_in
+        sym_idx_f = sp.Function("__om_sym_idx__")
+        if not expr_in.has(sym_idx_f):
+            return expr_in
+        cur_orig = int(env.get("ORIGIN", 0))
+        rep_m: dict[Any, Any] = {}
+        for ic in list(expr_in.atoms(sym_idx_f)):
+            if len(ic.args) == 2 and isinstance(ic.args[0], sp.Symbol) and ic.args[1].is_number:
+                arr_v = env.get(str(ic.args[0]))
+                raw_a = arr_v.magnitude if isinstance(arr_v, pint.Quantity) else arr_v
+                if isinstance(raw_a, np.ndarray):
+                    pos = int(round(float(ic.args[1].evalf()))) - cur_orig
+                    flat = raw_a.ravel()
+                    if 0 <= pos < flat.size:
+                        el = flat[pos]
+                        if isinstance(el, (complex, np.complexfloating)):
+                            rep_m[ic] = sp.Float(float(el.real)) + sp.I * sp.Float(float(el.imag))
+                        else:
+                            rep_m[ic] = sp.Float(float(el))
+        return expr_in.xreplace(rep_m) if rep_m else expr_in
+
+    def _sym_sum_or_prod(expr_s_: Any, var_s_: Any, a_s_: Any, b_s_: Any, *, is_prod: bool) -> Any:
+        ai = _sym_resolve_bound(a_s_)
+        bi = _sym_resolve_bound(b_s_)
+        if ai is not None and bi is not None and 0 <= (bi - ai) <= 100:
+            terms = [_sym_expand_indexed(expr_s_.subs(var_s_, sp.Integer(k))) for k in range(ai, bi + 1)]
+            return sp.Mul(*terms) if is_prod else sp.Add(*terms)
+        return (sp.Product(expr_s_, (var_s_, a_s_, b_s_)) if is_prod else sp.Sum(expr_s_, (var_s_, a_s_, b_s_))).doit()
+
     local_ns = {
         "pi": sp.pi,
         "e": sp.E,
@@ -1886,8 +1966,8 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
         "Tcheb": sp.chebyshevt,
         "Ucheb": sp.chebyshevu,
         "Jac": sp.jacobi,
-        "summation": lambda expr_s_, var_s_, a_s_, b_s_: sp.Sum(expr_s_, (var_s_, a_s_, b_s_)).doit(),
-        "mproduct": lambda expr_s_, var_s_, a_s_, b_s_: sp.Product(expr_s_, (var_s_, a_s_, b_s_)).doit(),
+        "summation": lambda expr_s_, var_s_, a_s_, b_s_: _sym_sum_or_prod(expr_s_, var_s_, a_s_, b_s_, is_prod=False),
+        "mproduct": lambda expr_s_, var_s_, a_s_, b_s_: _sym_sum_or_prod(expr_s_, var_s_, a_s_, b_s_, is_prod=True),
         "diff": lambda expr_s_, var_s_, at_or_var=None, order_s_=None: (
             (
                 sp.diff(expr_s_, var_s_, int(order_s_))
@@ -1905,6 +1985,19 @@ def _sympy_parse_piece(expr_s: str) -> sp.Basic:
             sp.integrate(expr_s_, var_s_) if a_s_ is None else sp.integrate(expr_s_, (var_s_, a_s_, b_s_))
         ),
     }
+    if env is not None:
+        _reserved_sym_fns = frozenset({
+            "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "ln", "log", "exp", "abs",
+            "matrix", "transpose", "det", "identity", "factorial", "diff", "integrate",
+            "summation", "mproduct", "Heaviside", "Φ", "Γ", "Leg", "Her", "Lag", "Tcheb", "Ucheb", "Jac",
+        })
+        for _ek, _ev in env.items():
+            if (
+                _ek not in _reserved_sym_fns
+                and callable(_ev)
+                and (getattr(_ev, "_om_fn_meta", None) is not None or getattr(_ev, "_om_sym_expr", None) is not None)
+            ):
+                local_ns[_ek] = sp.Function(_ek)
     if "==" in s:
         l_part, r_part = s.split("==", 1)
         return sp.Eq(sp.sympify(l_part.strip(), locals=local_ns), sp.sympify(r_part.strip(), locals=local_ns))
@@ -1990,12 +2083,12 @@ def _eval_symbolic_full(
         inner = lhs[len("matrix(") : -1].strip()
         eq_strs = re.findall(r"\[([^\[\]]+==[^\[\]]+)\]", inner)
         if eq_strs:
-            sym_obj: Any = [_sympy_parse_piece(es) for es in eq_strs]
+            sym_obj: Any = [_sympy_parse_piece(es, env=env) for es in eq_strs]
             is_system = True
         else:
-            sym_obj = _sympy_parse_piece(lhs)
+            sym_obj = _sympy_parse_piece(lhs, env=env)
     else:
-        sym_obj = _sympy_parse_piece(lhs)
+        sym_obj = _sympy_parse_piece(lhs, env=env)
 
     # Separate substitute/assume steps so substitute runs before solve and assume filters solutions
     subs_map: dict[sp.Symbol, sp.Basic] = {}
@@ -2067,12 +2160,17 @@ def _eval_symbolic_full(
                             if isinstance(rv_i, sp.Symbol):
                                 rv_str = str(rv_i)
                                 pat_i = re.compile(rf"^{re.escape(pn_i)}__idx_(\d+)_(\d+)$")
+                                pat1_i = re.compile(rf"^{re.escape(pn_i)}__idx_(\d+)$")
                                 for elem_i in sym_expr_i:
                                     if isinstance(elem_i, sp.Basic):
                                         for fs_i in elem_i.free_symbols:
                                             m_i = pat_i.match(str(fs_i))
                                             if m_i:
                                                 arg_map_i[fs_i] = sp.Symbol(f"{rv_str}__idx_{m_i.group(1)}_{m_i.group(2)}")
+                                            else:
+                                                m1_i = pat1_i.match(str(fs_i))
+                                                if m1_i:
+                                                    arg_map_i[fs_i] = sp.Symbol(f"{rv_str}__idx_{m1_i.group(1)}")
                         picked = sym_expr_i[idx_pos].subs(arg_map_i)
                         idx_repl[icall] = picked
             if idx_repl:
@@ -2081,6 +2179,41 @@ def _eval_symbolic_full(
         if not undefs:
             return expr_s
         repl: dict[Any, Any] = {}
+        def _build_sym_arg_map(pnames_list: list[str], rvals_list: list[Any], body_free: set[sp.Symbol]) -> dict[Any, Any]:
+            amap: dict[Any, Any] = {}
+            for pn, rv in zip(pnames_list, rvals_list):
+                amap[sp.Symbol(pn)] = rv
+                if isinstance(rv, sp.MatrixBase):
+                    flat_rv = list(rv)
+                    pat2_m = re.compile(rf"^{re.escape(pn)}__idx_(\d+)_(\d+)$")
+                    pat1_m = re.compile(rf"^{re.escape(pn)}__idx_(\d+)$")
+                    for fs_m in body_free:
+                        m2 = pat2_m.match(str(fs_m))
+                        if m2:
+                            ri_m = int(m2.group(1)) - cur_origin_s
+                            ci_m = int(m2.group(2)) - cur_origin_s
+                            if 0 <= ri_m < rv.rows and 0 <= ci_m < rv.cols:
+                                amap[fs_m] = rv[ri_m, ci_m]
+                        else:
+                            m1 = pat1_m.match(str(fs_m))
+                            if m1:
+                                ri_m = int(m1.group(1)) - cur_origin_s
+                                if 0 <= ri_m < len(flat_rv):
+                                    amap[fs_m] = flat_rv[ri_m]
+                elif isinstance(rv, sp.Symbol):
+                    rv_s = str(rv)
+                    pat2_s = re.compile(rf"^{re.escape(pn)}__idx_(\d+)_(\d+)$")
+                    pat1_s = re.compile(rf"^{re.escape(pn)}__idx_(\d+)$")
+                    for fs_m in body_free:
+                        m2 = pat2_s.match(str(fs_m))
+                        if m2:
+                            amap[fs_m] = sp.Symbol(f"{rv_s}__idx_{m2.group(1)}_{m2.group(2)}")
+                        else:
+                            m1 = pat1_s.match(str(fs_m))
+                            if m1:
+                                amap[fs_m] = sp.Symbol(f"{rv_s}__idx_{m1.group(1)}")
+            return amap
+
         for ucall in undefs:
             fn_name_u = str(ucall.func)
             if fn_name_u == "__om_sym_idx__":
@@ -2093,7 +2226,7 @@ def _eval_symbolic_full(
             sym_params_u = getattr(fn_obj, "_om_sym_params", None)
             if isinstance(sym_expr_u, sp.Basic) and sym_params_u and len(resolved_args) == len(sym_params_u):
                 try:
-                    arg_map = {sp.Symbol(pn): rv for pn, rv in zip(sym_params_u, resolved_args)}
+                    arg_map = _build_sym_arg_map(sym_params_u, resolved_args, sym_expr_u.free_symbols)
                     repl[ucall] = sym_expr_u.subs(arg_map)
                     continue
                 except Exception:
@@ -2105,9 +2238,10 @@ def _eval_symbolic_full(
             if len(resolved_args) != len(pnames_u):
                 continue
             try:
-                body_sym = _sympy_parse_piece(body_u)
+                body_sym = _sympy_parse_piece(body_u, env=env)
                 body_sym = _expand_user_fns_sym(body_sym, depth + 1)
-                arg_map = {sp.Symbol(pn): rv for pn, rv in zip(pnames_u, resolved_args)}
+                body_free = body_sym.free_symbols if isinstance(body_sym, sp.Basic) else set()
+                arg_map = _build_sym_arg_map(pnames_u, resolved_args, body_free)
                 repl[ucall] = body_sym.subs(arg_map)
             except Exception:
                 # Retry with direct token substitution for bodies whose parse depends on literal args (e.g. diff order `n`)
@@ -2116,7 +2250,7 @@ def _eval_symbolic_full(
                     for pn, rv in zip(pnames_u, resolved_args):
                         av_str = str(rv) if isinstance(rv, (sp.Integer,)) else f"({rv})"
                         sub_body = re.sub(rf"\b{re.escape(pn)}\b", av_str, sub_body)
-                    body_sym = _sympy_parse_piece(sub_body)
+                    body_sym = _sympy_parse_piece(sub_body, env=env)
                     repl[ucall] = _expand_user_fns_sym(body_sym, depth + 1)
                 except Exception:
                     continue
@@ -2180,7 +2314,12 @@ def _eval_symbolic_full(
                 target_syms = [sp.Symbol(a) for a in op_args] if op_args else sorted(free_syms - set(env_subs.keys()), key=str)
                 eqs_sub = [eq.subs(env_subs) for eq in res] if env_subs else res
                 sol = sp.solve(eqs_sub, target_syms, dict=True, simplify=False, check=False)
-                res = sol[0] if isinstance(sol, list) and sol else sol
+                if isinstance(sol, list) and len(sol) == 1:
+                    res = sol[0]
+                elif isinstance(sol, list) and len(sol) > 1:
+                    res = [[s_d.get(ts) for ts in target_syms] for s_d in sol]
+                else:
+                    res = sol
             else:
                 var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
                 eq_sub = res.subs(env_subs) if env_subs else res
@@ -2295,6 +2434,29 @@ def _eval_symbolic_full(
             num_val = float(c.real) if abs(c.imag) < 1e-10 else c
         except Exception:
             pass
+    elif isinstance(res, list) and res and isinstance(res[0], list):
+        # Multi-solution system matrix [[x1, y1], [x2, y2], ...]
+        mat_rows: list[list[Any]] = []
+        ok_mat = True
+        for row_sol in res:
+            r_vals: list[Any] = []
+            for item in row_sol:
+                if isinstance(item, sp.Basic) and not item.free_symbols:
+                    try:
+                        c = complex(item.evalf(float_prec or 15))
+                        r_vals.append(float(c.real) if abs(c.imag) < 1e-9 else c)
+                    except Exception:
+                        ok_mat = False
+                        break
+                else:
+                    ok_mat = False
+                    break
+            if not ok_mat:
+                break
+            mat_rows.append(r_vals)
+        if ok_mat and mat_rows:
+            has_c = any(isinstance(v, complex) for r_ in mat_rows for v in r_)
+            num_val = np.array(mat_rows, dtype=complex if has_c else float)
     elif isinstance(res, list) and res:
         # Pick real numeric solutions (respecting optional `assume` constraints)
         num_sols: list[float] = []
@@ -2910,6 +3072,17 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
 
                         def _make_sym_fn(expr_obj: Any, p_names: list[str]):
                             p_syms = [sp.Symbol(p) for p in p_names]
+                            # Pre-compile fast numeric callable via sp.lambdify for scalar/complex symbolic functions
+                            _fast_lam = None
+                            if (
+                                isinstance(expr_obj, sp.Basic)
+                                and not expr_obj.has(sp.Heaviside)
+                                and expr_obj.free_symbols.issubset(set(p_syms))
+                            ):
+                                try:
+                                    _fast_lam = sp.lambdify(p_syms, expr_obj, modules=[{"Abs": abs}, "cmath", "numpy"])
+                                except Exception:
+                                    _fast_lam = None
 
                             def _eval_one_sym(item_obj: sp.Basic, sub_d: dict[sp.Symbol, Any]) -> Any:
                                 ev_s = item_obj.subs(sub_d)
@@ -2922,6 +3095,19 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 return float(c.real) if abs(c.imag) < 1e-10 else c
 
                             def _sym_callable(*call_args: Any) -> Any:
+                                if _fast_lam is not None and len(call_args) == len(p_syms):
+                                    if all(
+                                        isinstance(a, (int, float, complex, np.number))
+                                        and not isinstance(a, bool)
+                                        for a in call_args
+                                    ):
+                                        try:
+                                            v_fast = _fast_lam(*call_args)
+                                            if isinstance(v_fast, (complex, np.complexfloating)):
+                                                return float(v_fast.real) if abs(float(v_fast.imag)) < 1e-10 else complex(v_fast)
+                                            return float(v_fast)
+                                        except Exception:
+                                            pass
                                 sub_d: dict[sp.Symbol, Any] = {}
                                 free_all: set[sp.Symbol] = set()
                                 if isinstance(expr_obj, list):
@@ -2935,7 +3121,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     raw_av = av.magnitude if isinstance(av, pint.Quantity) else av
                                     if isinstance(raw_av, np.ndarray):
                                         idx_pat = re.compile(rf"^{re.escape(pn_s)}__idx_(\d+)_(\d+)$")
-                                        has_idx_ref = any(idx_pat.match(str(fs)) for fs in free_all)
+                                        idx1_pat = re.compile(rf"^{re.escape(pn_s)}__idx_(\d+)$")
+                                        has_idx_ref = any(idx_pat.match(str(fs)) or idx1_pat.match(str(fs)) for fs in free_all)
                                         if not has_idx_ref:
                                             if ps in free_all and (raw_av.ndim == 1 or (raw_av.ndim == 2 and 1 in raw_av.shape)):
                                                 # Elementwise evaluation for 1D/column vector inputs (e.g. `Fp(nx)`)
@@ -2950,12 +3137,22 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 )
                                                 return out_arr.reshape(raw_av.shape)
                                             continue
+                                        flat_av = raw_av.ravel()
                                         for fs in free_all:
                                             m_idx = idx_pat.match(str(fs))
                                             if m_idx:
                                                 ri = int(m_idx.group(1)) - cur_origin
                                                 ci = int(m_idx.group(2)) - cur_origin
                                                 sub_d[fs] = sp.Float(float(raw_av[ri, ci]))
+                                            else:
+                                                m_idx1 = idx1_pat.match(str(fs))
+                                                if m_idx1:
+                                                    ri = int(m_idx1.group(1)) - cur_origin
+                                                    el_v = flat_av[ri]
+                                                    if isinstance(el_v, (complex, np.complexfloating)):
+                                                        sub_d[fs] = sp.Float(float(el_v.real)) + sp.I * sp.Float(float(el_v.imag))
+                                                    else:
+                                                        sub_d[fs] = sp.Float(float(el_v))
                                     elif isinstance(av, pint.Quantity):
                                         sub_d[ps] = sp.Float(float(av.to_base_units().magnitude))
                                     elif isinstance(av, complex):
@@ -2986,9 +3183,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             )
                             out_val, out_disp, out_unit = jval, disp, u_short
                         else:
-                            out_val = sym_num
-                            out_disp = _format_scalar(float(sym_num), precision) if isinstance(sym_num, (int, float)) else str(sym_num)
+                            out_val = sym_num.tolist() if isinstance(sym_num, np.ndarray) else sym_num
+                            out_disp = _format_scalar(float(sym_num), precision) if isinstance(sym_num, (int, float)) else str(out_val)
                         if lhs_assign and "[" not in lhs_assign and "(" not in lhs_assign:
+                            if isinstance(stored_v, list):
+                                stored_v = np.array(stored_v)
                             env[lhs_assign] = stored_v
                             defined_vars.add(lhs_assign)
                     region.result = EvalResult(

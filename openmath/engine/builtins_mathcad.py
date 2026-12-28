@@ -536,7 +536,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         else:
             arr = np.asarray(raw, dtype=float)
         vals = np.linalg.eigvals(arr)
-        order = np.argsort(-np.abs(vals))
+        order = np.lexsort((-np.abs(vals), -np.real(vals)))
         vals = vals[order]
         if np.all(np.abs(np.imag(vals)) < 1e-10):
             vals = np.real(vals)
@@ -548,7 +548,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             vals, vecs = np.linalg.eig(arr.T)
         else:
             vals, vecs = np.linalg.eig(arr)
-        order = np.argsort(-np.abs(vals))
+        order = np.lexsort((-np.abs(vals), -np.real(vals)))
         vecs = vecs[:, order]
         # Canonical sign: largest-magnitude component positive (matches LAPACK/Mathcad Prime)
         for c in range(vecs.shape[1]):
@@ -1075,17 +1075,43 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.array([[float(pos + origin), z_max]], dtype=float)
 
     # --- Signal processing (FFT) ---
+    # Mathcad conventions:
+    # - cfft/icfft (lowercase): 1/sqrt(N) unitary scaling
+    # - CFFT/ICFFT (uppercase): 1/N signal-processing scaling
+    # - fft/ifft (lowercase): real 1/sqrt(N), FFT/IFFT (uppercase): real 1/N
     def cfft(v: Any) -> np.ndarray:
-        return np.fft.fft(np.asarray(_mag(v), dtype=complex))
+        arr = np.asarray(_mag(v), dtype=complex).ravel()
+        return np.fft.fft(arr) / math.sqrt(max(1, arr.size))
 
     def icfft(v: Any) -> np.ndarray:
-        return np.fft.ifft(np.asarray(_mag(v), dtype=complex))
+        arr = np.asarray(_mag(v), dtype=complex).ravel()
+        return np.fft.ifft(arr) * math.sqrt(max(1, arr.size))
+
+    def CFFT_fn(v: Any) -> np.ndarray:
+        arr = np.asarray(_mag(v), dtype=complex).ravel()
+        return np.fft.fft(arr) / max(1, arr.size)
+
+    def ICFFT_fn(v: Any) -> np.ndarray:
+        arr = np.asarray(_mag(v), dtype=complex).ravel()
+        return np.fft.ifft(arr) * max(1, arr.size)
 
     def fft_fn(v: Any) -> np.ndarray:
-        return np.fft.rfft(np.asarray(_mag(v), dtype=float))
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        return np.fft.rfft(arr) / math.sqrt(max(1, arr.size))
 
     def ifft_fn(v: Any) -> np.ndarray:
-        return np.fft.irfft(np.asarray(_mag(v), dtype=complex))
+        arr = np.asarray(_mag(v), dtype=complex).ravel()
+        n_out = max(1, 2 * (arr.size - 1))
+        return np.fft.irfft(arr) * math.sqrt(n_out)
+
+    def FFT_fn(v: Any) -> np.ndarray:
+        arr = np.asarray(_mag(v), dtype=float).ravel()
+        return np.fft.rfft(arr) / max(1, arr.size)
+
+    def IFFT_fn(v: Any) -> np.ndarray:
+        arr = np.asarray(_mag(v), dtype=complex).ravel()
+        n_out = max(1, 2 * (arr.size - 1))
+        return np.fft.irfft(arr) * n_out
 
     def factorial(n: Any) -> int:
         return math.factorial(int(round(float(_strip_dimless(n)))))
@@ -1417,6 +1443,13 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         rng = np.random.default_rng(42)
         return rng.standard_t(float(_strip_dimless(df)), size=int(_strip_dimless(m)))
 
+    def hist_fn(intvls: Any, data: Any) -> np.ndarray:
+        """Mathcad hist(intvls, data): returns a 1-column vector of bin counts."""
+        arr = np.asarray(_mag(data), dtype=float).ravel()
+        bins = int(_strip_dimless(intvls)) if np.isscalar(_mag(intvls)) else np.asarray(_mag(intvls), dtype=float).ravel()
+        counts, _edges = np.histogram(arr, bins=bins)
+        return counts.astype(float).reshape(-1, 1)
+
     def histogram_fn(intvls: Any, data: Any) -> np.ndarray:
         arr = np.asarray(_mag(data), dtype=float).ravel()
         bins = int(_strip_dimless(intvls)) if np.isscalar(_mag(intvls)) else np.asarray(_mag(intvls), dtype=float).ravel()
@@ -1571,6 +1604,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "diag": diag_fn,
         "tr": tr_fn,
         "sum_vec": sum_vec,
+        "vectorSum": sum_vec,
         "xor": xor_fn,
         "elementOf": element_of,
         "logspace": logspace_fn,
@@ -1630,6 +1664,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "qchisq": lambda q, d: float(sp_stats.chi2.ppf(float(_strip_dimless(q)), df=float(_strip_dimless(d)))),
         "dF": lambda x, d1, d2: float(sp_stats.f.pdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
         "pf": lambda x, d1, d2: float(sp_stats.f.cdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
+        "pF": lambda x, d1, d2: float(sp_stats.f.cdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
         "qF": lambda q, d1, d2: float(sp_stats.f.ppf(float(_strip_dimless(q)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
         "dunif": lambda x, a, b: float(sp_stats.uniform.pdf(float(_strip_dimless(x)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
         "punif": lambda x, a, b: float(sp_stats.uniform.cdf(float(_strip_dimless(x)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
@@ -1665,7 +1700,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "arg": arg,
         "conj": conj,
         "conjugate": conj,
-        "hist": histogram_fn,
+        "hist": hist_fn,
         "time": lambda x=0: 0.0,
         "rnd": rnd_fn,
         "Seed": lambda x=1: 0,
@@ -1813,13 +1848,13 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "qnorm": qnorm,
         "rnorm": rnorm,
         "fft": fft_fn,
-        "FFT": fft_fn,
+        "FFT": FFT_fn,
         "ifft": ifft_fn,
-        "IFFT": ifft_fn,
+        "IFFT": IFFT_fn,
         "cfft": cfft,
-        "CFFT": cfft,
+        "CFFT": CFFT_fn,
         "icfft": icfft,
-        "ICFFT": icfft,
+        "ICFFT": ICFFT_fn,
         "qr": qr_fn,
         "QR": qr_tuple_fn,
         "lu": lu_fn,
