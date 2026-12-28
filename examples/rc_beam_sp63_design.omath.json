@@ -314,7 +314,7 @@
       "x": 110,
       "y": 116,
       "width": 80,
-      "expression": "M_x(x) := q_tot * x * (L - x) / 2",
+      "expression": "M(x) := q_tot * x * (L - x) / 2",
       "operator": "define"
     },
     {
@@ -326,7 +326,7 @@
       "width": 165,
       "height": 78,
       "plot_title": "Эпюра изгибающего момента M(x) в ж/б балке",
-      "plot_exprs": ["M_x(x)"],
+      "plot_exprs": ["M(x)"],
       "plot_var": "x",
       "x_min": "0 m",
       "x_max": "L",

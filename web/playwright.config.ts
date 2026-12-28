@@ -6,6 +6,7 @@ export default defineConfig({
   retries: 1,
   use: {
     baseURL: process.env.OPENMATH_BASE_URL || "http://127.0.0.1:8012",
+    channel: process.env.OPENMATH_PW_CHANNEL || undefined,
     viewport: { width: 1440, height: 900 },
     headless: true,
   },

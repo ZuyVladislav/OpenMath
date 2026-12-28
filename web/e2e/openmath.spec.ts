@@ -3711,6 +3711,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(page.locator(".om-title-input")).toHaveValue(/Расчет стальной балки/i, {
       timeout: 15_000,
     });
+    await expect(page.getByTestId("app-version-badge")).toHaveText(/^v0\.7\.\d+$/);
     await expect(page.locator(".om-res-tex", { hasText: "35.44" }).first()).toBeVisible({
       timeout: 10_000,
     });

@@ -74,6 +74,7 @@ import {
   downloadSignedPdf,
   evaluateWorksheet,
   fetchInitialFile,
+  fetchServerVersion,
   importCsvFile,
   importIpynbFile,
   importMatlabFile,
@@ -321,6 +322,7 @@ export const App: React.FC = () => {
   const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
   const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
+  const [appVersion, setAppVersion] = useState<string>("0.7.2");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
@@ -599,6 +601,11 @@ export const App: React.FC = () => {
 
   // Load initial double-clicked .mcdx file OR check crash recovery OR load first engineering example
   useEffect(() => {
+    fetchServerVersion()
+      .then((v) => {
+        if (v) setAppVersion(v);
+      })
+      .catch(() => {});
     (async () => {
       try {
         const list = await listExamples();
@@ -3147,6 +3154,13 @@ export const App: React.FC = () => {
         <div className="om-ribbon-tabs">
           <div className="om-qat">
             <span className="om-logo" title="OpenMath">∑</span>
+            <span
+              className="om-app-ver"
+              data-testid="app-version-badge"
+              title={`OpenMath Studio v${appVersion}`}
+            >
+              v{appVersion}
+            </span>
             <button
               type="button"
               className="om-qat-btn"
