@@ -405,6 +405,14 @@ def _ast_expr_to_latex(expr: str) -> str | None:
                 return rf"\sqrt{{{args[0]}}}"
             if fn == "abs" and len(args) == 1:
                 return rf"\left|{args[0]}\right|"
+            if fn in ("sum_vec", "vectorSum") and len(args) == 1:
+                return rf"\sum {args[0]}"
+            if fn == "prod_vec" and len(args) == 1:
+                return rf"\prod {args[0]}"
+            if fn == "mrange" and len(args) == 2:
+                return rf"{args[0]} \ldots {args[1]}"
+            if fn == "mrange" and len(args) == 3:
+                return rf"{args[0]}, {args[2]} \ldots {args[1]}"
             if fn == "if_cond":
                 return rf"\mathrm{{if}}\left({', '.join(args)}\right)"
             if fn == "matrix" and len(node.args) == 1 and isinstance(node.args[0], ast.List):
