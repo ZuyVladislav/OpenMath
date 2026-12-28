@@ -777,6 +777,12 @@ def _iter_regions(container: etree._Element, y_offset: float = 0.0) -> list[tupl
                         found.append((s_el, norm_top))
         else:
             found.append((reg, reg_top))
+            # Extract math sub-regions embedded inside text FlowDocument blocks (<text>/<regions>)
+            text_sub_regs = reg.xpath("./*[local-name()='text']/*[local-name()='regions']")
+            for ts_idx, ts_cont in enumerate(text_sub_regs):
+                sub_t = _iter_regions(ts_cont, y_offset=0.0)
+                for s_i, (s_el, s_top) in enumerate(sub_t):
+                    found.append((s_el, reg_top + 0.01 * (ts_idx * 100 + s_i + 1) + 0.0001 * s_top))
     return found
 
 

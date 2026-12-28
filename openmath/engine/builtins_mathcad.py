@@ -401,6 +401,43 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         coeffs, *_ = np.linalg.lstsq(A, ys, rcond=None)
         return np.asarray(coeffs, dtype=float)
 
+    def least_squares_fit_fn(vx: Any, vy: Any, F: Callable[..., Any], guess: Any, acc: Any = 1e-7, *_extra: Any) -> np.ndarray:
+        """Mathcad LeastSquaresFit(vx, vy, F, guess, [acc]): nonlinear least squares returning column vector of parameters."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        p0 = np.asarray(_mag(guess), dtype=float).ravel()
+        tol = max(1e-12, float(_strip_dimless(acc))) if acc is not None else 1e-7
+
+        def _residuals(params: np.ndarray) -> np.ndarray:
+            preds = []
+            p_vec = params.reshape(-1, 1) if (np.asarray(_mag(guess)).ndim == 2 and np.asarray(_mag(guess)).shape[1] == 1) else params
+            for x in xs:
+                try:
+                    val = F(float(x), p_vec)
+                except Exception:
+                    try:
+                        val = F(float(x), params)
+                    except TypeError:
+                        val = F(float(x), *params.tolist())
+                preds.append(float(np.asarray(_mag(val)).ravel()[0]))
+            return np.array(preds, dtype=float) - ys
+
+        res = sp_opt.least_squares(
+            _residuals,
+            p0,
+            method="lm" if len(xs) >= len(p0) else "trf",
+            xtol=tol,
+            ftol=tol,
+            gtol=tol,
+        )
+        return np.asarray(res.x, dtype=float).reshape(-1, 1)
+
+    def vec_fn(x: Any) -> np.ndarray:
+        """Convert a range/1D sequence into a Mathcad column vector (n, 1)."""
+        u = _unit_of(x)
+        arr = np.asarray(_mag(x), dtype=float).reshape(-1, 1)
+        return ureg.Quantity(arr, u) if u is not None else arr
+
     def genfit_fn(vx: Any, vy: Any, vg: Any, F: Callable[..., Any]) -> np.ndarray:
         """Mathcad genfit(vx, vy, vg, F): nonlinear Levenberg-Marquardt regression."""
         xs = np.asarray(_mag(vx), dtype=float).ravel()
@@ -1157,8 +1194,27 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def rank_fn(M: Any) -> int:
         return int(np.linalg.matrix_rank(np.asarray(_mag(M), dtype=float)))
 
-    def cholesky_fn(M: Any) -> np.ndarray:
-        return np.linalg.cholesky(np.asarray(_mag(M), dtype=float))
+    def cholesky_fn(M: Any, pivot: Any = None, upper: Any = None) -> np.ndarray:
+        arr = np.asarray(_mag(M), dtype=float)
+        if pivot is not None or upper is not None:
+            p_flag = int(round(float(_strip_dimless(pivot)))) if pivot is not None else 0
+            u_flag = int(round(float(_strip_dimless(upper)))) if upper is not None else 0
+            if p_flag == 0:
+                chol = np.linalg.cholesky(arr)
+                return chol if u_flag == 0 else chol.T
+            # Pivoted Cholesky via eigendecomposition fallback
+            vals, vecs = np.linalg.eigh(arr)
+            order = np.argsort(vals)[::-1]
+            vals = np.maximum(vals[order], 0.0)
+            vecs = vecs[:, order]
+            fac = vecs * np.sqrt(vals)
+            return fac if u_flag == 0 else fac.T
+        return np.linalg.cholesky(arr)
+
+    def si_units_of_fn(x: Any) -> Any:
+        if isinstance(x, pint.Quantity):
+            return ureg.Quantity(1.0, x.to_base_units().units)
+        return 1.0
 
     def geninv_fn(M: Any) -> np.ndarray:
         return np.linalg.pinv(np.asarray(_mag(M), dtype=float))
@@ -1313,6 +1369,18 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         P_mat, L_mat, U_mat = sp_linalg.lu(arr)
         return np.hstack([P_mat.T, L_mat, U_mat])
 
+    def lu_tuple_fn(M: Any) -> np.ndarray:
+        """Mathcad Prime LU(M): return 3-element vector of matrices [P, L, U]."""
+        from scipy import linalg as sp_linalg
+
+        arr = np.asarray(_mag(M), dtype=float)
+        P_mat, L_mat, U_mat = sp_linalg.lu(arr)
+        out = np.empty(3, dtype=object)
+        out[0] = P_mat.T
+        out[1] = L_mat
+        out[2] = U_mat
+        return out
+
     def _opt_direct(fn: Callable[..., Any], *guesses: Any, maximize: bool = False) -> Any:
         """Direct Mathcad Minimize(f, x1, ...) / Maximize(f, x1, ...) outside Solve Block."""
         sign = -1.0 if maximize else 1.0
@@ -1422,6 +1490,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "condi": condi_fn,
         "rank": rank_fn,
         "cholesky": cholesky_fn,
+        "Cholesky": cholesky_fn,
+        "SIUnitsOf": si_units_of_fn,
         "geninv": geninv_fn,
         "rref": rref_fn,
         "hlookup": hlookup_fn,
@@ -1452,7 +1522,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "pchisq": lambda x, d: float(sp_stats.chi2.cdf(float(_strip_dimless(x)), df=float(_strip_dimless(d)))),
         "qchisq": lambda q, d: float(sp_stats.chi2.ppf(float(_strip_dimless(q)), df=float(_strip_dimless(d)))),
         "dF": lambda x, d1, d2: float(sp_stats.f.pdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
-        "pF": lambda x, d1, d2: float(sp_stats.f.cdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
+        "pf": lambda x, d1, d2: float(sp_stats.f.cdf(float(_strip_dimless(x)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
         "qF": lambda q, d1, d2: float(sp_stats.f.ppf(float(_strip_dimless(q)), float(_strip_dimless(d1)), float(_strip_dimless(d2)))),
         "dunif": lambda x, a, b: float(sp_stats.uniform.pdf(float(_strip_dimless(x)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
         "punif": lambda x, a, b: float(sp_stats.uniform.cdf(float(_strip_dimless(x)), loc=float(_strip_dimless(a)), scale=float(_strip_dimless(b)) - float(_strip_dimless(a)))),
@@ -1548,6 +1618,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "pdesolve_wave": pdesolve_wave,
         "linfit": linfit_fn,
         "genfit": genfit_fn,
+        "LeastSquaresFit": least_squares_fit_fn,
+        "leastSquaresFit": least_squares_fit_fn,
+        "vec": vec_fn,
         "loess": loess_fn,
         "expfit": expfit_fn,
         "logfit": logfit_fn,
@@ -1643,7 +1716,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "qr": qr_fn,
         "QR": qr_fn,
         "lu": lu_fn,
-        "LU": lu_fn,
+        "LU": lu_tuple_fn,
         "Minimize": minimize_fn,
         "minimize": minimize_fn,
         "Maximize": maximize_fn,
