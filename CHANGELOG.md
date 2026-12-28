@@ -4,6 +4,24 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.0] - 2026-12-28
+
+### Added
+- First-pass evaluation of Mathcad global definitions (`<ml:globalDefine>` / `≡`) via `operator = "global_define"` (with `docs/OPENAPI.json` synchronized).
+- Mathcad Prime built-ins `str2vec` and `vec2str`.
+- Imperial/SI aliases `lbm -> lb` and `gm -> g` in `openmath/units.py`.
+
+### Fixed
+- Spec-accurate Mathcad Prime `polyfitc(vx, vy, deg)` returning a `(deg+2, 3)` headered table with coefficient `a_k` at `[k+1, 1]` and physical units `y_unit / x_unit^k` (converting offset temperatures to Kelvin).
+- Support applying offset temperature units (`degF`, `degC`) to `np.ndarray` vectors/matrices (`matrix(...) * degF`).
+- Support mixed `object`-arrays containing strings and `pint.Quantity` values in `match()`.
+- Support Mathcad legacy/smart vector indexing `V(i)` on non-callable `np.ndarray` / `Quantity[ndarray]`.
+- Generalize 1D range assignment LHS/token regexes to Unicode identifiers (`[^\W\d_]\w*`) and unwrap 1-element array indices/values before casting.
+- Handle 0-D scalar accumulators in `_om_prog_setrow`.
+- Preserve physical units in `Floor(x, y)` and `Ceil(x, y)`.
+- Support implicit chained `substitute` pairs after `->` and guard `sp.solve` against `BooleanTrue`/`BooleanFalse` results.
+- Preserve full-row section headers (e.g. `Решение:`) below all preceding columns during two-column A4 reflow.
+
 ## [5.2.0] - 2026-12-28
 
 ### Fixed

@@ -1233,6 +1233,11 @@ export const App: React.FC = () => {
       let maxPageAfter = Math.max(minPages, ...worksheet.regions.map((r) => r.page || 1), 1);
       let changed = false;
 
+      // Track original vertical layout so section headers (e.g. "Решение:") that originally
+      // sat below ALL preceding blocks across columns stay below them after single-column reflow.
+      const origYById = new Map<string, number>();
+      for (const r of worksheet.regions) origYById.set(r.id, r.y);
+
       // Process pages dynamically (including newly created overflow pages) until stable
       for (let pNum = 1; pNum <= maxPageAfter + 2; pNum++) {
         const bottomLimit = getPageSafeBottomMm(psCur, pNum);
@@ -1240,6 +1245,32 @@ export const App: React.FC = () => {
           .filter((r) => (r.page || 1) === pNum && r.kind !== "area")
           .sort((a, b) => a.y - b.y || a.x - b.x);
         if (items.length === 0) continue;
+
+        // Identify full-row section barriers on this page: blocks that originally sat strictly below
+        // the bottom edge of every preceding block on the same page (across all columns).
+        const barrierIds = new Set<string>();
+        for (let i = 1; i < items.length; i++) {
+          const cand = items[i];
+          if (cand.kind !== "text") continue;
+          const candOrigY = origYById.get(cand.id) ?? cand.y;
+          let satBelowAll = true;
+          let hasDifferentCol = false;
+          for (let k = 0; k < i; k++) {
+            const prev = items[k];
+            const prevOrigY = origYById.get(prev.id) ?? prev.y;
+            const prevH = Math.max(heightsMmById.get(prev.id) ?? 0, silent ? 0 : estimateRegionHeightMm(prev));
+            if (prevOrigY + prevH > candOrigY + 0.5) {
+              satBelowAll = false;
+              break;
+            }
+            const prevW = widthsMmById.get(prev.id) ?? prev.width;
+            const candW = widthsMmById.get(cand.id) ?? cand.width;
+            const horizOverlap = prev.x < cand.x + candW - 0.8 && prev.x + prevW - 0.8 > cand.x;
+            if (!horizOverlap) hasDifferentCol = true;
+          }
+          if (satBelowAll && hasDifferentCol) barrierIds.add(cand.id);
+        }
+
         for (let i = 0; i < items.length; i++) {
           const upper = updatedMap.get(items[i].id)!;
           if ((upper.page || 1) !== pNum) continue;
@@ -1252,7 +1283,9 @@ export const App: React.FC = () => {
             const wLower = widthsMmById.get(lower.id) ?? lower.width;
             const horizOverlap =
               upper.x < lower.x + wLower - 0.8 && upper.x + wUpper - 0.8 > lower.x;
-            if (horizOverlap && lower.y < upperBottom - 0.2) {
+            const isSectionBarrier =
+              barrierIds.has(lower.id) && (origYById.get(upper.id) ?? upper.y) < (origYById.get(lower.id) ?? lower.y) - 0.5;
+            if ((horizOverlap || isSectionBarrier) && lower.y < upperBottom - 0.2) {
               const hLower = Math.max(heightsMmById.get(lower.id) ?? 0, silent ? 0 : estimateRegionHeightMm(lower));
               const nextY = roundMm(upperBottom);
               if (nextY + hLower > bottomLimit) {
