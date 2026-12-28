@@ -199,7 +199,17 @@ def _matrix_fn(*args):
         r_cnt = int(round(float(_strip_if_dimensionless(args[0]))))
         c_cnt = int(round(float(_strip_if_dimensionless(args[1]))))
         fn = args[2]
-        rows = [[float(_strip_if_dimensionless(fn(r, c))) for c in range(c_cnt)] for r in range(r_cnt)]
+        t0_mat = time.monotonic()
+        active_dl = get_active_deadline()
+        mat_dl = min(t0_mat + 4.0, active_dl) if active_dl is not None else (t0_mat + 4.0)
+        rows = []
+        for r in range(r_cnt):
+            row_vals = []
+            for c in range(c_cnt):
+                if time.monotonic() > mat_dl:
+                    raise RuntimeError("matrix(rows, cols, fn) exceeded time budget")
+                row_vals.append(float(_strip_if_dimensionless(fn(r, c))))
+            rows.append(row_vals)
         return np.array(rows, dtype=float)
     data = args[0]
     if isinstance(data, list) and data and isinstance(data[0], list):
@@ -1073,6 +1083,8 @@ def _eval_calculus_calls(
             active_dl = get_active_deadline()
             if active_dl is not None:
                 int_deadline = min(int_deadline, active_dl) if int_deadline is not None else active_dl
+            if int_deadline is not None and t0_quad > int_deadline:
+                raise RuntimeError("Numerical integral exceeded worksheet time budget")
             le_int = dict(env)
 
             # Fast vectorized 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for finite smooth integrals
@@ -1146,7 +1158,8 @@ def _eval_calculus_calls(
                     from openmath.engine.program import _ACTIVE_DEADLINE as _OM_PROG_DL
 
                     prog_dl = _OM_PROG_DL.get()
-                    if prog_dl is not None and time.monotonic() > prog_dl:
+                    now_to = time.monotonic()
+                    if (prog_dl is not None and now_to > prog_dl) or (int_deadline is not None and now_to > int_deadline):
                         raise RuntimeError("Program/integral execution exceeded time budget")
                     # Fast bounded composite Simpson fallback for strongly oscillatory integrands
                     n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
@@ -1269,8 +1282,11 @@ def _eval_calculus_calls(
                 a_num = float(a_val.to(x_unit).magnitude) if (x_unit is not None and isinstance(a_val, pint.Quantity)) else float(a_val)
                 b_num = float(b_val.to(x_unit).magnitude) if (x_unit is not None and isinstance(b_val, pint.Quantity)) else float(b_val)
                 le_r = dict(env)
+                root_dl = get_active_deadline()
 
                 def _f_root(xv: float) -> float:
+                    if root_dl is not None and time.monotonic() > root_dl:
+                        raise RuntimeError("root() exceeded worksheet time budget")
                     le_r[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
                     yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
                     if isinstance(yv, pint.Quantity):
@@ -1612,6 +1628,27 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                             sign_r = -1.0 if (num_est % 2 == 1) else 1.0
                             mag_r = sign_r * (abs(float(l_raw)) ** r_f)
                             return ureg.Quantity(mag_r, left.units ** r_f) if l_is_q else mag_r
+                if (
+                    l_is_q
+                    and isinstance(right, (int, float, np.floating))
+                    and not isinstance(right, bool)
+                    and not float(right).is_integer()
+                ):
+                    r_f = float(right)
+                    base_q = left.to_base_units()
+                    res_q = base_q ** r_f
+                    # Snap near-integer unit exponents (e.g. (m^-29)^(1/29) -> m^-1) to exact ints
+                    try:
+                        cleaned_u = ureg.Unit("dimensionless")
+                        for u_key, u_exp in res_q._units.items():
+                            near_i = round(u_exp)
+                            exp_clean = int(near_i) if abs(u_exp - near_i) < 1e-8 else u_exp
+                            if exp_clean != 0:
+                                cleaned_u = cleaned_u * (ureg.Unit(u_key) ** exp_clean)
+                        res_q = ureg.Quantity(res_q.magnitude, cleaned_u)
+                    except Exception:
+                        pass
+                    return res_q
                 return left ** right
             raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
         if isinstance(node, ast.Compare):
@@ -2568,7 +2605,7 @@ def _format_value(
                     fmag = float(ratio)
                     disp = _format_scalar(fmag, precision)
                     val_tex = _scalar_to_latex(fmag, precision)
-                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
                     return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
                 if val.dimensionless and isinstance(scale_q, (int, float, np.number)) and not isinstance(scale_q, bool):
                     sv = float(scale_q)
@@ -2576,7 +2613,7 @@ def _format_value(
                         fmag = float(val.to(get_ureg().dimensionless).magnitude) / sv
                         disp = _format_scalar(fmag, precision)
                         val_tex = _scalar_to_latex(fmag, precision)
-                        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
                         return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
             except Exception:
                 pass
@@ -2601,7 +2638,7 @@ def _format_value(
         disp = _format_scalar(fmag, precision)
         val_tex = _scalar_to_latex(fmag, precision)
         full_tex = f"{val_tex}\\,{u_tex}" if u_tex else val_tex
-        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
         return jval, disp, u_short, full_tex
 
     if isinstance(val, complex):
@@ -2683,7 +2720,7 @@ def _format_value(
                 fmag = float(q_ang.magnitude)
                 disp = _format_scalar(fmag, precision)
                 u_short = format_unit_short(q_ang.units)
-                jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
                 return jval, disp, u_short, f"{_scalar_to_latex(fmag, precision)}\\,{unit_to_latex(q_ang.units)}"
             except Exception:
                 pass
@@ -2700,7 +2737,7 @@ def _format_value(
                     fmag = fval / scale_v
                     disp = _format_scalar(fmag, precision)
                     val_tex = _scalar_to_latex(fmag, precision)
-                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1e-4)) else round(fmag, max(precision + 2, 6))
+                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
                     return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
             except Exception:
                 pass
@@ -3411,19 +3448,24 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                         pass
 
                                 le = dict(env)
+                                arr_was_callable = callable(existing)
                                 # Maintain a live array view inside `le[arr_name]` so recurrent assignments
-                                # like `y[i + 1] := 2 * y[i]` immediately see previously computed elements.
+                                # like `y[i + 1] := 2 * y[i]` immediately see previously computed elements,
+                                # while preserving callable `env[arr_name]` for `F[i] := F(x[i])`.
                                 live_arr: list[Any] = []
-                                if buf:
+                                if buf and not arr_was_callable:
                                     live_arr = [buf.get(k, 0.0) for k in range(max(buf.keys()) + 1)]
                                     le[arr_name] = np.array(
                                         [float(x.magnitude) if isinstance(x, pint.Quantity) else x for x in live_arr],
                                         dtype=object if any(isinstance(x, (str, np.ndarray, list, pint.Quantity)) for x in live_arr) else float,
                                     )
                                 t0_rng1 = time.monotonic()
+                                active_dl1 = get_active_deadline()
+                                rng1_dl = min(t0_rng1 + 4.0, active_dl1) if active_dl1 is not None else (t0_rng1 + 4.0)
+                                le["_om_int_deadline"] = rng1_dl
                                 for r_idx1, iv in enumerate(rng):
-                                    if (r_idx1 & 31) == 0 and (time.monotonic() - t0_rng1) > 5.0:
-                                        raise RuntimeError("1D range assignment exceeded 5.0s time budget")
+                                    if time.monotonic() > rng1_dl:
+                                        raise RuntimeError("1D range assignment exceeded time budget")
                                     le[ivar] = int(round(float(iv)))
                                     pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
                                     val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
@@ -3444,7 +3486,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     elif isinstance(val_i, (np.ndarray, list)):
                                         has_nested = True
                                     buf[pos] = val_i
-                                    if pos >= 0:
+                                    if pos >= 0 and not arr_was_callable:
                                         while len(live_arr) <= pos:
                                             live_arr.append(0.0)
                                         live_arr[pos] = val_i
@@ -3550,8 +3592,13 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     live_mat[er, ec] = float(ev_val.to(common_u).magnitude) if (common_u is not None and isinstance(ev_val, pint.Quantity)) else float(ev_val)
 
                                 le2 = dict(env)
-                                le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
+                                arr2_was_callable = callable(existing)
+                                if not arr2_was_callable:
+                                    le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
                                 t0_rng2 = time.monotonic()
+                                active_dl2 = get_active_deadline()
+                                rng2_dl = min(t0_rng2 + 4.0, active_dl2) if active_dl2 is not None else (t0_rng2 + 4.0)
+                                le2["_om_int_deadline"] = rng2_dl
                                 r_cnt2 = 0
                                 gram_done = False
                                 # Separable 2D Gram-matrix fast path: M[i, j] := integrate(f(t, i) * g(t, j), t, a, b)
@@ -3662,14 +3709,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     # Same range variable in both indices (e.g. diagonal `M[n, n] := 3*n + 0.1`)
                                     for (v1, p1), (_, p2) in zip(coords_r, coords_c):
                                         r_cnt2 += 1
-                                        if (r_cnt2 & 31) == 0 and (time.monotonic() - t0_rng2) > 5.0:
-                                            raise RuntimeError("2D range assignment exceeded 5.0s time budget")
+                                        if time.monotonic() > rng2_dl:
+                                            raise RuntimeError("2D range assignment exceeded time budget")
                                         le2[iv1] = int(round(float(v1)))
                                         val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
                                         if isinstance(val_ij, pint.Quantity):
                                             if common_u is None:
                                                 common_u = val_ij.units
-                                                le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
+                                                if not arr2_was_callable:
+                                                    le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
                                             num_ij = float(val_ij.to(common_u).magnitude)
                                         else:
                                             num_ij = float(val_ij)
@@ -3681,15 +3729,16 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                             le2[iv1] = int(round(float(v1)))
                                         for v2, p2 in coords_c:
                                             r_cnt2 += 1
-                                            if (r_cnt2 & 31) == 0 and (time.monotonic() - t0_rng2) > 5.0:
-                                                raise RuntimeError("2D range assignment exceeded 5.0s time budget")
+                                            if time.monotonic() > rng2_dl:
+                                                raise RuntimeError("2D range assignment exceeded time budget")
                                             if iv2:
                                                 le2[iv2] = int(round(float(v2)))
                                             val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
                                             if isinstance(val_ij, pint.Quantity):
                                                 if common_u is None:
                                                     common_u = val_ij.units
-                                                    le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
+                                                    if not arr2_was_callable:
+                                                        le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
                                                 raw_ij = val_ij.to(common_u).magnitude
                                             else:
                                                 raw_ij = val_ij
@@ -3699,7 +3748,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 else:
                                                     if not np.iscomplexobj(live_mat):
                                                         live_mat = live_mat.astype(complex)
-                                                        le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
+                                                        if not arr2_was_callable:
+                                                            le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
                                                     num_ij = complex(raw_ij)
                                             else:
                                                 num_ij = float(raw_ij)

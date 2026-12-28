@@ -82,6 +82,21 @@ _XMCD_UNIT_NAME_MAP: dict[str, str] = {
     "lbf": "lbf",
     "kip": "kip",
     "kilogram_force": "kgf",
+    "ton_force": "tf",
+    "tonnef": "tf",
+    "tonf": "tf",
+    "pounds_per_sq_inch": "psi",
+    "pounds_per_cubic_inch": "lb/inch**3",
+    "pounds_per_cubic_foot": "lb/ft**3",
+    "kilograms_per_cubic_meter": "kg/m**3",
+    "meters_per_second": "m/s",
+    "meters_per_second_squared": "m/s**2",
+    "feet_per_second": "ft/s",
+    "newtons_per_meter": "N/m",
+    "kilonewtons_per_meter": "kN/m",
+    "ton_force_per_meter": "tf/m",
+    "angstrom": "angstrom",
+    "electron_volt": "eV",
     "pascal": "Pa",
     "kilopascal": "kPa",
     "megapascal": "MPa",
@@ -214,6 +229,53 @@ def _unwrap_provenance(el: etree._Element) -> etree._Element | None:
     return node
 
 
+_GREEK_VARIANT_MAP = str.maketrans({
+    "ϕ": "φ",
+    "ϵ": "ε",
+    "ϑ": "θ",
+    "ϖ": "π",
+    "ϱ": "ρ",
+    "ς": "σ",
+    "ϰ": "κ",
+    "µ": "μ",
+})
+
+_OP_SYMBOL_MAP: dict[str, str] = {
+    "|": "_bar_",
+    "+": "_plus_",
+    "-": "_minus_",
+    "*": "_star_",
+    "/": "_slash_",
+    "^": "_hat_",
+    "!": "_bang_",
+    "@": "_at_",
+    "#": "_hash_",
+    "$": "_dollar_",
+    "&": "_amp_",
+    "~": "_tilde_",
+    "=": "_eq_",
+    "<": "_lt_",
+    ">": "_gt_",
+    ":": "_col_",
+}
+
+
+def _sanitize_xmcd_id(name: str) -> str:
+    """Normalize Greek glyph variants and non-identifier operator tokens into valid Python identifiers."""
+    out = _sanitize_var_name(name.translate(_GREEK_VARIANT_MAP))
+    if any(ch in out for ch in ("-", "–", "—")) and out not in ("-",):
+        # Preserve pure operator names for operator-map encoding below when starting with operator symbols
+        if out[0].isalnum() or out[0] == "_":
+            out = re.sub(r"[-–—]+", "_", out).strip("_") or out
+    if "%" in out and out != "%":
+        out = out.replace("%", "_pct")
+    if out and out != "%" and not out.isidentifier():
+        enc = "".join(_OP_SYMBOL_MAP.get(ch, ch if (ch.isalnum() or ch == "_") else f"_u{ord(ch):x}_") for ch in out)
+        enc = re.sub(r"_+", "_", enc).strip("_")
+        out = f"_om_op_{enc}" if enc else "_om_op"
+    return out
+
+
 def _extract_id_xmcd(el: etree._Element, colliding_subs: set[str] | None = None) -> str:
     """Extract identifier name from a Mathcad 15 `<ml:id>` element."""
     sub_attr = (el.get("subscript") or "").strip()
@@ -243,6 +305,7 @@ def _extract_id_xmcd(el: etree._Element, colliding_subs: set[str] | None = None)
         u_norm = _normalize_unit_label(full_name)
         if (
             u_norm in _UNIT_WRAP_EXPLICIT
+            or u_norm == "g"
             or any(ch in u_norm for ch in ("/", "*", " ", "°", "-", "+"))
         ):
             return f'__om_unit__("{u_norm}")'
@@ -253,19 +316,14 @@ def _extract_id_xmcd(el: etree._Element, colliding_subs: set[str] | None = None)
         return "inf"
     if full_name == "%":
         return "%"
-    sanitized = _sanitize_var_name(full_name)
-    # Mathcad 15 permits hyphens and en/em-dashes inside variable names (`Кол-во`, `ИТ-бюджет`)
-    if any(ch in sanitized for ch in ("-", "–", "—")):
-        sanitized = re.sub(r"[-–—]+", "_", sanitized).strip("_") or sanitized
-    if "%" in sanitized and sanitized != "%":
-        sanitized = sanitized.replace("%", "_pct")
+    sanitized = _sanitize_xmcd_id(full_name)
     if (
         colliding_subs
         and (sub_attr or has_sub_child)
         and sanitized in colliding_subs
     ):
         if sub_attr:
-            return _sanitize_var_name(f"{base}__sub_{sub_attr}")
+            return _sanitize_xmcd_id(f"{base}__sub_{sub_attr}")
     return sanitized
 
 
@@ -492,6 +550,18 @@ def _parse_xmcd_ml_node(
     if tag == "keyword":
         return (el.text or "").strip()
 
+    if tag == "mixed":
+        whole_s, num_s, den_s = "0", "0", "1"
+        for ch in el:
+            ct = localname(ch.tag)
+            if ct == "whole" and len(ch):
+                whole_s = _parse_xmcd_ml_node(ch[0], colliding_subs).strip() or "0"
+            elif ct == "numerator" and len(ch):
+                num_s = _parse_xmcd_ml_node(ch[0], colliding_subs).strip() or "0"
+            elif ct == "denominator" and len(ch):
+                den_s = _parse_xmcd_ml_node(ch[0], colliding_subs).strip() or "1"
+        return f"(({whole_s}) + ({num_s}) / ({den_s}))"
+
     if tag == "matrix":
         try:
             rows = int(el.get("rows", "1"))
@@ -673,6 +743,8 @@ def _parse_xmcd_ml_node(
             return f"matrow({_parse_xmcd_ml_node(args[0], colliding_subs)}, {_parse_xmcd_ml_node(args[1], colliding_subs)})"
         if op_tag == "vectorize" and args:
             return f"vectorize({_parse_xmcd_ml_node(args[0], colliding_subs)})"
+        if op_tag == "vectorSum" and args:
+            return f"sum_vec({_parse_xmcd_ml_node(args[0], colliding_subs)})"
         if op_tag == "conjugate" and len(args) == 1:
             return f"conj({_parse_xmcd_ml_node(args[0], colliding_subs)})"
         if op_tag == "xor" and len(args) == 2:
@@ -757,22 +829,42 @@ def _parse_xmcd_ml_node(
                 return f"integrate({body_s}, {var_s}, {lo_s}, {hi_s})"
             return f"integrate({body_s}, {var_s})"
         if op_tag == "id":
-            fn_name = _extract_id_xmcd(op_el, colliding_subs)
+            raw_op_txt = "".join(op_el.itertext()).strip()
+            fixity = (el.get("fixity") or "").lower()
             arg_list: list[str] = []
             for a in args:
                 if localname(a.tag) == "sequence":
                     arg_list.extend(_parse_xmcd_ml_node(sub, colliding_subs) for sub in a)
                 else:
                     arg_list.append(_parse_xmcd_ml_node(a, colliding_subs))
+            if raw_op_txt in ("°C", "℃") and len(arg_list) == 1:
+                return f"((({arg_list[0]}) + 273.15) * K)"
+            if raw_op_txt in ("°F", "℉") and len(arg_list) == 1:
+                return f"((((({arg_list[0]}) - 32) * 5 / 9) + 273.15) * K)"
+            if raw_op_txt in ("*", "+", "-", "/") and len(arg_list) == 2:
+                return f"(({arg_list[0]}) {raw_op_txt} ({arg_list[1]}))"
+            fn_name = _extract_id_xmcd(op_el, colliding_subs)
             return f"{fn_name}({', '.join(arg_list)})"
         if op_tag == "apply":
-            fn_expr = _parse_xmcd_ml_node(op_el, colliding_subs)
             arg_list = []
             for a in args:
                 if localname(a.tag) == "sequence":
                     arg_list.extend(_parse_xmcd_ml_node(sub, colliding_subs) for sub in a)
                 else:
                     arg_list.append(_parse_xmcd_ml_node(a, colliding_subs))
+            # Mathcad 15 encodes `cos^2(x)` as `apply(apply(pow, cos, 2), x)` and `tan^-1(x)` as `atan(x)`
+            if len(op_el) == 3 and localname(op_el[0].tag) == "pow":
+                base_fn = _parse_xmcd_ml_node(op_el[1], colliding_subs).strip()
+                exp_s = _parse_xmcd_ml_node(op_el[2], colliding_subs).strip()
+                if base_fn and exp_s:
+                    _inv_trig = {
+                        "sin": "asin", "cos": "acos", "tan": "atan", "cot": "acot",
+                        "sinh": "asinh", "cosh": "acosh", "tanh": "atanh",
+                    }
+                    if exp_s in ("-1", "-(1)", "(-1)") and base_fn in _inv_trig:
+                        return f"{_inv_trig[base_fn]}({', '.join(arg_list)})"
+                    return f"(({base_fn}({', '.join(arg_list)}))**({exp_s}))"
+            fn_expr = _parse_xmcd_ml_node(op_el, colliding_subs)
             return f"({fn_expr})({', '.join(arg_list)})"
         rendered = ", ".join(_parse_xmcd_ml_node(a, colliding_subs) for a in args)
         return f"{op_tag}({rendered})"
@@ -881,6 +973,12 @@ def _parse_xmcd_program(
                         _emit_body(extra[1], cur_indent + 4)
                         sub_lines.extend(lines[before:])
                         del lines[before:]
+        elif tag in ("otherwise", "else") and ch:
+            sub_lines.append(f"{spad}else")
+            before = len(lines)
+            _emit_body(ch[0], cur_indent + 4)
+            sub_lines.extend(lines[before:])
+            del lines[before:]
         elif tag == "for" and len(ch) >= 3:
             sub_lines.append(
                 f"{spad}for {_parse_xmcd_ml_node(ch[0], colliding_subs)} in {_parse_xmcd_ml_node(ch[1], colliding_subs)}"
@@ -919,26 +1017,60 @@ def _parse_xmcd_program(
     return lines
 
 
-def _iter_xmcd_regions(container: etree._Element, y_offset: float = 0.0) -> list[tuple[etree._Element, float]]:
-    """Flatten `<region>` elements including those nested inside `<area>` sections."""
+def _iter_xmcd_regions(
+    container: etree._Element,
+    y_offset: float = 0.0,
+    y_scale: float = 1.0,
+) -> list[tuple[etree._Element, float]]:
+    """Flatten `<region>` elements including those nested inside `<area>` sections.
+
+    In Mathcad 15 XML, expanded areas (`is-collapsed="false"`) store absolute `top`
+    coordinates on child regions, whereas collapsed areas (`is-collapsed="true"`)
+    store area-local coordinates relative to the collapsed bar. Compressing collapsed
+    children into `[parent_top, parent_top + 1)` preserves their internal order strictly
+    at the area's document position without colliding with regions below the area.
+    """
     out: list[tuple[etree._Element, float]] = []
+
+    def _descend_area(area_el: etree._Element, anchor_top: float) -> None:
+        inner_regs = area_el.xpath("./*[local-name()='regions']")
+        target = inner_regs[0] if inner_regs else area_el
+        collapsed = (area_el.get("is-collapsed") or "").strip().lower() == "true"
+        if collapsed:
+            # Map local coordinates strictly into [anchor_top, anchor_top + 5) preserving row order
+            out.extend(_iter_xmcd_regions(target, anchor_top, y_scale * 1e-3))
+        else:
+            # Expanded area: check if children use absolute or relative coordinates
+            child_tops: list[float] = []
+            for ch in target:
+                if isinstance(ch.tag, str) and localname(ch.tag) == "region":
+                    try:
+                        child_tops.append(float(ch.get("top") or 0.0))
+                    except ValueError:
+                        pass
+            if child_tops and min(child_tops) >= max(0.0, anchor_top - 60.0):
+                out.extend(_iter_xmcd_regions(target, 0.0, y_scale))
+            else:
+                out.extend(_iter_xmcd_regions(target, anchor_top, y_scale * 1e-3))
+
     for child in container:
         if not isinstance(child.tag, str):
             continue
         ct = localname(child.tag)
+        if ct == "area":
+            _descend_area(child, y_offset)
+            continue
         if ct != "region":
             continue
         try:
             top_pt = float(child.get("top") or 0.0)
         except ValueError:
             top_pt = 0.0
-        eff_top = y_offset + top_pt
+        eff_top = y_offset + top_pt * y_scale
         area_els = child.xpath("./*[local-name()='area']")
         if area_els:
-            inner_regs = area_els[0].xpath("./*[local-name()='regions']")
-            if inner_regs:
-                out.extend(_iter_xmcd_regions(inner_regs[0], eff_top))
-                continue
+            _descend_area(area_els[0], eff_top)
+            continue
         out.append((child, eff_top))
     def _sort_key(pair: tuple[etree._Element, float]) -> tuple[float, float]:
         el_s, eff_top = pair
@@ -946,14 +1078,15 @@ def _iter_xmcd_regions(container: etree._Element, y_offset: float = 0.0) -> list
             left_s = float(el_s.get("left") or 0.0)
         except ValueError:
             left_s = 0.0
-        # Mathcad 15 orders regions on the same baseline using `align-y`, not box `top`.
-        ay_raw = el_s.get("align-y")
-        if ay_raw:
-            try:
-                ay = float(ay_raw)
-                return (round((eff_top - float(el_s.get("top") or 0.0) + ay) / 3.0) * 3.0, left_s)
-            except ValueError:
-                pass
+        # For unscaled top-level regions, use Mathcad 15 `align-y` baseline to break ties on the same row.
+        if y_scale == 1.0:
+            ay_raw = el_s.get("align-y")
+            if ay_raw:
+                try:
+                    ay = float(ay_raw)
+                    return (round((eff_top - float(el_s.get("top") or 0.0) + ay) / 3.0) * 3.0, left_s)
+                except ValueError:
+                    pass
         return (eff_top, left_s)
 
     out.sort(key=_sort_key)
@@ -1209,20 +1342,21 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
         except ValueError:
             width_pt = 360.0
 
-        # Use Mathcad 15 `align-y` baseline (when present) so fractions on the right of an
-        # assignment do not sort ahead of definitions on the same row during evaluation.
+        # Use Mathcad 15 `align-y` baseline only for top-level (unscaled) regions;
+        # collapsed area children already have compressed monotonic `top_pt`.
         eff_y_pt = top_pt
         ay_raw = reg_el.get("align-y")
         if ay_raw:
             try:
                 raw_top_attr = float(reg_el.get("top") or 0.0)
-                eff_y_pt = (top_pt - raw_top_attr) + float(ay_raw)
+                if abs(top_pt - raw_top_attr) < 1e-3:
+                    eff_y_pt = float(ay_raw)
             except ValueError:
                 pass
         # Clamp negative Mathcad 15 coordinates (which would wrap via modulo to page bottom)
         safe_top_pt = max(0.0, eff_y_pt)
         page_num = max(1, int(safe_top_pt // page_height_pt) + 1)
-        y_mm = round((safe_top_pt % page_height_pt) * _PT_TO_MM, 3)
+        y_mm = round((safe_top_pt % page_height_pt) * _PT_TO_MM, 5)
         x_mm = round(left_pt * _PT_TO_MM, 2)
         w_mm = round(max(30.0, min(width_pt * _PT_TO_MM, 185.0)), 2)
 
@@ -1409,25 +1543,30 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
 
     regions = _collapse_given_solve_blocks(regions)
 
-    # Remap bare Mathcad 15 physical constants (`c`, `ε0`) only if never user-defined in the sheet.
+    # Remap bare Mathcad 15 physical constants (`c`, `ε0`, `g`) only if never user-defined in the sheet.
+    # In Mathcad 15, bare `g` is standard gravity (9.80665 m/s^2), whereas gram is `gm` or labels="UNIT".
     const_fallback: dict[str, str] = {}
     if "c" not in user_defined_names:
         const_fallback["c"] = "c_0"
     if "ε0" not in user_defined_names:
         const_fallback["ε0"] = "eps_0"
+    if "g" not in user_defined_names:
+        const_fallback["g"] = "g_0"
+    if "in_v" not in user_defined_names:
+        const_fallback["in_v"] = "inch"
     if const_fallback:
         for reg in regions:
             if reg.kind == "math" and reg.expression:
                 expr_new = reg.expression
                 for src_c, dst_c in const_fallback.items():
-                    expr_new = re.sub(rf"(?<![\w.]){re.escape(src_c)}(?![\w(])", dst_c, expr_new)
+                    expr_new = re.sub(rf'(?<![\w."]){re.escape(src_c)}(?![\w("])', dst_c, expr_new)
                 if expr_new != reg.expression:
                     reg.expression = expr_new
                     reg.latex = expr_to_latex(expr_new)
             elif reg.kind == "program" and reg.program_code:
                 code_new = reg.program_code
                 for src_c, dst_c in const_fallback.items():
-                    code_new = re.sub(rf"(?<![\w.]){re.escape(src_c)}(?![\w(])", dst_c, code_new)
+                    code_new = re.sub(rf'(?<![\w."]){re.escape(src_c)}(?![\w("])', dst_c, code_new)
                 reg.program_code = code_new
 
     return Worksheet(

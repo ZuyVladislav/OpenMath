@@ -812,7 +812,7 @@ def _iter_regions(container: etree._Element, y_offset: float = 0.0) -> list[tupl
                 for s_el, s_top in sub:
                     norm_top = reg_top + 0.05 + span * ((s_top - min_t) / denom)
                     found.append((s_el, norm_top))
-            elif a_el.get("name") is not None:
+            elif a_el.get("name") is not None or a_el.get("IsCollapsed") is not None or a_el.get("is-collapsed") is not None:
                 # Preserve standalone/section Area headers on round-trip
                 found.append((reg, reg_top))
         else:
@@ -1682,8 +1682,26 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
             # Collapsible Area section (<ws:Area>)
             area_els = reg_el.xpath("./*[local-name()='Area']")
             if area_els:
+                import json as _json
+
                 a_el = area_els[0]
-                a_h_px = float(a_el.get("height") or 264.0)
+                a_h_px = float(a_el.get("height") or reg_el.get("height") or 264.0)
+                a_title = a_el.get("name") or "Area"
+                a_hide = (a_el.get("hide-on-export") or "").strip().lower() in ("true", "1")
+                for c_node in a_el:
+                    if isinstance(c_node, etree._Comment):
+                        ct = (c_node.text or "").strip()
+                        if ct.startswith("openmath-area:"):
+                            try:
+                                meta = _json.loads(ct.split("openmath-area:", 1)[1].strip())
+                                if isinstance(meta, dict):
+                                    if meta.get("title"):
+                                        a_title = str(meta["title"])
+                                    if "hide_on_export" in meta:
+                                        a_hide = bool(meta["hide_on_export"])
+                            except Exception:
+                                pass
+                a_coll_raw = a_el.get("IsCollapsed") if a_el.get("IsCollapsed") is not None else a_el.get("is-collapsed")
                 regions.append(
                     Region(
                         id=f"r{rid_attr}",
@@ -1692,9 +1710,9 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         x=x_mm,
                         y=y_mm,
                         width=max(w_mm, 140.0),
-                        area_title=a_el.get("name") or "Area",
-                        area_collapsed=(a_el.get("is-collapsed") or "").strip().lower() in ("true", "1"),
-                        area_hide_on_export=(a_el.get("hide-on-export") or "").strip().lower() in ("true", "1"),
+                        area_title=a_title,
+                        area_collapsed=(a_coll_raw or "").strip().lower() in ("true", "1"),
+                        area_hide_on_export=a_hide,
                         area_height_mm=round(max(20.0, a_h_px / PX_PER_MM), 2),
                     )
                 )
