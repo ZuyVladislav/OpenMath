@@ -13,6 +13,8 @@ Supports:
 from __future__ import annotations
 
 import ast
+import contextlib
+import contextvars
 import io
 import math
 import re
@@ -90,11 +92,54 @@ _SAFE_BUILTINS = {
 
 _FUNC_TARGET_RE = re.compile(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$")
 _MAX_LOOP_STEPS = 80_000
-_MAX_PROGRAM_SECONDS = 6.0
+_MAX_PROGRAM_SECONDS = 8.5
+_ACTIVE_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "openmath_active_deadline", default=None
+)
+_WORKSHEET_HEAVY_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "openmath_ws_heavy_deadline", default=None
+)
+
+
+def get_active_deadline() -> float | None:
+    """Return the strictest active monotonic execution deadline (program or worksheet heavy budget)."""
+    p_dl = _ACTIVE_DEADLINE.get()
+    w_dl = _WORKSHEET_HEAVY_DEADLINE.get()
+    if p_dl is not None and w_dl is not None:
+        return min(p_dl, w_dl)
+    return p_dl if p_dl is not None else w_dl
+
+
+@contextlib.contextmanager
+def worksheet_heavy_deadline_context(seconds: float = 13.0):
+    """Bound cumulative time spent in heavy programs/integrals across a single worksheet evaluation."""
+    parent = _WORKSHEET_HEAVY_DEADLINE.get()
+    cand = time.monotonic() + seconds
+    eff = min(parent, cand) if parent is not None else cand
+    tok = _WORKSHEET_HEAVY_DEADLINE.set(eff)
+    try:
+        yield eff
+    finally:
+        _WORKSHEET_HEAVY_DEADLINE.reset(tok)
+
+
+@contextlib.contextmanager
+def program_deadline_context(seconds: float = _MAX_PROGRAM_SECONDS):
+    """Enforce a non-extendable execution deadline across nested program/integral calls."""
+    parent = get_active_deadline()
+    cand = time.monotonic() + seconds
+    eff = min(parent, cand) if parent is not None else cand
+    tok = _ACTIVE_DEADLINE.set(eff)
+    try:
+        yield eff
+    finally:
+        _ACTIVE_DEADLINE.reset(tok)
 
 
 def _om_check_time(t0: float) -> None:
-    if (time.monotonic() - t0) > _MAX_PROGRAM_SECONDS:
+    now = time.monotonic()
+    dl = get_active_deadline()
+    if (now - t0) > _MAX_PROGRAM_SECONDS or (dl is not None and now > dl):
         raise RuntimeError(f"Program execution exceeded {_MAX_PROGRAM_SECONDS}s time budget")
 
 
@@ -518,6 +563,9 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
     f_unit = sample.units if isinstance(sample, pint.Quantity) else None
 
     def _f_scalar(xv: float) -> float:
+        dl = get_active_deadline()
+        if dl is not None and time.monotonic() > dl:
+            raise RuntimeError(f"Program execution exceeded {_MAX_PROGRAM_SECONDS}s time budget")
         arg = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
         val = fn(arg)
         if isinstance(val, pint.Quantity):
@@ -1569,7 +1617,7 @@ def execute_program_block(
 
     stdout_buf = io.StringIO()
     compiled = compile(tree, filename=f"<program:{region.id}>", mode="exec")
-    with redirect_stdout(stdout_buf):
+    with redirect_stdout(stdout_buf), program_deadline_context(_MAX_PROGRAM_SECONDS):
         exec(compiled, ns, ns)
 
     if is_func_def and fn_name in ns and callable(ns[fn_name]):
@@ -1577,7 +1625,8 @@ def execute_program_block(
         res_unit = region.program_result_unit
 
         def _wrapped_prog_fn(*args):
-            out = raw_fn(*args)
+            with program_deadline_context(_MAX_PROGRAM_SECONDS):
+                out = raw_fn(*args)
             if isinstance(out, pint.Quantity) and res_unit:
                 return simplify_quantity(out, res_unit)
             return out
