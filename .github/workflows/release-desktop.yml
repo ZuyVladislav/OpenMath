@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     name: Build Standalone OpenMath Desktop (Windows x64, zero Python required)
@@ -19,6 +22,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web frontend bundle
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -36,23 +52,11 @@ jobs:
             --paths . `
             --collect-submodules openmath `
             --add-data "examples;examples" `
+            --add-data "web/dist;web/dist" `
             --add-data "openmath/mcdx/xsd;openmath/mcdx/xsd" `
             --collect-all pint `
             --collect-all latex2mathml `
             desktop/backend_entry.py
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Build web frontend bundle
-        working-directory: web
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -73,11 +77,31 @@ jobs:
           Copy-Item desktop/src-tauri/target/release/openmath-desktop.exe "dist-portable/OpenMath Desktop.exe"
           Copy-Item desktop/register_mcdx_association.ps1 "dist-portable/register_mcdx_association.ps1"
           Copy-Item -Recurse dist/openmath-backend "dist-portable/openmath-backend"
+          foreach ($doc in @("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")) {
+            if (Test-Path $doc) {
+              Copy-Item $doc "dist-portable/$doc"
+            }
+          }
           Compress-Archive -Path "dist-portable/*" -DestinationPath "OpenMath-Windows-x64.zip" -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path "OpenMath-Windows-x64.zip").Hash.ToLowerInvariant()
+          "$hash  OpenMath-Windows-x64.zip" | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+          Get-Content "SHA256SUMS.txt"
 
       - name: Upload standalone Windows portable bundle
         uses: actions/upload-artifact@v4
         with:
           name: OpenMath-Windows-x64
-          path: OpenMath-Windows-x64.zip
+          path: |
+            OpenMath-Windows-x64.zip
+            SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Publish Windows assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            OpenMath-Windows-x64.zip
+            SHA256SUMS.txt
+          prerelease: ${{ contains(github.ref, '-') }}
+          generate_release_notes: true

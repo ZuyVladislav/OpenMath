@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
+permissions:
+  contents: write
+
 jobs:
   build-linux:
     name: Build Standalone OpenMath Linux (.deb + AppImage, zero Python required)
@@ -32,10 +35,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install OpenMath and PyInstaller
+      - name: Install OpenMath, PyInstaller and Python build tools
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pyinstaller
+          pip install -e . pyinstaller build
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -128,12 +131,38 @@ jobs:
           echo "AppImage version output: ${APPIMAGE_VER}"
           echo "${APPIMAGE_VER}" | grep -q "^OpenMath "
 
-      - name: Upload standalone Linux packages (.deb & .AppImage)
+      - name: Build Python wheel/sdist and generate SHA256SUMS-linux.txt
+        run: |
+          set -euo pipefail
+          mkdir -p dist/py
+          python -m build --outdir dist/py
+          rm -f dist/linux/SHA256SUMS-linux.txt
+          (cd dist/linux && sha256sum *.deb *.AppImage) > dist/linux/SHA256SUMS-linux.txt
+          (cd dist/py && sha256sum *.whl *.tar.gz) >> dist/linux/SHA256SUMS-linux.txt
+          cat dist/linux/SHA256SUMS-linux.txt
+
+      - name: Upload standalone Linux packages (.deb & .AppImage) and Python dist
         uses: actions/upload-artifact@v4
         with:
           name: OpenMath-Linux-x86_64
           path: |
             dist/linux/*.deb
             dist/linux/*.AppImage
+            dist/linux/SHA256SUMS-linux.txt
             dist/linux/SHA256SUMS.txt
+            dist/py/*.whl
+            dist/py/*.tar.gz
           if-no-files-found: error
+
+      - name: Publish Linux and Python assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/linux/*.deb
+            dist/linux/*.AppImage
+            dist/linux/SHA256SUMS-linux.txt
+            dist/py/*.whl
+            dist/py/*.tar.gz
+          prerelease: ${{ contains(github.ref, '-') }}
+          generate_release_notes: true
