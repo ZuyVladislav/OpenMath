@@ -704,9 +704,21 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         arr = np.asarray(_mag(A))
         target = _mag(z)
         def _eq(v: Any) -> bool:
+            if isinstance(z, pint.Quantity) and isinstance(v, pint.Quantity):
+                try:
+                    return abs(float(v.to(z.units).magnitude) - float(z.magnitude)) < 1e-9
+                except Exception:
+                    return False
+            if isinstance(z, pint.Quantity) and isinstance(v, (int, float, np.number)):
+                return False
+            if isinstance(v, pint.Quantity) and isinstance(target, (int, float)):
+                return False
             if isinstance(target, (int, float)) and isinstance(v, (int, float, np.number)):
                 return abs(float(v) - float(target)) < 1e-9
-            return v == target
+            try:
+                return bool(v == target)
+            except Exception:
+                return False
 
         # Mathcad: 1D vector or column vector (N, 1) -> vector of row indices
         if arr.ndim == 1 or (arr.ndim == 2 and arr.shape[1] == 1):
@@ -1231,6 +1243,19 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         val = float(np.std(arr, ddof=1) / math.sqrt(arr.size))
         return ureg.Quantity(val, u) if u is not None else val
 
+    def _round_step_fn(x: Any, y: Any, fn: Callable[[float], int]) -> Any:
+        if y is None:
+            if isinstance(x, pint.Quantity):
+                return ureg.Quantity(float(fn(float(x.magnitude))), x.units)
+            return float(fn(float(_strip_dimless(x))))
+        if isinstance(x, pint.Quantity) and isinstance(y, pint.Quantity):
+            xv = float(x.to(y.units).magnitude)
+            yv = float(y.magnitude)
+            return ureg.Quantity(float(fn(xv / yv)) * yv, y.units)
+        xv = float(_strip_dimless(x))
+        yv = float(_strip_dimless(y))
+        return float(fn(xv / yv)) * yv
+
     def polyfitc_fn(vx: Any, vy: Any, deg: Any) -> np.ndarray:
         """Mathcad Prime polyfitc(vx, vy, deg): returns (deg+1, 2) matrix [coeff, std_err] from a0..an."""
         x_arr = np.asarray(_mag(vx), dtype=float).ravel()
@@ -1539,8 +1564,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "sign": sign_fn,
         "stderr": stderr_fn,
         "polyfitc": polyfitc_fn,
-        "Floor": lambda x, y=None: math.floor(float(_strip_dimless(x))) if y is None else math.floor(float(_strip_dimless(x)) / float(_strip_dimless(y))) * float(_strip_dimless(y)),
-        "Ceil": lambda x, y=None: math.ceil(float(_strip_dimless(x))) if y is None else math.ceil(float(_strip_dimless(x)) / float(_strip_dimless(y))) * float(_strip_dimless(y)),
+        "Floor": lambda x, y=None: _round_step_fn(x, y, math.floor),
+        "Ceil": lambda x, y=None: _round_step_fn(x, y, math.ceil),
         "geninv": geninv_fn,
         "rref": rref_fn,
         "hlookup": hlookup_fn,

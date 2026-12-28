@@ -1718,7 +1718,9 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 unit_override = _extract_unit_override(m_el)
 
                 operator = "eval"
-                if root_tag in ("define", "globalDefine"):
+                if root_tag == "globalDefine":
+                    operator = "global_define"
+                elif root_tag == "define":
                     has_eval = bool(root_expr_el.xpath("./*[local-name()='eval']"))
                     operator = "define_eval" if has_eval else "define"
                 elif root_tag == "symEval":

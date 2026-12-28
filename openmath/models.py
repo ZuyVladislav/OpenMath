@@ -75,7 +75,7 @@ class Region(BaseModel):
     # Math region fields
     expression: str = ""  # Canonical expression, e.g. "sigma := M / W" or "sigma ="
     latex: str = ""  # Optional MathLive LaTeX representation
-    operator: Literal["define", "eval", "define_eval", "symbolic"] = "define"
+    operator: Literal["define", "eval", "define_eval", "symbolic", "global_define"] = "define"
     result_unit: str = ""  # Target display unit (unitOverride in Mathcad)
     alias: str | None = None  # Mathcad Input/Output automation alias
     alias_role: Literal["input", "output"] | None = None

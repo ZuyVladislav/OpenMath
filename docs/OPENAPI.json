@@ -4703,7 +4703,8 @@
               "define",
               "eval",
               "define_eval",
-              "symbolic"
+              "symbolic",
+              "global_define"
             ],
             "title": "Operator",
             "default": "define"
