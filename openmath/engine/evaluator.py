@@ -983,9 +983,18 @@ def _eval_calculus_calls(
                 pt = a_num + frac * (b_num - a_num)
                 probe_env = dict(env)
                 probe_env[var_name] = ureg.Quantity(pt, x_unit) if x_unit is not None else pt
+                # Guard real-domain integrand probes against tiny complex residuals
+                def _real_if_close(val_c: Any) -> float:
+                    if isinstance(val_c, pint.Quantity):
+                        val_c = val_c.magnitude
+                    if isinstance(val_c, (complex, np.complexfloating)):
+                        if abs(float(val_c.imag)) < 1e-8 * max(1.0, abs(float(val_c.real))):
+                            return float(val_c.real)
+                    return float(val_c)
+
                 try:
                     cand_y = _eval_parsed_ast(integrand_tree, probe_env, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, probe_env, dv_int)
-                    cand_mag = float(cand_y.magnitude) if isinstance(cand_y, pint.Quantity) else float(cand_y)
+                    cand_mag = _real_if_close(cand_y)
                     if math.isfinite(cand_mag):
                         probe_y = cand_y
                         break
@@ -1008,7 +1017,11 @@ def _eval_calculus_calls(
                     yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
                 except ZeroDivisionError:
                     return 0.0
-                return float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
+                if y_unit is not None and isinstance(yv, pint.Quantity):
+                    yv = yv.to(y_unit).magnitude
+                if isinstance(yv, (complex, np.complexfloating)) and abs(float(yv.imag)) < 1e-8 * max(1.0, abs(float(yv.real))):
+                    return float(yv.real)
+                return float(yv)
 
             try:
                 import warnings as _warnings
@@ -1078,19 +1091,31 @@ def _eval_calculus_calls(
                     denom = ureg.Quantity(h ** order, x_unit ** order) if x_unit is not None else (h ** order)
                     res = acc / denom
                     return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
-                # 4-point O(h^4) central difference: accurate to ~1e-11 for 1st derivative AND
-                # resilient to nested higher-order differentiation f1 -> f2 -> f3 -> f4 (h^4 >> eps_mach)
+                def _is_complex_num(v_chk: Any) -> bool:
+                    raw_c = v_chk.magnitude if isinstance(v_chk, pint.Quantity) else v_chk
+                    return isinstance(raw_c, (complex, np.complexfloating)) and abs(float(raw_c.imag)) > 1e-12
+
+                # 4-point O(h^4) central difference with one-sided domain-boundary fallback
                 h = max(2e-3, abs(x0) * 2e-3)
                 dv_d = defined_vars | {var_name}
-                le_p2, le_p1, le_m1, le_m2 = dict(env), dict(env), dict(env), dict(env)
-                for le_k, dx in ((le_p2, 2 * h), (le_p1, h), (le_m1, -h), (le_m2, -2 * h)):
+                le_p2, le_p1, le_0, le_m1, le_m2 = dict(env), dict(env), dict(env), dict(env), dict(env)
+                for le_k, dx in ((le_p2, 2 * h), (le_p1, h), (le_0, 0.0), (le_m1, -h), (le_m2, -2 * h)):
                     le_k[var_name] = ureg.Quantity(x0 + dx, x_unit) if x_unit is not None else (x0 + dx)
                 yp2 = _eval_ast_expr(body_src, le_p2, dv_d)
                 yp1 = _eval_ast_expr(body_src, le_p1, dv_d)
                 ym1 = _eval_ast_expr(body_src, le_m1, dv_d)
                 ym2 = _eval_ast_expr(body_src, le_m2, dv_d)
-                denom = ureg.Quantity(12.0 * h, x_unit) if x_unit is not None else (12.0 * h)
-                res = (-yp2 + 8.0 * yp1 - 8.0 * ym1 + ym2) / denom
+                if (_is_complex_num(yp2) or _is_complex_num(yp1)) and not (_is_complex_num(ym1) or _is_complex_num(ym2)):
+                    y0 = _eval_ast_expr(body_src, le_0, dv_d)
+                    denom = ureg.Quantity(2.0 * h, x_unit) if x_unit is not None else (2.0 * h)
+                    res = (3.0 * y0 - 4.0 * ym1 + ym2) / denom
+                elif (_is_complex_num(ym2) or _is_complex_num(ym1)) and not (_is_complex_num(yp1) or _is_complex_num(yp2)):
+                    y0 = _eval_ast_expr(body_src, le_0, dv_d)
+                    denom = ureg.Quantity(2.0 * h, x_unit) if x_unit is not None else (2.0 * h)
+                    res = (-3.0 * y0 + 4.0 * yp1 - yp2) / denom
+                else:
+                    denom = ureg.Quantity(12.0 * h, x_unit) if x_unit is not None else (12.0 * h)
+                    res = (-yp2 + 8.0 * yp1 - 8.0 * ym1 + ym2) / denom
                 return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
             else:
                 sym_x = sp.Symbol(var_name)
@@ -1408,6 +1433,23 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         if exp_i >= 2 and l_arr.dtype != object:
                             mpow = np.linalg.matrix_power(np.asarray(l_arr, dtype=float), exp_i)
                             return ureg.Quantity(mpow, left.units ** exp_i) if isinstance(left, pint.Quantity) else mpow
+                # Mathcad real odd-root convention: (-x)^(1/3) = -(x^(1/3)) for real negative bases
+                l_is_q = isinstance(left, pint.Quantity)
+                l_raw = left.magnitude if l_is_q else left
+                if (
+                    isinstance(l_raw, (int, float, np.floating, np.integer))
+                    and not isinstance(l_raw, bool)
+                    and float(l_raw) < 0.0
+                    and isinstance(right, (int, float, np.floating))
+                    and not isinstance(right, bool)
+                ):
+                    r_f = float(right)
+                    for denom_odd in (3, 5, 7, 9, 11):
+                        num_est = round(r_f * denom_odd)
+                        if abs(r_f * denom_odd - num_est) < 1e-11 and math.gcd(abs(num_est), denom_odd) == 1:
+                            sign_r = -1.0 if (num_est % 2 == 1) else 1.0
+                            mag_r = sign_r * (abs(float(l_raw)) ** r_f)
+                            return ureg.Quantity(mag_r, left.units ** r_f) if l_is_q else mag_r
                 return left ** right
             raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
         if isinstance(node, ast.Compare):

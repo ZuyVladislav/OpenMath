@@ -400,7 +400,7 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             cmds = [c for c in cmds if c]
             if cmds:
                 return f"{base} -> {' -> '.join(cmds)}"
-            return f"{base} -> simplify"
+            return f"{base} -> "
         return ""
 
     if tag == "function":
