@@ -5,6 +5,17 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.5] - 2026-12-28
+
+### Added
+- **Sandboxed File I/O (`PR #217`):** added `READFILE`, `WRITEFILE`, `READTEXT`, `WRITETEXT`, `READPRN`, `WRITEPRN`, and `APPENDPRN` guarded by `resolve_sandboxed_io_path` (including cross-platform backslash normalization and `.prn` extension support).
+- **Native LaTeX Formatting for `.xmcd` Range & Vector Operators (`PR #219`):** added direct LaTeX rendering for `sum_vec`/`vectorSum` (`\sum`), `prod_vec` (`\prod`), and `mrange(a, b[, s])` (`a \ldots b`).
+
+### Fixed
+- **Zero Timeouts Across 1 070-File `.mcdx`/`.xmcd` Corpus (`PR #217`):** eliminated all `12` worksheet evaluation timeouts via vectorized chained comparisons and `_VECTORIZE_MODE` propagation in user functions, vectorized NumPy fast-paths for large non-recurrent 1D range assignments and array indexing, 2-level Gauss-Legendre `integrate(...)` and separable BLAS Gram-matrix integration, AST-cached `diff(...)`, and non-extendable `_ACTIVE_DEADLINE` / `_WORKSHEET_HEAVY_DEADLINE` program budgets.
+- **Symbolic, Matrix, FFT & Unicode Engine Parity (`PR #218`):** added symbolic 1D indexing (`T[1]`) and `ImmutableDenseMatrix` unpacking for user functions, symbolic `mproduct`/`summation` expansion with `lambdify` fast-paths, `local_ns` protection against `sympy.Q` shadowing, Mathcad-order `eigenvals`/`eigenvecs` sorting, distinct `CFFT`/`FFT` (`1/N`) vs `cfft`/`fft` (`1/sqrt(N)`) normalization, 1-column `hist` vs 2-column `histogram`, `vectorSum`/`pF` aliases, improper integral bounds (`±inf`), 2D `ndarray` multi-solution storage, Unicode-safe unit tokenization (e.g. Ukrainian/Cyrillic identifiers), complex dtype auto-promotion in programs, and one-sided boundary `_fderiv_fn`.
+- **Imported `.mcdx`/`.xmcd` A4 Layout & Text Auto-Height (`PR #219`):** extended auto-width `isImportedMath` layout to `.xmcd`, clamped imported regions inside the right A4 margin with subtle horizontal scroll (`overflow-x: auto`) eliminating right-edge clipping and GOST 2.104 stamp collisions across heavy real-world sheets, and added `useLayoutEffect` auto-height sizing for `TextRegionCard`.
+
 ## [0.7.4] - 2026-12-28
 
 ### Added
