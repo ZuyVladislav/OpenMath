@@ -90,11 +90,12 @@ def resolve_sandboxed_io_path(
     if raw.startswith("\\\\") or raw.startswith("//"):
         raise PermissionError(f"Access denied: UNC network path is not allowed: '{raw}'")
 
-    norm_parts = pathlib.PurePosixPath(raw.replace("\\", "/")).parts
+    norm_raw = raw.replace("\\", "/")
+    norm_parts = pathlib.PurePosixPath(norm_raw).parts
     if ".." in norm_parts:
-        raise PermissionError(f"Access denied: path traversal '..' is not allowed in '{raw}'")
+        raise PermissionError(f"Access denied: path '{raw}' uses '..' traversal and escapes allowed data sandbox")
 
-    candidate = pathlib.Path(raw)
+    candidate = pathlib.Path(norm_raw)
     if candidate.stem.upper() in _WIN_DEVICE_NAMES:
         raise PermissionError(f"Access denied: reserved device name in path: '{raw}'")
 
