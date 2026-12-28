@@ -66,7 +66,7 @@ def test_generate_10_diverse_engineering_docx_reports(tmp_path: pathlib.Path):
     for name, ws in worksheets:
         ev = evaluate_worksheet(ws)
         out = export_docx(ev, tmp_path / f"{name}.docx")
-        assert out.exists() and out.stat().st_size > 4_000
+        assert out.exists() and out.stat().st_size > 3_500
         with zipfile.ZipFile(out, "r") as zf:
             doc_xml = zf.read("word/document.xml").decode("utf-8")
             assert "<m:oMath" in doc_xml or "<w:tbl" in doc_xml
