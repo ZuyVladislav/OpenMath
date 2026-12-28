@@ -88,7 +88,7 @@ _SAFE_BUILTINS = {
     "IndexError": IndexError,
 }
 
-_FUNC_TARGET_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]*)\)$")
+_FUNC_TARGET_RE = re.compile(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$")
 _MAX_LOOP_STEPS = 80_000
 _MAX_PROGRAM_SECONDS = 6.0
 
@@ -395,6 +395,40 @@ def _om_prog_mul(left: Any, right: Any) -> Any:
     return left * right
 
 
+def _om_prog_pow(left: Any, right: Any) -> Any:
+    """Mathcad-compatible `**` inside program blocks supporting matrix / array-of-matrix inversion."""
+    exp_i: int | None = None
+    if isinstance(right, (int, np.integer)) and not isinstance(right, bool):
+        exp_i = int(right)
+    elif isinstance(right, (float, np.floating)) and np.isfinite(right) and float(right).is_integer():
+        exp_i = int(round(float(right)))
+    if exp_i is not None and isinstance(left, np.ndarray):
+        if left.ndim == 2 and left.shape[0] == left.shape[1] and left.shape[0] > 0:
+            if left.dtype != object:
+                try:
+                    return np.linalg.matrix_power(np.asarray(left, dtype=float), exp_i)
+                except (np.linalg.LinAlgError, ValueError, TypeError):
+                    pass
+        elif left.ndim == 1 and left.dtype == object and len(left) > 0:
+            sample = next((x for x in left if x is not None), None)
+            if isinstance(sample, np.ndarray) and sample.ndim == 2 and sample.shape[0] == sample.shape[1]:
+                out = np.empty(left.shape, dtype=object)
+                all_ok = True
+                for idx, el in enumerate(left):
+                    if isinstance(el, np.ndarray) and el.ndim == 2 and el.shape[0] == el.shape[1]:
+                        try:
+                            out[idx] = np.linalg.matrix_power(np.asarray(el, dtype=float), exp_i)
+                        except (np.linalg.LinAlgError, ValueError, TypeError):
+                            all_ok = False
+                            break
+                    else:
+                        all_ok = False
+                        break
+                if all_ok:
+                    return out
+    return left**right
+
+
 def _om_prog_add(left: Any, right: Any) -> Any:
     """Mathcad-compatible `+` inside program blocks supporting zero-initialized arrays + Quantity matrices."""
     if isinstance(left, (int, float, np.number)) and float(left) == 0.0:
@@ -611,7 +645,7 @@ def _om_prog_setcol(arr: Any, col_idx: Any, val: Any, origin: int = 0) -> Any:
         return get_ureg().Quantity(mat, col_u) if col_u is not None else mat
     arr_u = arr.units if isinstance(arr, pint.Quantity) else None
     base = np.asarray(arr.magnitude if isinstance(arr, pint.Quantity) else arr)
-    if base.ndim == 1:
+    if base.ndim <= 1:
         base = base.reshape(-1, 1)
     r_need = max(base.shape[0], n_rows)
     c_need = max(base.shape[1], c + 1)
@@ -877,6 +911,12 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         node = self.generic_visit(node)  # type: ignore[assignment]
         assert isinstance(node, ast.BinOp)
         if isinstance(node.op, ast.Mult):
+            if getattr(self, "_in_vectorize", 0) > 0:
+                return ast.Call(
+                    func=ast.Name(id="__om_emul__", ctx=ast.Load()),
+                    args=[node.left, node.right],
+                    keywords=[],
+                )
             return ast.Call(
                 func=ast.Name(id="__om_mul__", ctx=ast.Load()),
                 args=[node.left, node.right],
@@ -888,9 +928,23 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 args=[node.left, node.right],
                 keywords=[],
             )
+        if isinstance(node.op, ast.Pow) and getattr(self, "_in_vectorize", 0) == 0:
+            return ast.Call(
+                func=ast.Name(id="__om_pow__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
         return node
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
+        # Inside `vectorize(...)`, `*` is strictly elementwise (never dot/matrix product)
+        if isinstance(node.func, ast.Name) and node.func.id == "vectorize" and len(node.args) == 1:
+            self._in_vectorize = getattr(self, "_in_vectorize", 0) + 1
+            try:
+                inner = self.visit(node.args[0])
+            finally:
+                self._in_vectorize -= 1
+            return inner
         # Rewrite `integrate(body, var, a, b)` -> `__om_integrate__(lambda var: body, a, b)`
         if (
             isinstance(node.func, ast.Name)
@@ -1288,7 +1342,9 @@ def execute_program_block(
         "__om_getitem__": _om_prog_getitem,
         "__om_iter__": _om_iter_range,
         "__om_mul__": _om_prog_mul,
+        "__om_emul__": lambda a, b: a * b,
         "__om_add__": _om_prog_add,
+        "__om_pow__": _om_prog_pow,
         "__om_integrate__": _om_prog_integrate,
         "__om_summation__": _om_prog_summation,
         "__om_cmp__": _om_prog_cmp,
@@ -1298,7 +1354,7 @@ def execute_program_block(
     }
     # Inject unit constants commonly used in engineering calculations
     for u_sym in (
-        "mm", "cm", "m", "km", "kg", "g", "tonne", "metric_ton", "s", "ms", "min", "hour",
+        "mm", "cm", "m", "km", "kg", "g", "ton", "short_ton", "tonne", "metric_ton", "s", "ms", "min", "hour",
         "N", "kN", "MN", "Pa", "kPa", "MPa", "GPa",
         "W", "kW", "MW", "J", "kJ", "deg", "rad", "rpm", "Hz", "V", "A", "ohm",
         "inch", "ft", "psi", "ksi", "kip", "lbf", "lb", "tf", "mol", "mole", "debye",

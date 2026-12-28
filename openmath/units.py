@@ -24,6 +24,7 @@ UNIT_ALIASES: dict[str, str] = {
     "г": "g",
     "кг": "kg",
     "т": "metric_ton",
+    "ton": "short_ton",
     "tonne": "metric_ton",
     "lbm": "lb",
     "gm": "g",
@@ -181,7 +182,7 @@ PRETTY_UNIT_MAP: dict[str, str] = {
 KNOWN_UNIT_SYMBOLS: set[str] = {
     # ASCII SI & engineering units
     "mm", "cm", "dm", "m", "km", "um", "nm", "in", "inch", "ft", "yd", "mi", "mile",
-    "mg", "g", "gm", "kg", "tonne", "metric_ton", "lb", "lbm", "slug",
+    "mg", "g", "gm", "kg", "ton", "short_ton", "tonne", "metric_ton", "lb", "lbm", "slug",
     "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr",
     "cN", "daN", "N", "newton", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef",
     "mph", "kph", "fps",
