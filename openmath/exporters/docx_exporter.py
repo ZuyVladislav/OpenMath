@@ -1482,7 +1482,9 @@ def export_docx(
     eq_counter = 0
 
     ordered_regions = worksheet.sorted_regions()
-    collapsed_areas = [r for r in ordered_regions if r.kind == "area" and r.area_collapsed]
+    hidden_areas = [
+        r for r in ordered_regions if r.kind == "area" and (r.area_collapsed or r.area_hide_on_export)
+    ]
 
     # GOST 2.104 vertical flow budget: Form 2 (55 mm on page 1) + Form 2a (15 mm on page 2+) + bottom margin
     ps_doc = worksheet.page_settings
@@ -1504,7 +1506,7 @@ def export_docx(
     def _hidden_in_area(r: Region) -> bool:
         if r.kind == "area":
             return False
-        for a in collapsed_areas:
+        for a in hidden_areas:
             if a.page == r.page and a.y < r.y < a.y + (a.area_height_mm or 70.0):
                 return True
         return False
@@ -1514,7 +1516,11 @@ def export_docx(
             continue
         if region.kind == "area":
             p = _make_p(body, jc="left", space_before=140, space_after=60, keep_next=True)
-            suffix = " [свёрнуто]" if region.area_collapsed else ""
+            suffix = (
+                " [свёрнуто]"
+                if region.area_collapsed
+                else (" [промежуточные вычисления скрыты]" if region.area_hide_on_export else "")
+            )
             _add_run(p, f"{region.area_title or 'Область расчёта'}{suffix}", bold=True, size_pt=12.0)
             used_y_mm += 10.0
             continue

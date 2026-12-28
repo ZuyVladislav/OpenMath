@@ -406,6 +406,15 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
             });
           };
 
+          const isHiddenOnPrintByArea = (r: Region): boolean => {
+            if (r.kind === "area") return false;
+            return areas.some((a) => {
+              if (!a.area_hide_on_export) return false;
+              const hMm = a.area_height_mm ?? 70;
+              return r.y > a.y && r.y < a.y + hMm;
+            });
+          };
+
           const visualOffsetMm = (r: Region): number => {
             let offset = 0;
             for (const a of areas) {
@@ -730,6 +739,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                 const isDownstream = !isSelected && downstreamSet.has(region.id);
                 const hasError = Boolean(region.result && !region.result.ok);
                 const displayY = Math.max(5, region.y - visualOffsetMm(region));
+                const hiddenOnPrint = isHiddenOnPrintByArea(region);
                 const isMcdxInline =
                   region.kind === "math" && worksheet.metadata?.source_format === "mcdx";
                 return (
@@ -737,7 +747,10 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                     key={region.id}
                     data-region-id={region.id}
                     data-dep-role={isUpstream ? "upstream" : isDownstream ? "downstream" : undefined}
+                    data-hidden-on-export={hiddenOnPrint ? "true" : undefined}
                     className={`om-region ${region.kind === "area" ? "om-region-area" : ""} ${
+                      hiddenOnPrint ? "om-print-hidden-by-area" : ""
+                    } ${
                       isMcdxInline ? "om-region-mcdx-inline" : ""
                     } ${
                       isSelected ? "om-region-selected" : ""

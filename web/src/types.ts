@@ -148,6 +148,7 @@ export interface Region {
   area_title?: string;
   area_collapsed?: boolean;
   area_height_mm?: number;
+  area_hide_on_export?: boolean;
 
   solve_mode: "find" | "minimize" | "maximize";
   guesses: Record<string, string>;

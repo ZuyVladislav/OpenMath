@@ -129,6 +129,7 @@ class Region(BaseModel):
     area_title: str = "Сворачиваемая область"
     area_collapsed: bool = False
     area_height_mm: float = 70.0
+    area_hide_on_export: bool = False
 
     # Solve block fields (Given / Constraints / Find / Minimize)
     solve_mode: Literal["find", "minimize", "maximize"] = "find"

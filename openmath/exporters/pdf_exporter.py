@@ -1714,12 +1714,14 @@ def _render_pdf_pass(
         y -= 3 * mm
 
     ordered_regions = worksheet.sorted_regions()
-    collapsed_areas = [r for r in ordered_regions if r.kind == "area" and r.area_collapsed]
+    hidden_areas = [
+        r for r in ordered_regions if r.kind == "area" and (r.area_collapsed or r.area_hide_on_export)
+    ]
 
     def _hidden_in_area(r: Region) -> bool:
         if r.kind == "area":
             return False
-        for a in collapsed_areas:
+        for a in hidden_areas:
             if a.page == r.page and a.y < r.y < a.y + (a.area_height_mm or 70.0):
                 return True
         return False
@@ -1733,7 +1735,7 @@ def _render_pdf_pass(
         if region.kind == "area":
             hdr_h = _estimate_region_min_height(c, math_renderer, region, usable_w)
             keep_h = hdr_h
-            if next_region is not None and not region.area_collapsed:
+            if next_region is not None and not (region.area_collapsed or region.area_hide_on_export):
                 next_h = _estimate_region_min_height(c, math_renderer, next_region, usable_w)
                 if hdr_h + next_h <= _cur_usable_h():
                     keep_h = hdr_h + next_h
@@ -1744,7 +1746,11 @@ def _render_pdf_pass(
             c.addOutlineEntry(area_label, bm_key, level=1 if has_root_bookmark else 0, closed=False)
             c.setFont(_FONT_BOLD, 10.5)
             c.setFillColor(colors.black)
-            suffix = " [свёрнуто]" if region.area_collapsed else ""
+            suffix = (
+                " [свёрнуто]"
+                if region.area_collapsed
+                else (" [промежуточные вычисления скрыты]" if region.area_hide_on_export else "")
+            )
             c.drawString(left_margin, y, f"{region.area_title or 'Область расчёта'}{suffix}")
             c.setStrokeColor(colors.black)
             c.setLineWidth(0.6)
