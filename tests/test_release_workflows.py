@@ -45,9 +45,24 @@ def test_release_desktop_workflow_contract() -> None:
 
     web_build_idx = txt.index("Build web frontend bundle")
     pyi_idx = txt.index("Build standalone openmath-backend sidecar (PyInstaller)")
-    assert web_build_idx < pyi_idx, "web/dist must be built before PyInstaller bundles it"
+    nsis_idx = txt.index("Build Windows NSIS installer (OpenMath-Setup-x64.exe)")
+    sha_idx = txt.index("Generate SHA256SUMS.txt")
+    assert web_build_idx < pyi_idx < nsis_idx < sha_idx
     assert '--add-data "web/dist;web/dist"' in txt
+    assert "makensis" in txt
+    assert "packaging/windows/openmath_installer.nsi" in txt
+    assert "OpenMath-Setup-x64.exe" in txt
     assert "OpenMath-Windows-x64.zip" in txt
     assert "SHA256SUMS.txt" in txt
     assert "softprops/action-gh-release@v2" in txt
     assert "startsWith(github.ref, 'refs/tags/v')" in txt
+
+
+def test_release_workflows_valid_yaml() -> None:
+    import yaml
+
+    for name in ("release-linux.yml", "release-desktop.yml"):
+        parsed = yaml.safe_load((WORKFLOWS_DIR / name).read_text(encoding="utf-8"))
+        assert isinstance(parsed, dict)
+        assert "jobs" in parsed and parsed["jobs"]
+        assert parsed.get("permissions", {}).get("contents") == "write"

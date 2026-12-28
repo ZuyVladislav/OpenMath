@@ -32,16 +32,23 @@ def test_version_synchronized_across_all_manifests() -> None:
 
 def test_windows_nsis_and_wix_installers_valid_with_file_associations() -> None:
     nsi_txt = (REPO_ROOT / "packaging" / "windows" / "openmath_installer.nsi").read_text(encoding="utf-8")
-    assert ".omath" in nsi_txt and ".mcdx" in nsi_txt
+    assert ".omath" in nsi_txt and ".mcdx" in nsi_txt and ".xmcd" in nsi_txt
+    assert "OpenMath Desktop.exe" in nsi_txt
+    assert "openmath-backend" in nsi_txt
+    assert "OpenMath-Setup-x64.exe" in nsi_txt
     assert 'APP_VERSION "0.7.5"' in nsi_txt
     assert "WriteUninstaller" in nsi_txt
+    assert 'DeleteRegKey HKCU "Software\\Classes\\.mcdx"' in nsi_txt
+    assert 'DeleteRegKey HKCU "Software\\Classes\\.xmcd"' in nsi_txt
+    assert 'DeleteRegKey HKCU "Software\\Classes\\.omath"' in nsi_txt
+    assert "QuietUninstallString" in nsi_txt
 
     wxs_path = REPO_ROOT / "packaging" / "windows" / "openmath_installer.wxs"
     wxs_root = etree.parse(str(wxs_path)).getroot()
     assert wxs_root.tag.endswith("}Wix")
     wxs_txt = wxs_path.read_text(encoding="utf-8")
     assert 'Version="0.7.5"' in wxs_txt
-    assert 'Id="omath"' in wxs_txt and 'Id="mcdx"' in wxs_txt
+    assert 'Id="omath"' in wxs_txt and 'Id="mcdx"' in wxs_txt and 'Id="xmcd"' in wxs_txt
 
 
 def test_linux_rf_deb_and_appimage_configs_valid() -> None:

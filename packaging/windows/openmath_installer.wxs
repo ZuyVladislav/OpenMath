@@ -28,6 +28,11 @@
             <Verb Id="open" Command="Open" TargetFile="OpenMathDesktopExe" Argument='"%1"' />
           </Extension>
         </ProgId>
+        <ProgId Id="OpenMath.Mathcad15Worksheet" Description="Mathcad 15 XML Worksheet (OpenMath)">
+          <Extension Id="xmcd" ContentType="application/x-mathcad-xml">
+            <Verb Id="open" Command="Open" TargetFile="OpenMathDesktopExe" Argument='"%1"' />
+          </Extension>
+        </ProgId>
       </Component>
     </ComponentGroup>
 
