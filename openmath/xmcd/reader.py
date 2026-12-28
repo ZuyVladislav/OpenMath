@@ -940,7 +940,23 @@ def _iter_xmcd_regions(container: etree._Element, y_offset: float = 0.0) -> list
                 out.extend(_iter_xmcd_regions(inner_regs[0], eff_top))
                 continue
         out.append((child, eff_top))
-    out.sort(key=lambda pair: (pair[1], float(pair[0].get("left") or 0.0)))
+    def _sort_key(pair: tuple[etree._Element, float]) -> tuple[float, float]:
+        el_s, eff_top = pair
+        try:
+            left_s = float(el_s.get("left") or 0.0)
+        except ValueError:
+            left_s = 0.0
+        # Mathcad 15 orders regions on the same baseline using `align-y`, not box `top`.
+        ay_raw = el_s.get("align-y")
+        if ay_raw:
+            try:
+                ay = float(ay_raw)
+                return (round((eff_top - float(el_s.get("top") or 0.0) + ay) / 3.0) * 3.0, left_s)
+            except ValueError:
+                pass
+        return (eff_top, left_s)
+
+    out.sort(key=_sort_key)
     return out
 
 
@@ -1005,6 +1021,8 @@ def _extract_target_list(expr_core: str) -> tuple[str, list[str]]:
 def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
     """Fold flat Mathcad 15 `Given ... constraints ... Find/Minimize/Maximize(...)` sequences."""
     out: list[Region] = []
+    # Track most recent scalar/expression assignment before a solve block for initial guesses
+    prior_defs: dict[str, str] = {}
     i = 0
     n = len(regions)
     while i < n:
@@ -1017,7 +1035,7 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
             solver_region: Region | None = None
             while j < n:
                 cand = regions[j]
-                if cand.kind == "text":
+                if cand.kind in ("text", "plot"):
                     j += 1
                     continue
                 if cand.kind != "math":
@@ -1052,7 +1070,7 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                 guess_cands = targets[1:] if (mode in ("minimize", "maximize") and len(targets) >= 2) else targets
                 for t_name in guess_cands:
                     if re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", t_name):
-                        guesses[t_name] = "1"
+                        guesses[t_name] = prior_defs.get(t_name, "1")
                 out.append(
                     Region(
                         id=solver_region.id,
@@ -1074,6 +1092,12 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                 )
                 i = j + 1
                 continue
+        if r.kind == "math" and r.operator in ("define", "define_eval", "global_define") and ":=" in expr_clean:
+            lhs_p, rhs_p = expr_clean.split(":=", 1)
+            lhs_p = lhs_p.strip()
+            rhs_p = rhs_p.split("->", 1)[0].strip()
+            if re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", lhs_p) and rhs_p:
+                prior_defs[lhs_p] = rhs_p
         out.append(r)
         i += 1
     return out
@@ -1131,6 +1155,29 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
             except ValueError:
                 pass
 
+    # Collect user-defined variable / function parameter names so built-in Mathcad 15
+    # constants without `labels="CONSTANT"` (e.g. `c`, `ε0`) are only mapped when undefined.
+    user_defined_names: set[str] = set()
+    for def_el in root.xpath(".//*[local-name()='define' or local-name()='globalDefine']"):
+        if not len(def_el):
+            continue
+        lhs_el = def_el[0]
+        lt = localname(lhs_el.tag)
+        if lt == "id":
+            nm = (lhs_el.text or "").strip()
+            sa = (lhs_el.get("subscript") or "").strip()
+            full = f"{nm}_{sa}" if sa else nm
+            if full:
+                user_defined_names.add(_sanitize_var_name(full))
+        elif lt == "function" and len(lhs_el):
+            fn_el = lhs_el[0]
+            if localname(fn_el.tag) == "id":
+                nm = (fn_el.text or "").strip()
+                sa = (fn_el.get("subscript") or "").strip()
+                full = f"{nm}_{sa}" if sa else nm
+                if full:
+                    user_defined_names.add(_sanitize_var_name(full))
+
     # Detect subscript collisions (`M0` vs `M subscript="0"`)
     plain_ids: set[str] = set()
     sub_ids: set[str] = set()
@@ -1162,8 +1209,10 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
         except ValueError:
             width_pt = 360.0
 
-        page_num = max(1, int(top_pt // page_height_pt) + 1)
-        y_mm = round((top_pt % page_height_pt) * _PT_TO_MM, 3)
+        # Clamp negative Mathcad 15 `top` (which would wrap via modulo to the bottom of page 1)
+        safe_top_pt = max(0.0, top_pt)
+        page_num = max(1, int(safe_top_pt // page_height_pt) + 1)
+        y_mm = round((safe_top_pt % page_height_pt) * _PT_TO_MM, 3)
         x_mm = round(left_pt * _PT_TO_MM, 2)
         w_mm = round(max(30.0, min(width_pt * _PT_TO_MM, 185.0)), 2)
 
@@ -1349,6 +1398,27 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
         )
 
     regions = _collapse_given_solve_blocks(regions)
+
+    # Remap bare Mathcad 15 physical constants (`c`, `ε0`) only if never user-defined in the sheet.
+    const_fallback: dict[str, str] = {}
+    if "c" not in user_defined_names:
+        const_fallback["c"] = "c_0"
+    if "ε0" not in user_defined_names:
+        const_fallback["ε0"] = "eps_0"
+    if const_fallback:
+        for reg in regions:
+            if reg.kind == "math" and reg.expression:
+                expr_new = reg.expression
+                for src_c, dst_c in const_fallback.items():
+                    expr_new = re.sub(rf"(?<![\w.]){re.escape(src_c)}(?![\w(])", dst_c, expr_new)
+                if expr_new != reg.expression:
+                    reg.expression = expr_new
+                    reg.latex = expr_to_latex(expr_new)
+            elif reg.kind == "program" and reg.program_code:
+                code_new = reg.program_code
+                for src_c, dst_c in const_fallback.items():
+                    code_new = re.sub(rf"(?<![\w.]){re.escape(src_c)}(?![\w(])", dst_c, code_new)
+                reg.program_code = code_new
 
     return Worksheet(
         title=doc_title,
