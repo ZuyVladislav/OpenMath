@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Pre--Release-v0.7.0-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
+[![Release](https://img.shields.io/badge/Pre--Release-v0.7.1-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
@@ -62,7 +62,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
 - **[Roadmap](docs/ROADMAP.md)** — pre-1.0 development roadmap and engineering milestones.
-- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.5.0` -> `v0.6.0` -> `v0.7.0`).
+- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.0` -> `v0.7.1`).
 
 ---
 

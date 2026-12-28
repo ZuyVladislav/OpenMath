@@ -5,6 +5,18 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.1] - 2026-12-28
+
+### Added
+- **Mathcad 12/13/14/15 `.xmcd` XML Importer (`openmath/xmcd/`):** pure `lxml` importer supporting metadata, `ORIGIN`, unit systems, `<region>` coordinates (`pt -> mm`) with `align-y` baseline ordering and negative-top clamping, nested `<area>`, `<text><p>`, `<ml:define>`/`<ml:globalDefine>`/`<ml:eval>`/`<ml:symEval>` (including `<ml:symEval>` inside `<ml:define>`), `<ml:provenance>` unwrapping (skipping `<comment>` and `<resultFormat>`), subscript attributes, hyphenated/percent identifiers, `<ml:bounds>` for `integral`/`summation`/`product`, `<ml:matrix>`, `<ml:program>`, flat `Given ... Find/Minimize/Maximize/Minerr` solve blocks (tolerating intermediate plots and inheriting prior guesses), `<u:unitMonomial>`, and cached `<ml:result>`.
+- **API, CLI & Web UI Integration:** added `POST /api/import/xmcd`, `POST /api/inspect/xmcd`, CLI batch conversion for `.xmcd`, updated `docs/OPENAPI.json` and `docs/CLI_AND_API_REFERENCE.md`, and wired `.xmcd` file picker / drag-and-drop in the Web UI.
+
+### Fixed
+- **1D Vector Transpose Shape:** `transpose(v)` on a 1D column vector now returns a `(1, n)` row matrix matching Mathcad semantics, fixing `stack(transpose(matcol(...)), ...)` matrix construction.
+- **Program Builtins:** added `trunc` / `Trunc` (worksheet + program blocks) and numerical central-difference `diff(body, var, at[, order])` inside program blocks.
+- **Unicode User Functions:** updated user-function and symbolic-assignment identifier regexes in `evaluator.py` to full Unicode (`[^\W\d_]\w*`) so Cyrillic and Greek `ϕ` function names parse cleanly.
+- **Mathcad 15 Physical Constants:** fallback mapping of bare undefined `c`/`ε0` to `c_0`/`eps_0` when not user-defined in the worksheet.
+
 ## [0.7.0] - 2026-12-28
 
 ### Added
