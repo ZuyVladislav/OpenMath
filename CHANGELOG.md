@@ -4,6 +4,20 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.0] - 2026-12-28
+
+### Added
+- Pure Apache-2.0 **IAPWS-IF97** thermodynamic module (`openmath/engine/iapws_if97.py`, zero GPL/LGPL dependencies): Regions 1, 2, 4, and B23 (verified to `< 1e-7` against official IAPWS-IF97 Tables 5, 15, and 35), IAPWS-2008 viscosity, IAPWS-2011 thermal conductivity, and IAPWS-1976 surface tension.
+- Mathcad `if97_*` function wrappers with explicit worksheet-level `Pa`/`MPa` unit-system detection, plus CoolProp-compatible `PropsSI` / `Props1SI` for `Water`/`Steam` and dry `Air`.
+- Expanded Engineering **Verification Book** from 200 to **250** benchmarks (`VB-201..VB-250`: IAPWS-IF97, bridges/plates/shells, SP 14 seismic, hydraulic networks, nonlinear statics, fracture mechanics, special functions, and electric drives; `250/250 PASS`, max error `0.03%`).
+- Pressure/viscosity aliases and units `in_Hg` / `inHg`, `stokes`, `St`, `mSt`, `cSt`, `poise`, and `cP`.
+
+### Fixed
+- Extract dimensionless Pint magnitude (`val.to("dimensionless").magnitude`) in `iapws_if97._scalar` and use `Pa`/`MPa` voting so both `if97_Units_SI` and `if97_Units_IAPWS` match PTC Mathcad `if97.dll` to 6–9 significant digits.
+- Protect physical unit symbols (`kg`, `h`, `s`, `m`, etc.) from being shadowed by same-named user functions inside arithmetic `BinOp` expressions while preserving function calls (`kg(P)`).
+- Support indexed program block targets (`target="arr[i]"`) when the index variable is a range, 1D array, or scalar.
+- Clean ellipsis truncation (`…`) for long node labels in `DependencyGraphModal`.
+
 ## [5.4.0] - 2026-12-28
 
 ### Added

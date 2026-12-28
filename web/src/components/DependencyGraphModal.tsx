@@ -90,7 +90,7 @@ function buildDependencyGraph(regions: Region[]): {
       rawItems.push({
         id: r.id,
         region: r,
-        name: (r.plot_title || "График").slice(0, 20),
+        name: (r.plot_title || "График").trim().slice(0, 28),
         rhs: [...(r.plot_exprs || []), r.x_min || "", r.x_max || ""].join(" "),
         isPlot: true,
       });
@@ -435,7 +435,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                       fontWeight={700}
                       fill={node.hasError ? "#dc2626" : "#111111"}
                     >
-                      {node.name.slice(0, 17)}
+                      {node.name.length > 19 ? `${node.name.slice(0, 18).trimEnd()}…` : node.name}
                     </text>
                     <text
                       x={8}
