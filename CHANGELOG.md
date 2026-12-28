@@ -4,6 +4,25 @@ All notable changes to **OpenMath** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-12-28
+
+### Fixed
+- **Diverse Blind Web Parity & Core Engine Hardening (#187–#190)**:
+  - Column-vector shape preservation on `(n,) ± (n, 1)`, range-indexed destructuring, `range_vars.discard`, and legacy infinity glyph `¥ -> _inf` (#187).
+  - Boolean/array arithmetic with Pint quantities (`(x >= a) * q * a`), solve-block matrix destructuring (`matrix([[u1], [u2]]) := Find(u, v)`), symbolic `coeffs`/`assume` (incl. `RealRange`) with top-level comma splitting, user-defined function inlining, SymPy transcendental `sp.solve` guard, and `min`/`sec` symbol protection (#188).
+  - Full `<ml:symEval>` command chains (`-> collect, t -> coeffs, t`), symbolic `matrix`/vector-norm `det`/`identity`/`factorial`, list-returning symbolic callables, backtick identifier sanitization, and Mathcad built-ins `concat`, `kronecker`, and `Rkadapt` (#189).
+  - Column-preserving `csort` for 1D inputs, Mathcad real odd-root convention (`(-x)^(1/3)`), one-sided finite-difference fallback near domain boundaries in `diff` with complex-residual cleanup in `integrate`, and empty `<ml:symEval>` fast numeric path (#190).
+- **UI & LaTeX Export Polish (#191)**:
+  - Clean LaTeX rendering for `__om_unit__("...")`, spaced `BoolOp`/`Compare`, and `if_cond -> \mathrm{if}`.
+  - Default `show_substitution=False` on imported `.mcdx` math regions to prevent dense-layout overlaps while preserving clean GOST 2.104 Form 2/2a PDF and `shd=0` OMML DOCX output.
+
+### Verified
+- **`BLIND_WEB_DIVERSE_160`** (160 unique `.mcdx`, 42 independent repos, max 15/repo, 0 SHA-256 overlap): `160/160` readable, `0` timeouts, all cached `62.82% -> 81.30%` (`+591`), self-contained excl. PRNG `66.37% -> 86.08%` (`2584/3002`, errored `937 -> 351`).
+- **`BLIND_105`**: `104/105 (1 timeout) -> 105/105 (0 timeouts)`, `50 -> 55` exact `100%`, all cached `79.15% -> 80.06%`, self-contained excl. PRNG `91.42% -> 92.48%` (`972/1051`).
+- **`open_train`**: `246/246` readable, `0` timeouts, `119` exact `100%`, all cached `81.21% -> 81.28%`, self-contained excl. PRNG `93.86% -> 93.98%` (`3277/3487`).
+- **`BLIND_WEB_179`**: `179/179` readable, `0` timeouts, `127` exact `100%`, self-contained excl. PRNG `95.76%` (`1716/1792`).
+- **`Verification Book`**: `200/200 PASS` (`max err 0.03%`).
+
 ## [4.5.0] - 2026-12-28
 
 ### Added
