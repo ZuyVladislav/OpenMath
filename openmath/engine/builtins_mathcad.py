@@ -1597,6 +1597,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "polyfitc": polyfitc_fn,
         "Floor": lambda x, y=None: _round_step_fn(x, y, math.floor),
         "Ceil": lambda x, y=None: _round_step_fn(x, y, math.ceil),
+        "trunc": lambda x, y=None: _round_step_fn(x, y, math.trunc),
+        "Trunc": lambda x, y=None: _round_step_fn(x, y, math.trunc),
         "geninv": geninv_fn,
         "rref": rref_fn,
         "hlookup": hlookup_fn,

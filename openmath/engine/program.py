@@ -544,6 +544,34 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
     return float(res_val)
 
 
+def _om_prog_diff(fn: Any, at: Any, order: Any = 1) -> Any:
+    """Pint-aware numerical central-difference derivative inside Mathcad program blocks."""
+    ureg = get_ureg()
+    x_unit = at.units if isinstance(at, pint.Quantity) else None
+    x0 = float(at.magnitude) if isinstance(at, pint.Quantity) else float(at)
+    n_ord = int(round(float(order.magnitude if isinstance(order, pint.Quantity) else order)))
+    n_ord = max(1, min(4, n_ord))
+    h = max(1e-6, 1e-6 * abs(x0)) if n_ord == 1 else max(1e-4, 1e-4 * abs(x0))
+
+    def _eval(xv: float) -> Any:
+        arg = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
+        return fn(arg)
+
+    if n_ord == 1:
+        fp = _eval(x0 + h)
+        fm = _eval(x0 - h)
+        den = ureg.Quantity(2.0 * h, x_unit) if x_unit is not None else (2.0 * h)
+        return (fp - fm) / den
+    if n_ord == 2:
+        fp = _eval(x0 + h)
+        f0 = _eval(x0)
+        fm = _eval(x0 - h)
+        den = ureg.Quantity(h * h, x_unit ** 2) if x_unit is not None else (h * h)
+        return (fp - 2.0 * f0 + fm) / den
+    # Recursive central difference for order 3..4
+    return _om_prog_diff(lambda t: _om_prog_diff(fn, t, n_ord - 1), at, 1)
+
+
 def _om_prog_summation(fn: Any, a: Any, b: Any = None, is_prod: bool = False) -> Any:
     """Pint-aware summation / mproduct inside Mathcad program blocks (vectorized fast path)."""
     t0 = time.monotonic()
@@ -1109,6 +1137,32 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 args=[lam, lo_expr, hi_expr],
                 keywords=[],
             )
+        # Rewrite `diff(body, var, at[, order])`
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "diff"
+            and len(node.args) in (3, 4)
+            and isinstance(node.args[1], ast.Name)
+        ):
+            var_name = node.args[1].id
+            body_expr = self.visit(node.args[0])
+            at_expr = self.visit(node.args[2])
+            ord_expr = self.visit(node.args[3]) if len(node.args) == 4 else ast.Constant(value=1)
+            lam = ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=[ast.arg(arg=var_name)],
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=body_expr,
+            )
+            return ast.Call(
+                func=ast.Name(id="__om_diff__", ctx=ast.Load()),
+                args=[lam, at_expr, ord_expr],
+                keywords=[],
+            )
         # Rewrite `summation(body, var, a, b)` / `mproduct(body, var, a, b)`
         if (
             isinstance(node.func, ast.Name)
@@ -1484,7 +1538,10 @@ def execute_program_block(
         "__om_add__": _om_prog_add,
         "__om_pow__": _om_prog_pow,
         "__om_integrate__": _om_prog_integrate,
+        "__om_diff__": _om_prog_diff,
         "__om_summation__": _om_prog_summation,
+        "trunc": lambda x: math.trunc(float(x.magnitude if isinstance(x, pint.Quantity) else x)),
+        "Trunc": lambda x, y=None: math.trunc(float(x.magnitude if isinstance(x, pint.Quantity) else x)) if y is None else (math.trunc(float(x.magnitude if isinstance(x, pint.Quantity) else x) / float(y)) * float(y)),
         "__om_cmp__": _om_prog_cmp,
         "__om_now__": time.monotonic,
         "__om_check_time__": _om_check_time,

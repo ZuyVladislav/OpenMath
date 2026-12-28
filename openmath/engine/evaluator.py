@@ -595,8 +595,14 @@ def _fderiv_fn(fn: Any, order: Any = 1):
 
 def _transpose_fn(m):
     if isinstance(m, pint.Quantity):
-        return get_ureg().Quantity(np.transpose(m.magnitude), m.units)
-    return np.transpose(np.asarray(m))
+        arr = np.asarray(m.magnitude)
+        if arr.ndim == 1:
+            return get_ureg().Quantity(arr.reshape(1, -1), m.units)
+        return get_ureg().Quantity(np.transpose(arr), m.units)
+    arr = np.asarray(m)
+    if arr.ndim == 1:
+        return arr.reshape(1, -1)
+    return np.transpose(arr)
 
 
 def _stack_or_augment(args: tuple[Any, ...], axis: int) -> Any:
@@ -2509,12 +2515,12 @@ def _build_substitution_latex(rhs_raw: str, env: dict[str, Any], defined_vars: s
 
 def _parse_user_function(lhs: str) -> tuple[str, list[str]] | None:
     """Detect function definition like 'M(x)' or 'f(x, y)'."""
-    m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs.strip())
+    m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs.strip())
     if not m:
         return None
     fn_name = m.group(1)
     params = [p.strip() for p in m.group(2).split(",") if p.strip()]
-    if all(re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*$", p) for p in params):
+    if all(re.match(r"^[^\W\d_]\w*$", p) for p in params):
         return fn_name, params
     return None
 
@@ -2717,7 +2723,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                     if num_direct is not None:
                         val_store = num_direct
                         if lhs_assign:
-                            idx_sym = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]$", lhs_assign)
+                            idx_sym = re.match(r"^([^\W\d_]\w*)\s*\[([^\]]+)\]$", lhs_assign)
                             if idx_sym:
                                 a_name = idx_sym.group(1)
                                 pos = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_sym.group(2), defined_vars), env, defined_vars))))) - origin
@@ -2744,7 +2750,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                         )
                         continue
 
-                    fn_sym_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs_assign)
+                    fn_sym_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs_assign)
                     fn_sym_params = (
                         [unicodedata.normalize("NFKC", p.strip()) for p in fn_sym_m.group(2).split(",") if p.strip()]
                         if fn_sym_m
@@ -3337,7 +3343,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                 eval_expr_raw = raw[:-1].strip() if raw.endswith("=") and not raw.endswith("==") else raw
                 pre = preprocess_expression(eval_expr_raw, defined_vars)
                 # Mathcad range-variable auto-iteration on evaluation (e.g. `Asl[i] =`, `j[0, i] =`, `1 - k[i] =`)
-                eval_tokens = set(re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", pre))
+                eval_tokens = set(re.findall(r"[^\W\d_]\w*", pre))
                 used_rvar = None
                 if pre.strip() not in range_vars and not any(k in pre for k in ("summation(", "mproduct(")):
                     for rv in eval_tokens & range_vars:
