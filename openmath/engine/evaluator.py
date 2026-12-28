@@ -1518,7 +1518,10 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 idx = tuple(int(_strip_if_dimensionless(i)) - orig for i in idx)
                 res = target[idx]
                 return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
-            i0 = int(_strip_if_dimensionless(idx)) - orig
+            raw_idx_s = _strip_if_dimensionless(idx)
+            if isinstance(raw_idx_s, np.ndarray) and raw_idx_s.size == 1:
+                raw_idx_s = raw_idx_s.item()
+            i0 = int(raw_idx_s) - orig
             # Mathcad 1-index subscript on column (N,1) or row (1,N) vector returns scalar element
             if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
                 arr = target.magnitude
@@ -1545,6 +1548,28 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             fn = _visit(node.func)
             args = [_visit(a) for a in node.args]
             kwargs = {kw.arg: _visit(kw.value) for kw in node.keywords if kw.arg}
+            # Mathcad legacy/smart vector indexing written as `V(i)` on a non-callable vector/Quantity[ndarray]
+            if (
+                not callable(fn)
+                and len(args) == 1
+                and not kwargs
+                and (isinstance(fn, np.ndarray) or (isinstance(fn, pint.Quantity) and isinstance(fn.magnitude, np.ndarray)))
+            ):
+                cur_org = int(env.get("ORIGIN", 0))
+                raw_idx = args[0].magnitude if isinstance(args[0], pint.Quantity) else args[0]
+                if isinstance(raw_idx, (int, float, np.number)) and not isinstance(raw_idx, bool):
+                    i_pos = int(round(float(raw_idx))) - cur_org
+                    raw_arr = fn.magnitude if isinstance(fn, pint.Quantity) else fn
+                    u_arr = fn.units if isinstance(fn, pint.Quantity) else None
+                    if raw_arr.ndim == 2 and raw_arr.shape[1] == 1:
+                        el_v = raw_arr[i_pos, 0]
+                    elif raw_arr.ndim == 2 and raw_arr.shape[0] == 1:
+                        el_v = raw_arr[0, i_pos]
+                    else:
+                        el_v = raw_arr[i_pos]
+                    if isinstance(el_v, np.generic):
+                        el_v = el_v.item()
+                    return ureg.Quantity(el_v, u_arr) if u_arr is not None else el_v
             try:
                 return fn(*args, **kwargs)
             except (ValueError, TypeError) as exc:
@@ -2470,13 +2495,18 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
             _helper_pre_cache[ckey] = (pre, vars_union)
         return _eval_ast_expr(pre, custom_env, vars_union)
 
-    # Evaluate in spatial order, breaking exact-coordinate ties by original document order
-    # (never lexicographical region.id, where "r100" sorts before "r99").
+    # Evaluate Mathcad global definitions (`≡` / <ml:globalDefine>) first, then spatial order.
     ordered = [
         r
         for _, r in sorted(
             enumerate(ws.regions),
-            key=lambda item: (item[1].page, round(item[1].y, 4), round(item[1].x, 2), item[0]),
+            key=lambda item: (
+                0 if item[1].operator == "global_define" else 1,
+                item[1].page,
+                round(item[1].y, 4),
+                round(item[1].x, 2),
+                item[0],
+            ),
         )
     ]
 
@@ -2873,7 +2903,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                         continue
 
                     # Indexed vector/matrix definition using range variables: X[i] := expr, Data[i + N] := expr, or M[i, j] := expr
-                    idx_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]$", lhs)
+                    idx_m = re.match(r"^([^\W\d_]\w*)\s*\[([^\]]+)\]$", lhs)
                     if idx_m:
                         arr_name = idx_m.group(1)
                         range_vars.discard(arr_name)
@@ -2885,7 +2915,7 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                             if idx_expr in env and isinstance(env[idx_expr], (np.ndarray, list, tuple)):
                                 ivar = idx_expr
                             else:
-                                for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", idx_expr):
+                                for tok in re.findall(r"[^\W\d_]\w*", idx_expr):
                                     if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
                                         ivar = tok
                                         break
@@ -2927,6 +2957,10 @@ def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
                                     le[ivar] = int(round(float(iv)))
                                     pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
                                     val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
+                                    if isinstance(val_i, pint.Quantity) and isinstance(val_i.magnitude, np.ndarray) and val_i.magnitude.size == 1:
+                                        val_i = get_ureg().Quantity(val_i.magnitude.item(), val_i.units)
+                                    elif isinstance(val_i, np.ndarray) and val_i.size == 1:
+                                        val_i = val_i.item()
                                     if isinstance(val_i, pint.Quantity):
                                         if common_u is None:
                                             common_u = val_i.units

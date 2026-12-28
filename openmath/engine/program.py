@@ -639,7 +639,7 @@ def _om_prog_setrow(arr: Any, row_idx: Any, val: Any, origin: int = 0) -> Any:
         return get_ureg().Quantity(mat, row_u) if row_u is not None else mat
     arr_u = arr.units if isinstance(arr, pint.Quantity) else None
     base = np.asarray(arr.magnitude if isinstance(arr, pint.Quantity) else arr)
-    if base.ndim == 1:
+    if base.ndim <= 1:
         base = base.reshape(1, -1)
     r_need = max(base.shape[0], r + 1)
     c_need = max(base.shape[1], n_cols)
