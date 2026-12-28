@@ -14,7 +14,8 @@ test("UI v4: палитра, сортамент и результат прове
   await expect(fraction).toBeVisible();
 
   await button("Сортамент ГОСТ").click();
-  await expect(page.locator(".om-gost-catalog button")).toHaveCount(5);
+  await expect(page.locator(".om-gost-catalog .om-gost-tab")).toHaveCount(4);
+  await expect(page.locator(".om-gost-catalog .om-gost-item-btn").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".om-gost-catalog")).toBeHidden();
 
