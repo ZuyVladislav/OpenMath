@@ -5,6 +5,16 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.7] - 2026-12-28
+
+### Added
+- **Bessel, Airy & Mathcad Predicate Built-ins (`PR #224`):** added 22 standard Mathcad Bessel and Airy functions (`J0`, `J1`, `Jn`, `Y0`, `Y1`, `Yn`, `I0`, `I1`, `In`, `K0`, `K1`, `Kn`, `j0`, `j1`, `y0`, `y1`, `i0`, `i1`, `k0`, `k1`, `Ai`, `Bi`), type predicates (`IsNaN`, `IsScalar`, `IsArray`, `IsString`), `trace`, `_deg_C`/`_deg_F`, metric `tonf` (`tf`) unit alias, and `PropsSI(..., "T", T, "Q", 0|1, "Water")` IAPWS-IF97 saturation lookup by temperature; regenerated `docs/FUNCTION_REFERENCE.md` (42 domains, 204 functions).
+- **Native PTC Mathcad Prime 10 `.mcdx` Export Conformance (`PR #224`):** updated `openmath/mcdx/writer.py` and `reader.py` to emit unprefixed default-namespace `<worksheet>`/`<header>`/`<footer>` XML, `xmlns:xsd` in `docProps/app.xml`, native `<Area IsCollapsed=...>` with lossless comment metadata recovery, and integer `region-id`s + `resultData` entries inside `<solveblock>`; verified 6/6 exported archetypes (beam with SI units, shaft torsion, matrices, collapsible `Area`, loop program, solve block) open, synchronize, and match 1-to-1 in live PTC Mathcad Prime 10.
+
+### Fixed
+- **Sub-Unit Float Precision, Fractional Compound Unit Powers & Zero Timeouts (`PR #224`):** preserved full float precision in `_format_value` for magnitudes in `(0, 1)`, normalized compound Pint quantities to base units with exact integer exponent snapping before fractional powers (e.g. `(m^-29)^(1/29) -> 1/m`), preserved callable functions during function-to-matrix range reassignment (`F[i, j] := F(x[i], y[j])`), and enforced worksheet time budgets in `matrix(r, c, fn)`, `CreateMesh`, `root`, `integrate`, and 1D/2D range loops (`0` timeouts across 2 265 unique real `.mcdx`/`.xmcd` worksheets and 8 000/8 000 differential oracle checks = 10 265 verified documents).
+- **Mathcad 12–15 `.xmcd` Parser Parity (`PR #224`):** flattened regions nested directly inside collapsed/expanded `<area>` blocks with accurate vertical ordering, added sibling `<ml:otherwise>` program branch handling (`ifThen` + `otherwise`), `apply(pow(fn, exp), x)` (`cos^2(x)`, `tan^-1(x) -> atan(x)`), `<ml:mixed>` fractions, `<ml:vectorSum/>`, infix operator ids, postfix `°C`/`°F`, Greek glyph variant normalization (`ϕ->φ`, `ϵ->ε`, `ϑ->θ`, etc.), bare `in -> inch`, and standard gravity fallback `g -> g_0` (260-file `.xmcd` corpus `96.82% -> 97.18%`; 853-file expanded `.xmcd` corpus `66.70% -> 92.47%`, `0` timeouts).
+
 ## [0.7.6] - 2026-12-28
 
 ### Added
