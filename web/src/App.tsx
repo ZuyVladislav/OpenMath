@@ -1713,6 +1713,11 @@ export const App: React.FC = () => {
         addRegion("text");
         return;
       }
+      if (ctrl && !e.shiftKey && key === "m" && !inEditable) {
+        e.preventDefault();
+        setShowMatrixEditor(true);
+        return;
+      }
       if (ctrl && e.shiftKey && key === "m") {
         e.preventDefault();
         addRegion("math", "M := matrix([[1, 0], [0, 1]])");

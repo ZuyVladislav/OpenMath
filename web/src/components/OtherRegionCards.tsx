@@ -54,6 +54,8 @@ export const TextRegionCard: React.FC<CardProps> = ({ region, selected, onChange
 
 export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
   const [importErr, setImportErr] = useState<string | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
   const [autoFitCols, setAutoFitCols] = useState<boolean>(true);
@@ -61,6 +63,17 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
 
   const colCount = Math.max(region.headers.length, region.rows[0]?.length || 2);
   const units = Array.from({ length: colCount }, (_, i) => region.column_units?.[i] || "");
+
+  const focusTableCell = (r: number, c: number) => {
+    setActiveCell({ r, c });
+    window.requestAnimationFrame(() => {
+      const el = cellRefs.current[`${r}:${c}`];
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    });
+  };
 
   const colWidthsPct = React.useMemo(() => {
     if (!autoFitCols || colCount <= 1) {
@@ -98,12 +111,15 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
   };
 
   const addRow = () => {
+    const nextIdx = region.rows.length;
     onChange({ ...region, rows: [...region.rows, Array(colCount).fill("")] });
+    focusTableCell(nextIdx, activeCell ? Math.min(activeCell.c, colCount - 1) : 0);
   };
 
   const removeLastRow = () => {
     if (region.rows.length <= 1) return;
-    onChange({ ...region, rows: region.rows.slice(0, -1) });
+    const dropIdx = activeCell && activeCell.r < region.rows.length ? activeCell.r : region.rows.length - 1;
+    onChange({ ...region, rows: region.rows.filter((_, ri) => ri !== dropIdx) });
   };
 
   const addCol = () => {
@@ -117,12 +133,80 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
 
   const removeLastCol = () => {
     if (colCount <= 1) return;
+    const dropIdx = activeCell && activeCell.c < colCount ? activeCell.c : colCount - 1;
     onChange({
       ...region,
-      headers: region.headers.slice(0, -1),
-      column_units: units.slice(0, -1),
-      rows: region.rows.map((r) => r.slice(0, -1)),
+      headers: region.headers.filter((_, ci) => ci !== dropIdx),
+      column_units: units.filter((_, ci) => ci !== dropIdx),
+      rows: region.rows.map((r) => r.filter((_, ci) => ci !== dropIdx)),
     });
+  };
+
+  const handleTableCellKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, ri: number, ci: number) => {
+    const inp = e.currentTarget;
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (ri > 0) focusTableCell(ri - 1, ci);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (ri < region.rows.length - 1) focusTableCell(ri + 1, ci);
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      const s = inp.selectionStart ?? 0;
+      const en = inp.selectionEnd ?? 0;
+      if (s === 0 && (en === 0 || en === inp.value.length)) {
+        e.preventDefault();
+        if (ci > 0) focusTableCell(ri, ci - 1);
+        else if (ri > 0) focusTableCell(ri - 1, colCount - 1);
+      }
+      return;
+    }
+    if (e.key === "ArrowRight") {
+      const s = inp.selectionStart ?? inp.value.length;
+      const en = inp.selectionEnd ?? inp.value.length;
+      if (en === inp.value.length && (s === inp.value.length || s === 0)) {
+        e.preventDefault();
+        if (ci < colCount - 1) focusTableCell(ri, ci + 1);
+        else if (ri < region.rows.length - 1) focusTableCell(ri + 1, 0);
+      }
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (ri < region.rows.length - 1) {
+        focusTableCell(ri + 1, ci);
+      } else {
+        const nextIdx = region.rows.length;
+        onChange({ ...region, rows: [...region.rows, Array(colCount).fill("")] });
+        focusTableCell(nextIdx, ci);
+      }
+      return;
+    }
+    if (e.key === "Tab") {
+      if (!e.shiftKey) {
+        if (ci < colCount - 1) {
+          e.preventDefault();
+          focusTableCell(ri, ci + 1);
+        } else if (ri < region.rows.length - 1) {
+          e.preventDefault();
+          focusTableCell(ri + 1, 0);
+        } else {
+          e.preventDefault();
+          const nextIdx = region.rows.length;
+          onChange({ ...region, rows: [...region.rows, Array(colCount).fill("")] });
+          focusTableCell(nextIdx, 0);
+        }
+      } else if (ci > 0) {
+        e.preventDefault();
+        focusTableCell(ri, ci - 1);
+      } else if (ri > 0) {
+        e.preventDefault();
+        focusTableCell(ri - 1, colCount - 1);
+      }
+    }
   };
 
   // Excel / Word / CSV clipboard paste (HTML <table> or TSV/CSV with unit-header extraction)
@@ -449,8 +533,15 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
               {row.map((cell, ci) => (
                 <td key={ci}>
                   <input
+                    ref={(el) => {
+                      cellRefs.current[`${ri}:${ci}`] = el;
+                    }}
                     className="om-cell-input"
+                    data-table-row={ri}
+                    data-table-col={ci}
                     value={String(cell)}
+                    onFocus={() => setActiveCell({ r: ri, c: ci })}
+                    onKeyDown={(e) => handleTableCellKeyDown(e, ri, ci)}
                     onPaste={(e) => handleCellPaste(e, ri, ci)}
                     onChange={(e) => updateCell(ri, ci, e.target.value)}
                   />

@@ -22,7 +22,7 @@ from openmath.checks import DesignChecksReport, extract_design_checks
 from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_worksheets
 from openmath.doctor import DoctorReport, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet
-from openmath.engine.excel_io import parse_uploaded_table
+from openmath.engine.excel_io import excel_sandbox_context, parse_uploaded_table
 from openmath.exporters.bom_exporter import bom_to_csv, bom_to_docx_bytes, bom_to_xlsx_bytes, extract_bom
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.gallery_exporter import render_gallery_html_string
@@ -126,7 +126,7 @@ class UnitConvertRequest(BaseModel):
     to: str
 
 
-def create_app() -> FastAPI:
+def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     app = FastAPI(
         title="OpenMath API",
         version=__version__,
@@ -140,6 +140,13 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def _excel_io_sandbox_middleware(request: Request, call_next: Any) -> Response:
+        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+        effective_root = data_root or (pathlib.Path(env_root) if env_root else pathlib.Path.cwd())
+        with excel_sandbox_context(effective_root):
+            return await call_next(request)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 
 interface MatrixEditorModalProps {
@@ -24,12 +24,30 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
   const [varName, setVarName] = useState("M");
   const [unit, setUnit] = useState("");
   const [cells, setCells] = useState<string[][]>(() => makeGrid(3, 3, "identity"));
+  const [activeCell, setActiveCell] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
   const [showTsv, setShowTsv] = useState(false);
   const [tsvText, setTsvText] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const nRows = cells.length;
   const nCols = cells[0]?.length || 1;
+
+  const focusCell = (r: number, c: number) => {
+    setActiveCell({ r, c });
+    window.requestAnimationFrame(() => {
+      const el = cellRefs.current[`${r}:${c}`];
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    });
+  };
+
+  useEffect(() => {
+    focusCell(0, 0);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -42,16 +60,6 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  const resize = (nextRows: number, nextCols: number) => {
-    const rClamped = Math.max(1, Math.min(12, nextRows));
-    const cClamped = Math.max(1, Math.min(12, nextCols));
-    setCells((prev) =>
-      Array.from({ length: rClamped }, (_, r) =>
-        Array.from({ length: cClamped }, (_, c) => prev[r]?.[c] ?? "0")
-      )
-    );
-  };
-
   const applyPreset = (rows: number, cols: number, mode: "zero" | "identity" | "seq") => {
     setError(null);
     setCells(makeGrid(rows, cols, mode));
@@ -59,9 +67,190 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
     else if (cols > 1 && varName === "v") setVarName("M");
   };
 
+  const insertRowAfter = (afterIdx: number) => {
+    if (nRows >= 12) return;
+    const insertAt = Math.max(0, Math.min(nRows, afterIdx + 1));
+    setCells((prev) => [
+      ...prev.slice(0, insertAt),
+      Array(nCols).fill("0"),
+      ...prev.slice(insertAt),
+    ]);
+    focusCell(insertAt, Math.min(activeCell.c, nCols - 1));
+  };
+
+  const removeRowAt = (idx: number) => {
+    if (nRows <= 1) return;
+    const target = Math.max(0, Math.min(nRows - 1, idx));
+    setCells((prev) => prev.filter((_, ri) => ri !== target));
+    focusCell(Math.min(target, nRows - 2), Math.min(activeCell.c, nCols - 1));
+  };
+
+  const insertColAfter = (afterIdx: number) => {
+    if (nCols >= 12) return;
+    const insertAt = Math.max(0, Math.min(nCols, afterIdx + 1));
+    setCells((prev) => prev.map((row) => [...row.slice(0, insertAt), "0", ...row.slice(insertAt)]));
+    focusCell(Math.min(activeCell.r, nRows - 1), insertAt);
+  };
+
+  const removeColAt = (idx: number) => {
+    if (nCols <= 1) return;
+    const target = Math.max(0, Math.min(nCols - 1, idx));
+    setCells((prev) => prev.map((row) => row.filter((_, ci) => ci !== target)));
+    focusCell(Math.min(activeCell.r, nRows - 1), Math.min(target, nCols - 2));
+  };
+
   const handleCellChange = (r: number, c: number, val: string) => {
     setCells((prev) =>
       prev.map((row, ri) => (ri === r ? row.map((v, ci) => (ci === c ? val : v)) : row))
+    );
+  };
+
+  const handleCellKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) => {
+    const inp = e.currentTarget;
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      onInsertExpression(previewExpr);
+      onClose();
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (r > 0) focusCell(r - 1, c);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (r < nRows - 1) focusCell(r + 1, c);
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      const selStart = inp.selectionStart ?? 0;
+      const selEnd = inp.selectionEnd ?? 0;
+      const allSelected = selStart === 0 && selEnd === inp.value.length;
+      if (selStart === 0 && (selEnd === 0 || allSelected)) {
+        e.preventDefault();
+        if (c > 0) focusCell(r, c - 1);
+        else if (r > 0) focusCell(r - 1, nCols - 1);
+      }
+      return;
+    }
+    if (e.key === "ArrowRight") {
+      const selStart = inp.selectionStart ?? inp.value.length;
+      const selEnd = inp.selectionEnd ?? inp.value.length;
+      const allSelected = selStart === 0 && selEnd === inp.value.length;
+      if (selEnd === inp.value.length && (selStart === inp.value.length || allSelected)) {
+        e.preventDefault();
+        if (c < nCols - 1) focusCell(r, c + 1);
+        else if (r < nRows - 1) focusCell(r + 1, 0);
+      }
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (r < nRows - 1) {
+        focusCell(r + 1, c);
+      } else if (nRows < 12) {
+        insertRowAfter(r);
+      }
+      return;
+    }
+    if (e.key === "Tab") {
+      if (!e.shiftKey) {
+        if (c < nCols - 1) {
+          e.preventDefault();
+          focusCell(r, c + 1);
+        } else if (r < nRows - 1) {
+          e.preventDefault();
+          focusCell(r + 1, 0);
+        } else if (nRows < 12) {
+          e.preventDefault();
+          setCells((prev) => [...prev, Array(nCols).fill("0")]);
+          focusCell(r + 1, 0);
+        }
+      } else if (c > 0) {
+        e.preventDefault();
+        focusCell(r, c - 1);
+      } else if (r > 0) {
+        e.preventDefault();
+        focusCell(r - 1, nCols - 1);
+      }
+    }
+  };
+
+  const handleCellPaste = (e: React.ClipboardEvent<HTMLInputElement>, startR: number, startC: number) => {
+    const html = e.clipboardData.getData("text/html");
+    const text = e.clipboardData.getData("text/plain");
+    let rawRows: string[][] = [];
+
+    if (html && /<table\b/i.test(html)) {
+      try {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const tbl = doc.querySelector("table");
+        if (tbl) {
+          tbl.querySelectorAll("tr").forEach((tr) => {
+            const rVals: string[] = [];
+            tr.querySelectorAll("th, td").forEach((td) => {
+              rVals.push((td.textContent || "").replace(/\u00a0/g, " ").trim());
+            });
+            if (rVals.some((v) => v.length > 0)) rawRows.push(rVals);
+          });
+        }
+      } catch {
+        rawRows = [];
+      }
+    }
+    if (rawRows.length === 0) {
+      if (!text || (!text.includes("\t") && !text.includes("\n") && !text.includes(";"))) {
+        return;
+      }
+      const sep = text.includes("\t") ? "\t" : text.includes(";") ? ";" : ",";
+      rawRows = text
+        .replace(/\r/g, "")
+        .split("\n")
+        .filter((l) => l.trim().length > 0)
+        .map((l) => l.split(sep).map((c) => c.trim().replace(/\u00a0/g, "")));
+    }
+    if (rawRows.length === 0) return;
+
+    e.preventDefault();
+    setError(null);
+
+    let detectedUnit = "";
+    let bodyStart = 0;
+    const unitMatch = rawRows[0].join(" ").match(/[\[\(]\s*([A-Za-zА-Яа-яµμ°/^*0-9·]+)\s*[\]\)]/);
+    const firstIsHeader =
+      rawRows.length > 1 &&
+      rawRows[0].every((p) => p === "" || !/^-?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?$/.test(p));
+    if (firstIsHeader) {
+      bodyStart = 1;
+      if (unitMatch && unitMatch[1]) {
+        detectedUnit = unitMatch[1].trim();
+      }
+    }
+
+    const bodyRows = rawRows.slice(bodyStart, bodyStart + 12);
+    if (bodyRows.length === 0) return;
+    const pCols = Math.min(12, Math.max(1, ...bodyRows.map((r) => r.length)));
+    const nextRows = Math.min(12, Math.max(nRows, startR + bodyRows.length));
+    const nextCols = Math.min(12, Math.max(nCols, startC + pCols));
+
+    const nextGrid = Array.from({ length: nextRows }, (_, ri) =>
+      Array.from({ length: nextCols }, (_, ci) => cells[ri]?.[ci] ?? "0")
+    );
+    bodyRows.forEach((pRow, dr) => {
+      if (startR + dr >= 12) return;
+      pRow.slice(0, 12 - startC).forEach((val, dc) => {
+        const cleaned = val.replace(",", ".").trim();
+        if (cleaned !== "") nextGrid[startR + dr][startC + dc] = cleaned;
+      });
+    });
+
+    if (detectedUnit && !unit.trim()) {
+      setUnit(detectedUnit);
+    }
+    setCells(nextGrid);
+    setNotice(
+      `Вставлено из Excel: ${bodyRows.length}×${pCols}${detectedUnit ? ` (ед.: ${detectedUnit})` : ""}`
     );
   };
 
@@ -140,6 +329,7 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
         await navigator.clipboard.writeText(tsv);
       }
       setError(null);
+      setNotice(`Скопировано для Excel/Word${u ? ` [${u}]` : ""}`);
     } catch {
       setError("Не удалось скопировать в буфер обмена");
     }
@@ -200,25 +390,25 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
               onChange={(e) => setUnit(e.target.value)}
             />
           </label>
-          <button type="button" className="om-mini-btn" onClick={() => resize(nRows + 1, nCols)}>
+          <button type="button" className="om-mini-btn" onClick={() => insertRowAfter(activeCell.r)}>
             + Строка
           </button>
           <button
             type="button"
             className="om-mini-btn"
             disabled={nRows <= 1}
-            onClick={() => resize(nRows - 1, nCols)}
+            onClick={() => removeRowAt(activeCell.r)}
           >
             − Строка
           </button>
-          <button type="button" className="om-mini-btn" onClick={() => resize(nRows, nCols + 1)}>
+          <button type="button" className="om-mini-btn" onClick={() => insertColAfter(activeCell.c)}>
             + Столбец
           </button>
           <button
             type="button"
             className="om-mini-btn"
             disabled={nCols <= 1}
-            onClick={() => resize(nRows, nCols - 1)}
+            onClick={() => removeColAt(activeCell.c)}
           >
             − Столбец
           </button>
@@ -285,6 +475,7 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
           </div>
         )}
 
+        {notice && <div className="om-table-note" data-testid="matrix-editor-notice">{notice}</div>}
         {error && <div className="om-error-banner">{error}</div>}
 
         <div className="om-matrix-grid-wrap" data-testid="matrix-editor-grid">
@@ -295,10 +486,20 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
                   {row.map((val, cIdx) => (
                     <td key={cIdx}>
                       <input
+                        ref={(el) => {
+                          cellRefs.current[`${rIdx}:${cIdx}`] = el;
+                        }}
                         type="text"
                         aria-label={`Ячейка ${rIdx + 1},${cIdx + 1}`}
-                        className="om-mini-input om-matrix-cell-input"
+                        data-row={rIdx}
+                        data-col={cIdx}
+                        className={`om-mini-input om-matrix-cell-input ${
+                          activeCell.r === rIdx && activeCell.c === cIdx ? "om-matrix-cell-active" : ""
+                        }`}
                         value={val}
+                        onFocus={() => setActiveCell({ r: rIdx, c: cIdx })}
+                        onKeyDown={(e) => handleCellKeyDown(e, rIdx, cIdx)}
+                        onPaste={(e) => handleCellPaste(e, rIdx, cIdx)}
                         onChange={(e) => handleCellChange(rIdx, cIdx, e.target.value)}
                       />
                     </td>
@@ -307,6 +508,10 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="om-table-note">
+          R{activeCell.r + 1}C{activeCell.c + 1} · Tab / стрелки — навигация · Enter — строка ниже · Ctrl+V — из Excel · Ctrl+Enter — вставить
         </div>
 
         <div className="om-matrix-preview" data-testid="matrix-editor-preview">
