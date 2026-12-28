@@ -241,6 +241,8 @@ _LAM_L1: tuple[tuple[int, int, float], ...] = (
 
 def _scalar(val: Any) -> float:
     if isinstance(val, pint.Quantity):
+        if val.dimensionless:
+            return float(val.to("dimensionless").magnitude)
         return float(val.magnitude)
     return float(val)
 
