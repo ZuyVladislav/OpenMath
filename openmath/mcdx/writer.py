@@ -696,7 +696,10 @@ def _build_core_xml(ws: Worksheet) -> bytes:
 
 
 def _build_app_xml() -> bytes:
-    root = etree.Element(f"{{{APP_NS}}}properties", nsmap={"xsi": XSI_NS, None: APP_NS})
+    root = etree.Element(
+        f"{{{APP_NS}}}properties",
+        nsmap={"xsd": "http://www.w3.org/2001/XMLSchema", "xsi": XSI_NS, None: APP_NS},
+    )
     etree.SubElement(root, f"{{{APP_NS}}}appVersion").text = "7.0.0.0"
     sv = etree.SubElement(root, f"{{{APP_NS}}}serializationVersion")
     sv.set("architecture", "x64")
@@ -733,7 +736,6 @@ def _build_header_footer_parts(
         "xsi": XSI_NS,
         "ve": VE_NS,
         "r": R_NS,
-        "ws": WS_NS,
         "ml": ML_NS,
         "u": U_NS,
         "p": P_NS,
@@ -856,18 +858,33 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
     return prog
 
 
-def _emit_solveblock_region(reg_el: etree._Element, region: Region, defined_vars: set[str], start_res_id: int) -> int:
-    """Emit a native Mathcad Prime <ws:solveblock> inside <ws:region>."""
+def _emit_solveblock_region(
+    reg_el: etree._Element,
+    region: Region,
+    defined_vars: set[str],
+    start_res_id: int,
+    res_root: etree._Element | None = None,
+    start_sub_reg_id: int = 1000,
+) -> tuple[int, int]:
+    """Emit a native Mathcad Prime <solveblock> inside <region> with integer region-ids."""
     sb = etree.SubElement(reg_el, f"{_WS}solveblock")
     sub_regs = etree.SubElement(sb, f"{_WS}regions")
     res_id = start_res_id
-    sub_idx = 0
+    sub_reg_id = start_sub_reg_id
     y_cur = 18.0
     local_vars = set(defined_vars)
 
+    def _add_rd(rid_str: str) -> None:
+        if res_root is not None:
+            rd = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
+            rd.set("result-id", rid_str)
+            rd.set("calculation-status", "Pending")
+
     for k, v in region.guesses.items():
         sr = etree.SubElement(sub_regs, f"{_WS}region")
-        sr.set("region-id", f"{reg_el.get('region-id')}_g{sub_idx}")
+        sr.set("region-id", str(sub_reg_id))
+        sr.set("actualWidth", "80.00")
+        sr.set("actualHeight", "26.00")
         sr.set("top", f"{y_cur:.2f}")
         sr.set("left", "18.00")
         sr.set("solve-block-category", "guess-value")
@@ -876,13 +893,16 @@ def _emit_solveblock_region(reg_el: etree._Element, region: Region, defined_vars
         d_el.append(_ml_id(k, label="VARIABLE"))
         local_vars.add(k)
         d_el.append(_expr_to_ml(v, local_vars))
+        _add_rd(str(res_id))
         res_id += 1
-        sub_idx += 1
+        sub_reg_id += 1
         y_cur += 32.0
 
     for c_str in region.constraints:
         sr = etree.SubElement(sub_regs, f"{_WS}region")
-        sr.set("region-id", f"{reg_el.get('region-id')}_c{sub_idx}")
+        sr.set("region-id", str(sub_reg_id))
+        sr.set("actualWidth", "120.00")
+        sr.set("actualHeight", "26.00")
         sr.set("top", f"{y_cur:.2f}")
         sr.set("left", "18.00")
         sr.set("solve-block-category", "constraint")
@@ -898,13 +918,16 @@ def _emit_solveblock_region(reg_el: etree._Element, region: Region, defined_vars
                     break
         else:
             m_el.append(_expr_to_ml(c_str, local_vars))
+        _add_rd(str(res_id))
         res_id += 1
-        sub_idx += 1
+        sub_reg_id += 1
         y_cur += 32.0
 
     # Solver call: Find(targets...) =
     sr = etree.SubElement(sub_regs, f"{_WS}region")
-    sr.set("region-id", f"{reg_el.get('region-id')}_s")
+    sr.set("region-id", str(sub_reg_id))
+    sr.set("actualWidth", "120.00")
+    sr.set("actualHeight", "26.00")
     sr.set("top", f"{y_cur:.2f}")
     sr.set("left", "18.00")
     sr.set("solve-block-category", "solver")
@@ -923,7 +946,8 @@ def _emit_solveblock_region(reg_el: etree._Element, region: Region, defined_vars
             seq.append(_ml_id(t, label="VARIABLE", contextual=True))
         t_unit = ""
     ev.append(_build_unit_override(t_unit))
-    return res_id + 1
+    _add_rd(str(res_id))
+    return res_id + 1, sub_reg_id + 1
 
 
 def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
@@ -935,7 +959,6 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         "xsi": XSI_NS,
         "ve": VE_NS,
         "r": R_NS,
-        "ws": WS_NS,
         "ml": ML_NS,
         "u": U_NS,
         "p": P_NS,
@@ -952,6 +975,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
     xaml_files: dict[str, bytes] = {}
     defined_vars: set[str] = set()
     math_res_counter = 0
+    sub_reg_counter = 10000
 
     for idx, region in enumerate(worksheet.sorted_regions()):
         top_px = (region.page - 1) * A4_HEIGHT_PX + region.y * PX_PER_MM
@@ -1029,7 +1053,13 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 etree.SubElement(wrap, f"{{{INT_NS}}}alias").text = region.alias
 
         elif region.kind == "solve":
-            math_res_counter = _emit_solveblock_region(reg_el, region, defined_vars, math_res_counter)
+            reg_el.set("left", "0")
+            reg_el.set("width", f"{max(width_px, 280.0):.2f}")
+            reg_el.set("actualWidth", f"{max(width_px, 280.0):.2f}")
+            reg_el.set("actualHeight", f"{max(120.0, 36.0 * (len(region.guesses) + len(region.constraints) + 2)):.2f}")
+            math_res_counter, sub_reg_counter = _emit_solveblock_region(
+                reg_el, region, defined_vars, math_res_counter, res_root=res_root, start_sub_reg_id=sub_reg_counter
+            )
             for t in (region.targets or list(region.guesses.keys())):
                 defined_vars.add(t)
 
@@ -1054,11 +1084,22 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             rd.set("calculation-status", "Synchronized")
 
         elif region.kind == "area":
+            import json as _json
+
+            reg_el.attrib.pop("actualWidth", None)
+            reg_el.attrib.pop("actualHeight", None)
+            reg_el.set("left", "0")
+            reg_el.set("height", f"{float(region.area_height_mm or 70.0) * PX_PER_MM:.2f}")
             area_el = etree.SubElement(reg_el, f"{_WS}Area")
-            area_el.set("name", region.area_title or "Area")
-            area_el.set("is-collapsed", "true" if region.area_collapsed else "false")
-            area_el.set("hide-on-export", "true" if region.area_hide_on_export else "false")
-            area_el.set("height", f"{float(region.area_height_mm or 70.0) * PX_PER_MM:.2f}")
+            area_el.set("IsCollapsed", "true" if region.area_collapsed else "false")
+            meta_payload = _json.dumps(
+                {
+                    "title": region.area_title or "Area",
+                    "hide_on_export": bool(region.area_hide_on_export),
+                },
+                ensure_ascii=False,
+            )
+            area_el.append(etree.Comment(f" openmath-area: {meta_payload} "))
             etree.SubElement(area_el, f"{_WS}regions")
 
         elif region.kind == "plot":

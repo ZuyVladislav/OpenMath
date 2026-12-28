@@ -18,6 +18,7 @@ import pint
 from scipy import integrate as sp_integrate
 from scipy import interpolate as sp_interp
 from scipy import optimize as sp_opt
+from scipy import special as sp_special
 from scipy import stats as sp_stats
 
 from openmath.engine.bvp_and_nonlinear import make_bvp_and_nonlinear_builtins
@@ -1579,17 +1580,50 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def create_mesh_fn(fn: Callable[..., Any], u0: Any = -5.0, u1: Any = 5.0, v0: Any = -5.0, v1: Any = 5.0, nu: Any = 20, nv: Any = 20) -> Any:
         """Mathcad CreateMesh(f, u0, u1, v0, v1, nu, nv): evaluate scalar surface z = f(u, v) on grid."""
+        import time as _time
+        from openmath.engine.program import get_active_deadline
+
+        t0 = _time.monotonic()
+        dl = get_active_deadline()
+        local_dl = min(t0 + 4.0, dl) if dl is not None else (t0 + 4.0)
         u_arr = np.linspace(float(_mag(u0)), float(_mag(u1)), max(2, int(round(float(_strip_dimless(nu)))) + 1))
         v_arr = np.linspace(float(_mag(v0)), float(_mag(v1)), max(2, int(round(float(_strip_dimless(nv)))) + 1))
         X, Y = np.meshgrid(u_arr, v_arr, indexing="ij")
         Z = np.zeros_like(X)
         for i in range(X.shape[0]):
             for j in range(X.shape[1]):
+                if _time.monotonic() > local_dl:
+                    raise RuntimeError("CreateMesh exceeded time budget")
                 val = fn(float(X[i, j]), float(Y[i, j]))
                 Z[i, j] = float(_mag(val))
         out = np.empty(3, dtype=object)
         out[0], out[1], out[2] = X, Y, Z
         return out
+
+    def _deg_c_fn(x: Any) -> Any:
+        return ureg.Quantity(float(_mag(x)) + 273.15, "K")
+
+    def _deg_f_fn(x: Any) -> Any:
+        return ureg.Quantity((float(_mag(x)) - 32.0) * 5.0 / 9.0 + 273.15, "K")
+
+    def is_nan_fn(x: Any) -> int:
+        raw = _mag(x)
+        if isinstance(raw, (int, float, np.floating)):
+            return 1 if math.isnan(float(raw)) else 0
+        if isinstance(raw, (complex, np.complexfloating)):
+            return 1 if (math.isnan(float(raw.real)) or math.isnan(float(raw.imag))) else 0
+        return 0
+
+    def is_scalar_fn(x: Any) -> int:
+        raw = _mag(x)
+        return 1 if isinstance(raw, (int, float, complex, np.number)) and not isinstance(raw, bool) else 0
+
+    def is_array_fn(x: Any) -> int:
+        raw = _mag(x)
+        return 1 if isinstance(raw, (np.ndarray, list, tuple)) else 0
+
+    def is_string_fn(x: Any) -> int:
+        return 1 if isinstance(x, str) else 0
 
     def minimize_fn(fn: Callable[..., Any], *guesses: Any) -> Any:
         return _opt_direct(fn, *guesses, maximize=False)
@@ -1603,6 +1637,11 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "mod": mod_fn,
         "diag": diag_fn,
         "tr": tr_fn,
+        "trace": tr_fn,
+        "IsNaN": is_nan_fn,
+        "IsScalar": is_scalar_fn,
+        "IsArray": is_array_fn,
+        "IsString": is_string_fn,
         "sum_vec": sum_vec,
         "vectorSum": sum_vec,
         "xor": xor_fn,
@@ -1837,6 +1876,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "polyfit": polyfit,
         "regress": regress_fn,
         "CreateMesh": create_mesh_fn,
+        "_deg_C": _deg_c_fn,
+        "_deg_F": _deg_f_fn,
         "median": median,
         "var": var_pop,
         "Var": var_sample,
@@ -1864,6 +1905,29 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "Maximize": maximize_fn,
         "maximize": maximize_fn,
         "factorial": factorial,
+        # Bessel & Airy special functions (Mathcad Prime built-ins, scipy.special BSD-3)
+        "J0": lambda x: float(sp_special.jv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.jv(0, np.asarray(_mag(x), dtype=float)),
+        "J1": lambda x: float(sp_special.jv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.jv(1, np.asarray(_mag(x), dtype=float)),
+        "Jn": lambda n, x: float(sp_special.jv(float(_strip_dimless(n)), float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.jv(float(_strip_dimless(n)), np.asarray(_mag(x), dtype=float)),
+        "Y0": lambda x: float(sp_special.yv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.yv(0, np.asarray(_mag(x), dtype=float)),
+        "Y1": lambda x: float(sp_special.yv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.yv(1, np.asarray(_mag(x), dtype=float)),
+        "Yn": lambda n, x: float(sp_special.yv(float(_strip_dimless(n)), float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.yv(float(_strip_dimless(n)), np.asarray(_mag(x), dtype=float)),
+        "I0": lambda x: float(sp_special.iv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.iv(0, np.asarray(_mag(x), dtype=float)),
+        "I1": lambda x: float(sp_special.iv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.iv(1, np.asarray(_mag(x), dtype=float)),
+        "In": lambda n, x: float(sp_special.iv(float(_strip_dimless(n)), float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.iv(float(_strip_dimless(n)), np.asarray(_mag(x), dtype=float)),
+        "K0": lambda x: float(sp_special.kv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.kv(0, np.asarray(_mag(x), dtype=float)),
+        "K1": lambda x: float(sp_special.kv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.kv(1, np.asarray(_mag(x), dtype=float)),
+        "Kn": lambda n, x: float(sp_special.kv(float(_strip_dimless(n)), float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.kv(float(_strip_dimless(n)), np.asarray(_mag(x), dtype=float)),
+        "j0": lambda x: float(sp_special.jv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.jv(0, np.asarray(_mag(x), dtype=float)),
+        "j1": lambda x: float(sp_special.jv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.jv(1, np.asarray(_mag(x), dtype=float)),
+        "y0": lambda x: float(sp_special.yv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.yv(0, np.asarray(_mag(x), dtype=float)),
+        "y1": lambda x: float(sp_special.yv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.yv(1, np.asarray(_mag(x), dtype=float)),
+        "i0": lambda x: float(sp_special.iv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.iv(0, np.asarray(_mag(x), dtype=float)),
+        "i1": lambda x: float(sp_special.iv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.iv(1, np.asarray(_mag(x), dtype=float)),
+        "k0": lambda x: float(sp_special.kv(0, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.kv(0, np.asarray(_mag(x), dtype=float)),
+        "k1": lambda x: float(sp_special.kv(1, float(_strip_dimless(x)))) if np.ndim(_mag(x)) == 0 else sp_special.kv(1, np.asarray(_mag(x), dtype=float)),
+        "Ai": lambda x: float(sp_special.airy(float(_strip_dimless(x)))[0]),
+        "Bi": lambda x: float(sp_special.airy(float(_strip_dimless(x)))[2]),
         # Physical constants (Mathcad Prime built-ins)
         "c_0": ureg.Quantity(299792458.0, "m / s"),
         "h_planck": ureg.Quantity(6.62607015e-34, "J * s"),

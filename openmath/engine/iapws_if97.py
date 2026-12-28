@@ -709,6 +709,26 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
     if fl != "water":
         raise ValueError(f"Unsupported fluid for built-in IAPWS-IF97 PropsSI: {fluid}")
 
+    if "T" in pairs and "Q" in pairs:
+        t_k = pairs["T"]
+        q = pairs["Q"]
+        p_mpa = p_sat(t_k)
+        if out == "P":
+            return p_mpa * 1e6
+        dl = props_sat_l(p_mpa)
+        dv = props_sat_v(p_mpa)
+        if out in ("D", "DMASS"):
+            return 1.0 / (dl["v"] + q * (dv["v"] - dl["v"]))
+        if out in ("H", "HMASS"):
+            return (dl["h"] + q * (dv["h"] - dl["h"])) * 1000.0
+        if out in ("S", "SMASS"):
+            return (dl["s"] + q * (dv["s"] - dl["s"])) * 1000.0
+        if out in ("C", "CPMASS"):
+            return (dl["cp"] + q * (dv["cp"] - dl["cp"])) * 1000.0
+        if out in ("V", "VISCOSITY"):
+            return dl["mu"] + q * (dv["mu"] - dl["mu"])
+        if out in ("L", "CONDUCTIVITY"):
+            return dl["k"] + q * (dv["k"] - dl["k"])
     if "P" in pairs and "Q" in pairs:
         p_mpa = pairs["P"] / 1e6
         q = pairs["Q"]
