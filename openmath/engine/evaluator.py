@@ -2881,16 +2881,13 @@ def _format_value(
             m_tex = _matrix_to_latex(arr_list, precision)
             full_tex = f"{m_tex}\\,{u_tex}" if u_tex else m_tex
             return arr_list, disp, u_short, full_tex
-        if isinstance(mag, (complex, np.complexfloating)):
-            if math.isfinite(float(mag.real)) and abs(float(mag.imag)) <= 1e-12 * max(1.0, abs(float(mag.real))):
-                mag = float(mag.real)
-            else:
-                re_s = _format_scalar(float(mag.real), precision)
-                im_s = _format_scalar(abs(float(mag.imag)), precision)
-                sign = "+" if float(mag.imag) >= 0 else "-"
-                disp = f"{re_s} {sign} {im_s}i"
-                full_tex = f"({disp})\\,{u_tex}" if u_tex else disp
-                return {"real": float(mag.real), "imag": float(mag.imag)}, disp, u_short, full_tex
+        if isinstance(mag, complex):
+            re_s = _format_scalar(mag.real, precision)
+            im_s = _format_scalar(abs(mag.imag), precision)
+            sign = "+" if mag.imag >= 0 else "-"
+            disp = f"{re_s} {sign} {im_s}i"
+            full_tex = f"({disp})\\,{u_tex}" if u_tex else disp
+            return {"real": mag.real, "imag": mag.imag}, disp, u_short, full_tex
         fmag = float(mag)
         disp = _format_scalar(fmag, precision)
         val_tex = _scalar_to_latex(fmag, precision)
@@ -2898,18 +2895,12 @@ def _format_value(
         jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
         return jval, disp, u_short, full_tex
 
-    if isinstance(val, (complex, np.complexfloating)):
-        if math.isfinite(float(val.real)) and abs(float(val.imag)) <= 1e-12 * max(1.0, abs(float(val.real))):
-            fval = float(val.real)
-            disp = _format_scalar(fval, precision)
-            val_tex = _scalar_to_latex(fval, precision)
-            jval = fval if (not math.isfinite(fval) or (0 < abs(fval) < 1.0)) else round(fval, max(precision + 4, 8))
-            return jval, disp, "", val_tex
-        re_s = _format_scalar(float(val.real), precision)
-        im_s = _format_scalar(abs(float(val.imag)), precision)
-        sign = "+" if float(val.imag) >= 0 else "-"
+    if isinstance(val, complex):
+        re_s = _format_scalar(val.real, precision)
+        im_s = _format_scalar(abs(val.imag), precision)
+        sign = "+" if val.imag >= 0 else "-"
         disp = f"{re_s} {sign} {im_s}i"
-        return {"real": float(val.real), "imag": float(val.imag)}, disp, "", disp
+        return {"real": val.real, "imag": val.imag}, disp, "", disp
 
     if isinstance(val, np.ndarray):
         if np.iscomplexobj(val):
@@ -3863,20 +3854,29 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                         le[arr_name] = live_arr
                                     range_vals_list.append(val_i)
                                 max_pos = max(buf.keys()) if buf else -1
-                                if not has_complex and buf:
-                                    has_complex = any(
-                                        isinstance(
-                                            bv.magnitude if isinstance(bv, pint.Quantity) else bv,
-                                            (complex, np.complexfloating),
-                                        )
-                                        for bv in buf.values()
+                                buf_has_complex = bool(buf) and any(
+                                    isinstance(
+                                        bv.magnitude if isinstance(bv, pint.Quantity) else bv,
+                                        (complex, np.complexfloating),
                                     )
+                                    for bv in buf.values()
+                                )
+                                mixed_real_complex = buf_has_complex and not has_complex
                                 num_cast = complex if has_complex else float
                                 np_dtype = complex if has_complex else float
                                 if has_nested or has_str:
                                     out_arr: Any = np.empty(max_pos + 1, dtype=object)
                                     for k in range(max_pos + 1):
                                         out_arr[k] = buf.get(k, "" if has_str else None)
+                                elif mixed_real_complex and common_u is None:
+                                    out_arr = np.empty(max_pos + 1, dtype=object)
+                                    for k in range(max_pos + 1):
+                                        v_k = buf.get(k, 0.0)
+                                        if isinstance(v_k, pint.Quantity):
+                                            v_k = v_k.magnitude
+                                        if isinstance(v_k, np.generic):
+                                            v_k = v_k.item()
+                                        out_arr[k] = v_k
                                 elif common_u is not None:
                                     mags = [num_cast(buf[k].to(common_u).magnitude) if k in buf and isinstance(buf[k], pint.Quantity) else num_cast(buf.get(k, 0.0)) for k in range(max_pos + 1)]
                                     out_arr = get_ureg().Quantity(np.array(mags, dtype=np_dtype), common_u)
