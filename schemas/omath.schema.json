@@ -513,6 +513,16 @@
           "title": "Plot Markers",
           "type": "array"
         },
+        "annotate_extrema": {
+          "default": false,
+          "title": "Annotate Extrema",
+          "type": "boolean"
+        },
+        "project_contours": {
+          "default": false,
+          "title": "Project Contours",
+          "type": "boolean"
+        },
         "plot_var": {
           "default": "x",
           "title": "Plot Var",

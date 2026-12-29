@@ -5,6 +5,19 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.9] - 2026-12-29
+
+### Added
+
+- Surface charts show three gridded planes, labeled ticks, a Viridis color scale and optional projected contours. Drag to rotate and hover to inspect a mesh node.
+- XY plots support sampled extrema labels, minor grid lines and a light fill to the zero baseline for a single linear series. Existing worksheets open with both new options disabled.
+
+### Changed
+
+- Studio UI v6 aligns the File tab and ribbon captions, typesets operator previews and shows Greek letter shortcuts. The dark workspace keeps the A4 page white.
+- The GOST handbook aligns properties with units and groups the two insertion actions. Worksheet tables align numeric cells to the right. Calculation areas reserve space for the print control.
+- The beam and plate examples now sample the center of each span. XY cursor readouts use the actual SVG plot bounds.
+
 ## [0.7.8] - 2026-12-29
 
 ### Changed

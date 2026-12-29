@@ -7,6 +7,23 @@ import {
 } from "../api";
 import { useI18n } from "../i18n";
 
+function ParameterGrid({ item }: { item: GostHandbookItem }) {
+  const parts = item.summary.split(", ");
+  const cells = parts.map((param) => /^([^=]+)=([+-]?[\d.,]+)\s*(.*)$/.exec(param));
+  const structured = cells.length > 1 && cells.every((cell) => cell !== null);
+  return (
+    <div className="om-gost-item-summary" data-category={item.category} data-structured={structured}>
+      {structured ? cells.map((cell, i) => (
+        <span key={i} className="om-gost-param">
+          <span>{cell[1]}</span>
+          <b>{cell[2]}</b>
+          <span>{cell[3]}</span>
+        </span>
+      )) : <span>{item.summary}</span>}
+    </div>
+  );
+}
+
 type CategoryId = "rolled" | "fits" | "threads" | "materials";
 
 const FALLBACK_CATEGORIES: GostHandbookCategory[] = [
@@ -338,11 +355,7 @@ export function GostHandbookDropdown({
                       <span className="om-gost-item-title">{item.title}</span>
                       <span className="om-gost-item-std">{item.standard}</span>
                     </div>
-                    <div className="om-gost-item-summary" data-category={item.category}>
-                      {item.summary.split(", ").map((param, i) => (
-                        <span key={i}>{param}</span>
-                      ))}
-                    </div>
+                    <ParameterGrid item={item} />
                     <span className="om-gost-item-expr om-sr-only">{item.snippet}</span>
                     <span className="om-gost-insert"><Plus size={14} />Вставить</span>
                   </button>

@@ -5,6 +5,7 @@ Polar r(theta), Histogram, 2D FEM Truss, Tornado Sensitivity, Contour, and 3D Su
 from __future__ import annotations
 
 import html
+import itertools
 import logging
 import math
 import pathlib
@@ -131,14 +132,21 @@ def _fmt_tick(v: float) -> str:
 
 
 def _colormap_engineering(t: float) -> tuple[int, int, int]:
-    """Clean perceptual engineering colormap (deep navy -> teal -> warm amber -> crimson)."""
+    """Viridis, N. Smith, S. van der Walt и E. Firing (BIDS, CC0)."""
     t = max(0.0, min(1.0, t))
-    stops = [
-        (0.00, (32, 74, 135)),
-        (0.35, (44, 148, 158)),
-        (0.68, (232, 189, 78)),
-        (1.00, (186, 44, 44)),
-    ]
+    stops = (
+        (0.00, (68, 1, 84)),
+        (0.10, (72, 36, 117)),
+        (0.20, (65, 68, 135)),
+        (0.30, (53, 95, 141)),
+        (0.40, (42, 120, 142)),
+        (0.50, (33, 145, 140)),
+        (0.60, (34, 168, 132)),
+        (0.70, (68, 191, 112)),
+        (0.80, (122, 209, 81)),
+        (0.90, (189, 223, 38)),
+        (1.00, (253, 231, 37)),
+    )
     for i in range(len(stops) - 1):
         t0, c0 = stops[i]
         t1, c1 = stops[i + 1]
@@ -308,7 +316,7 @@ def build_plot_svg(
     title_lines, title_fs = _wrap_svg_title(title, width - 28)
     title_block_h = (len(title_lines) * (title_fs + 3.5) + 6) if title_lines else 10
 
-    colors = ["#111111", "#1B4F72", "#1E6B3A", "#6C3483", "#A04000"]
+    colors = ["#135D9C", "#9A4E16", "#1E6B3A", "#6C3483", "#A04000"]
     sec_colors = ["#B02A37", "#0D6EFD", "#9C27B0"]
     dash_patterns = ["", "6,3", "2,2", "8,3,2,3", "4,4"]
 
@@ -342,8 +350,8 @@ def build_plot_svg(
             legend_rows.append(cur_row)
 
     legend_block_h = (len(legend_rows) * 15 + 6) if legend_rows else 0
-    pad_t = round(title_block_h + legend_block_h + 6)
-    pad_b = 46
+    pad_t = round(title_block_h + legend_block_h + 10)
+    pad_b = 48
     eff_height = max(height, pad_t + pad_b + 175)
     plot_h = eff_height - pad_t - pad_b
 
@@ -395,13 +403,17 @@ def build_plot_svg(
                 )
                 rx += item_w
 
-    # Minor logarithmic gridlines & ticks (2..9 per decade)
+    # Для линейных шкал добавляем деления между основными линиями.
+    if not log_x:
+        x_minor = [a + (b - a) * k / 4 for a, b in itertools.pairwise(xticks) for k in range(1, 4)]
+    if not log_y:
+        y_minor = [(a + b) / 2 for a, b in itertools.pairwise(yticks)]
     for xm in x_minor:
         xp = sx(xm)
         if pad_l + 0.5 < xp < pad_l + plot_w - 0.5:
             lines.append(
                 f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
-                f'stroke="#EDEDED" stroke-width="0.55" data-minor-tick="x"/>'
+                f'stroke="#E6EBF1" stroke-width="0.65" data-minor-tick="x"/>'
             )
             lines.append(
                 f'<line x1="{xp:.1f}" y1="{pad_t + plot_h - 3}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
@@ -413,7 +425,7 @@ def build_plot_svg(
         if pad_t + 0.5 < yp < pad_t + plot_h - 0.5:
             lines.append(
                 f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
-                f'stroke="#EDEDED" stroke-width="0.55" data-minor-tick="y"/>'
+                f'stroke="#E6EBF1" stroke-width="0.65" data-minor-tick="y"/>'
             )
             lines.append(
                 f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + 3}" y2="{yp:.1f}" '
@@ -427,11 +439,11 @@ def build_plot_svg(
         if pad_l - 0.5 <= xp <= pad_l + plot_w + 0.5:
             lines.append(
                 f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
-                f'stroke="#D4D4D4" stroke-width="0.8"/>'
+                f'stroke="#C9D4E1" stroke-width="0.85"/>'
             )
             lines.append(
                 f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 4}" '
-                f'stroke="#000000" stroke-width="0.9"/>'
+                f'stroke="#384B63" stroke-width="1"/>'
             )
             if log_x:
                 exp_i = round(xt)
@@ -441,7 +453,7 @@ def build_plot_svg(
                     lines.append(
                         f'<text x="{xp:.1f}" y="{pad_t + plot_h + 16}" text-anchor="middle" '
                         f'data-decade="10^{exp_i}" font-family="Arial, DejaVu Sans, sans-serif" '
-                        f'font-size="10" fill="#111111">{_fmt_decade_svg(exp_i)}</text>'
+                        f'font-size="11" fill="#35485E">{_fmt_decade_svg(exp_i)}</text>'
                     )
                     last_x_lbl_right = xp + est_w / 2
             else:
@@ -450,7 +462,7 @@ def build_plot_svg(
                 if xp - est_w / 2 >= last_x_lbl_right + 5:
                     lines.append(
                         f'<text x="{xp:.1f}" y="{pad_t + plot_h + 15}" text-anchor="middle" '
-                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{html.escape(lbl)}</text>'
+                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#35485E">{html.escape(lbl)}</text>'
                     )
                     last_x_lbl_right = xp + est_w / 2
 
@@ -461,11 +473,11 @@ def build_plot_svg(
         if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
             lines.append(
                 f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
-                f'stroke="#D4D4D4" stroke-width="0.8"/>'
+                f'stroke="#C9D4E1" stroke-width="0.85"/>'
             )
             lines.append(
                 f'<line x1="{pad_l - 4}" y1="{yp:.1f}" x2="{pad_l}" y2="{yp:.1f}" '
-                f'stroke="#000000" stroke-width="0.9"/>'
+                f'stroke="#384B63" stroke-width="1"/>'
             )
             if abs(last_y_lbl_pos - yp) >= 12.5:
                 if log_y:
@@ -473,13 +485,13 @@ def build_plot_svg(
                     lines.append(
                         f'<text x="{pad_l - 7}" y="{yp + 3.8:.1f}" text-anchor="end" '
                         f'data-decade="10^{exp_i}" font-family="Arial, DejaVu Sans, sans-serif" '
-                        f'font-size="10" fill="#111111">{_fmt_decade_svg(exp_i)}</text>'
+                        f'font-size="11" fill="#35485E">{_fmt_decade_svg(exp_i)}</text>'
                     )
                 else:
                     lbl = _fmt_tick(yt)
                     lines.append(
                         f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
-                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10" fill="#111111">{html.escape(lbl)}</text>'
+                        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#35485E">{html.escape(lbl)}</text>'
                     )
                 last_y_lbl_pos = yp
 
@@ -508,6 +520,12 @@ def build_plot_svg(
         x0 = sx(0.0)
         lines.append(f'<line x1="{x0:.1f}" y1="{pad_t}" x2="{x0:.1f}" y2="{pad_t + plot_h}" stroke="#777777" stroke-width="1"/>')
 
+    # Область данных также служит ориентиром для курсора на листе.
+    lines.append(
+        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
+        f'data-x-min="{xmin_d}" data-x-max="{xmax_d}" fill="none" stroke="#50647C" stroke-width="1"/>'
+    )
+
     # Clipped curves group
     lines.append(f'<g clip-path="url(#{clip_id})">')
 
@@ -524,8 +542,16 @@ def build_plot_svg(
             col = colors[idx % len(colors)]
             dash = dash_patterns[idx % len(dash_patterns)]
             dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+            if (len(series) == 1 and not has_y2 and not log_x and not log_y
+                    and ymin_d <= 0 <= ymax_d and len(pts) == len(xs)
+                    and all(x0 < x1 for x0, x1 in itertools.pairwise(xs))):
+                lines.append(
+                    f'<polygon data-fill="baseline" fill="{col}" fill-opacity="0.095" '
+                    f'points="{sx(xs[0]):.2f},{sy(0):.2f} {" ".join(pts)} {sx(xs[-1]):.2f},{sy(0):.2f}"/>'
+                )
             lines.append(
-                f'<polyline fill="none" stroke="{col}" stroke-width="1.8"{dash_attr} points="{" ".join(pts)}"/>'
+                f'<polyline fill="none" stroke="{col}" stroke-width="2.1" '
+                f'stroke-linejoin="round" stroke-linecap="round"{dash_attr} points="{" ".join(pts)}"/>'
             )
 
     # Secondary curves (right Y-axis)
@@ -585,6 +611,7 @@ def build_plot_svg(
                 f"{html.escape(mk_lbl)}</text>"
             )
 
+    lines.append("</g>")
     if annotate_extrema:
         ext_pts = detect_curve_extrema(series, log_x=log_x, log_y=log_y)
         for ex in ext_pts:
@@ -594,38 +621,37 @@ def build_plot_svg(
                 continue
             col = colors[ex["series_index"] % len(colors)]
             tag = "max" if ex["kind"] == "max" else "min"
-            lbl = f"{tag}: {_fmt_tick(ex['y'])} @ {_fmt_tick(ex['x'])}"
-            dy = -9.0 if ex["kind"] == "max" else 14.0
-            ty = max(pad_t + 11.0, min(pad_t + plot_h - 4.0, cy + dy))
-            anchor = "end" if cx > pad_l + plot_w * 0.72 else ("start" if cx < pad_l + plot_w * 0.28 else "middle")
-            tx = cx - 4.0 if anchor == "end" else (cx + 4.0 if anchor == "start" else cx)
+            lbl = f"{tag}  ({_fmt_tick(ex['x'])}, {_fmt_tick(ex['y'])})"
+            label_width = len(lbl) * 6.2 + 10
+            tx = min(pad_l + plot_w - label_width / 2 - 4, max(pad_l + label_width / 2 + 4, cx))
+            if abs(tx - cx) > 1:
+                # У крайних точек оставляем свободным выход кривой из маркера.
+                tx += math.copysign(min(24, plot_w * 0.07), tx - cx)
+            above = (tag == "max" and cy > pad_t + 26) or cy > pad_t + plot_h - 26
+            ty = cy + (-15 if above else 15)
             lines.append(
-                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3.4" fill="#FFFFFF" stroke="{col}" stroke-width="1.6" '
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{col}" stroke="#FFFFFF" stroke-width="1.5" '
                 f'data-extrema="{tag}"/>'
             )
             lines.append(
-                f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="{anchor}" '
-                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="{col}">'
+                f'<rect x="{tx - label_width / 2:.1f}" y="{ty - 8:.1f}" width="{label_width:.1f}" height="16" '
+                f'rx="3" fill="#FFFFFF" fill-opacity="0.94"/>'
+            )
+            lines.append(
+                f'<text x="{tx:.1f}" y="{ty + 3.6:.1f}" text-anchor="middle" '
+                f'font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="11" font-weight="600" fill="{col}">'
                 f"{html.escape(lbl)}</text>"
             )
-
-    lines.append("</g>")
-
-    # Outer plot box
-    lines.append(
-        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
-        f'fill="none" stroke="#000000" stroke-width="1.2"/>'
-    )
 
     # Axis labels (guaranteed clear of ticks)
     lines.append(
         f'<text x="{pad_l + plot_w / 2:.1f}" y="{eff_height - 10}" text-anchor="middle" '
-        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(x_label)}</text>'
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="12" fill="#213951">{html.escape(x_label)}</text>'
     )
     lines.append(
         f'<text x="14" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
         f'transform="rotate(-90 14 {pad_t + plot_h / 2:.1f})" '
-        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#000000">{html.escape(y_label)}</text>'
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="12" fill="#213951">{html.escape(y_label)}</text>'
     )
     if has_y2 and y2_label:
         rx = width - 13
@@ -1010,8 +1036,9 @@ def build_surface3d_svg(
     elevation: float = 28.0,
     width: int = 560,
     height: int = 340,
+    project_contours: bool = False,
 ) -> str:
-    """Render a crisp 3D vector surface plot (painter's algorithm polygons + 3D axes)."""
+    """Ортографическая проекция поверхности с привязкой граней к узлам расчета."""
     finite_z = [z for row in z_mat for z in row if math.isfinite(z)]
     if not xs or not ys or not finite_z:
         return build_plot_svg([], title=title, x_label=x_label, y_label=y_label, width=width, height=height)
@@ -1019,131 +1046,176 @@ def build_surface3d_svg(
     xmin, xmax = min(xs), max(xs)
     ymin, ymax = min(ys), max(ys)
     zmin, zmax = min(finite_z), max(finite_z)
-    xspan = max(xmax - xmin, 1e-12)
-    yspan = max(ymax - ymin, 1e-12)
-    zspan = max(zmax - zmin, 1e-12)
-
+    zspan = zmax - zmin
     az = math.radians(azimuth)
-    el = math.radians(elevation)
-    cos_a, sin_a = math.cos(az), math.sin(az)
-    cos_e, sin_e = math.cos(el), math.sin(el)
+    el = math.radians(min(90, max(0, elevation)))
+    ca, sa, ce, se = math.cos(az), math.sin(az), math.cos(el), math.sin(el)
+    # Стороны, дальние от наблюдателя, меняются при вращении.
+    fx, fy = (1 if sa >= 0 else -1), (1 if ca >= 0 else -1)
+    floor = -0.64 if project_contours and zspan else 0.0
+    roof = 1.52
+    titles, font = _wrap_svg_title(title, width - 32)
+    top = 36 + 16 * max(0, len(titles) - 1) if titles else 18
+    bottom = height - 43
+    half = abs(ca) + abs(sa)
+    side = min((width - 186) / (2 * half), (bottom - top) * 0.56)
+    rise = (bottom - top) / (2 * half * se + (roof - floor) * ce)
+    center = (width - 34) / 2
 
-    def project_unit(nx: float, ny: float, nz: float) -> tuple[float, float, float]:
-        xr = nx * cos_a - ny * sin_a
-        yr = nx * sin_a + ny * cos_a
-        return xr, yr * sin_e - nz * cos_e, yr * cos_e + nz * sin_e
-
-    def norm_pt(xv: float, yv: float, zv: float) -> tuple[float, float, float]:
+    def project(x: float, y: float, z: float) -> tuple[float, float, float]:
+        depth = x * sa + y * ca
         return (
-            2.0 * (xv - xmin) / xspan - 1.0,
-            2.0 * (yv - ymin) / yspan - 1.0,
-            1.4 * (zv - zmin) / zspan - 0.7,
+            center + (x * ca - y * sa) * side,
+            top + ((depth + half) * se + (roof - z) * ce) * rise,
+            depth * ce + z * se,
         )
 
-    # Вписываем видимую поверхность, основание и ось Z между заголовком и подписями.
-    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
-    rear = min(corners, key=lambda p: project_unit(*p, -0.7)[1])
-    bounds = [project_unit(*p, -0.7) for p in corners] + [project_unit(*rear, 0.7)]
-    bounds.extend(
-        project_unit(*norm_pt(x, y, z))
-        for y, row in zip(ys, z_mat)
-        for x, z in zip(xs, row)
-        if math.isfinite(z)
-    )
-    left, right = min(p[0] for p in bounds), max(p[0] for p in bounds)
-    top, bottom = min(p[1] for p in bounds), max(p[1] for p in bounds)
-    plot_top = 54 if title else 30
-    plot_bottom = height - 34
-    scale = max(1.0, min((width - 112) / (right - left), (plot_bottom - plot_top) / (bottom - top)))
-    cx = (width - 74 - (left + right) * scale) / 2
-    cy = (plot_top + plot_bottom - (top + bottom) * scale) / 2
+    def unit(value: float, lo: float, hi: float) -> float:
+        return (value - lo) / (hi - lo) if hi != lo else 0.5
 
-    def proj(nx: float, ny: float, nz: float) -> tuple[float, float, float]:
-        x, y, depth = project_unit(nx, ny, nz)
-        return cx + x * scale, cy + y * scale, depth
+    def ux(x: float) -> float:
+        return 2 * unit(x, xmin, xmax) - 1
 
-    lines: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}">',
-        f'<rect x="0" y="0" width="{width}" height="{height}" fill="#FFFFFF"/>',
+    def uy(y: float) -> float:
+        return 2 * unit(y, ymin, ymax) - 1
+
+    def xy(p: tuple[float, float, float]) -> str:
+        return f"{p[0]:.2f},{p[1]:.2f}"
+
+    def ticks(lo: float, hi: float, count: int) -> list[float]:
+        if hi == lo:
+            return [lo]
+        if count <= 2:
+            return [lo, hi]
+        gap = (hi - lo) / (2 * count)
+        return [lo, *(v for v in _nice_ticks(lo, hi, count) if lo + gap < v < hi - gap), hi]
+
+    lines = [
+        (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        'font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="11" fill="#35485E">'),
+        f'<rect width="{width}" height="{height}" fill="#FFFFFF"/>',
     ]
-    if title:
-        lines.append(
-            f'<text x="{width / 2:.1f}" y="20" text-anchor="middle" '
-            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="13" font-weight="bold" fill="#000000">'
-            f"{html.escape(title)}</text>"
-        )
 
-    # Back 3D wireframe box edges (base plane at z=-0.7)
-    base_corners = [proj(*p, -0.7) for p in corners]
-    base_pts = " ".join(f"{p[0]:.1f},{p[1]:.1f}" for p in base_corners)
-    lines.append(f'<polygon points="{base_pts}" fill="#FAFAFA" stroke="#BDBDBD" stroke-width="0.9"/>')
-    zb0 = proj(*rear, -0.7)
-    zb1 = proj(*rear, 0.7)
-    lines.append(f'<line x1="{zb0[0]:.1f}" y1="{zb0[1]:.1f}" x2="{zb1[0]:.1f}" y2="{zb1[1]:.1f}" stroke="#555555" stroke-width="1"/>')
+    def label(x: float, y: float, text: str, anchor: str = "middle", attrs: str = "") -> None:
+        if anchor == "middle":
+            half_text = min(width / 2 - 4, 3.5 * len(text))
+            x = max(half_text + 3, min(width - half_text - 3, x))
+        lines.append(f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" {attrs}>{html.escape(text)}</text>')
 
-    # Collect quads & sort back-to-front (painter's algorithm)
-    quads: list[tuple[float, str, str, int, int]] = []
-    ny_len, nx_len = len(ys), len(xs)
-    for j in range(ny_len - 1):
-        for i in range(nx_len - 1):
-            z00 = z_mat[j][i]
-            z10 = z_mat[j][i + 1]
-            z11 = z_mat[j + 1][i + 1]
-            z01 = z_mat[j + 1][i]
-            if not (math.isfinite(z00) and math.isfinite(z10) and math.isfinite(z11) and math.isfinite(z01)):
+    for i, line in enumerate(titles):
+        label(width / 2, 19 + i * 16, line, attrs=f'font-size="{font}" font-weight="bold" fill="#172B44"')
+
+    rear = project(-fx, -fy, floor)
+    front = project(fx, fy, floor)
+    peaks = project(-fx, -fy, roof)
+    ends = [(fx, -fy), (-fx, fy)]
+    left, right = sorted(ends, key=lambda p: project(*p, floor)[0])
+    for i, end in enumerate((left, right)):
+        wall = [rear, project(*end, floor), project(*end, roof), peaks]
+        color = "#F3F6FA" if i == 0 else "#F8FAFC"
+        lines.append(f'<path data-wall="{i}" d="M{" L".join(map(xy, wall))} Z" fill="{color}" '
+                     'stroke="#9FAFC1" stroke-width="0.8"/>')
+    base = [rear, project(*left, floor), front, project(*right, floor)]
+    lines.append(f'<polygon data-wall="base" points="{" ".join(map(xy, base))}" fill="#F5F8FB" '
+                 'stroke="#8294AA" stroke-width="0.9"/>')
+
+    def grid(*points: tuple[float, float, float]) -> None:
+        lines.append(f'<path d="M{" L".join(map(xy, points))}" fill="none" '
+                     'stroke="#8DA4BB" stroke-opacity="0.48" stroke-width="0.72"/>')
+
+    zticks = ticks(zmin, zmax, 6)
+    caption = z_label.removesuffix("]").replace(" [", ", ") if z_label.endswith("]") else z_label
+    z_corner = project(*left, roof)
+    label(z_corner[0], z_corner[1] - 14, z_label, attrs='font-size="12" font-weight="600"')
+    last_y = math.inf
+    for value in zticks:
+        z = roof * unit(value, zmin, zmax)
+        a = project(*left, z)
+        grid(a, project(-fx, -fy, z), project(*right, z))
+        if last_y - a[1] >= 14:
+            lines.append(f'<path data-axis="z" d="M{xy(a)} h-4" stroke="#526880"/>')
+            label(a[0] - 7, a[1] + 3.6, _fmt_tick(value), "end")
+            last_y = a[1]
+
+    for axis, name, lo, hi in (("x", x_label, xmin, xmax), ("y", y_label, ymin, ymax)):
+        end = project(*((-fx, fy) if axis == "x" else (fx, -fy)), floor)
+        dx, dy = end[0] - front[0], end[1] - front[1]
+        length = math.hypot(dx, dy)
+        if length < 1:
+            continue
+        sign = (-1 if ca * sa >= 0 else 1) * (1 if axis == "x" else -1)
+        # Нормаль передней грани задает вынос делений наружу.
+        nx, ny = -dy * sign / length, abs(dx) / length
+        count = max(2, min(6, int(length / 29)))
+        for value in ticks(lo, hi, count):
+            if axis == "x":
+                far, near = (ux(value), -fy), (ux(value), fy)
+            else:
+                far, near = (-fx, uy(value)), (fx, uy(value))
+            pt = project(*near, floor)
+            grid(project(*far, roof), project(*far, floor), pt)
+            lines.append(f'<path data-axis="{axis}" d="M{xy(pt)} l{nx * 4:.1f},{ny * 4:.1f}" stroke="#526880"/>')
+            # Разводим подписи двух шкал в общей вершине.
+            inset = 8 if abs(pt[0] - front[0]) < 0.01 and abs(pt[1] - front[1]) < 0.01 else 0
+            if length > 26 or inset:
+                label(pt[0] + nx * 13 + sign * inset, pt[1] + ny * 13 + 4, _fmt_tick(value))
+        label(front[0] + dx / 2 + nx * 32, front[1] + dy / 2 + ny * 32 + 5,
+              name, attrs='font-size="12" font-weight="600"')
+
+    if project_contours and zspan:
+        # Общий алгоритм с плоской картой изолиний, проекция лежит ниже минимума.
+        for k in range(1, 9):
+            level = zmin + zspan * k / 9
+            segments = _marching_segments(xs, ys, z_mat, level)
+            path = " ".join(
+                f"M{xy(project(ux(x0), uy(y0), floor))} L{xy(project(ux(x1), uy(y1), floor))}"
+                for x0, y0, x1, y1 in segments
+            )
+            if path:
+                color = _rgb_hex(_colormap_engineering(k / 11))
+                lines.append(f'<path data-isoline="{level:.8g}" d="{path}" fill="none" stroke="{color}" '
+                             'stroke-opacity="0.78" stroke-width="1.05" stroke-linecap="round"/>')
+
+    # Нормаль в центре элемента, рассеянный свет сверху слева.
+    quads = []
+    for j, (y0, y1) in enumerate(itertools.pairwise(ys)):
+        for i, (x0, x1) in enumerate(itertools.pairwise(xs)):
+            values = (z_mat[j][i], z_mat[j][i + 1], z_mat[j + 1][i + 1], z_mat[j + 1][i])
+            if not all(map(math.isfinite, values)):
                 continue
-            p00 = proj(*norm_pt(xs[i], ys[j], z00))
-            p10 = proj(*norm_pt(xs[i + 1], ys[j], z10))
-            p11 = proj(*norm_pt(xs[i + 1], ys[j + 1], z11))
-            p01 = proj(*norm_pt(xs[i], ys[j + 1], z01))
-            avg_depth = 0.25 * (p00[2] + p10[2] + p11[2] + p01[2])
-            z_avg = 0.25 * (z00 + z10 + z11 + z01)
-            col = _rgb_hex(_colormap_engineering((z_avg - zmin) / zspan))
-            pts_str = f"{p00[0]:.1f},{p00[1]:.1f} {p10[0]:.1f},{p10[1]:.1f} {p11[0]:.1f},{p11[1]:.1f} {p01[0]:.1f},{p01[1]:.1f}"
-            quads.append((avg_depth, pts_str, col, i, j))
+            h = [unit(v, zmin, zmax) for v in values]
+            coords = [(ux(x0), uy(y0)), (ux(x1), uy(y0)), (ux(x1), uy(y1)), (ux(x0), uy(y1))]
+            pts = [project(x, y, z * roof) for (x, y), z in zip(coords, h)]
+            dx, dy = ux(x1) - ux(x0), uy(y1) - uy(y0)
+            gx = roof * (h[1] + h[2] - h[0] - h[3]) / (2 * dx) if dx else 0
+            gy = roof * (h[2] + h[3] - h[0] - h[1]) / (2 * dy) if dy else 0
+            light = (0.8 + 0.6 * (gx * ca - gy * sa)) / math.hypot(gx, gy, 1)
+            rgb = _colormap_engineering(sum(h) / 4)
+            col = _rgb_hex(tuple(round(c * (0.86 + 0.14 * light)) for c in rgb))
+            quads.append((sum(p[2] for p in pts), i, j, " ".join(map(xy, pts)), col))
 
-    quads.sort(key=lambda q: q[0])
-    for _d, pts_str, col, i, j in quads:
-        lines.append(
-            f'<polygon points="{pts_str}" data-grid-x="{i}" data-grid-y="{j}" '
-            f'fill="{col}" stroke="#263b4e" stroke-width="0.48" stroke-linejoin="round"/>'
-        )
+    for _, i, j, points, col in sorted(quads):
+        lines.append(f'<polygon points="{points}" data-grid-x="{i}" data-grid-y="{j}" fill="{col}" '
+                     'stroke="#162D46" stroke-opacity="0.55" stroke-width="0.55" stroke-linejoin="round"/>')
 
-    # Подписи под передними ребрами остаются вне сетки при вращении.
-    x_is_left = cos_a * sin_a >= 0
-    offset = (right - left) * scale * 0.29
-    for label, lo, hi, is_left in ((x_label, xmin, xmax, x_is_left), (y_label, ymin, ymax, not x_is_left)):
-        label_x = cx + (-offset if is_left else offset)
-        lines.append(
-            f'<text x="{label_x:.1f}" y="{height - 12}" text-anchor="middle" '
-            f'font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#334155">'
-            f'{html.escape(label)} [{_fmt_tick(lo)}..{_fmt_tick(hi)}]</text>'
-        )
-    lines.append(
-        f'<text x="{zb1[0]:.1f}" y="{plot_top - 9}" text-anchor="middle" '
-        f'font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" '
-        f'fill="#334155">{html.escape(z_label)}</text>'
-    )
-
-    # Colorbar on the right
-    cb_x = width - 74
-    cb_y = 44
-    cb_h = height - 88
-    cb_w = 13
-    steps = 24
-    for s_i in range(steps):
-        t = s_i / (steps - 1)
-        cy_s = cb_y + cb_h - (s_i + 1) * (cb_h / steps)
-        lines.append(
-            f'<rect x="{cb_x}" y="{cy_s:.2f}" width="{cb_w}" height="{cb_h / steps + 0.5:.2f}" '
-            f'fill="{_rgb_hex(_colormap_engineering(t))}" fill-opacity="0.88"/>'
-        )
-    lines.append(f'<rect x="{cb_x}" y="{cb_y}" width="{cb_w}" height="{cb_h}" fill="none" stroke="#64748b" stroke-width="0.6"/>')
-    for frac in (0.0, 0.5, 1.0):
-        zv = zmin + frac * zspan
-        zy = cb_y + cb_h - frac * cb_h
-        lines.append(f'<text x="{cb_x + cb_w + 5}" y="{zy + 3.5:.1f}" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" fill="#111111">{_fmt_tick(zv)}</text>')
-
+    # Цветовая шкала в единицах исходных данных, без затенения.
+    cb_x = width - 77
+    cb_top, cb_bottom = top + 28, bottom - 18
+    label(cb_x + 11, cb_top - 13, caption, attrs='font-size="12" font-weight="600"')
+    fill = _rgb_hex(_colormap_engineering(0.5))
+    if zspan:
+        lines.append('<defs><linearGradient id="om-viridis" x1="0%" x2="0%" y1="100%" y2="0%">')
+        for k in range(11):
+            col = _rgb_hex(_colormap_engineering(k / 10))
+            lines.append(f'<stop offset="{k * 10}%" stop-color="{col}"/>')
+        lines.append("</linearGradient></defs>")
+        fill = "url(#om-viridis)"
+    lines.append(f'<rect x="{cb_x}" y="{cb_top}" width="13" height="{cb_bottom - cb_top}" '
+                 f'fill="{fill}" stroke="#35485E" stroke-opacity="0.6" stroke-width="0.6"/>')
+    for v in zticks:
+        y = cb_bottom - unit(v, zmin, zmax) * (cb_bottom - cb_top)
+        lines.append(f'<path data-colorbar-tick="true" d="M{cb_x + 13},{y:.2f} h4" stroke="#526880"/>')
+        label(cb_x + 21, y + 4, _fmt_tick(v), "start")
     lines.append("</svg>")
     return "\n".join(lines)
 
@@ -3043,6 +3115,7 @@ def evaluate_plot_region(
                 z_label=zl,
                 azimuth=float(region.azimuth),
                 elevation=float(region.elevation),
+                project_contours=region.project_contours,
             )
         finite_z = [z for row in z_mat for z in row if math.isfinite(z)]
         grid_payload = {
@@ -3185,6 +3258,7 @@ def evaluate_plot_region(
         secondary_series=sec_series,
         y2_label=y2l,
         markers=marker_objs,
+        annotate_extrema=region.annotate_extrema,
     )
     all_series = series + sec_series
     if marker_objs and all_series:

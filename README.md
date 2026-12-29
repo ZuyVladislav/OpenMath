@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Pre--Release-v0.7.8-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
+[Pre-release v0.7.9](CHANGELOG.md#079---2026-12-29)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
@@ -14,13 +14,23 @@ Write live 2D mathematical formulas on multi-tab A4 calculation sheets with auto
 
 ## Studio Interface
 
-OpenMath Studio 0.7.8 (UI v5) has a two-level ribbon and a light or graphite workspace. Switch themes in the title bar. The app remembers your choice and keeps A4 paper, formulas and GOST title blocks white with dark ink.
+OpenMath Studio 0.7.9 (UI v6) keeps formulas, tables and charts on white A4 paper in both light and graphite workspaces. Select an operator in the math palette or hover over a Greek letter to see its keyboard shortcut.
+
+### Plate Deflection in the Graphite Workspace
+
+Open [the GOST beam and plate example](examples/gost_beam_and_3d_plate.omath.json) and go to page 2. Drag the surface to rotate it. Hover over a face to read the nearest sampled node. Select the chart to toggle the contour projection below the plate.
+
+![White A4 sheet in the dark workspace with a stiffness matrix, projected contours and a deflection scale in millimeters](docs/images/openmath-dark-shell.png)
 
 ### Beam Flexure, 2D Moment Diagram `M(x)` & GOST 2.104 Frame
+
+The [reinforced concrete beam](examples/rc_beam_sp63_design.omath.json) shows the sampled maximum at midspan. Select the diagram to switch extrema labels on or off. The crosshair follows the plotted axis range, including any space beyond the data.
 
 ![OpenMath Studio | Beam calculation with 2D bending moment diagram M(x) and GOST 2.104 stamp](docs/images/openmath-beam-gost.png)
 
 ### 2D Stiffness Matrix & 3D Plate Deflection Surface `w(x, y)`
+
+The surface uses a Viridis scale, directional shading and a fine mesh. The scale reports deflection in millimeters. Lighting affects the faces only.
 
 ![OpenMath Studio | 2D cylindrical stiffness matrix and 3D plate deflection surface](docs/images/openmath-3d-surface-matrix.png)
 
@@ -29,10 +39,6 @@ OpenMath Studio 0.7.8 (UI v5) has a two-level ribbon and a light or graphite wor
 Search for a section, fit, thread or material. Insert a single property or a set of formulas with units. Collapse an area to hide intermediate steps while keeping its results available. The print control is independent of the collapse state.
 
 ![GOST handbook and collapsible steel properties](docs/images/openmath-gost-area-symbolic.png)
-
-### Dark Workspace and White A4 Paper
-
-![Graphite workspace with a white engineering worksheet](docs/images/openmath-dark-shell.png)
 
 ### Formula Dependency Graph & Built-in Engineering Examples Gallery
 

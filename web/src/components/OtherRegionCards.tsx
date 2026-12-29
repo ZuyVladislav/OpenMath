@@ -553,6 +553,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
                       cellRefs.current[`${ri}:${ci}`] = el;
                     }}
                     className="om-cell-input"
+                    data-numeric={/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(String(cell).trim())}
                     data-table-row={ri}
                     data-table-col={ci}
                     value={String(cell)}
@@ -740,36 +741,26 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
     if (ptype === "xy") {
       const series = region.result?.plot_series;
       if (!series || series.length === 0 || !series[0].x.length) return;
-      const hasY2 = series.some((s) => s.axis === "y2");
-      const leftRatio = 68 / 560;
-      const rightRatio = 1 - (hasY2 ? 72 : 24) / 560;
-      if (relX < leftRatio || relX > rightRatio) {
+      const frame = e.currentTarget.querySelector<SVGRectElement>("rect[data-x-min]");
+      const box = frame?.getBoundingClientRect();
+      if (!frame || !box || !box.width || e.clientX < box.left || e.clientX > box.right ||
+          e.clientY < box.top || e.clientY > box.bottom) {
         setHoverInfo(null);
         return;
       }
-      const norm = Math.max(0, Math.min(1, (relX - leftRatio) / (rightRatio - leftRatio)));
+      const norm = (e.clientX - box.left) / box.width;
+      const min = Number(frame.dataset.xMin);
+      const target = min + norm * (Number(frame.dataset.xMax) - min);
       const xs = series[0].x;
       let idx = 0;
-      if (region.log_x) {
-        const posXs = xs.filter((v) => v > 0);
-        if (posXs.length > 0) {
-          const lmin = Math.floor(Math.log10(Math.min(...posXs)));
-          const lmax = Math.ceil(Math.log10(Math.max(...posXs)));
-          const targetLog = lmin + norm * Math.max(1, lmax - lmin);
-          let bestDist = Infinity;
-          xs.forEach((xv, i) => {
-            if (xv > 0) {
-              const d = Math.abs(Math.log10(xv) - targetLog);
-              if (d < bestDist) {
-                bestDist = d;
-                idx = i;
-              }
-            }
-          });
+      let distance = Infinity;
+      xs.forEach((x, i) => {
+        const d = Math.abs((region.log_x ? Math.log10(x) : x) - target);
+        if (d < distance) {
+          distance = d;
+          idx = i;
         }
-      } else {
-        idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
-      }
+      });
       const xUnitEff = formatPlotUnit(region.x_unit || series[0].x_unit || "");
       const out: string[] = [
         `${region.plot_var || "x"} = ${xs[idx].toPrecision(4)}${xUnitEff ? " " + xUnitEff : ""}`,
@@ -786,8 +777,9 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
   };
 
   const handle3dMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (ptype !== "surface3d") return;
-    e.stopPropagation();
+    if (ptype !== "surface3d" || e.button !== 0) return;
+    // Выделение области открывает свойства графика, перетаскивание вращает поверхность.
+    e.preventDefault();
     setHoverInfo(null);
     drag3dRef.current = {
       startX: e.clientX,
@@ -1371,10 +1363,20 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                 />
                 Log Y
               </label>
+              <label>
+                <input type="checkbox" checked={Boolean(region.annotate_extrema)}
+                  onChange={(e) => onChange({ ...region, annotate_extrema: e.target.checked })} />
+                {lang === "ru" ? "Экстремумы" : "Extrema"}
+              </label>
             </>
           )}
           {ptype === "surface3d" && (
             <>
+              <label>
+                <input type="checkbox" checked={Boolean(region.project_contours)}
+                  onChange={(e) => onChange({ ...region, project_contours: e.target.checked })} />
+                {lang === "ru" ? "Проекция изолиний" : "Contour projection"}
+              </label>
               <label>
                 Азимут ({region.azimuth ?? 40}°):
                 <input

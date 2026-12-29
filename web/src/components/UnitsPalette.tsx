@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useI18n } from "../i18n";
+import katex from "katex";
+import { MATHCAD_GREEK_MAP } from "../mathShortcuts";
 import type { Region } from "../types";
 
 const UNIT_RU_LABELS: Record<string, string> = {
@@ -494,17 +496,24 @@ interface UnitsPaletteProps {
 }
 
 const OPERATORS = [
-  { label: "a/b", title: "Fraction", latex: "\\frac{#0}{#?}" },
-  { label: "√x", title: "Square root", latex: "\\sqrt{#0}" },
-  { label: "ⁿ√x", title: "Nth root", latex: "\\sqrt[#?]{#0}" },
-  { label: "xⁿ", title: "Power", latex: "^{#0}" },
-  { label: "xᵢ", title: "Subscript", latex: "_{#0}" },
-  { label: "∫", title: "Definite integral", latex: "\\int_{0}^{1} #0 \\,dx" },
-  { label: "∑", title: "Summation", latex: "\\sum_{i=1}^{n} #0" },
-  { label: "[M]", title: "2x2 Matrix", latex: "\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}" },
-  { label: ":=", title: "Define", latex: ":=" },
-  { label: "→", title: "Symbolic", latex: "\\rightarrow " },
-];
+  { label: "a/b", ru: "Дробь", key: "/", preview: "\\frac{a}{b}", title: "Fraction", latex: "\\frac{#0}{#?}" },
+  { label: "√x", ru: "Квадратный корень", key: "\\sqrt", preview: "\\sqrt{x}", title: "Square root", latex: "\\sqrt{#0}" },
+  { label: "ⁿ√x", ru: "Корень степени n", key: "\\sqrt[n]", preview: "\\sqrt[n]{x}", title: "Nth root", latex: "\\sqrt[#?]{#0}" },
+  { label: "xⁿ", ru: "Степень", key: "^", preview: "x^n", title: "Power", latex: "^{#0}" },
+  { label: "xᵢ", ru: "Нижний индекс", key: "_", preview: "x_i", title: "Subscript", latex: "_{#0}" },
+  { label: "∫", ru: "Определенный интеграл", key: "\\int", preview: "\\int", title: "Definite integral", latex: "\\int_{0}^{1} #0 \\,dx" },
+  { label: "∑", ru: "Сумма", key: "\\sum", preview: "\\sum", title: "Summation", latex: "\\sum_{i=1}^{n} #0" },
+  { label: "[M]", ru: "Матрица 2×2", key: "Ctrl+M", preview: "[M]", title: "2x2 Matrix", latex: "\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}" },
+  { label: ":=", ru: "Присваивание", key: ":", preview: ":=", title: "Define", latex: ":=" },
+  { label: "→", ru: "Символьное вычисление", key: "\\rightarrow", preview: "\\rightarrow", title: "Symbolic", latex: "\\rightarrow " },
+].map((op) => ({
+  ...op,
+  html: katex.renderToString(op.preview, { output: "html", trust: false }),
+}));
+
+const greekHints = new Map(Object.entries(MATHCAD_GREEK_MAP).map(([key, symbol]) =>
+  [symbol.unicode, symbol.name + " · " + key + " + Ctrl+G"] as const
+));
 
 const GREEK = [
   { label: "α", latex: "\\alpha " },
@@ -642,11 +651,12 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
                   key={op.label}
                   type="button"
                   className="om-chip"
-                  title={op.title}
+                  aria-label={op.label}
+                  title={(isRu ? op.ru : op.title) + " · " + op.key}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onInsertLatex(op.latex)}
                 >
-                  {op.label}
+                  <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: op.html }} />
                 </button>
               ))}
             </div>
@@ -658,6 +668,7 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
               {GREEK.map((g) => (
                 <button
                   key={g.label}
+                  title={greekHints.get(g.label)}
                   type="button"
                   className="om-chip"
                   onMouseDown={(e) => e.preventDefault()}
@@ -677,7 +688,7 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
                   key={u}
                   type="button"
                   className="om-chip om-chip-unit"
-                  title={u}
+                  title={u + " · Ctrl+Space"}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onInsertLatex(`\\,\\mathrm{${u}}`)}
                 >

@@ -227,7 +227,8 @@
       "x_label": "x [м]",
       "y_label": "y [м]",
       "z_label": "w [мм]",
-      "samples": 20,
+      "project_contours": true,
+      "samples": 25,
       "azimuth": 42.0,
       "elevation": 28.0
     },

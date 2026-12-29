@@ -334,7 +334,8 @@
       "y_unit": "kN*m",
       "x_label": "Координата x, м",
       "y_label": "M(x), кН·м",
-      "samples": 80
+      "annotate_extrema": true,
+      "samples": 161
     }
   ]
 }
