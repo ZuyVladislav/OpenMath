@@ -128,11 +128,16 @@ class Region(BaseModel):
     azimuth: float = 40.0
     elevation: float = 28.0
 
-    # Collapsible Area region fields (Mathcad Prime Area)
+    # Collapsible Area region fields (Mathcad Prime Area + AES-256-GCM Protect Area)
     area_title: str = "Сворачиваемая область"
     area_collapsed: bool = False
     area_height_mm: float = 70.0
     area_hide_on_export: bool = False
+    area_locked: bool = False
+    area_encrypted_payload: str = ""
+    area_kdf_salt: str = ""
+    area_kdf_iterations: int = 200_000
+    area_protected_count: int = 0
 
     # Solve block fields (Given / Constraints / Find / Minimize)
     solve_mode: Literal["find", "minimize", "maximize", "minerr", "odesolve", "pdesolve"] = "find"

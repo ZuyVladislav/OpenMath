@@ -16,7 +16,16 @@ from openmath.units import format_unit_short, get_ureg, parse_unit, simplify_qua
 
 def _strip_quantity(val: Any) -> float:
     if isinstance(val, pint.Quantity):
-        return float(val.to_base_units().magnitude)
+        val = val.to_base_units().magnitude
+    if isinstance(val, np.ndarray) and val.size == 1:
+        val = val.item()
+    if isinstance(val, (complex, np.complexfloating)):
+        re_v = float(val.real)
+        im_v = float(val.imag)
+        if abs(im_v) <= 1e-7 * max(1.0, abs(re_v)):
+            return re_v
+        # Return signed magnitude penalty so root/SLSQP steers away from complex-valued domain
+        return float(math.copysign(math.hypot(re_v, im_v), re_v if re_v != 0.0 else 1.0))
     return float(val)
 
 

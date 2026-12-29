@@ -158,8 +158,13 @@ export interface Region {
   area_collapsed?: boolean;
   area_height_mm?: number;
   area_hide_on_export?: boolean;
+  area_locked?: boolean;
+  area_encrypted_payload?: string;
+  area_kdf_salt?: string;
+  area_kdf_iterations?: number;
+  area_protected_count?: number;
 
-  solve_mode: "find" | "minimize" | "maximize";
+  solve_mode: "find" | "minimize" | "maximize" | "minerr" | "odesolve" | "pdesolve";
   guesses: Record<string, string>;
   constraints: string[];
   objective: string;

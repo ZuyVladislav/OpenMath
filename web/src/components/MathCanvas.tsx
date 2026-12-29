@@ -64,6 +64,7 @@ interface MathCanvasProps {
   onDuplicateRegion: (id: string) => void;
   onDeleteRegion: (id: string) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
+  onToggleAreaLock?: (areaId: string, password: string, lock: boolean) => Promise<void>;
 }
 
 function estHeightPx(r: Region): number {
@@ -97,6 +98,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   onDuplicateRegion,
   onDeleteRegion,
   onFocusMathField,
+  onToggleAreaLock,
 }) => {
   const ps = worksheet.page_settings;
   const pageWmm = ps.orientation === "landscape" ? 297 : 210;
@@ -905,6 +907,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                         selected={isPrimarySelected}
                         childCount={areaChildCount.get(region.id) ?? 0}
                         onChange={(u) => onUpdateRegion(u, true)}
+                        onToggleAreaLock={onToggleAreaLock}
                       />
                     )}
 

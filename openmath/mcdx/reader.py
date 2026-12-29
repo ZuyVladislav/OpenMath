@@ -1695,6 +1695,11 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 a_h_px = float(a_el.get("height") or reg_el.get("height") or 264.0)
                 a_title = a_el.get("name") or "Area"
                 a_hide = (a_el.get("hide-on-export") or "").strip().lower() in ("true", "1")
+                a_locked = (a_el.get("is-locked") or a_el.get("IsLocked") or "").strip().lower() in ("true", "1")
+                a_payload = ""
+                a_salt = ""
+                a_iters = 200_000
+                a_pcount = 0
                 for c_node in a_el:
                     if isinstance(c_node, etree._Comment):
                         ct = (c_node.text or "").strip()
@@ -1706,6 +1711,16 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                         a_title = str(meta["title"])
                                     if "hide_on_export" in meta:
                                         a_hide = bool(meta["hide_on_export"])
+                                    if "locked" in meta:
+                                        a_locked = bool(meta["locked"])
+                                    if meta.get("encrypted_payload"):
+                                        a_payload = str(meta["encrypted_payload"])
+                                    if meta.get("kdf_salt"):
+                                        a_salt = str(meta["kdf_salt"])
+                                    if meta.get("kdf_iterations"):
+                                        a_iters = int(meta["kdf_iterations"])
+                                    if meta.get("protected_count") is not None:
+                                        a_pcount = int(meta["protected_count"])
                             except Exception:
                                 pass
                 a_coll_raw = a_el.get("IsCollapsed") if a_el.get("IsCollapsed") is not None else a_el.get("is-collapsed")
@@ -1721,6 +1736,11 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         area_collapsed=(a_coll_raw or "").strip().lower() in ("true", "1"),
                         area_hide_on_export=a_hide,
                         area_height_mm=round(max(20.0, a_h_px / PX_PER_MM), 2),
+                        area_locked=a_locked,
+                        area_encrypted_payload=a_payload,
+                        area_kdf_salt=a_salt,
+                        area_kdf_iterations=a_iters,
+                        area_protected_count=a_pcount,
                     )
                 )
                 continue

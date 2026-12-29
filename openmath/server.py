@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from openmath import __version__
+from openmath.area_crypto import AreaDecryptionError, lock_worksheet_area, unlock_worksheet_area
 from openmath.audit_sheet import AuditReport, audit_worksheet
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
@@ -119,6 +120,19 @@ class PortfolioBundleRequest(BaseModel):
     include_pdf: bool = False
     strict: bool = False
     project_title: str = "Реестр инженерных расчетов OpenMath"
+
+
+class AreaLockRequest(BaseModel):
+    worksheet: Worksheet
+    area_id: str
+    password: str = Field(..., min_length=1)
+    hide_on_export: bool = True
+
+
+class AreaUnlockRequest(BaseModel):
+    worksheet: Worksheet
+    area_id: str
+    password: str = Field(..., min_length=1)
 
 
 class UnitConvertRequest(BaseModel):
@@ -786,6 +800,37 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         try:
             return compute_gost_fit(nominal_mm=nominal_mm, hole=hole, shaft=shaft)
         except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/area/lock", response_model=Worksheet)
+    def api_area_lock(req: AreaLockRequest) -> Worksheet:
+        try:
+            locked_ws = lock_worksheet_area(
+                req.worksheet,
+                area_id=req.area_id,
+                password=req.password,
+                hide_on_export=req.hide_on_export,
+            )
+            return evaluate_worksheet(locked_ws)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/area/unlock", response_model=Worksheet)
+    def api_area_unlock(req: AreaUnlockRequest) -> Worksheet:
+        try:
+            unlocked_ws = unlock_worksheet_area(
+                req.worksheet,
+                area_id=req.area_id,
+                password=req.password,
+            )
+            return evaluate_worksheet(unlocked_ws)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except AreaDecryptionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     app.include_router(cad_router)
