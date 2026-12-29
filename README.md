@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[Pre-release v0.7.9](CHANGELOG.md#079---2026-12-29)
+[Pre-release v0.7.10](CHANGELOG.md#0710---2026-12-29)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
@@ -14,7 +14,7 @@ Write live 2D mathematical formulas on multi-tab A4 calculation sheets with auto
 
 ## Studio Interface
 
-OpenMath Studio 0.7.9 (UI v6) keeps formulas, tables and charts on white A4 paper in both light and graphite workspaces. Select an operator in the math palette or hover over a Greek letter to see its keyboard shortcut.
+OpenMath Studio 0.7.10 (UI v6) keeps formulas, tables and charts on white A4 paper in both light and graphite workspaces. Select an operator in the math palette or hover over a Greek letter to see its keyboard shortcut.
 
 ### Plate Deflection in the Graphite Workspace
 
