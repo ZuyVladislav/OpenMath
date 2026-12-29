@@ -19,6 +19,8 @@ UNIT_ALIASES: dict[str, str] = {
     "км": "km",
     "мкм": "um",
     "нм": "nm",
+    "Angstrom": "angstrom",
+    "Å": "angstrom",
     # Mass
     "мг": "mg",
     "г": "g",
@@ -183,14 +185,14 @@ PRETTY_UNIT_MAP: dict[str, str] = {
 # Tokens recognized as bare unit symbols inside expressions
 KNOWN_UNIT_SYMBOLS: set[str] = {
     # ASCII SI & engineering units
-    "mm", "cm", "dm", "m", "km", "um", "nm", "in", "inch", "ft", "yd", "mi", "mile",
+    "mm", "cm", "dm", "m", "km", "um", "nm", "Angstrom", "angstrom", "in", "inch", "ft", "yd", "mi", "mile",
     "mg", "g", "gm", "kg", "ton", "short_ton", "tonne", "metric_ton", "lb", "lbm", "slug",
     "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr",
     "cN", "daN", "N", "newton", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef", "tonf",
     "mph", "kph", "fps",
     "uPa", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "mbar", "atm", "torr", "mmHg", "inHg", "in_Hg",
     "stokes", "St", "mSt", "cSt", "poise", "cP",
-    "psi", "ksi", "psf", "ksf", "pcf", "plf", "klf",
+    "psi", "ksi", "psf", "ksf", "pcf", "pci", "kci", "plf", "klf",
     "J", "kJ", "MJ", "GJ", "Wh", "kWh", "cal", "kcal", "Btu", "BTU", "eV",
     "mW", "W", "kW", "MW", "GW", "hp", "kVA", "MVA",
     "Hz", "kHz", "MHz", "GHz", "rpm",
@@ -219,6 +221,8 @@ def get_ureg() -> pint.UnitRegistry:
         ("psf", "lbf / ft**2"),
         ("ksf", "1000 * lbf / ft**2"),
         ("pcf", "lbf / ft**3"),
+        ("pci", "lbf / inch**3"),
+        ("kci", "1000 * lbf / inch**3"),
         ("plf", "lbf / ft"),
         ("klf", "1000 * lbf / ft"),
     ):
