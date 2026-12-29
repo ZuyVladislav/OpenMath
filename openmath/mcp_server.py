@@ -26,7 +26,8 @@ from openmath.cad.sync import (
     import_cad_to_worksheet,
 )
 from openmath.linter import lint_worksheet
-from openmath.models import Worksheet
+from openmath.models import Region, Worksheet
+from openmath.sessions import DEFAULT_SESSION_MANAGER
 from openmath.service import (
     batch_variants_service,
     create_sheet_service,
@@ -431,6 +432,79 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "session_create",
+        "description": "Create a stateful live OpenMath Studio session synced over WebSocket/SSE with open browser tabs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string", "description": "Optional explicit session identifier."},
+                "title": {"type": "string", "default": "Live Engineering Session"},
+                "worksheet": {"type": "object", "description": "Optional initial Worksheet JSON object."},
+                "evaluate": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "name": "session_list",
+        "description": "List all active live OpenMath Studio sessions with versions and subscriber counts.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "session_get",
+        "description": "Retrieve the current evaluated worksheet snapshot for a live session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"session_id": {"type": "string"}},
+            "required": ["session_id"],
+        },
+    },
+    {
+        "name": "session_upsert_region",
+        "description": "Insert or update a region (math, text, table, plot, solve, program, area) in a live session and broadcast to Studio UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "region": {"type": "object", "description": "Region payload matching OpenMath Region schema."},
+                "evaluate": {"type": "boolean", "default": True},
+            },
+            "required": ["session_id", "region"],
+        },
+    },
+    {
+        "name": "session_delete_region",
+        "description": "Delete a region by ID from a live session, recalculate, and broadcast to Studio UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "region_id": {"type": "string"},
+            },
+            "required": ["session_id", "region_id"],
+        },
+    },
+    {
+        "name": "session_evaluate",
+        "description": "Recalculate a live session (with optional input overrides) and broadcast updated results to Studio UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "inputs": {"type": "object", "description": "Optional variable override map."},
+            },
+            "required": ["session_id"],
+        },
+    },
+    {
+        "name": "session_delete",
+        "description": "Close and remove an active live session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"session_id": {"type": "string"}},
+            "required": ["session_id"],
+        },
+    },
 ]
 
 
@@ -819,6 +893,57 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             out_j = write_junit_xml(rep, args["junit_xml"])
             payload["junit_xml_path"] = str(out_j.resolve())
         return payload
+
+    if name == "session_create":
+        ws_init = Worksheet.model_validate(args["worksheet"]) if args.get("worksheet") is not None else None
+        snap = DEFAULT_SESSION_MANAGER.create_session(
+            worksheet=ws_init,
+            title=str(args.get("title") or "Live Engineering Session"),
+            session_id=args.get("session_id"),
+            evaluate=bool(args.get("evaluate", True)),
+        )
+        return {"ok": True, "session": snap.model_dump(mode="json")}
+
+    if name == "session_list":
+        return {
+            "ok": True,
+            "sessions": [s.model_dump(mode="json") for s in DEFAULT_SESSION_MANAGER.list_sessions()],
+        }
+
+    if name == "session_get":
+        snap = DEFAULT_SESSION_MANAGER.get_session(str(args["session_id"]))
+        return {"ok": True, "session": snap.model_dump(mode="json")}
+
+    if name == "session_upsert_region":
+        reg = Region.model_validate(args["region"])
+        snap = DEFAULT_SESSION_MANAGER.upsert_region(
+            str(args["session_id"]),
+            reg,
+            evaluate=bool(args.get("evaluate", True)),
+            source="mcp",
+        )
+        return {"ok": True, "session": snap.model_dump(mode="json")}
+
+    if name == "session_delete_region":
+        snap = DEFAULT_SESSION_MANAGER.delete_region(
+            str(args["session_id"]),
+            str(args["region_id"]),
+            evaluate=True,
+            source="mcp",
+        )
+        return {"ok": True, "session": snap.model_dump(mode="json")}
+
+    if name == "session_evaluate":
+        snap = DEFAULT_SESSION_MANAGER.evaluate_session(
+            str(args["session_id"]),
+            inputs=args.get("inputs"),
+            source="mcp",
+        )
+        return {"ok": True, "session": snap.model_dump(mode="json")}
+
+    if name == "session_delete":
+        deleted = DEFAULT_SESSION_MANAGER.delete_session(str(args["session_id"]))
+        return {"ok": deleted, "session_id": str(args["session_id"]), "deleted": deleted}
 
     raise KeyError(f"Unknown tool: {name}")
 

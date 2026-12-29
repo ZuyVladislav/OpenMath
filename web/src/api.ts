@@ -97,6 +97,27 @@ export async function unlockWorksheetArea(
   return handleJson<Worksheet>(res);
 }
 
+export function getLiveSessionWsUrl(sessionId: string): string {
+  const encoded = encodeURIComponent(sessionId);
+  if (API_BASE) {
+    return `${API_BASE.replace(/^http/i, "ws")}/api/sessions/${encoded}/ws`;
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/api/sessions/${encoded}/ws`;
+}
+
+export function getLiveSessionSseUrl(sessionId: string): string {
+  return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/events`;
+}
+
+export async function pushLiveSessionWorksheet(sessionId: string, worksheet: Worksheet): Promise<void> {
+  await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/worksheet`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worksheet, evaluate: false }),
+  });
+}
+
 export async function listExamples(): Promise<ExampleMeta[]> {
   const res = await fetch(`${API_BASE}/api/examples`);
   return handleJson<ExampleMeta[]>(res);

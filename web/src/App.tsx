@@ -85,6 +85,8 @@ import {
   evaluateWorksheet,
   fetchInitialFile,
   fetchServerVersion,
+  getLiveSessionSseUrl,
+  getLiveSessionWsUrl,
   importCsvFile,
   importIpynbFile,
   importMatlabFile,
@@ -666,7 +668,7 @@ export const App: React.FC = () => {
         } catch {
           // ignore corrupted autosave
         }
-        if (list.length > 0) {
+        if (list.length > 0 && !new URLSearchParams(window.location.search).get("session")) {
           const first = await loadExample(list[0].id);
           setWorksheet(enforceGostLayout(first));
           setStatus("Готов");
@@ -675,6 +677,70 @@ export const App: React.FC = () => {
         setStatus("Ожидание бэкенда API...");
       }
     })();
+  }, []);
+
+  // Optional live bidirectional session sync when opened with `?session=<session_id>`
+  useEffect(() => {
+    const sid = new URLSearchParams(window.location.search).get("session")?.trim();
+    if (!sid) return;
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let es: EventSource | null = null;
+
+    const applyRemote = (payload: { worksheet?: Worksheet; version?: number }) => {
+      if (closed || !payload?.worksheet) return;
+      setWorksheet(enforceGostLayout(payload.worksheet));
+      setStatus(`Live-сессия: ${sid} (v${payload.version ?? 1})`);
+    };
+
+    const startSseFallback = () => {
+      if (closed || es) return;
+      try {
+        es = new EventSource(getLiveSessionSseUrl(sid));
+        const onEv = (ev: MessageEvent) => {
+          try {
+            applyRemote(JSON.parse(ev.data));
+          } catch {
+            // ignore malformed SSE frame
+          }
+        };
+        for (const t of ["snapshot", "worksheet_replaced", "region_upserted", "region_deleted", "evaluated", "undo", "redo"]) {
+          es.addEventListener(t, onEv as EventListener);
+        }
+      } catch {
+        // ignore if EventSource unavailable
+      }
+    };
+
+    try {
+      ws = new WebSocket(getLiveSessionWsUrl(sid));
+      ws.onmessage = (ev) => {
+        try {
+          applyRemote(JSON.parse(String(ev.data)));
+        } catch {
+          // ignore malformed WS frame
+        }
+      };
+      ws.onerror = () => {
+        if (!closed) startSseFallback();
+      };
+    } catch {
+      startSseFallback();
+    }
+
+    return () => {
+      closed = true;
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+      try {
+        es?.close();
+      } catch {
+        // ignore
+      }
+    };
   }, []);
 
   const handleUpdateRegion = useCallback(

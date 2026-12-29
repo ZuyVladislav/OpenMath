@@ -137,8 +137,21 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `GET /api/gost/fit` | Compute GOST 25346 / 25347 (ISO 286) hole/shaft deviations, clearances/interferences, and ready-to-insert SI formulas for a nominal diameter (1..500 mm). |
 | `POST /api/area/lock` | Encrypt a collapsible Area and its enclosed child regions with AES-256-GCM + PBKDF2-HMAC-SHA256 (`Protect Area`). |
 | `POST /api/area/unlock` | Verify password and decrypt a protected Area, restoring all enclosed child regions (HTTP 403 on wrong password). |
+| `POST /api/sessions` | Create a stateful live worksheet session synced over WebSocket/SSE. |
+| `GET /api/sessions` | List active live sessions with versions and subscriber counts. |
+| `GET /api/sessions/{session_id}` | Fetch the current evaluated snapshot for a live session. |
+| `DELETE /api/sessions/{session_id}` | Close and remove a live session (notifying connected subscribers). |
+| `PUT /api/sessions/{session_id}/worksheet` | Replace the worksheet of a live session and broadcast to subscribers. |
+| `POST /api/sessions/{session_id}/regions` | Upsert a region (math, text, table, plot, solve, program, area) in a live session. |
+| `PATCH /api/sessions/{session_id}/regions/{region_id}` | Partially update fields of a region in a live session and broadcast. |
+| `DELETE /api/sessions/{session_id}/regions/{region_id}` | Delete a region from a live session, recalculate, and broadcast. |
+| `POST /api/sessions/{session_id}/evaluate` | Recalculate a live session (with optional input overrides) and broadcast. |
+| `POST /api/sessions/{session_id}/undo` | Undo the last live session mutation and broadcast. |
+| `POST /api/sessions/{session_id}/redo` | Redo an undone live session mutation and broadcast. |
+| `GET /api/sessions/{session_id}/events` | Stream Server-Sent Events (`text/event-stream`) for live Studio synchronization. |
+| `WS /api/sessions/{session_id}/ws` | Bidirectional WebSocket live sync channel between Studio UI, REST, and MCP clients. |
 | `GET /api/plugins` | List currently registered OpenMath plugin functions. |
-| `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (18 engineering tools). |
+| `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (25 engineering tools). |
 
 ### CAD REST API (`/api/cad/*`, 12 Endpoints)
 
@@ -159,9 +172,9 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/cad/kompas/table/export` | Export worksheet parameters as a KOMPAS-3D external variables table (`.csv` UTF-8 BOM or monochrome `.xlsx`). |
 | `POST /api/cad/kompas/table/import` | Import a KOMPAS-3D external variables table (`.csv`/`.xlsx`, multipart upload) into a worksheet and recalculate. |
 
-## 3. MCP Server (`POST /mcp` and `openmath-mcp` stdio — 18 Tools)
+## 3. MCP Server (`POST /mcp` and `openmath-mcp` stdio — 25 Tools)
 
-OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) with 18 engineering tools:
+OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) with 25 engineering tools:
 
 - `math_open_mcdx` — open and evaluate `.mcdx` or `.omath.json`.
 - `math_create_sheet` — create and evaluate a new calculation sheet from structured expressions.
@@ -181,3 +194,10 @@ OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) wit
 - `audit_worksheet` — run comprehensive engineering quality audit (0..100 score, grade A..D, lint + checks).
 - `verify_benchmarks` — run the automated OpenMath Engineering Verification Book analytical benchmark suite.
 - `run_sheet_tests` — execute declarative `.omath.test.json` engineering regression test suites.
+- `session_create` — create a stateful live Studio session synchronized over WebSocket/SSE.
+- `session_list` — list active live Studio sessions with version and subscriber counts.
+- `session_get` — fetch the current evaluated worksheet snapshot for a live session.
+- `session_upsert_region` — insert or update a region in a live session and broadcast to Studio UI.
+- `session_delete_region` — delete a region from a live session, recalculate, and broadcast to Studio UI.
+- `session_evaluate` — recalculate a live session with optional input overrides and broadcast updates.
+- `session_delete` — close and remove an active live session.

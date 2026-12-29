@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import pathlib
 import sys
 import tempfile
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from openmath import __version__
 from openmath.area_crypto import AreaDecryptionError, lock_worksheet_area, unlock_worksheet_area
+from openmath.sessions import DEFAULT_SESSION_MANAGER, SessionSnapshot, SessionSummary
 from openmath.audit_sheet import AuditReport, audit_worksheet
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
@@ -44,7 +47,7 @@ from openmath.mcdx.reader import inspect_mcdx, read_mcdx
 from openmath.mcdx.writer import write_mcdx
 from openmath.xmcd.reader import inspect_xmcd, parse_xmcd_xml
 from openmath.mcp_server import handle_jsonrpc_message
-from openmath.models import Worksheet
+from openmath.models import Region, Worksheet
 from openmath.optimize_sheet import OptimizeRequest, OptimizeResult, optimize_worksheet
 from openmath.portfolio import build_project_bundle
 from openmath.scaffold import SCAFFOLD_CATALOG, _build_template_sheet, list_scaffold_templates
@@ -133,6 +136,32 @@ class AreaUnlockRequest(BaseModel):
     worksheet: Worksheet
     area_id: str
     password: str = Field(..., min_length=1)
+
+
+class SessionCreateRequest(BaseModel):
+    session_id: str | None = None
+    title: str = "Live Engineering Session"
+    worksheet: Worksheet | None = None
+    evaluate: bool = True
+
+
+class SessionWorksheetRequest(BaseModel):
+    worksheet: Worksheet
+    evaluate: bool = True
+
+
+class SessionRegionUpsertRequest(BaseModel):
+    region: Region
+    evaluate: bool = True
+
+
+class SessionRegionPatchRequest(BaseModel):
+    patch: dict[str, Any] = Field(default_factory=dict)
+    evaluate: bool = True
+
+
+class SessionEvaluateRequest(BaseModel):
+    inputs: dict[str, Any] | None = None
 
 
 class UnitConvertRequest(BaseModel):
@@ -832,6 +861,211 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- Stateful Live Session API (REST + SSE + WebSocket) ---
+
+    @app.post("/api/sessions", response_model=SessionSnapshot)
+    def api_session_create(req: SessionCreateRequest) -> SessionSnapshot:
+        return DEFAULT_SESSION_MANAGER.create_session(
+            worksheet=req.worksheet,
+            title=req.title,
+            session_id=req.session_id,
+            evaluate=req.evaluate,
+        )
+
+    @app.get("/api/sessions", response_model=list[SessionSummary])
+    def api_session_list() -> list[SessionSummary]:
+        return DEFAULT_SESSION_MANAGER.list_sessions()
+
+    @app.get("/api/sessions/{session_id}", response_model=SessionSnapshot)
+    def api_session_get(session_id: str) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/sessions/{session_id}")
+    def api_session_delete(session_id: str) -> dict[str, Any]:
+        deleted = DEFAULT_SESSION_MANAGER.delete_session(session_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+        return {"ok": True, "session_id": session_id, "deleted": True}
+
+    @app.put("/api/sessions/{session_id}/worksheet", response_model=SessionSnapshot)
+    def api_session_replace_worksheet(session_id: str, req: SessionWorksheetRequest) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.replace_worksheet(
+                session_id,
+                req.worksheet,
+                evaluate=req.evaluate,
+                source="rest",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/regions", response_model=SessionSnapshot)
+    def api_session_upsert_region(session_id: str, req: SessionRegionUpsertRequest) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.upsert_region(
+                session_id,
+                req.region,
+                evaluate=req.evaluate,
+                source="rest",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.patch("/api/sessions/{session_id}/regions/{region_id}", response_model=SessionSnapshot)
+    def api_session_patch_region(session_id: str, region_id: str, req: SessionRegionPatchRequest) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.patch_region(
+                session_id,
+                region_id,
+                req.patch,
+                evaluate=req.evaluate,
+                source="rest",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/sessions/{session_id}/regions/{region_id}", response_model=SessionSnapshot)
+    def api_session_delete_region(session_id: str, region_id: str) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.delete_region(session_id, region_id, evaluate=True, source="rest")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/evaluate", response_model=SessionSnapshot)
+    def api_session_evaluate(session_id: str, req: SessionEvaluateRequest | None = None) -> SessionSnapshot:
+        try:
+            inputs = req.inputs if req is not None else None
+            return DEFAULT_SESSION_MANAGER.evaluate_session(session_id, inputs=inputs, source="rest")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/undo", response_model=SessionSnapshot)
+    def api_session_undo(session_id: str) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.undo(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/redo", response_model=SessionSnapshot)
+    def api_session_redo(session_id: str) -> SessionSnapshot:
+        try:
+            return DEFAULT_SESSION_MANAGER.redo(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/sessions/{session_id}/events")
+    async def api_session_sse(session_id: str, once: bool = False) -> StreamingResponse:
+        loop = asyncio.get_running_loop()
+        try:
+            snap, sub = DEFAULT_SESSION_MANAGER.subscribe(session_id, loop=loop)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        async def _event_stream():
+            try:
+                init_ev = {
+                    "type": "snapshot",
+                    "session_id": snap.session_id,
+                    "version": snap.version,
+                    "updated_at": snap.updated_at,
+                    "worksheet": snap.worksheet.model_dump(mode="json"),
+                }
+                yield f"event: snapshot\ndata: {json.dumps(init_ev, ensure_ascii=False)}\n\n"
+                if once:
+                    return
+                while True:
+                    try:
+                        ev = await asyncio.wait_for(sub.queue.get(), timeout=15.0)
+                        ev_type = str(ev.get("type") or "update")
+                        yield f"event: {ev_type}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                        if ev_type == "session_deleted":
+                            break
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                DEFAULT_SESSION_MANAGER.unsubscribe(session_id, sub)
+
+        return StreamingResponse(
+            _event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.websocket("/api/sessions/{session_id}/ws")
+    async def api_session_ws(websocket: WebSocket, session_id: str) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            snap, sub = DEFAULT_SESSION_MANAGER.subscribe(session_id, loop=loop)
+        except KeyError:
+            await websocket.close(code=4404, reason="Session not found")
+            return
+
+        await websocket.accept()
+        await websocket.send_json(
+            {
+                "type": "snapshot",
+                "session_id": snap.session_id,
+                "version": snap.version,
+                "updated_at": snap.updated_at,
+                "worksheet": snap.worksheet.model_dump(mode="json"),
+            }
+        )
+
+        async def _pump_outbound() -> None:
+            while True:
+                ev = await sub.queue.get()
+                await websocket.send_json(ev)
+                if ev.get("type") == "session_deleted":
+                    await websocket.close(code=1000)
+                    break
+
+        pump_task = asyncio.create_task(_pump_outbound())
+        try:
+            while True:
+                msg = await websocket.receive_json()
+                action = str(msg.get("action") or "").strip().lower()
+                if action == "ping":
+                    await websocket.send_json({"type": "pong", "session_id": session_id})
+                elif action == "sync":
+                    cur = DEFAULT_SESSION_MANAGER.get_session(session_id)
+                    await websocket.send_json(
+                        {
+                            "type": "snapshot",
+                            "session_id": cur.session_id,
+                            "version": cur.version,
+                            "updated_at": cur.updated_at,
+                            "worksheet": cur.worksheet.model_dump(mode="json"),
+                        }
+                    )
+                elif action == "replace_worksheet" and msg.get("worksheet"):
+                    ws_obj = Worksheet.model_validate(msg["worksheet"])
+                    DEFAULT_SESSION_MANAGER.replace_worksheet(
+                        session_id, ws_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
+                    )
+                elif action == "upsert_region" and msg.get("region"):
+                    reg_obj = Region.model_validate(msg["region"])
+                    DEFAULT_SESSION_MANAGER.upsert_region(
+                        session_id, reg_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
+                    )
+                elif action == "delete_region" and msg.get("region_id"):
+                    DEFAULT_SESSION_MANAGER.delete_region(
+                        session_id, str(msg["region_id"]), evaluate=True, source="ws"
+                    )
+                elif action == "evaluate":
+                    DEFAULT_SESSION_MANAGER.evaluate_session(
+                        session_id, inputs=msg.get("inputs"), source="ws"
+                    )
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            pump_task.cancel()
+            DEFAULT_SESSION_MANAGER.unsubscribe(session_id, sub)
 
     app.include_router(cad_router)
 
