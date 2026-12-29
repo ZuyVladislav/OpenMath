@@ -48,7 +48,13 @@ from openmath.engine.numerical_pro import make_numerical_pro_builtins
 from openmath.engine.ode_signals_pro import make_ode_signals_pro_builtins
 from openmath.engine.optimization import make_optimization_builtins
 from openmath.engine.pde_1d_solvers import make_pde_1d_solvers_builtins
-from openmath.engine.pdesolve import pdesolve_fn, pdesolve_heat, pdesolve_wave
+from openmath.engine.pdesolve import (
+    pdesolve_fn,
+    pdesolve_heat,
+    pdesolve_heat_2d,
+    pdesolve_poisson_2d,
+    pdesolve_wave,
+)
 from openmath.engine.plasticity_shells import make_plasticity_shells_builtins
 from openmath.engine.state_space_kalman import make_state_space_kalman_builtins
 from openmath.engine.stats_advanced import make_stats_advanced_builtins
@@ -331,38 +337,85 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             raise RuntimeError(f"rkadapt failed: {sol.message}")
         return np.column_stack([sol.t, sol.y.T])
 
-    def _solve_ivp_table(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[float, Any], Any], method: str) -> np.ndarray:
+    def _unwrap_ivp_state(y0: Any) -> tuple[np.ndarray, list[Any], bool]:
+        if isinstance(y0, pint.Quantity):
+            mag = y0.magnitude
+            if np.ndim(mag) == 0:
+                return np.array([float(mag)], dtype=float), [y0.units], True
+            arr = np.asarray(mag, dtype=float).ravel()
+            return arr, [y0.units] * arr.size, False
+        if isinstance(y0, (int, float, np.number)) and not isinstance(y0, bool):
+            return np.array([float(y0)], dtype=float), [None], True
+        arr = np.asarray(y0, dtype=object).ravel()
+        mags = np.empty(arr.size, dtype=float)
+        u_list: list[Any] = []
+        for idx_i, el in enumerate(arr):
+            if isinstance(el, pint.Quantity):
+                mags[idx_i] = float(el.magnitude)
+                u_list.append(el.units)
+            else:
+                mags[idx_i] = float(el)
+                u_list.append(None)
+        return mags, u_list, False
+
+    def _pack_ivp_state(y_vec: np.ndarray, y_units: list[Any], is_scalar: bool) -> Any:
+        if is_scalar:
+            return ureg.Quantity(float(y_vec[0]), y_units[0]) if y_units[0] is not None else float(y_vec[0])
+        if all(u is None for u in y_units):
+            return y_vec
+        if all(u == y_units[0] for u in y_units) and y_units[0] is not None:
+            return ureg.Quantity(y_vec, y_units[0])
+        out_o = np.empty(y_vec.size, dtype=object)
+        for idx_i in range(y_vec.size):
+            out_o[idx_i] = ureg.Quantity(float(y_vec[idx_i]), y_units[idx_i]) if y_units[idx_i] is not None else float(y_vec[idx_i])
+        return out_o
+
+    def _solve_ivp_table(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[Any, Any], Any], method: str) -> np.ndarray:
         t_u = _unit_of(t0) or _unit_of(t1)
-        y_u = _unit_of(y0)
         t_start = float(t0.to(t_u).magnitude) if (t_u and isinstance(t0, pint.Quantity)) else float(t0)
         t_end = float(t1.to(t_u).magnitude) if (t_u and isinstance(t1, pint.Quantity)) else float(t1)
         n = max(2, int(round(float(_strip_dimless(n_points)))))
-        y_init = np.atleast_1d(np.asarray(_mag(y0), dtype=float)).ravel()
+        y_init, y_units, is_scalar = _unwrap_ivp_state(y0)
+        dim = y_init.size
         t_eval = np.linspace(t_start, t_end, n + 1)
-        rate_u = (y_u / t_u) if (y_u is not None and t_u is not None) else (y_u if y_u is not None else (t_u ** (-1) if t_u is not None else None))
+        rate_units = [
+            (yu / t_u) if (yu is not None and t_u is not None) else (yu if yu is not None else (t_u ** (-1) if t_u is not None else None))
+            for yu in y_units
+        ]
 
         def _rhs(t: float, y: np.ndarray) -> np.ndarray:
             t_arg = ureg.Quantity(t, t_u) if t_u is not None else t
-            y_raw = y if len(y) > 1 else float(y[0])
-            y_arg = ureg.Quantity(y_raw, y_u) if y_u is not None else y_raw
+            y_arg = _pack_ivp_state(y, y_units, is_scalar)
             out = deriv_fn(t_arg, y_arg)
-            if isinstance(out, pint.Quantity) and rate_u is not None:
-                out = out.to(rate_u).magnitude
-            elif isinstance(out, pint.Quantity):
-                out = out.magnitude
-            return np.atleast_1d(np.asarray(out, dtype=float)).ravel()
+            if isinstance(out, pint.Quantity):
+                mag = np.atleast_1d(np.asarray(out.magnitude, dtype=float)).ravel()
+                res = np.empty(dim, dtype=float)
+                for idx_i in range(dim):
+                    ru = rate_units[idx_i]
+                    res[idx_i] = float(ureg.Quantity(float(mag[idx_i]), out.units).to(ru).magnitude) if ru is not None else float(mag[idx_i])
+                return res
+            raw_arr = np.atleast_1d(np.asarray(out, dtype=object)).ravel()
+            res = np.empty(dim, dtype=float)
+            for idx_i in range(dim):
+                el = raw_arr[idx_i]
+                ru = rate_units[idx_i]
+                if isinstance(el, pint.Quantity):
+                    res[idx_i] = float(el.to(ru).magnitude) if ru is not None else float(el.magnitude)
+                else:
+                    res[idx_i] = float(el)
+            return res
 
         sol = sp_integrate.solve_ivp(_rhs, (t_start, t_end), y_init, t_eval=t_eval, method=method, rtol=1e-8, atol=1e-10)
         if not sol.success:
             raise RuntimeError(f"{method} ODE solver failed: {sol.message}")
         return np.column_stack([sol.t, sol.y.T])
 
-    def radau_fn(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[float, Any], Any]) -> np.ndarray:
-        """Stiff ODE solver (implicit Runge-Kutta Radau IIA) with Pint unit support."""
+    def radau_fn(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[Any, Any], Any]) -> np.ndarray:
+        """Stiff ODE solver (implicit Runge-Kutta Radau IIA) with homogeneous/heterogeneous Pint unit support."""
         return _solve_ivp_table(y0, t0, t1, n_points, deriv_fn, method="Radau")
 
-    def bdf_fn(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[float, Any], Any]) -> np.ndarray:
-        """Stiff ODE solver (Backward Differentiation Formula BDF) with Pint unit support."""
+    def bdf_fn(y0: Any, t0: Any, t1: Any, n_points: Any, deriv_fn: Callable[[Any, Any], Any]) -> np.ndarray:
+        """Stiff ODE solver (Backward Differentiation Formula BDF) with homogeneous/heterogeneous Pint unit support."""
         return _solve_ivp_table(y0, t0, t1, n_points, deriv_fn, method="BDF")
 
     def odesolve_fn(
@@ -372,25 +425,38 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         t1: Any,
         method: str = "RK45",
     ) -> Callable[[Any], Any]:
-        """Mathcad-style Odesolve returning an interpolating callable y(t) preserving Pint units."""
+        """Mathcad-style Odesolve returning an interpolating callable y(t) preserving per-component Pint units."""
         t_u = _unit_of(t0) or _unit_of(t1)
-        y_u = _unit_of(y0)
         t_start = float(t0.to(t_u).magnitude) if (t_u and isinstance(t0, pint.Quantity)) else float(t0)
         t_end = float(t1.to(t_u).magnitude) if (t_u and isinstance(t1, pint.Quantity)) else float(t1)
-        y_init = np.atleast_1d(np.asarray(_mag(y0), dtype=float)).ravel()
-        is_scalar = np.ndim(_mag(y0)) == 0 or len(y_init) == 1
-        rate_u = (y_u / t_u) if (y_u is not None and t_u is not None) else (y_u if y_u is not None else (t_u ** (-1) if t_u is not None else None))
+        y_init, y_units, is_scalar = _unwrap_ivp_state(y0)
+        dim = y_init.size
+        rate_units = [
+            (yu / t_u) if (yu is not None and t_u is not None) else (yu if yu is not None else (t_u ** (-1) if t_u is not None else None))
+            for yu in y_units
+        ]
 
         def _rhs(t: float, y: np.ndarray) -> np.ndarray:
             t_arg = ureg.Quantity(t, t_u) if t_u is not None else t
-            y_raw = float(y[0]) if is_scalar else y
-            y_arg = ureg.Quantity(y_raw, y_u) if y_u is not None else y_raw
+            y_arg = _pack_ivp_state(y, y_units, is_scalar)
             out = deriv_fn(t_arg, y_arg)
-            if isinstance(out, pint.Quantity) and rate_u is not None:
-                out = out.to(rate_u).magnitude
-            elif isinstance(out, pint.Quantity):
-                out = out.magnitude
-            return np.atleast_1d(np.asarray(out, dtype=float)).ravel()
+            if isinstance(out, pint.Quantity):
+                mag = np.atleast_1d(np.asarray(out.magnitude, dtype=float)).ravel()
+                res = np.empty(dim, dtype=float)
+                for idx_i in range(dim):
+                    ru = rate_units[idx_i]
+                    res[idx_i] = float(ureg.Quantity(float(mag[idx_i]), out.units).to(ru).magnitude) if ru is not None else float(mag[idx_i])
+                return res
+            raw_arr = np.atleast_1d(np.asarray(out, dtype=object)).ravel()
+            res = np.empty(dim, dtype=float)
+            for idx_i in range(dim):
+                el = raw_arr[idx_i]
+                ru = rate_units[idx_i]
+                if isinstance(el, pint.Quantity):
+                    res[idx_i] = float(el.to(ru).magnitude) if ru is not None else float(el.magnitude)
+                else:
+                    res[idx_i] = float(el)
+            return res
 
         sol = sp_integrate.solve_ivp(
             _rhs,
@@ -409,9 +475,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 tv = float(tq.to(t_u).magnitude)
             else:
                 tv = float(_mag(tq))
-            yv = sol.sol(tv)
-            val = float(yv[0]) if is_scalar else np.asarray(yv, dtype=float)
-            return ureg.Quantity(val, y_u) if y_u is not None else val
+            yv = np.atleast_1d(sol.sol(tv)).ravel()
+            return _pack_ivp_state(yv, y_units, is_scalar)
 
         return _solution_callable
 
@@ -1819,13 +1884,20 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "rkfixed": rkfixed_fn,
         "radau": radau_fn,
         "Radau": radau_fn,
+        "stiffr": radau_fn,
+        "Stiffr": radau_fn,
         "bdf": bdf_fn,
+        "stiffb": bdf_fn,
+        "Stiffb": bdf_fn,
         "odesolve": odesolve_fn,
         "Odesolve": odesolve_fn,
         "pdesolve": pdesolve_fn,
         "Pdesolve": pdesolve_fn,
         "pdesolve_heat": pdesolve_heat,
         "pdesolve_wave": pdesolve_wave,
+        "pdesolve_poisson_2d": pdesolve_poisson_2d,
+        "pdesolve_heat_2d": pdesolve_heat_2d,
+        "pdesolve_2d": pdesolve_poisson_2d,
         "linfit": linfit_fn,
         "genfit": genfit_fn,
         "LeastSquaresFit": least_squares_fit_fn,

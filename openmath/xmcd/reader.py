@@ -1137,6 +1137,8 @@ def _extract_target_list(expr_core: str) -> tuple[str, list[str]]:
         mode = "minimize"
     elif "maximize" in low:
         mode = "maximize"
+    elif "minerr" in low:
+        mode = "minerr"
     m = re.search(r"(?:find|minimize|maximize|minerr)\s*\((.+)\)\s*$", expr_core, re.IGNORECASE)
     if not m:
         return mode, []

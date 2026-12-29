@@ -158,6 +158,215 @@ def _make_bvp_and_nonlinear_builtins() -> dict[str, Any]:
         y_out = sol.sol(x_out)
         return np.column_stack([x_out, y_out[0], y_out[1]])
 
+    def _unwrap_vec_with_units(val: Any) -> tuple[np.ndarray, list[pint.Unit | None], bool]:
+        """Unwrap scalar or 1D vector into (float64 magnitudes, per-component units, is_scalar)."""
+        if isinstance(val, pint.Quantity):
+            mag = val.magnitude
+            if np.ndim(mag) == 0:
+                return np.array([float(mag)], dtype=float), [val.units], True
+            arr = np.asarray(mag, dtype=float).ravel()
+            return arr, [val.units] * arr.size, False
+        if isinstance(val, (int, float, np.number)) and not isinstance(val, bool):
+            return np.array([float(val)], dtype=float), [None], True
+        arr = np.asarray(val, dtype=object).ravel()
+        mags = np.empty(arr.size, dtype=float)
+        units_list: list[pint.Unit | None] = []
+        for idx_i, el in enumerate(arr):
+            if isinstance(el, pint.Quantity):
+                mags[idx_i] = float(el.magnitude)
+                units_list.append(el.units)
+            else:
+                mags[idx_i] = float(el)
+                units_list.append(None)
+        return mags, units_list, False
+
+    def _rewrap_vec(vals: np.ndarray, units_list: list[pint.Unit | None], is_scalar: bool) -> Any:
+        if is_scalar:
+            u0 = units_list[0]
+            return ureg.Quantity(float(vals[0]), u0) if u0 is not None else float(vals[0])
+        if all(u is None for u in units_list):
+            return vals.astype(float)
+        if all(u == units_list[0] for u in units_list) and units_list[0] is not None:
+            return ureg.Quantity(vals.astype(float), units_list[0])
+        out = np.empty(vals.size, dtype=object)
+        for idx_i, (v, u) in enumerate(zip(vals, units_list)):
+            out[idx_i] = ureg.Quantity(float(v), u) if u is not None else float(v)
+        return out
+
+    def _shoot_integrate(
+        x_start: float,
+        x_end: float,
+        x_u: pint.Unit | None,
+        y0_raw: Any,
+        D_fn: Callable[[Any, Any], Any],
+    ) -> tuple[np.ndarray, list[pint.Unit | None], bool]:
+        y0_arr, y_units, y_is_scalar = _unwrap_vec_with_units(y0_raw)
+        rate_units: list[pint.Unit | None] = []
+        for yu in y_units:
+            if yu is not None and x_u is not None:
+                rate_units.append(yu / x_u)
+            elif yu is not None:
+                rate_units.append(yu)
+            elif x_u is not None:
+                rate_units.append(x_u ** (-1))
+            else:
+                rate_units.append(None)
+
+        def _rhs(xv: float, yv: np.ndarray) -> np.ndarray:
+            x_arg: Any = ureg.Quantity(xv, x_u) if x_u is not None else xv
+            y_arg = _rewrap_vec(yv, y_units, y_is_scalar)
+            out = D_fn(x_arg, y_arg)
+            if isinstance(out, pint.Quantity):
+                mag = np.atleast_1d(np.asarray(out.magnitude, dtype=float)).ravel()
+                res = np.empty(y0_arr.size, dtype=float)
+                for idx_i in range(y0_arr.size):
+                    ru = rate_units[idx_i]
+                    res[idx_i] = float(ureg.Quantity(float(mag[idx_i]), out.units).to(ru).magnitude) if ru is not None else float(mag[idx_i])
+                return res
+            raw_arr = np.atleast_1d(np.asarray(out, dtype=object)).ravel()
+            res = np.empty(y0_arr.size, dtype=float)
+            for idx_i in range(y0_arr.size):
+                el = raw_arr[idx_i]
+                ru = rate_units[idx_i]
+                if isinstance(el, pint.Quantity):
+                    res[idx_i] = float(el.to(ru).magnitude) if ru is not None else float(el.magnitude)
+                else:
+                    res[idx_i] = float(el)
+            return res
+
+        for meth in ("DOP853", "Radau", "BDF"):
+            sol = sp_integrate.solve_ivp(_rhs, (x_start, x_end), y0_arr, method=meth, rtol=1e-9, atol=1e-11)
+            if sol.success and np.all(np.isfinite(sol.y[:, -1])):
+                return sol.y[:, -1], y_units, y_is_scalar
+        raise RuntimeError(f"Shooting integration failed on [{x_start}, {x_end}]")
+
+    def sbval(
+        v: Any,
+        x1: Any,
+        x2: Any,
+        D: Callable[[Any, Any], Any],
+        load: Callable[[Any, Any], Any],
+        score: Callable[[Any, Any], Any],
+    ) -> Any:
+        """Mathcad-compatible shooting BVP solver `sbval(v, x1, x2, D, load, score)`.
+
+        Finds missing initial condition vector `v` at `x1` such that integrating
+        `dy/dx = D(x, y)` from `y(x1) = load(x1, v)` to `x2` satisfies `score(x2, y(x2)) = 0`.
+        Supports Pint physical units on domain `[x1, x2]` and state/guess vectors.
+        """
+        x_u = x1.units if isinstance(x1, pint.Quantity) else (x2.units if isinstance(x2, pint.Quantity) else None)
+        x1_f = float(x1.to(x_u).magnitude) if (x_u is not None and isinstance(x1, pint.Quantity)) else _as_float(x1)
+        x2_f = float(x2.to(x_u).magnitude) if (x_u is not None and isinstance(x2, pint.Quantity)) else _as_float(x2)
+        v0_arr, v_units, v_is_scalar = _unwrap_vec_with_units(v)
+        x1_arg: Any = ureg.Quantity(x1_f, x_u) if x_u is not None else x1_f
+        x2_arg: Any = ureg.Quantity(x2_f, x_u) if x_u is not None else x2_f
+
+        def _residual(v_vec: np.ndarray) -> np.ndarray:
+            v_arg = _rewrap_vec(v_vec, v_units, v_is_scalar)
+            y0_raw = load(x1_arg, v_arg)
+            y_end, y_units, y_is_scalar = _shoot_integrate(x1_f, x2_f, x_u, y0_raw, D)
+            y_end_arg = _rewrap_vec(y_end, y_units, y_is_scalar)
+            sc = score(x2_arg, y_end_arg)
+            sc_arr, _, _ = _unwrap_vec_with_units(sc)
+            return sc_arr
+
+        best_v = v0_arr
+        best_norm = float("inf")
+        for meth in ("hybr", "lm"):
+            try:
+                cand = sp_opt.root(_residual, v0_arr, method=meth, tol=1e-10)
+                rn = float(np.linalg.norm(_residual(cand.x)))
+                if rn < best_norm:
+                    best_v, best_norm = cand.x, rn
+                if best_norm <= 1e-8:
+                    break
+            except Exception:
+                continue
+        if best_norm > 1e-6:
+            ls = sp_opt.least_squares(_residual, best_v, xtol=1e-10, ftol=1e-10, x_scale="jac")
+            rn = float(np.linalg.norm(_residual(ls.x)))
+            if rn < best_norm:
+                best_v, best_norm = ls.x, rn
+        if best_norm > 1e-4:
+            raise RuntimeError(f"sbval did not converge (residual={best_norm:.3g})")
+        return _rewrap_vec(best_v, v_units, v_is_scalar)
+
+    def bvalfit(
+        v1: Any,
+        v2: Any,
+        x1: Any,
+        x2: Any,
+        xf: Any,
+        D: Callable[[Any, Any], Any],
+        load1: Callable[[Any, Any], Any],
+        load2: Callable[[Any, Any], Any],
+        score: Callable[..., Any] | None = None,
+    ) -> Any:
+        """Mathcad-compatible two-point shooting BVP solver `bvalfit(v1, v2, x1, x2, xf, D, load1, load2, score)`.
+
+        Shoots forward from `x1` to matching point `xf` using `load1(x1, v1)` and backward
+        from `x2` to `xf` using `load2(x2, v2)`, matching continuity `y_left(xf) = y_right(xf)`
+        (or custom `score(xf, y_left, y_right) = 0`). Returns concatenated `[v1_sol; v2_sol]`.
+        """
+        x_u = (
+            x1.units if isinstance(x1, pint.Quantity)
+            else (x2.units if isinstance(x2, pint.Quantity) else (xf.units if isinstance(xf, pint.Quantity) else None))
+        )
+        x1_f = float(x1.to(x_u).magnitude) if (x_u is not None and isinstance(x1, pint.Quantity)) else _as_float(x1)
+        x2_f = float(x2.to(x_u).magnitude) if (x_u is not None and isinstance(x2, pint.Quantity)) else _as_float(x2)
+        xf_f = float(xf.to(x_u).magnitude) if (x_u is not None and isinstance(xf, pint.Quantity)) else _as_float(xf)
+        v1_arr, v1_units, v1_sc = _unwrap_vec_with_units(v1)
+        v2_arr, v2_units, v2_sc = _unwrap_vec_with_units(v2)
+        n1 = v1_arr.size
+        v0_all = np.concatenate([v1_arr, v2_arr])
+        v_all_units = v1_units + v2_units
+        x1_arg: Any = ureg.Quantity(x1_f, x_u) if x_u is not None else x1_f
+        x2_arg: Any = ureg.Quantity(x2_f, x_u) if x_u is not None else x2_f
+        xf_arg: Any = ureg.Quantity(xf_f, x_u) if x_u is not None else xf_f
+
+        def _residual(v_all: np.ndarray) -> np.ndarray:
+            va1 = _rewrap_vec(v_all[:n1], v1_units, v1_sc)
+            va2 = _rewrap_vec(v_all[n1:], v2_units, v2_sc)
+            yl_end, yl_u, yl_sc = _shoot_integrate(x1_f, xf_f, x_u, load1(x1_arg, va1), D)
+            yr_end, yr_u, yr_sc = _shoot_integrate(x2_f, xf_f, x_u, load2(x2_arg, va2), D)
+            if callable(score):
+                try:
+                    sc = score(xf_arg, _rewrap_vec(yl_end, yl_u, yl_sc), _rewrap_vec(yr_end, yr_u, yr_sc))
+                    sc_arr, _, _ = _unwrap_vec_with_units(sc)
+                    return sc_arr
+                except TypeError:
+                    pass
+            # Default continuity match at xf: y_left(xf) - y_right(xf) = 0
+            diff = np.empty(yl_end.size, dtype=float)
+            for idx_i in range(yl_end.size):
+                if yl_u[idx_i] is not None and yr_u[idx_i] is not None:
+                    yr_conv = float(ureg.Quantity(float(yr_end[idx_i]), yr_u[idx_i]).to(yl_u[idx_i]).magnitude)
+                    diff[idx_i] = float(yl_end[idx_i]) - yr_conv
+                else:
+                    diff[idx_i] = float(yl_end[idx_i] - yr_end[idx_i])
+            return diff
+
+        best_v = v0_all
+        best_norm = float("inf")
+        for meth in ("hybr", "lm"):
+            try:
+                cand = sp_opt.root(_residual, v0_all, method=meth, tol=1e-10)
+                rn = float(np.linalg.norm(_residual(cand.x)))
+                if rn < best_norm:
+                    best_v, best_norm = cand.x, rn
+                if best_norm <= 1e-8:
+                    break
+            except Exception:
+                continue
+        if best_norm > 1e-6:
+            ls = sp_opt.least_squares(_residual, best_v, xtol=1e-10, ftol=1e-10, x_scale="jac")
+            rn = float(np.linalg.norm(_residual(ls.x)))
+            if rn < best_norm:
+                best_v, best_norm = ls.x, rn
+        if best_norm > 1e-4:
+            raise RuntimeError(f"bvalfit did not converge (residual={best_norm:.3g})")
+        return _rewrap_vec(best_v, v_all_units, False)
+
     def nonlinear_system_solve(funcs: Any, x0: Any) -> dict[str, Any]:
         """Solve a nonlinear algebraic system F(x) = 0 from initial guess x0.
 
@@ -282,6 +491,8 @@ def _make_bvp_and_nonlinear_builtins() -> dict[str, Any]:
 
     return {
         "bvp_solve_2nd": bvp_solve_2nd,
+        "sbval": sbval,
+        "bvalfit": bvalfit,
         "nonlinear_system_solve": nonlinear_system_solve,
         "nls_x": nls_x,
         "matrix_sqrt": matrix_sqrt,

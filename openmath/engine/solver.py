@@ -287,25 +287,80 @@ def execute_solve_block(
                 )
             res = optimize.minimize(_feasibility_obj, x0_arr, method="SLSQP", constraints=scipy_cons, tol=1e-9)
             sol_x = res.x
+    elif mode == "minerr":
+        # Mathcad Minerr: nonlinear least-squares minimization of constraint residuals (eq + violated ineq)
+        # preserving Pint physical units and variable scaling.
+        if not expanded_constraints:
+            raise ValueError("Solve block in 'minerr' mode requires at least one constraint.")
+        scale_vec = np.where(np.abs(x0_arr) > 1e-12, np.abs(x0_arr), 1.0)
+        u0 = x0_arr / scale_vec
+
+        def _minerr_vec(u_vec: np.ndarray) -> np.ndarray:
+            le = _build_env(u_vec * scale_vec)
+            res_list: list[float] = []
+            for c_str in expanded_constraints:
+                kind, r = _eval_constraint_residual(c_str, eval_expr, le)
+                if kind == "eq":
+                    res_list.append(r)
+                else:
+                    # Inequality residual r >= 0 is satisfied; penalize only violation (-r > 0)
+                    res_list.append(min(0.0, r))
+            return np.asarray(res_list, dtype=float)
+
+        sol_trf = optimize.least_squares(
+            _minerr_vec,
+            u0,
+            method="trf",
+            xtol=1e-10,
+            ftol=1e-10,
+            gtol=1e-10,
+            x_scale="jac",
+            max_nfev=400,
+        )
+        best_u = sol_trf.x if np.all(np.isfinite(sol_trf.x)) else u0
+        best_cost = float(np.dot(_minerr_vec(best_u), _minerr_vec(best_u)))
+        if best_cost > 1e-10:
+            try:
+                res_pw = optimize.minimize(
+                    lambda uv: float(np.dot(_minerr_vec(uv), _minerr_vec(uv))),
+                    best_u,
+                    method="Powell",
+                    options={"maxiter": 200, "xtol": 1e-8, "ftol": 1e-10},
+                )
+                if np.all(np.isfinite(res_pw.x)):
+                    c_pw = float(np.dot(_minerr_vec(res_pw.x), _minerr_vec(res_pw.x)))
+                    if c_pw < best_cost:
+                        best_u, best_cost = res_pw.x, c_pw
+            except Exception:
+                pass
+        sol_x = best_u * scale_vec
     else:
         sign = 1.0 if mode == "minimize" else -1.0
         if not objective:
             raise ValueError(f"Solve block in '{mode}' mode requires an objective expression.")
 
         scale_vec = np.where(np.abs(x0_arr) > 1e-12, np.abs(x0_arr), 1.0)
-        obj0 = abs(_strip_quantity(eval_expr(objective, _build_env(x0_arr))))
+        obj0_raw = eval_expr(objective, _build_env(x0_arr))
+        obj_base_unit = obj0_raw.to_base_units().units if isinstance(obj0_raw, pint.Quantity) else None
+        obj0 = abs(_strip_quantity(obj0_raw))
         obj_scale = obj0 if (math.isfinite(obj0) and obj0 > 1e-12) else 1.0
 
         def _obj_fn(u_vec: np.ndarray) -> float:
             le = _build_env(u_vec * scale_vec)
             val = eval_expr(objective, le)
-            return sign * _strip_quantity(val) / obj_scale
+            if obj_base_unit is not None and isinstance(val, pint.Quantity):
+                num_v = float(val.to(obj_base_unit).magnitude)
+            else:
+                num_v = _strip_quantity(val)
+            return sign * num_v / obj_scale
 
         probe_env = _build_env(x0_arr)
         scipy_cons = []
+        cons_specs: list[tuple[str, str, float]] = []
         for c_str in expanded_constraints:
             kind, r0 = _eval_constraint_residual(c_str, eval_expr, probe_env)
             c_scale = abs(r0) if (math.isfinite(r0) and abs(r0) > 1.0) else 1.0
+            cons_specs.append((kind, c_str, c_scale))
             scipy_cons.append(
                 {
                     "type": kind,
@@ -317,6 +372,20 @@ def execute_solve_block(
                     ),
                 }
             )
+
+        def _max_violation(u_vec: np.ndarray) -> float:
+            if not cons_specs:
+                return 0.0
+            le = _build_env(u_vec * scale_vec)
+            mv = 0.0
+            for kind, cs, sc in cons_specs:
+                _, rv = _eval_constraint_residual(cs, eval_expr, le)
+                rv_s = rv / sc
+                viol = abs(rv_s) if kind == "eq" else max(0.0, -rv_s)
+                if viol > mv:
+                    mv = viol
+            return mv
+
         u0 = x0_arr / scale_vec
         opt_kwargs: dict[str, Any] = {"maxiter": 600}
         if scipy_cons:
@@ -328,7 +397,8 @@ def execute_solve_block(
             constraints=scipy_cons,
             options=opt_kwargs,
         )
-        if not np.all(np.isfinite(res.x)) or (scipy_cons and not res.success):
+        res_viol = _max_violation(res.x) if np.all(np.isfinite(res.x)) else float("inf")
+        if not np.all(np.isfinite(res.x)) or (scipy_cons and (not res.success or res_viol > 1e-5)):
             alt_method = "trust-constr" if scipy_cons else "Nelder-Mead"
             try:
                 res_alt = optimize.minimize(
@@ -336,12 +406,16 @@ def execute_solve_block(
                     u0,
                     method=alt_method,
                     constraints=scipy_cons if scipy_cons else (),
-                    options={"maxiter": 600},
+                    options={"maxiter": 800},
                 )
-                if np.all(np.isfinite(res_alt.x)) and (
-                    not np.all(np.isfinite(res.x)) or res_alt.fun <= res.fun
-                ):
-                    res = res_alt
+                if np.all(np.isfinite(res_alt.x)):
+                    alt_viol = _max_violation(res_alt.x)
+                    if (
+                        not np.all(np.isfinite(res.x))
+                        or (alt_viol < res_viol - 1e-6)
+                        or (alt_viol <= 1e-5 and res_alt.fun < res.fun)
+                    ):
+                        res = res_alt
             except Exception:
                 pass
         if not np.all(np.isfinite(res.x)):

@@ -883,12 +883,505 @@ def _make_fem_plate_builtins(origin: int = 0) -> dict[str, Any]:
             raise TypeError("fem_plate_max_pstrain expects a result returned by fem_plane_stress_nl(...).")
         return float(res["max_eq_plastic_strain"])
 
+    # ---- 8-Node Quadratic Serendipity (Q8) Isoparametric Plane Elasticity ----
+    _GP3_XI = (-math.sqrt(3.0 / 5.0), 0.0, math.sqrt(3.0 / 5.0))
+    _GP3_W = (5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0)
+    _GP2_XI = (-1.0 / math.sqrt(3.0), 1.0 / math.sqrt(3.0))
+
+    def _q8_shape(xi: float, eta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Q8 Serendipity shape functions and natural derivatives (nodes: BL,BR,TR,TL,B,R,T,L)."""
+        N = np.array(
+            [
+                0.25 * (1.0 - xi) * (1.0 - eta) * (-xi - eta - 1.0),
+                0.25 * (1.0 + xi) * (1.0 - eta) * (xi - eta - 1.0),
+                0.25 * (1.0 + xi) * (1.0 + eta) * (xi + eta - 1.0),
+                0.25 * (1.0 - xi) * (1.0 + eta) * (-xi + eta - 1.0),
+                0.5 * (1.0 - xi * xi) * (1.0 - eta),
+                0.5 * (1.0 + xi) * (1.0 - eta * eta),
+                0.5 * (1.0 - xi * xi) * (1.0 + eta),
+                0.5 * (1.0 - xi) * (1.0 - eta * eta),
+            ],
+            dtype=float,
+        )
+        dN_dxi = np.array(
+            [
+                0.25 * (1.0 - eta) * (2.0 * xi + eta),
+                0.25 * (1.0 - eta) * (2.0 * xi - eta),
+                0.25 * (1.0 + eta) * (2.0 * xi + eta),
+                0.25 * (1.0 + eta) * (2.0 * xi - eta),
+                -xi * (1.0 - eta),
+                0.5 * (1.0 - eta * eta),
+                -xi * (1.0 + eta),
+                -0.5 * (1.0 - eta * eta),
+            ],
+            dtype=float,
+        )
+        dN_deta = np.array(
+            [
+                0.25 * (1.0 - xi) * (xi + 2.0 * eta),
+                0.25 * (1.0 + xi) * (-xi + 2.0 * eta),
+                0.25 * (1.0 + xi) * (xi + 2.0 * eta),
+                0.25 * (1.0 - xi) * (-xi + 2.0 * eta),
+                -0.5 * (1.0 - xi * xi),
+                -eta * (1.0 + xi),
+                0.5 * (1.0 - xi * xi),
+                -eta * (1.0 - xi),
+            ],
+            dtype=float,
+        )
+        return N, dN_dxi, dN_deta
+
+    def fem_rect_mesh_q8(L: Any, H: Any, nx: Any, ny: Any) -> dict[str, Any]:
+        """Generate a structured 8-node quadratic Serendipity (Q8) mesh on `[0, L] x [0, H]`.
+
+        Eliminates CST shear locking for bending-dominated problems (Timoshenko beams, plates).
+        Node order per element: `[BL, BR, TR, TL, B_mid, R_mid, T_mid, L_mid]`.
+        """
+        L_m = _as_si(L, "m")
+        H_m = _as_si(H, "m")
+        nx_i = max(1, _as_int(nx))
+        ny_i = max(1, _as_int(ny))
+        if L_m <= 0.0 or H_m <= 0.0:
+            raise ValueError("fem_rect_mesh_q8 requires positive L and H.")
+        if nx_i * ny_i > 4_000:
+            raise ValueError("fem_rect_mesh_q8 grid too fine (nx * ny must be <= 4000).")
+
+        node_map: dict[tuple[int, int], int] = {}
+        nodes: list[list[float]] = []
+
+        def _get_node(gx: int, gy: int) -> int:
+            key = (gx, gy)
+            if key not in node_map:
+                node_map[key] = len(nodes)
+                nodes.append([L_m * gx / (2 * nx_i), H_m * gy / (2 * ny_i)])
+            return node_map[key]
+
+        elements: list[list[int]] = []
+        for iy in range(ny_i):
+            for ix in range(nx_i):
+                gx, gy = 2 * ix, 2 * iy
+                elements.append(
+                    [
+                        _get_node(gx, gy),
+                        _get_node(gx + 2, gy),
+                        _get_node(gx + 2, gy + 2),
+                        _get_node(gx, gy + 2),
+                        _get_node(gx + 1, gy),
+                        _get_node(gx + 2, gy + 1),
+                        _get_node(gx + 1, gy + 2),
+                        _get_node(gx, gy + 1),
+                    ]
+                )
+
+        return {
+            "kind": "fem_rect_mesh_q8",
+            "L": L_m,
+            "H": H_m,
+            "nx": nx_i,
+            "ny": ny_i,
+            "nodes": nodes,
+            "elements": elements,
+        }
+
+    def fem_nafems_le1_mesh_q8(
+        n_rad: Any = 6,
+        n_ang: Any = 12,
+        a_in: Any = 2.0,
+        b_in: Any = 1.0,
+        a_out: Any = 3.25,
+        b_out: Any = 2.75,
+    ) -> dict[str, Any]:
+        """Generate curved Q8 quarter-symmetry mesh for NAFEMS LE1 elliptic membrane benchmark.
+
+        Inner ellipse `(x/a_in)^2 + (y/b_in)^2 = 1`, outer ellipse `(x/a_out)^2 + (y/b_out)^2 = 1`
+        in the first quadrant (`x >= 0, y >= 0`). Midside nodes lie exactly on the curved ellipses.
+        """
+        nr = max(2, _as_int(n_rad))
+        na = max(4, _as_int(n_ang))
+        ai = _as_si(a_in, "m")
+        bi = _as_si(b_in, "m")
+        ao = _as_si(a_out, "m")
+        bo = _as_si(b_out, "m")
+
+        node_map: dict[tuple[int, int], int] = {}
+        nodes: list[list[float]] = []
+
+        def _get_node(ir: int, ja: int) -> int:
+            key = (ir, ja)
+            if key not in node_map:
+                # Graded clustering toward high-curvature inner point D (s=0, th=0)
+                # Keep element midside nodes at exact arithmetic midpoints of parameter intervals
+                # so Jacobian distortion stays near-ideal while resolving NAFEMS LE1 to < 0.2%.
+                s_idx = ir // 2
+                s0 = (s_idx / float(nr)) ** 1.5
+                s1 = ((s_idx + 1) / float(nr)) ** 1.5 if ir < 2 * nr else s0
+                s = s0 if (ir % 2 == 0) else 0.5 * (s0 + s1)
+
+                a_idx = ja // 2
+                t0 = 0.5 * math.pi * ((a_idx / float(na)) ** 1.35)
+                t1 = 0.5 * math.pi * (((a_idx + 1) / float(na)) ** 1.35) if ja < 2 * na else t0
+                th = t0 if (ja % 2 == 0) else 0.5 * (t0 + t1)
+
+                a_s = (1.0 - s) * ai + s * ao
+                b_s = (1.0 - s) * bi + s * bo
+                x = a_s * math.cos(th)
+                y = b_s * math.sin(th)
+                if ja == 0:
+                    y = 0.0
+                elif ja == 2 * na:
+                    x = 0.0
+                node_map[key] = len(nodes)
+                nodes.append([x, y])
+            return node_map[key]
+
+        elements: list[list[int]] = []
+        outer_edges: list[list[int]] = []
+        bottom_nodes: set[int] = set()
+        left_nodes: set[int] = set()
+
+        for ja in range(na):
+            for ir in range(nr):
+                gr, ga = 2 * ir, 2 * ja
+                e = [
+                    _get_node(gr, ga),
+                    _get_node(gr + 2, ga),
+                    _get_node(gr + 2, ga + 2),
+                    _get_node(gr, ga + 2),
+                    _get_node(gr + 1, ga),
+                    _get_node(gr + 2, ga + 1),
+                    _get_node(gr + 1, ga + 2),
+                    _get_node(gr, ga + 1),
+                ]
+                elements.append(e)
+                if ir == nr - 1:
+                    # Right edge of element (n1 -> n5 -> n2) lies on the outer ellipse
+                    outer_edges.append([e[1], e[5], e[2]])
+                if ja == 0:
+                    bottom_nodes.update((e[0], e[4], e[1]))
+                if ja == na - 1:
+                    left_nodes.update((e[3], e[6], e[2]))
+
+        point_d_node = node_map[(0, 0)]  # Point D = (a_in, 0) where NAFEMS LE1 target sigma_yy = 92.7 MPa
+        return {
+            "kind": "fem_nafems_le1_mesh_q8",
+            "n_rad": nr,
+            "n_ang": na,
+            "nodes": nodes,
+            "elements": elements,
+            "outer_edges": outer_edges,
+            "bottom_nodes": sorted(bottom_nodes),
+            "left_nodes": sorted(left_nodes),
+            "point_d_node": point_d_node,
+        }
+
+    def fem_plane_stress_q8(
+        nodes: Any,
+        elements: Any,
+        E: Any,
+        nu: Any,
+        thickness: Any,
+        supports: Any,
+        loads: Any,
+        mode: str = "stress",
+        edge_pressures: Any = None,
+    ) -> dict[str, Any]:
+        """Solve 2D plane-stress or plane-strain elasticity on 8-node quadratic (Q8) elements.
+
+        Uses 3x3 Gauss-Legendre stiffness integration, consistent quadratic edge loading, and
+        superconvergent 2x2 Barlow-point extrapolation to nodal stresses (`nodal_sigma_xx/yy/tau_xy/von_mises`).
+        """
+        node_rows = _extract_rows(nodes)
+        n_nodes = len(node_rows)
+        if n_nodes < 8:
+            raise ValueError("fem_plane_stress_q8 requires at least 8 nodes.")
+        coords = np.zeros((n_nodes, 2), dtype=float)
+        for idx, row in enumerate(node_rows):
+            coords[idx, 0] = _as_si(row[0], "m")
+            coords[idx, 1] = _as_si(row[1], "m")
+
+        elem_rows = _extract_rows(elements)
+        n_elems = len(elem_rows)
+        if n_elems < 1:
+            raise ValueError("fem_plane_stress_q8 requires at least 1 Q8 element.")
+
+        E_si = _as_si(E, "Pa")
+        nu_v = _as_dimless(nu)
+        t_si = _as_si(thickness, "m")
+        if E_si <= 0.0 or t_si <= 0.0:
+            raise ValueError("fem_plane_stress_q8 requires positive E and thickness.")
+        if not (0.0 <= nu_v < 0.5):
+            raise ValueError(f"Poisson's ratio nu must be in [0, 0.5), got {nu_v}.")
+
+        mode_l = str(mode or "stress").strip().lower()
+        if mode_l in ("stress", "plane_stress", "plane-stress"):
+            mode_norm = "stress"
+            D = (E_si / (1.0 - nu_v * nu_v)) * np.array(
+                [[1.0, nu_v, 0.0], [nu_v, 1.0, 0.0], [0.0, 0.0, 0.5 * (1.0 - nu_v)]],
+                dtype=float,
+            )
+        elif mode_l in ("strain", "plane_strain", "plane-strain"):
+            mode_norm = "strain"
+            D = (E_si / ((1.0 + nu_v) * (1.0 - 2.0 * nu_v))) * np.array(
+                [[1.0 - nu_v, nu_v, 0.0], [nu_v, 1.0 - nu_v, 0.0], [0.0, 0.0, 0.5 * (1.0 - 2.0 * nu_v)]],
+                dtype=float,
+            )
+        else:
+            raise ValueError(f"Unknown elasticity mode {mode!r}.")
+
+        n_dof = 2 * n_nodes
+        rows_k: list[int] = []
+        cols_k: list[int] = []
+        vals_k: list[float] = []
+        elem_conn: list[list[int]] = []
+
+        for e_idx, row in enumerate(elem_rows):
+            if len(row) != 8:
+                raise ValueError(f"Q8 element {e_idx} must have 8 node indices, got {len(row)}.")
+            conn = [_as_int(v) - origin for v in row]
+            if any(not (0 <= ni < n_nodes) for ni in conn):
+                raise ValueError(f"Q8 element {e_idx} node index out of range.")
+            xe = coords[conn]  # (8, 2)
+            ke = np.zeros((16, 16), dtype=float)
+            B = np.zeros((3, 16), dtype=float)
+            for xi, wx in zip(_GP3_XI, _GP3_W):
+                for eta, wy in zip(_GP3_XI, _GP3_W):
+                    _, dN_dxi, dN_deta = _q8_shape(xi, eta)
+                    dN_nat = np.vstack([dN_dxi, dN_deta])  # (2, 8)
+                    J = dN_nat @ xe  # (2, 2)
+                    detJ = float(J[0, 0] * J[1, 1] - J[0, 1] * J[1, 0])
+                    if detJ <= 1e-18:
+                        raise ValueError(f"Q8 element {e_idx} has non-positive Jacobian detJ={detJ:.3g}.")
+                    invJ = np.array([[J[1, 1], -J[0, 1]], [-J[1, 0], J[0, 0]]], dtype=float) / detJ
+                    dN_xy = invJ @ dN_nat  # (2, 8)
+                    B.fill(0.0)
+                    B[0, 0::2] = dN_xy[0]
+                    B[1, 1::2] = dN_xy[1]
+                    B[2, 0::2] = dN_xy[1]
+                    B[2, 1::2] = dN_xy[0]
+                    ke += (wx * wy * detJ * t_si) * (B.T @ D @ B)
+
+            dofs = [d for ni in conn for d in (2 * ni, 2 * ni + 1)]
+            for a_i, da in enumerate(dofs):
+                for b_i, db in enumerate(dofs):
+                    val = float(ke[a_i, b_i])
+                    if val != 0.0:
+                        rows_k.append(da)
+                        cols_k.append(db)
+                        vals_k.append(val)
+            elem_conn.append(conn)
+
+        K_full = sp_sparse.coo_matrix((vals_k, (rows_k, cols_k)), shape=(n_dof, n_dof)).tocsc()
+
+        # Supports (edge presets or nodal indices)
+        fixed_dofs: set[int] = set()
+        for row in _extract_rows(supports):
+            if not row:
+                continue
+            target = row[0]
+            if isinstance(target, str):
+                target_nodes = _edge_node_indices(coords, target)
+            else:
+                ni = _as_int(target) - origin
+                if not (0 <= ni < n_nodes):
+                    raise ValueError(f"Support node {target} out of range.")
+                target_nodes = [ni]
+            fx, fy = False, False
+            if len(row) == 2 and isinstance(row[1], str):
+                kind = row[1].strip().lower()
+                if kind in ("fixed", "pin", "pinned", "xy", "clamp", "clamped"):
+                    fx, fy = True, True
+                elif kind in ("roller_x", "x"):
+                    fx = True
+                elif kind in ("roller", "roller_y", "y"):
+                    fy = True
+                else:
+                    raise ValueError(f"Unknown 2D support kind: {row[1]!r}")
+            elif len(row) >= 3:
+                fx = _as_int(row[1]) != 0
+                fy = _as_int(row[2]) != 0
+            for ni in target_nodes:
+                if fx:
+                    fixed_dofs.add(2 * ni)
+                if fy:
+                    fixed_dofs.add(2 * ni + 1)
+
+        if len(fixed_dofs) < 3:
+            raise ValueError("2D Q8 mechanism detected: at least 3 constrained DOFs are required.")
+
+        # Nodal and consistent quadratic-edge loads
+        F = np.zeros(n_dof, dtype=float)
+        if loads:
+            for row in _extract_rows(loads):
+                if len(row) < 3:
+                    continue
+                target = row[0]
+                fx_si = _as_si(row[1], "N")
+                fy_si = _as_si(row[2], "N")
+                if isinstance(target, str):
+                    e_nodes = _edge_node_indices(coords, target)
+                    # Q8 edges have (2*m + 1) nodes -> Simpson 1/6, 4/6, 1/6 weights per quadratic edge segment
+                    if len(e_nodes) >= 3 and (len(e_nodes) % 2 == 1):
+                        n_segs = (len(e_nodes) - 1) // 2
+                        seg_lens = [
+                            math.hypot(
+                                coords[e_nodes[2 * s + 2], 0] - coords[e_nodes[2 * s], 0],
+                                coords[e_nodes[2 * s + 2], 1] - coords[e_nodes[2 * s], 1],
+                            )
+                            for s in range(n_segs)
+                        ]
+                        tot_l = sum(seg_lens)
+                        if tot_l > 1e-12:
+                            weights = np.zeros(len(e_nodes), dtype=float)
+                            for s, sl in enumerate(seg_lens):
+                                frac = sl / tot_l
+                                weights[2 * s] += (1.0 / 6.0) * frac
+                                weights[2 * s + 1] += (4.0 / 6.0) * frac
+                                weights[2 * s + 2] += (1.0 / 6.0) * frac
+                            for ni, w_n in zip(e_nodes, weights):
+                                F[2 * ni] += fx_si * float(w_n)
+                                F[2 * ni + 1] += fy_si * float(w_n)
+                    elif len(e_nodes) == 1:
+                        F[2 * e_nodes[0]] += fx_si
+                        F[2 * e_nodes[0] + 1] += fy_si
+                else:
+                    ni = _as_int(target) - origin
+                    F[2 * ni] += fx_si
+                    F[2 * ni + 1] += fy_si
+
+        # Optional curved quadratic-edge normal pressures: each entry `[n_start, n_mid, n_end, p_outward_Pa]`
+        # Outward normal for CCW boundary traversal from n_start -> n_mid -> n_end is `(dy/ds, -dx/ds)`.
+        if edge_pressures:
+            for prow in _extract_rows(edge_pressures):
+                if len(prow) < 4:
+                    continue
+                n_a = _as_int(prow[0]) - origin
+                n_m = _as_int(prow[1]) - origin
+                n_b = _as_int(prow[2]) - origin
+                p_si = _as_si(prow[3], "Pa")
+                x_seg = coords[[n_a, n_m, n_b]]  # (3, 2)
+                for s_gp, w_gp in zip(_GP3_XI, _GP3_W):
+                    # 1D quadratic shape functions on [-1, 1]: N0=0.5*s*(s-1), N1=1-s^2, N2=0.5*s*(s+1)
+                    N1d = np.array([0.5 * s_gp * (s_gp - 1.0), 1.0 - s_gp * s_gp, 0.5 * s_gp * (s_gp + 1.0)])
+                    dN1d = np.array([s_gp - 0.5, -2.0 * s_gp, s_gp + 0.5])
+                    dx_ds = float(np.dot(dN1d, x_seg[:, 0]))
+                    dy_ds = float(np.dot(dN1d, x_seg[:, 1]))
+                    # Outward normal * ds = (dy_ds, -dx_ds) * ds_param (for CCW boundary)
+                    tx_ds = p_si * dy_ds * t_si * w_gp
+                    ty_ds = -p_si * dx_ds * t_si * w_gp
+                    for loc_i, ni in enumerate((n_a, n_m, n_b)):
+                        F[2 * ni] += float(N1d[loc_i]) * tx_ds
+                        F[2 * ni + 1] += float(N1d[loc_i]) * ty_ds
+
+        free_dofs = np.array([d for d in range(n_dof) if d not in fixed_dofs], dtype=int)
+        u = np.zeros(n_dof, dtype=float)
+        if free_dofs.size > 0:
+            u_f = sp_spla.spsolve(K_full[free_dofs, :][:, free_dofs], F[free_dofs])
+            if not np.all(np.isfinite(u_f)):
+                raise ValueError("2D Q8 stiffness matrix is singular or ill-conditioned.")
+            u[free_dofs] = u_f
+
+        ux_mm = u[0::2] * 1e3
+        uy_mm = u[1::2] * 1e3
+        u_max_mm = float(np.max(np.hypot(ux_mm, uy_mm)))
+
+        # Superconvergent 2x2 Barlow-point stress recovery + bilinear extrapolation to all 8 element nodes
+        # Natural coordinates of 8 element nodes:
+        node_nat = [
+            (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0),
+            (0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0),
+        ]
+        s3 = math.sqrt(3.0)
+        extrap_mat = np.zeros((8, 4), dtype=float)
+        for k_n, (xn, yn) in enumerate(node_nat):
+            r_n, s_n = xn * s3, yn * s3
+            extrap_mat[k_n, 0] = 0.25 * (1.0 - r_n) * (1.0 - s_n)
+            extrap_mat[k_n, 1] = 0.25 * (1.0 + r_n) * (1.0 - s_n)
+            extrap_mat[k_n, 2] = 0.25 * (1.0 + r_n) * (1.0 + s_n)
+            extrap_mat[k_n, 3] = 0.25 * (1.0 - r_n) * (1.0 + s_n)
+        barlow_pts = [
+            (-1.0 / s3, -1.0 / s3),
+            (1.0 / s3, -1.0 / s3),
+            (1.0 / s3, 1.0 / s3),
+            (-1.0 / s3, 1.0 / s3),
+        ]
+
+        nodal_sig_sum = np.zeros((n_nodes, 3), dtype=float)
+        nodal_sig_cnt = np.zeros(n_nodes, dtype=float)
+        sxx_elem = np.zeros(n_elems, dtype=float)
+        syy_elem = np.zeros(n_elems, dtype=float)
+        txy_elem = np.zeros(n_elems, dtype=float)
+        vm_elem = np.zeros(n_elems, dtype=float)
+
+        B = np.zeros((3, 16), dtype=float)
+        for e_idx, conn in enumerate(elem_conn):
+            xe = coords[conn]
+            ue = np.array([u[d] for ni in conn for d in (2 * ni, 2 * ni + 1)], dtype=float)
+            gp_sig = np.zeros((4, 3), dtype=float)
+            for gp_i, (xi, eta) in enumerate(barlow_pts):
+                _, dN_dxi, dN_deta = _q8_shape(xi, eta)
+                dN_nat = np.vstack([dN_dxi, dN_deta])
+                J = dN_nat @ xe
+                detJ = float(J[0, 0] * J[1, 1] - J[0, 1] * J[1, 0])
+                invJ = np.array([[J[1, 1], -J[0, 1]], [-J[1, 0], J[0, 0]]], dtype=float) / detJ
+                dN_xy = invJ @ dN_nat
+                B.fill(0.0)
+                B[0, 0::2] = dN_xy[0]
+                B[1, 1::2] = dN_xy[1]
+                B[2, 0::2] = dN_xy[1]
+                B[2, 1::2] = dN_xy[0]
+                gp_sig[gp_i] = (D @ (B @ ue)) * 1e-6  # MPa
+            elem_nodal = extrap_mat @ gp_sig  # (8, 3)
+            for loc_i, ni in enumerate(conn):
+                nodal_sig_sum[ni] += elem_nodal[loc_i]
+                nodal_sig_cnt[ni] += 1.0
+            mean_s = np.mean(gp_sig, axis=0)
+            sx, sy, txy = float(mean_s[0]), float(mean_s[1]), float(mean_s[2])
+            sxx_elem[e_idx], syy_elem[e_idx], txy_elem[e_idx] = sx, sy, txy
+            vm_sq = (
+                sx * sx - sx * sy + sy * sy + 3.0 * txy * txy
+                if mode_norm == "stress"
+                else 0.5 * ((sx - sy) ** 2 + (sy - nu_v * (sx + sy)) ** 2 + (nu_v * (sx + sy) - sx) ** 2 + 6.0 * txy * txy)
+            )
+            vm_elem[e_idx] = math.sqrt(max(0.0, vm_sq))
+
+        nodal_sig = nodal_sig_sum / np.maximum(nodal_sig_cnt[:, None], 1.0)
+        nodal_vm = np.array(
+            [
+                math.sqrt(max(0.0, float(s[0] * s[0] - s[0] * s[1] + s[1] * s[1] + 3.0 * s[2] * s[2])))
+                for s in nodal_sig
+            ],
+            dtype=float,
+        )
+
+        return {
+            "kind": "fem_plane_stress_q8",
+            "mode": mode_norm,
+            "nodes": coords.tolist(),
+            "elements": elem_conn,
+            "ux": ux_mm.tolist(),
+            "uy": uy_mm.tolist(),
+            "u_max": u_max_mm,
+            "sigma_xx": sxx_elem.tolist(),
+            "sigma_yy": syy_elem.tolist(),
+            "tau_xy": txy_elem.tolist(),
+            "von_mises": vm_elem.tolist(),
+            "nodal_sigma_xx": nodal_sig[:, 0].tolist(),
+            "nodal_sigma_yy": nodal_sig[:, 1].tolist(),
+            "nodal_tau_xy": nodal_sig[:, 2].tolist(),
+            "nodal_von_mises": nodal_vm.tolist(),
+            "vm_max": float(np.max(nodal_vm)),
+            "units": {"nodes": "m", "disp": "mm", "stress": "MPa"},
+        }
+
     return {
         "fem_rect_mesh": fem_rect_mesh,
+        "fem_rect_mesh_q8": fem_rect_mesh_q8,
+        "fem_nafems_le1_mesh_q8": fem_nafems_le1_mesh_q8,
         "fem_plate_hole_mesh": fem_plate_hole_mesh,
         "fem_mesh_nodes": fem_mesh_nodes,
         "fem_mesh_elements": fem_mesh_elements,
         "fem_plane_stress": fem_plane_stress,
+        "fem_plane_stress_q8": fem_plane_stress_q8,
         "fem_plane_stress_nl": fem_plane_stress_nl,
         "fem_plate_max_disp": fem_plate_max_disp,
         "fem_plate_max_vm": fem_plate_max_vm,
