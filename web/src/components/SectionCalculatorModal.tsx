@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -282,7 +283,7 @@ export const SectionCalculatorModal: React.FC<SectionCalculatorModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("sec.title")}</h3>
           <button type="button" className="om-mini-btn" aria-label="Закрыть" onClick={onClose}>
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

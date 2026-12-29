@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useState } from "react";
 import { signWorksheetApi, verifyWorksheetApi } from "../api";
 import { useI18n } from "../i18n";
@@ -70,7 +71,7 @@ export const SignoffModal: React.FC<SignoffModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("signoff.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

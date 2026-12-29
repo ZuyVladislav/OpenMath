@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { downloadExport, fetchPdfBlob } from "../api";
 import { useI18n } from "../i18n";
@@ -94,7 +95,7 @@ export const PdfSplitPane: React.FC<PdfSplitPaneProps> = ({ worksheet, onClose }
             {t("splitPdf.download")}
           </button>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
       </div>

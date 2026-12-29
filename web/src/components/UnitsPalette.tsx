@@ -48,7 +48,7 @@ const SYMBOLIC_KEYWORDS: ReadonlyArray<{ label: string; title: string; latex: st
   { label: "simplify", title: "Упростить (→ simplify)", latex: "\\rightarrow \\mathrm{simplify}" },
   { label: "expand", title: "Раскрыть скобки (→ expand)", latex: "\\rightarrow \\mathrm{expand}" },
   { label: "factor", title: "Разложить на множители (→ factor)", latex: "\\rightarrow \\mathrm{factor}" },
-  { label: "subst", title: "Подставить (→ substitute, x=2)", latex: "\\rightarrow \\mathrm{substitute},\\, x=2" },
+  { label: "substitute", title: "Подставить (→ substitute, x=2)", latex: "\\rightarrow \\mathrm{substitute},\\, x=2" },
   { label: "float", title: "Десятичная точность (→ float, 4)", latex: "\\rightarrow \\mathrm{float},\\, 4" },
   { label: "solve", title: "Решить уравнение (→ solve, x)", latex: "\\rightarrow \\mathrm{solve},\\, x" },
 ];
@@ -689,9 +689,9 @@ export const UnitsPalette: React.FC<UnitsPaletteProps> = ({
 
           <details className="om-palette-section" data-testid="palette-symbolic-section">
             <summary className="om-palette-title">
-              {isRu ? "Символика (→)" : "Symbolic (→)"}<ChevronDown size={13} />
+              {isRu ? "Символика →" : "Symbolic (→)"}<ChevronDown size={13} />
             </summary>
-            <div className="om-palette-grid om-grid-2">
+            <div className="om-palette-grid om-grid-2 om-symbolic-grid">
               {SYMBOLIC_KEYWORDS.map((kw) => (
                 <button
                   key={kw.label}

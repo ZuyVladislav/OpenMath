@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useState } from "react";
 import { createScaffoldSheet, fetchScaffoldTemplates } from "../api";
 import { useI18n } from "../i18n";
@@ -81,7 +82,7 @@ export const NewSheetModal: React.FC<NewSheetModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("newSheet.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

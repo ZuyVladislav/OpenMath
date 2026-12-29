@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useMemo, useState } from "react";
 import { Check, FileText } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -213,7 +214,7 @@ export const VariablesDrawer: React.FC<VariablesDrawerProps> = ({
             ↓ CSV
           </button>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
-            ✕
+            <CloseIcon />
           </button>
         </div>
       </div>

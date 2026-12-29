@@ -1,32 +1,9 @@
-import { Download } from "lucide-react";
+import { localizeDisplayUnit } from "../displayUnits";
+import { useI18n } from "../i18n";
+import { Download, Minus, Plus, Printer } from "lucide-react";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { importTableFile } from "../api";
 import type { Region } from "../types";
-
-const PLOT_UNIT_RU_MAP: ReadonlyArray<[RegExp, string]> = [
-  [/\bkN\*m\b|\bkN·m\b/g, "кН·м"],
-  [/\bN\*m\b|\bN·m\b/g, "Н·м"],
-  [/\bkN\/m\b/g, "кН/м"],
-  [/\bMPa\b/g, "МПа"],
-  [/\bGPa\b/g, "ГПа"],
-  [/\bkPa\b/g, "кПа"],
-  [/\bPa\b/g, "Па"],
-  [/\bkN\b/g, "кН"],
-  [/\bmm\b/g, "мм"],
-  [/\bcm\b/g, "см"],
-  [/\bm\b/g, "м"],
-  [/\bdeg\b/g, "град"],
-  [/\bs\b/g, "с"],
-];
-
-function formatPlotUnitRu(unitRaw: string): string {
-  if (!unitRaw) return "";
-  let s = unitRaw.replace(/[*⋅]/g, "·");
-  for (const [re, ru] of PLOT_UNIT_RU_MAP) {
-    s = s.replace(re, ru);
-  }
-  return s;
-}
 
 const plotNames: Record<string, string> = {
   mesh2d: "FEM Mesh 2D",
@@ -103,7 +80,10 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
   const focusTableCell = (r: number, c: number) => {
     setActiveCell({ r, c });
     window.requestAnimationFrame(() => {
-      const el = cellRefs.current[`${r}:${c}`];
+      // При переносе таблицы за границу штампа React заново создает ячейки на следующем листе.
+      const el = cellRefs.current[`${r}:${c}`] ?? document.querySelector<HTMLInputElement>(
+        `[data-region-id="${CSS.escape(region.id)}"] input[data-table-row="${r}"][data-table-col="${c}"]`
+      );
       if (el) {
         el.focus();
         el.select();
@@ -540,7 +520,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           <thead>
             <tr>
               {region.headers.map((h, ci) => (
-                <th key={ci}>
+                <th key={ci} data-current={activeCell?.c === ci}>
                   <input
                     className="om-cell-input om-cell-hdr"
                     value={h}
@@ -567,7 +547,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           {region.rows.map((row, ri) => (
             <tr key={ri}>
               {row.map((cell, ci) => (
-                <td key={ci}>
+                <td key={ci} data-current={activeCell?.c === ci}>
                   <input
                     ref={(el) => {
                       cellRefs.current[`${ri}:${ci}`] = el;
@@ -600,12 +580,52 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
   } | null>(null);
   const drag3dRef = useRef<{ startX: number; startY: number; az: number; el: number } | null>(null);
 
+  const { lang } = useI18n();
+  const formatPlotUnit = (unit: string) => localizeDisplayUnit(unit, lang === "ru");
   const ptype = region.plot_type || "xy";
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
     const relY = (e.clientY - rect.top) / rect.height;
+
+    if (ptype === "surface3d") {
+      const grid = region.result?.plot_grid;
+      const face = e.target;
+      const matrix = face instanceof SVGPolygonElement ? face.getScreenCTM() : null;
+      if (drag3dRef.current || !grid?.x || !grid.y || !grid.z || !matrix ||
+          !(face instanceof SVGPolygonElement) || !face.hasAttribute("data-grid-x")) {
+        setHoverInfo(null);
+        return;
+      }
+      // Берем ближайший узел видимой грани с учетом поворота и масштаба листа.
+      const cursor = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+      let nearest = 0;
+      let distance = Infinity;
+      for (let i = 0; i < face.points.length; i++) {
+        const pt = face.points.getItem(i);
+        const d = Math.hypot(pt.x - cursor.x, pt.y - cursor.y);
+        if (d < distance) {
+          nearest = i;
+          distance = d;
+        }
+      }
+      const ix = Number(face.dataset.gridX) + (nearest === 1 || nearest === 2 ? 1 : 0);
+      const iy = Number(face.dataset.gridY) + (nearest >= 2 ? 1 : 0);
+      const x = grid.x[ix], y = grid.y[iy], z = grid.z[iy]?.[ix];
+      if (x == null || y == null || z == null) {
+        setHoverInfo(null);
+        return;
+      }
+      const reading = (label: string, value: number, unit?: string) =>
+        label + " = " + Number(value.toPrecision(4)) + (unit ? " " + formatPlotUnit(unit) : "");
+      setHoverInfo({ lines: [
+        reading(region.plot_var || "x", x, grid.x_unit),
+        reading(region.plot_var_y || "y", y, grid.y_unit),
+        reading(region.z_label || "z", z, grid.z_unit),
+      ] });
+      return;
+    }
 
     if (ptype === "contour" && region.result?.plot_grid && region.result.plot_grid.z && region.result.plot_grid.x && region.result.plot_grid.y) {
       const g = region.result.plot_grid;
@@ -626,9 +646,9 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       const zv = g.z?.[iy]?.[ix];
       setHoverInfo({
         lines: [
-          `${region.plot_var || "x"} = ${gx[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}`,
-          `${region.plot_var_y || "y"} = ${gy[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
-          `${region.z_label || "z"} = ${zv != null ? zv.toPrecision(4) : "—"}${g.z_unit ? " " + g.z_unit : ""}`,
+          `${region.plot_var || "x"} = ${gx[ix].toPrecision(4)}${g.x_unit ? " " + formatPlotUnit(g.x_unit) : ""}`,
+          `${region.plot_var_y || "y"} = ${gy[iy].toPrecision(4)}${g.y_unit ? " " + formatPlotUnit(g.y_unit) : ""}`,
+          `${region.z_label || "z"} = ${zv != null ? zv.toPrecision(4) : "N/A"}${g.z_unit ? " " + formatPlotUnit(g.z_unit) : ""}`,
         ],
       });
       return;
@@ -653,10 +673,10 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       const uv = g.u?.[iy]?.[ix];
       const vv = g.v?.[iy]?.[ix];
       const mv = g.mag?.[iy]?.[ix];
-      const vu = g.v_unit ? " " + g.v_unit : "";
+      const vu = g.v_unit ? " " + formatPlotUnit(g.v_unit) : "";
       setHoverInfo({
         lines: [
-          `${region.plot_var || "x"} = ${gx[ix].toPrecision(4)}${g.x_unit ? " " + g.x_unit : ""}, ${region.plot_var_y || "y"} = ${gy[iy].toPrecision(4)}${g.y_unit ? " " + g.y_unit : ""}`,
+          `${region.plot_var || "x"} = ${gx[ix].toPrecision(4)}${g.x_unit ? " " + formatPlotUnit(g.x_unit) : ""}, ${region.plot_var_y || "y"} = ${gy[iy].toPrecision(4)}${g.y_unit ? " " + formatPlotUnit(g.y_unit) : ""}`,
           `u = ${uv != null ? uv.toPrecision(4) : "—"}${vu}, v = ${vv != null ? vv.toPrecision(4) : "—"}${vu}`,
           `|V| = ${mv != null ? mv.toPrecision(4) : "—"}${vu}`,
         ],
@@ -681,7 +701,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       setHoverInfo({
         pctX: relX * 100,
         lines: [
-          `[${e0.toPrecision(4)} .. ${e1.toPrecision(4)}]${g.x_unit ? " " + g.x_unit : ""}`,
+          `[${e0.toPrecision(4)} .. ${e1.toPrecision(4)}]${g.x_unit ? " " + formatPlotUnit(g.x_unit) : ""}`,
           `count = ${counts[bIdx]} (N = ${g.n ?? ""})`,
           `mean = ${(g.mean ?? 0).toPrecision(4)}, std = ${(g.std ?? 0).toPrecision(4)}`,
         ],
@@ -711,7 +731,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       setHoverInfo({
         lines: [
           `θ = ${deg}° (${cv.theta_rad[bestI].toPrecision(4)} rad)`,
-          `${cv.label} = ${(cv.r[bestI] ?? 0).toPrecision(4)}${g.r_unit ? " " + g.r_unit : ""}`,
+          `${cv.label} = ${(cv.r[bestI] ?? 0).toPrecision(4)}${g.r_unit ? " " + formatPlotUnit(g.r_unit) : ""}`,
         ],
       });
       return;
@@ -750,14 +770,14 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
       } else {
         idx = Math.max(0, Math.min(xs.length - 1, Math.round(norm * (xs.length - 1))));
       }
-      const xUnitEff = formatPlotUnitRu(region.x_unit || series[0].x_unit || "");
+      const xUnitEff = formatPlotUnit(region.x_unit || series[0].x_unit || "");
       const out: string[] = [
         `${region.plot_var || "x"} = ${xs[idx].toPrecision(4)}${xUnitEff ? " " + xUnitEff : ""}`,
       ];
       for (const s of series) {
         const yv = s.y[Math.min(idx, s.y.length - 1)] ?? 0;
         const uRaw = (s.axis === "y2" ? region.y2_unit : region.y_unit) || s.y_unit || "";
-        const u = formatPlotUnitRu(uRaw);
+        const u = formatPlotUnit(uRaw);
         const tag = s.axis === "y2" ? " [Y2]" : "";
         out.push(`${s.label}${tag} = ${yv.toPrecision(4)}${u ? " " + u : ""}`);
       }
@@ -768,6 +788,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
   const handle3dMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (ptype !== "surface3d") return;
     e.stopPropagation();
+    setHoverInfo(null);
     drag3dRef.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -1405,16 +1426,18 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
           type="button"
           className="om-area-toggle"
           aria-expanded={!collapsed}
+          aria-label={collapsed ? "Развернуть область" : "Свернуть область"}
           title={collapsed ? "Развернуть область" : "Свернуть область (формулы продолжат вычисляться)"}
           onClick={(e) => {
             e.stopPropagation();
             onChange({ ...region, area_collapsed: !collapsed });
           }}
         >
-          {collapsed ? "▸" : "▾"}
+          {collapsed ? <Plus size={12} /> : <Minus size={12} />}
         </button>
         <input
           className="om-area-title-input"
+          title={region.area_title}
           aria-label="Название области расчёта"
           value={region.area_title ?? "Сворачиваемая область"}
           onChange={(e) => onChange({ ...region, area_title: e.target.value })}
@@ -1423,7 +1446,7 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
         <span className="om-area-meta">
           {collapsed
             ? `Свёрнуто блоков: ${childCount} (активны в расчёте)`
-            : `${childCount} блок(ов)`}
+            : `${childCount} бл.`}
         </span>
         <label
           className="om-area-export-check"
@@ -1436,6 +1459,7 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
             checked={hideOnExport}
             onChange={(e) => onChange({ ...region, area_hide_on_export: e.target.checked })}
           />
+          <Printer size={14} aria-hidden="true" />
           <span>Скрыть при печати</span>
         </label>
       </div>

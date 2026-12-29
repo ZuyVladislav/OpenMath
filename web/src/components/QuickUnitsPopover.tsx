@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -92,7 +93,7 @@ export const QuickUnitsPopover: React.FC<QuickUnitsPopoverProps> = ({
       <div className="om-sym-head">
         <strong>{t("qunits.title")}</strong>
         <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-          ✕
+          <CloseIcon />
         </button>
       </div>
 

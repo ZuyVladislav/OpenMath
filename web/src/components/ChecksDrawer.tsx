@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchDesignChecks } from "../api";
 import { useI18n } from "../i18n";
@@ -67,7 +68,7 @@ export const ChecksDrawer: React.FC<ChecksDrawerProps> = ({
             {busy ? "…" : "↻"}
           </button>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
-            ✕
+            <CloseIcon />
           </button>
         </div>
       </div>

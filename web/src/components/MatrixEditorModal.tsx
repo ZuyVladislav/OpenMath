@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -20,7 +21,7 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
   onInsertExpression,
   onClose,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [varName, setVarName] = useState("M");
   const [unit, setUnit] = useState("");
   const [cells, setCells] = useState<string[][]>(() => makeGrid(3, 3, "identity"));
@@ -362,11 +363,13 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
           <div>
             <h3>{t("matEdit.title")}</h3>
             <div className="om-table-note">
-              {nRows} × {nCols} ({nCols === 1 && nRows > 1 ? "vector" : "matrix"})
+              {nRows} × {nCols} · {nCols === 1 && nRows > 1
+                ? (lang === "ru" ? "Вектор" : "Vector")
+                : (lang === "ru" ? "Матрица" : "Matrix")}
             </div>
           </div>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
@@ -484,7 +487,7 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
               {cells.map((row, rIdx) => (
                 <tr key={rIdx}>
                   {row.map((val, cIdx) => (
-                    <td key={cIdx}>
+                    <td key={cIdx} data-current={activeCell.c === cIdx}>
                       <input
                         ref={(el) => {
                           cellRefs.current[`${rIdx}:${cIdx}`] = el;
@@ -511,7 +514,10 @@ export const MatrixEditorModal: React.FC<MatrixEditorModalProps> = ({
         </div>
 
         <div className="om-table-note">
-          R{activeCell.r + 1}C{activeCell.c + 1} · Tab / стрелки — навигация · Enter — строка ниже · Ctrl+V — из Excel · Ctrl+Enter — вставить
+          <strong>R{activeCell.r + 1}C{activeCell.c + 1}</strong>
+          {lang === "ru"
+            ? " · Tab и стрелки для навигации · Enter для перехода вниз · Ctrl+V из Excel · Ctrl+Enter для вставки"
+            : " · Tab and arrows to navigate · Enter to move down · Ctrl+V from Excel · Ctrl+Enter to insert"}
         </div>
 
         <div className="om-matrix-preview" data-testid="matrix-editor-preview">

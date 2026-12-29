@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   diffWorksheetsApi,
@@ -141,7 +142,7 @@ export const DiffModal: React.FC<DiffModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("diff.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

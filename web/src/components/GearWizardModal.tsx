@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -126,7 +127,7 @@ export const GearWizardModal: React.FC<GearWizardModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("gear.title")}</h3>
           <button type="button" className="om-mini-btn" aria-label="Закрыть" onClick={onClose}>
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

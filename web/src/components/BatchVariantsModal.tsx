@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { downloadBatchZip, importTableFile, previewBatch } from "../api";
 import { useI18n } from "../i18n";
@@ -529,7 +530,7 @@ export const BatchVariantsModal: React.FC<BatchVariantsModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("batch.title")}</h3>
           <button type="button" className="om-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

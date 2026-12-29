@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -126,7 +127,7 @@ export const MathSymbolsPalette: React.FC<MathSymbolsPaletteProps> = ({
       <div className="om-sym-head">
         <strong>{t("sym.title")}</strong>
         <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-          ✕
+          <CloseIcon />
         </button>
       </div>
 

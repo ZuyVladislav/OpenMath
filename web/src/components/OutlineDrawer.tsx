@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import type { Region } from "../types";
@@ -117,7 +118,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
           {t("outline.title")} ({nodes.length})
         </strong>
         <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть панель">
-          ✕
+          <CloseIcon />
         </button>
       </div>
 

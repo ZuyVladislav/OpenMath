@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useState } from "react";
 import { runAuditApi } from "../api";
 import { useI18n } from "../i18n";
@@ -68,7 +69,7 @@ export const AuditModal: React.FC<AuditModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("audit.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

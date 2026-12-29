@@ -5,6 +5,15 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.8] - 2026-12-29
+
+### Changed
+
+- Studio UI v5 aligns ribbon icons and commands across seven tabs. The title bar shows the running version and the saved light or dark theme.
+- The graphite workspace includes rulers, dialogs and palettes. A4 paper and GOST 2.104 title blocks retain their print colors.
+- The GOST handbook groups sections, fits, threads and materials in a searchable parameter table. Calculation areas have compact collapse and print controls.
+- Symbolic modifiers, matrix and table focus indicators, and plot readouts use the same desktop control styles.
+
 ## [0.7.7] - 2026-12-28
 
 ### Added

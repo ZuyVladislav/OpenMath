@@ -9,6 +9,9 @@ export default defineConfig({
     channel: process.env.OPENMATH_PW_CHANNEL || undefined,
     viewport: { width: 1440, height: 900 },
     headless: true,
+    launchOptions: process.platform === "win32"
+      ? { ignoreDefaultArgs: ["--headless"], args: ["--headless=new"] }
+      : {},
   },
   reporter: [["list"]],
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Layers, Search } from "lucide-react";
+import { ChevronDown, Layers, Plus, Search, X } from "lucide-react";
 import {
   fetchGostHandbook,
   type GostHandbookCategory,
@@ -166,8 +166,8 @@ export function GostHandbookDropdown({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setLoading(true);
     const timer = window.setTimeout(() => {
-      setLoading(true);
       fetchGostHandbook({
         category: query.trim() ? "" : category,
         q: query.trim(),
@@ -192,7 +192,7 @@ export function GostHandbookDropdown({
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 60);
+    }, query.trim() ? 60 : 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -208,12 +208,12 @@ export function GostHandbookDropdown({
   const visibleItems = useMemo(() => {
     if (query.trim()) return items;
     const byCat = items.filter((it) => it.category === category);
-    return byCat.length > 0 ? byCat : items;
+    return byCat;
   }, [items, category, query]);
 
   return (
     <div
-      className="om-fn-dropdown"
+      className="om-fn-dropdown om-gost-anchor"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
@@ -230,6 +230,7 @@ export function GostHandbookDropdown({
         ref={triggerRef}
         className="om-rbtn-sm om-catalog-trigger"
         aria-expanded={open}
+        aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
       >
         <Layers size={15} />
@@ -243,6 +244,13 @@ export function GostHandbookDropdown({
           role="dialog"
           aria-label="Инженерный справочник ГОСТ"
         >
+          <div className="om-gost-heading">
+            <Layers size={18} /> Справочник ГОСТ
+            <button type="button" className="om-qat-btn" aria-label="Закрыть справочник"
+              onClick={() => { setOpen(false); triggerRef.current?.focus(); }}>
+              <X size={16} />
+            </button>
+          </div>
           <div className="om-gost-search-row">
             <Search size={14} className="om-gost-search-icon" />
             <input
@@ -251,17 +259,18 @@ export function GostHandbookDropdown({
               className="om-gost-search-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск ГОСТ: двутавр 20, H7/g6, M16, 40Х, B25, Д16Т..."
+              placeholder="Найти во всех разделах, например H7/g6 или M16"
               aria-label="Поиск по справочнику ГОСТ"
             />
             {query && (
               <button
                 type="button"
                 className="om-gost-clear-btn"
-                onClick={() => setQuery("")}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { setQuery(""); searchRef.current?.focus(); }}
                 title="Очистить поиск"
               >
-                ×
+                <X size={14} />
               </button>
             )}
           </div>
@@ -302,7 +311,11 @@ export function GostHandbookDropdown({
             </div>
           )}
 
-          <div className="om-gost-list">
+          <div className="om-gost-columns">
+            <span>Наименование и параметры</span>
+            <span>Формулы СИ</span>
+          </div>
+          <div className="om-gost-list" key={category + query + nominalMm} aria-busy={loading}>
             {visibleItems.length === 0 ? (
               <div className="om-gost-empty">
                 {loading ? "Загрузка справочника..." : "Ничего не найдено по запросу"}
@@ -313,6 +326,7 @@ export function GostHandbookDropdown({
                   <button
                     type="button"
                     className="om-gost-item-btn"
+                    disabled={loading}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       setOpen(false);
@@ -324,13 +338,19 @@ export function GostHandbookDropdown({
                       <span className="om-gost-item-title">{item.title}</span>
                       <span className="om-gost-item-std">{item.standard}</span>
                     </div>
-                    <div className="om-gost-item-summary">{item.summary}</div>
-                    <div className="om-gost-item-expr">{item.snippet}</div>
+                    <div className="om-gost-item-summary" data-category={item.category}>
+                      {item.summary.split(", ").map((param, i) => (
+                        <span key={i}>{param}</span>
+                      ))}
+                    </div>
+                    <span className="om-gost-item-expr om-sr-only">{item.snippet}</span>
+                    <span className="om-gost-insert"><Plus size={14} />Вставить</span>
                   </button>
                   {onPickMany && item.multi_snippets.length > 1 && (
                     <button
                       type="button"
                       className="om-gost-batch-btn"
+                      disabled={loading}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setOpen(false);
@@ -338,7 +358,7 @@ export function GostHandbookDropdown({
                       }}
                       title={`Вставить набор (${item.multi_snippets.length} формул с единицами СИ)`}
                     >
-                      + Набор
+                      Набор ({item.multi_snippets.length})
                     </button>
                   )}
                 </div>

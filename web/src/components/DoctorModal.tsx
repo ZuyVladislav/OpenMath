@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useState } from "react";
 import { fetchDoctorReport, fetchVerificationBenchmarks } from "../api";
 import { useI18n } from "../i18n";
@@ -116,7 +117,7 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ autoRunVerify = false,
 
   const pkgEntries = Object.entries(report?.packages || {});
   const cadEntries = Object.entries(report?.cad_bridges || report?.cad_backends || {});
-  const verStr = report?.openmath_version || report?.version || "0.7.7";
+  const verStr = report?.openmath_version || report?.version || "0.7.8";
 
   return (
     <div className="om-modal-backdrop" onMouseDown={onClose}>
@@ -130,7 +131,7 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ autoRunVerify = false,
         <div className="om-modal-header">
           <h3>{t("doctor.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

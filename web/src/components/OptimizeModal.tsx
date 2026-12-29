@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useState } from "react";
 import { runOptimizeApi } from "../api";
 import { useI18n } from "../i18n";
@@ -236,7 +237,7 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("opt.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
@@ -362,7 +363,7 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
                 className="om-mini-btn"
                 onClick={() => setConstraints((prev) => prev.filter((_, i) => i !== idx))}
               >
-                ✕
+                <CloseIcon />
               </button>
             </div>
           ))}

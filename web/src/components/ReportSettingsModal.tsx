@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { formatDisplayNumber } from "../numberFormat";
@@ -72,7 +73,7 @@ export const ReportSettingsModal: React.FC<ReportSettingsModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("reportCfg.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

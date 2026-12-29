@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useRef, useState } from "react";
 import { downloadPortfolioBundle, importMcdxFile, importSmathFile } from "../api";
 import { useI18n } from "../i18n";
@@ -131,7 +132,7 @@ export const PortfolioModal: React.FC<PortfolioModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("portfolio.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
@@ -244,7 +245,7 @@ export const PortfolioModal: React.FC<PortfolioModalProps> = ({
                     setEntries((prev) => prev.filter((it) => it.id !== entry.id))
                   }
                 >
-                  ✕
+                  <CloseIcon />
                 </button>
               )}
             </div>

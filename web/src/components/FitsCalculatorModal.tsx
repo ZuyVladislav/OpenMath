@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -196,7 +197,7 @@ export const FitsCalculatorModal: React.FC<FitsCalculatorModalProps> = ({
             </div>
           </div>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
