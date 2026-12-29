@@ -5,6 +5,17 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.8.1] - 2026-12-30
+
+### Added
+
+- **Live Inline ExcelComponent on A4 Sheet (`PR #236`):** editable formula grid directly inside Studio UI v6 (`fx Excel` mode with `A/B/C` column letters, row indices, formula bar, live evaluated cell preview, input/output variable bindings with Pint unit conversion), expanded formula engine (`SUM`, `AVERAGE`, `MIN`, `MAX`, `IF`, `VLOOKUP`/`ВПР`, `HLOOKUP`/`ГПР`, `INDEX`/`ИНДЕКС`, `MATCH`/`ПОИСКПОЗ`, `COUNT`/`COUNTA`, `IFERROR`, `SUMIF`, `COUNTIF`), 2-way `.xlsx` import/export REST endpoints (`/api/excel-component/export-xlsx`, `/api/excel-component/import-xlsx`), and lossless XSD-valid `.mcdx` round-trip.
+- **Interactive Worksheet Controls (`PR #237`):** new `control` region kind (`Slider`, `Checkbox`, `ComboBox`, `Button`, `TextBox`) with a strict AST-whitelisted sandbox script handler (`openmath/engine/controls.py`, reactive recalculation `< 16 ms`), full `.omath` and `.mcdx` serialization, Live Session API + WebSocket/SSE triggers (`POST /api/controls/trigger`, `POST /api/sessions/{session_id}/controls/{region_id}/trigger`), MCP tool `session_trigger_control`, and Playwright E2E coverage (`W54`).
+- **Image Processing, Wavelets/DSP & Sandboxed WASM UserEFI (`PR #238`):**
+  - `openmath/engine/image_processing.py` (Apache-2.0): pure built-in BMP/PNG/PPM/PGM codecs (`READRGB`, `WRITERGB`, `READBMP`, `WRITEBMP`) with strict sandbox path checks, `rgb_to_gray`, `convol2d`, `median2d` + 2-arg `median(img, k)`, `gaussian_blur`, `sobel`, `canny`, `fft2d`/`ifft2d`, `dct2d`/`idct2d`, and `threshold_otsu`.
+  - `openmath/engine/wavelets_dsp.py` (Apache-2.0): orthonormal `dwt`/`idwt` (`haar`, `db2`, `db4`, `db6`, `sym4` with `wave`/`iwave` aliases), windowed-sinc `fir`/`fir_coeffs`, direct `iir`, SOS zero-phase `butter` and `cheby` (Type I/II), and Welch `psd` with Pint unit support.
+  - `openmath/engine/user_efi.py` (Apache-2.0): pure WebAssembly 1.0 sandboxed interpreter with instruction fuel limit, call depth cap, 1 MiB memory cap, zero host imports, native `.dll`/`.so` blocking, automatic Pint unit conversion, C99/Rust WASM SDK scaffolding (`efi_c_header`, `efi_rust_template`), REST API (`/api/efi/*`), and MCP tool `efi_registry` (27 MCP tools total; 45 handbook domains, 235 functions).
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
