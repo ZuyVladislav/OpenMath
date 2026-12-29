@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   downloadCadDxf,
@@ -495,7 +496,7 @@ export const CadSyncModal: React.FC<CadSyncModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("cad.title")}</h3>
           <button type="button" className="om-btn" onClick={onClose}>
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

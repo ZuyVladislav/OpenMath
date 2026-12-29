@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { downloadExport, evaluateWorksheet } from "../api";
 import { useI18n } from "../i18n";
@@ -229,7 +230,7 @@ export const CalculatorFormModal: React.FC<CalculatorFormModalProps> = ({
             <div className="om-table-note">{draftWs.title}</div>
           </div>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

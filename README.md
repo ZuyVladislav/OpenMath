@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Pre--Release-v0.7.7-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
+[![Release](https://img.shields.io/badge/Pre--Release-v0.7.8-blue.svg)](https://github.com/ZuyVladislav/OpenMath/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
@@ -14,15 +14,25 @@ Write live 2D mathematical formulas on multi-tab A4 calculation sheets with auto
 
 ## Studio Interface
 
-OpenMath Studio 0.7.7 (UI v4) keeps the worksheet title and calculation status above the ribbon. The left palette has collapsible groups for operators, Greek letters and units. Results stay beside their formulas on the A4 sheet. Hover over a plot or focus its toolbar to export it. Explore 40 built-in examples or trace a result back to its inputs in the dependency graph.
+OpenMath Studio 0.7.8 (UI v5) has a two-level ribbon and a light or graphite workspace. Switch themes in the title bar. The app remembers your choice and keeps A4 paper, formulas and GOST title blocks white with dark ink.
 
 ### Beam Flexure, 2D Moment Diagram `M(x)` & GOST 2.104 Frame
 
-![OpenMath Studio — Beam calculation with 2D bending moment diagram M(x) and GOST 2.104 stamp](docs/images/openmath-beam-gost.png)
+![OpenMath Studio | Beam calculation with 2D bending moment diagram M(x) and GOST 2.104 stamp](docs/images/openmath-beam-gost.png)
 
 ### 2D Stiffness Matrix & 3D Plate Deflection Surface `w(x, y)`
 
-![OpenMath Studio — 2D cylindrical stiffness matrix and 3D plate deflection surface](docs/images/openmath-3d-surface-matrix.png)
+![OpenMath Studio | 2D cylindrical stiffness matrix and 3D plate deflection surface](docs/images/openmath-3d-surface-matrix.png)
+
+### GOST Handbook, Calculation Areas and Symbolic Operators
+
+Search for a section, fit, thread or material. Insert a single property or a set of formulas with units. Collapse an area to hide intermediate steps while keeping its results available. The print control is independent of the collapse state.
+
+![GOST handbook and collapsible steel properties](docs/images/openmath-gost-area-symbolic.png)
+
+### Dark Workspace and White A4 Paper
+
+![Graphite workspace with a white engineering worksheet](docs/images/openmath-dark-shell.png)
 
 ### Formula Dependency Graph & Built-in Engineering Examples Gallery
 

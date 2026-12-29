@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { MathfieldElement } from "mathlive";
 import {
   Activity,
+  MoveHorizontal,
+  MoveVertical,
+  Scaling,
   ArrowLeftRight,
   BarChart2,
   BookOpen,
@@ -157,6 +160,8 @@ import {
 import type { ExampleMeta, LintReport, Region, RegionKind, Worksheet } from "./types";
 
 type RibbonTab = "file" | "document" | "math" | "matrices" | "plots" | "format" | "export";
+
+const russianPlurals = new Intl.PluralRules("ru");
 
 function enforceGostLayout(ws: Worksheet): Worksheet {
   if (!ws.page_settings.gost_frame) return ws;
@@ -334,7 +339,7 @@ export const App: React.FC = () => {
   const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
   const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
-  const [appVersion, setAppVersion] = useState<string>("0.7.7");
+  const [appVersion, setAppVersion] = useState<string>("0.7.8");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
@@ -674,8 +679,13 @@ export const App: React.FC = () => {
     (updated: Region, pushHistory = true) => {
       commitWorksheet((prev) => {
         let nextRegions = prev.regions.map((r) => (r.id === updated.id ? updated : r));
-        if (autoReflow && pushHistory) {
+        // Сворачивание и параметры области меняют видимость, координаты формул остаются прежними.
+        const needsReflow = updated.kind !== "area" || prev.regions.some((r) =>
+          r.id === updated.id && (r.x !== updated.x || r.y !== updated.y || r.page !== updated.page)
+        );
+        if (autoReflow && pushHistory && needsReflow) {
           nextRegions = reflowNoOverlap(nextRegions, updated.id, prev.page_settings.grid_step_mm || 5);
+          return enforceGostLayout({ ...prev, regions: nextRegions });
         }
         return { ...prev, regions: nextRegions };
       }, pushHistory);
@@ -3185,12 +3195,17 @@ export const App: React.FC = () => {
     [worksheet.regions, worksheet.page_settings, minPages, commitWorksheet]
   );
 
+  const formulaCount = worksheet.regions.filter((r) => r.kind === "math").length;
+  const plural = russianPlurals.select(formulaCount);
+  const blockPlural = russianPlurals.select(worksheet.regions.length);
+
   return (
     <I18nContext.Provider value={{ lang, setLang, t }}>
     <div
       className={`om-app ${reportMode ? "om-report-mode" : ""} ${
         darkTheme ? "om-theme-dark" : ""
       }`}
+      data-theme={darkTheme ? "dark" : "light"}
       onDragEnter={handleAppDragEnter}
       onDragOver={handleAppDragOver}
       onDragLeave={handleAppDragLeave}
@@ -3206,8 +3221,8 @@ export const App: React.FC = () => {
       )}
       <div className="om-titlebar">
         <div className="om-qat">
-          <span className="om-logo" aria-hidden="true"><Sigma size={17} strokeWidth={2.2} /></span>
-          <strong>OpenMath</strong>
+          <span className="om-logo" aria-hidden="true"><Sigma size={17} /></span>
+          <strong>OpenMath Studio</strong>
           <span
             className="om-app-ver"
             data-testid="app-version-badge"
@@ -3223,7 +3238,7 @@ export const App: React.FC = () => {
             aria-label="Сохранить расчет"
             onClick={handleExportOmath}
           >
-            <Save size={13} strokeWidth={1.75} />
+            <Save size={13} />
           </button>
           <button
             type="button"
@@ -3233,7 +3248,7 @@ export const App: React.FC = () => {
             title="Отменить (Ctrl+Z)"
             onClick={handleUndo}
           >
-            <Undo2 size={13} strokeWidth={1.75} />
+            <Undo2 size={13} />
           </button>
           <button
             type="button"
@@ -3243,7 +3258,7 @@ export const App: React.FC = () => {
             title="Повторить (Ctrl+Y)"
             onClick={handleRedo}
           >
-            <Redo2 size={13} strokeWidth={1.75} />
+            <Redo2 size={13} />
           </button>
           <div className="om-history-wrap">
             <button
@@ -3254,7 +3269,7 @@ export const App: React.FC = () => {
               title="История правок (последние 15 состояний Undo/Redo)"
               onClick={() => setShowHistory((v) => !v)}
             >
-              <History size={13} strokeWidth={1.75} />
+              <History size={13} />
             </button>
             {showHistory && (
               <div className="om-history-popover" role="dialog" aria-label="История правок">
@@ -3266,7 +3281,7 @@ export const App: React.FC = () => {
                     aria-label="Закрыть"
                     onClick={() => setShowHistory(false)}
                   >
-                    <X size={13} strokeWidth={1.75} />
+                    <X size={13} />
                   </button>
                 </div>
                 {historyTimeline.all.length <= 1 ? (
@@ -3315,7 +3330,7 @@ export const App: React.FC = () => {
                 title="Распечатать или сохранить в PDF средствами браузера (Ctrl+P)"
                 onClick={() => window.print()}
               >
-                <Printer size={13} strokeWidth={1.75} />
+                <Printer size={13} />
                 <span>{t("ctrl.print")}</span>
               </button>
               <button
@@ -3357,7 +3372,7 @@ export const App: React.FC = () => {
               window.setTimeout(() => searchInputRef.current?.focus(), 20);
             }}
           >
-            <Search size={13} strokeWidth={1.75} />
+            <Search size={13} />
           </button>
           <button
             type="button"
@@ -3366,7 +3381,7 @@ export const App: React.FC = () => {
             title="Командная палитра: быстрый поиск команд, примеров и функций (Ctrl+K)"
             onClick={() => setShowCommandPalette(true)}
           >
-            <Command size={13} strokeWidth={1.75} />
+            <Command size={13} />
           </button>
           <button
             type="button"
@@ -3375,7 +3390,7 @@ export const App: React.FC = () => {
             aria-label="Центр инструментов и быстрого старта"
             onClick={() => setShowQuickStart(true)}
           >
-            <LayoutGrid size={13} strokeWidth={1.75} />
+            <LayoutGrid size={13} />
           </button>
           <button
             type="button"
@@ -3388,13 +3403,14 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`om-qat-btn ${darkTheme ? "om-qat-btn-active" : ""}`}
+            className={`om-qat-btn om-theme-switch ${darkTheme ? "om-qat-btn-active" : ""}`}
             title={t("top.themeToggle")}
             aria-label="Переключить тему интерфейса"
             aria-pressed={darkTheme}
             onClick={toggleTheme}
           >
-            {darkTheme ? <Sun size={13} strokeWidth={1.75} /> : <Moon size={13} strokeWidth={1.75} />}
+            {darkTheme ? <Moon size={16} /> : <Sun size={16} />}
+            {lang === "ru" ? (darkTheme ? "Темная" : "Светлая") : (darkTheme ? "Dark" : "Light")}
           </button>
           <button
             type="button"
@@ -3403,7 +3419,7 @@ export const App: React.FC = () => {
             aria-label="Шпаргалка горячих клавиш"
             onClick={() => setShowHotkeys(true)}
           >
-            <HelpCircle size={13} strokeWidth={1.75} />
+            <HelpCircle size={13} />
           </button>
         </div>
       </div>
@@ -3459,7 +3475,7 @@ export const App: React.FC = () => {
                     title="Создать новый расчёт из ГОСТ-шаблона или пустой лист"
                     onClick={() => setShowNewSheet(true)}
                   >
-                    <FilePlus2 size={24} strokeWidth={1.55} />
+                    <FilePlus2 size={24} />
                     <span>{t("top.newSheet")}</span>
                   </button>
                   <button
@@ -3468,7 +3484,7 @@ export const App: React.FC = () => {
                     title="Открыть или импортировать .mcdx, .xmcd, .omath.json, .xlsx, .csv, .ipynb, .sm, .m"
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <FolderOpen size={24} strokeWidth={1.55} />
+                    <FolderOpen size={24} />
                     <span>{t("file.open")}</span>
                   </button>
                   <button
@@ -3477,7 +3493,7 @@ export const App: React.FC = () => {
                     title="Сохранить расчёт в формат .omath.json (Ctrl+S)"
                     onClick={handleExportOmath}
                   >
-                    <Save size={24} strokeWidth={1.55} />
+                    <Save size={24} />
                     <span>{t("file.save")}</span>
                   </button>
                 </div>
@@ -3518,7 +3534,7 @@ export const App: React.FC = () => {
                       title="Открыть интерактивную галерею официальных примеров"
                       onClick={() => setShowExamplesGallery(true)}
                     >
-                      <Library size={13} strokeWidth={1.7} />
+                      <Library size={13} />
                       <span>{t("top.examplesGallery")}</span>
                     </button>
                   </div>
@@ -3528,7 +3544,7 @@ export const App: React.FC = () => {
                     title="Открыть Центр инструментов и быстрого старта"
                     onClick={() => setShowQuickStart(true)}
                   >
-                    <LayoutGrid size={24} strokeWidth={1.55} />
+                    <LayoutGrid size={24} />
                     <span>{t("top.quickStart")}</span>
                   </button>
                 </div>
@@ -3545,7 +3561,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => handleExportFormat("mcdx")}
                     >
-                      <FileDown size={13} strokeWidth={1.7} />
+                      <FileDown size={13} />
                       <span>{t("top.exportMcdx")}</span>
                     </button>
                     <button
@@ -3553,7 +3569,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => setShowPortfolio(true)}
                     >
-                      <Layers size={13} strokeWidth={1.7} />
+                      <Layers size={13} />
                       <span>{t("file.portfolio")}</span>
                     </button>
                   </div>
@@ -3563,7 +3579,7 @@ export const App: React.FC = () => {
                       className={`om-rbtn-sm ${snapshotBaseline ? "om-tool-active" : ""}`}
                       onClick={handleTakeSnapshot}
                     >
-                      <Scan size={13} strokeWidth={1.7} />
+                      <Scan size={13} />
                       <span>
                         {snapshotBaseline
                           ? `${t("ctrl.snapshot")} (${snapshotBaseline.savedAt})`
@@ -3582,7 +3598,7 @@ export const App: React.FC = () => {
                         }
                       }}
                     >
-                      <GitCompare size={13} strokeWidth={1.7} />
+                      <GitCompare size={13} />
                       <span>{snapshotBaseline ? t("ctrl.diffSnapshot") : t("ctrl.diff")}</span>
                     </button>
                   </div>
@@ -3599,7 +3615,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => setShowDoctor(true)}
                   >
-                    <Stethoscope size={24} strokeWidth={1.55} />
+                    <Stethoscope size={24} />
                     <span>{t("file.doctor")}</span>
                   </button>
                 </div>
@@ -3623,7 +3639,7 @@ export const App: React.FC = () => {
                       setCursor(null);
                     }}
                   >
-                    <FileText size={24} strokeWidth={1.55} />
+                    <FileText size={24} />
                     <span>{t("ctrl.reportMode")}</span>
                   </button>
                   {reportMode && (
@@ -3632,7 +3648,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-lg om-btn-primary"
                       onClick={() => window.print()}
                     >
-                      <Printer size={24} strokeWidth={1.55} />
+                      <Printer size={24} />
                       <span>{t("ctrl.print")}</span>
                     </button>
                   )}
@@ -3653,7 +3669,7 @@ export const App: React.FC = () => {
                       });
                     }}
                   >
-                    <Columns2 size={24} strokeWidth={1.55} />
+                    <Columns2 size={24} />
                     <span>{t("ctrl.splitPdf")}</span>
                   </button>
                   <div className="om-rstack om-rstack-3">
@@ -3662,7 +3678,7 @@ export const App: React.FC = () => {
                       className={`om-rbtn-sm ${ps.show_grid ? "om-tool-active" : ""}`}
                       onClick={() => updatePageSettings({ show_grid: !ps.show_grid })}
                     >
-                      <Grid3X3 size={13} strokeWidth={1.7} />
+                      <Grid3X3 size={13} />
                       <span>{t("doc.grid")}</span>
                     </button>
                     <button
@@ -3670,7 +3686,7 @@ export const App: React.FC = () => {
                       className={`om-rbtn-sm ${showRulers ? "om-tool-active" : ""}`}
                       onClick={() => setShowRulers((v) => !v)}
                     >
-                      <Ruler size={13} strokeWidth={1.7} />
+                      <Ruler size={13} />
                       <span>{t("doc.rulers")}</span>
                     </button>
                     <button
@@ -3689,7 +3705,7 @@ export const App: React.FC = () => {
                         });
                       }}
                     >
-                      {lockLayout ? <Lock size={13} strokeWidth={1.7} /> : <Unlock size={13} strokeWidth={1.7} />}
+                      {lockLayout ? <Lock size={13} /> : <Unlock size={13} />}
                       <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
                     </button>
                   </div>
@@ -3707,7 +3723,7 @@ export const App: React.FC = () => {
                     title="Перенести выходящие за границы A4 и штампа ГОСТ блоки на следующую страницу"
                     onClick={handleAutoPaginate}
                   >
-                    <FileStack size={24} strokeWidth={1.55} />
+                    <FileStack size={24} />
                     <span>{t("doc.autoPaginate")}</span>
                   </button>
                   <div className="om-rstack om-rstack-3">
@@ -3723,7 +3739,7 @@ export const App: React.FC = () => {
                       className={`om-rbtn-sm ${a4OverlapInfo ? "om-tool-active" : ""}`}
                       onClick={handleCheckA4Layout}
                     >
-                      <Scan size={13} strokeWidth={1.7} />
+                      <Scan size={13} />
                       <span>{t("doc.checkA4")}</span>
                     </button>
                     <button
@@ -3793,7 +3809,7 @@ export const App: React.FC = () => {
                         });
                       }}
                     >
-                      <ListTree size={13} strokeWidth={1.7} />
+                      <ListTree size={13} />
                       <span>{t("ctrl.outline")}</span>
                     </button>
                     <button
@@ -3811,7 +3827,7 @@ export const App: React.FC = () => {
                         });
                       }}
                     >
-                      <Table2 size={13} strokeWidth={1.7} />
+                      <Table2 size={13} />
                       <span>
                         {t("ctrl.variables")} ({totalVarsCount})
                       </span>
@@ -3831,7 +3847,7 @@ export const App: React.FC = () => {
                         });
                       }}
                     >
-                      <CheckCircle2 size={13} strokeWidth={1.7} />
+                      <CheckCircle2 size={13} />
                       <span>{t("ctrl.checks")}</span>
                     </button>
                   </div>
@@ -3841,7 +3857,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => setShowAudit(true)}
                     >
-                      <ClipboardCheck size={13} strokeWidth={1.7} />
+                      <ClipboardCheck size={13} />
                       <span>{t("doc.audit")}</span>
                     </button>
                     <button
@@ -3849,7 +3865,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => setShowSheetTests(true)}
                     >
-                      <CheckSquare size={13} strokeWidth={1.7} />
+                      <CheckSquare size={13} />
                       <span>{t("doc.sheetTests")}</span>
                     </button>
                     <button
@@ -3860,7 +3876,7 @@ export const App: React.FC = () => {
                         setShowDiff(true);
                       }}
                     >
-                      <GitCompare size={13} strokeWidth={1.7} />
+                      <GitCompare size={13} />
                       <span>{t("ctrl.diff")}</span>
                     </button>
                   </div>
@@ -3902,20 +3918,20 @@ export const App: React.FC = () => {
                     title="Вставить новый блок формулы"
                     onClick={() => addRegion("math")}
                   >
-                    <Sigma size={24} strokeWidth={1.6} />
+                    <Sigma size={24} />
                     <InsertLabel>{t("math.addMath")}</InsertLabel>
                   </button>
                   <div className="om-rstack om-rstack-3">
                     <button type="button" className="om-rbtn-sm" onClick={() => addRegion("text")}>
-                      <Type size={13} strokeWidth={1.7} />
+                      <Type size={13} />
                       <InsertLabel>{t("math.addText")}</InsertLabel>
                     </button>
                     <button type="button" className="om-rbtn-sm" onClick={() => addRegion("solve")}>
-                      <Target size={13} strokeWidth={1.7} />
+                      <Target size={13} />
                       <InsertLabel>{t("math.addSolve")}</InsertLabel>
                     </button>
                     <button type="button" className="om-rbtn-sm" onClick={() => addRegion("program")}>
-                      <Code2 size={13} strokeWidth={1.7} />
+                      <Code2 size={13} />
                       <InsertLabel>{t("math.addProgram")}</InsertLabel>
                     </button>
                   </div>
@@ -3927,7 +3943,7 @@ export const App: React.FC = () => {
                       title={t("math.addArea")}
                       onClick={() => addRegion("area")}
                     >
-                      <SquareDashedBottom size={13} strokeWidth={1.7} />
+                      <SquareDashedBottom size={13} />
                       <span>{lang === "ru" ? "Область" : "Area"}</span>
                     </button>
                     <button
@@ -3936,7 +3952,7 @@ export const App: React.FC = () => {
                       disabled={!selectedId}
                       onClick={() => selectedId && handleDuplicateRegion(selectedId)}
                     >
-                      <Copy size={13} strokeWidth={1.7} />
+                      <Copy size={13} />
                       <span>{t("math.duplicate")}</span>
                     </button>
                   </div>
@@ -3957,7 +3973,7 @@ export const App: React.FC = () => {
                       setShowQuickUnits(false);
                     }}
                   >
-                    <Sigma size={24} strokeWidth={1.55} />
+                    <Sigma size={24} />
                     <span>{t("math.symbolsPalette")}</span>
                   </button>
                   <button
@@ -3969,7 +3985,7 @@ export const App: React.FC = () => {
                       setShowSymbolsPalette(false);
                     }}
                   >
-                    <Ruler size={24} strokeWidth={1.55} />
+                    <Ruler size={24} />
                     <span>{t("math.quickUnits")}</span>
                   </button>
                   <div className="om-rstack om-rstack-2">
@@ -3979,7 +3995,7 @@ export const App: React.FC = () => {
                       title="Инженерный конвертер единиц СИ / ГОСТ / USCS"
                       onClick={() => setShowUnitConverter(true)}
                     >
-                      <ArrowLeftRight size={13} strokeWidth={1.7} />
+                      <ArrowLeftRight size={13} />
                       <span>{t("math.unitsConverter")}</span>
                     </button>
                     <button
@@ -3988,7 +4004,7 @@ export const App: React.FC = () => {
                       title="Визуальный конструктор матриц и векторов M × N"
                       onClick={() => setShowMatrixEditor(true)}
                     >
-                      <Grid3X3 size={13} strokeWidth={1.7} />
+                      <Grid3X3 size={13} />
                       <span>{t("math.matrixEditor")}</span>
                     </button>
                   </div>
@@ -4013,7 +4029,7 @@ export const App: React.FC = () => {
                     title="Полноразмерный инженерный справочник всех функций"
                     onClick={() => setShowHandbook(true)}
                   >
-                    <BookOpen size={24} strokeWidth={1.55} />
+                    <BookOpen size={24} />
                     <span>{t("math.handbook")}</span>
                   </button>
                 </div>
@@ -4033,7 +4049,7 @@ export const App: React.FC = () => {
                       title="Инженерные калькуляторы и мастера ГОСТ / СП (10 модулей)"
                       onClick={() => setShowWizardsMenu((v) => !v)}
                     >
-                      <Wrench size={24} strokeWidth={1.55} />
+                      <Wrench size={24} />
                       <span className="om-rbtn-caret">
                         {t("math.wizardsMenu")} <ChevronDown size={10} />
                       </span>
@@ -4049,7 +4065,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowBeamWizard(true); }}
                         >
-                          <Minus size={14} strokeWidth={1.7} />
+                          <Minus size={14} />
                           <span>{t("math.beamWizard")}</span>
                         </button>
                         <button
@@ -4057,7 +4073,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowSectionCalc(true); }}
                         >
-                          <BoxSelect size={14} strokeWidth={1.7} />
+                          <BoxSelect size={14} />
                           <span>{t("math.sectionCalc")}</span>
                         </button>
                         <button
@@ -4065,7 +4081,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowJointWizard(true); }}
                         >
-                          <Wrench size={14} strokeWidth={1.7} />
+                          <Wrench size={14} />
                           <span>{t("math.jointWizard")}</span>
                         </button>
                         <button
@@ -4073,7 +4089,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowGearWizard(true); }}
                         >
-                          <Cog size={14} strokeWidth={1.7} />
+                          <Cog size={14} />
                           <span>{t("math.gearWizard")}</span>
                         </button>
                         <button
@@ -4081,7 +4097,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowSpringWizard(true); }}
                         >
-                          <Activity size={14} strokeWidth={1.7} />
+                          <Activity size={14} />
                           <span>{t("math.springWizard")}</span>
                         </button>
                         <button
@@ -4089,7 +4105,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowPipeWizard(true); }}
                         >
-                          <Waves size={14} strokeWidth={1.7} />
+                          <Waves size={14} />
                           <span>{t("math.pipeWizard")}</span>
                         </button>
                         <button
@@ -4097,7 +4113,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowBearingWizard(true); }}
                         >
-                          <Disc size={14} strokeWidth={1.7} />
+                          <Disc size={14} />
                           <span>{t("math.bearingWizard")}</span>
                         </button>
                         <button
@@ -4105,7 +4121,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowFitsCalc(true); }}
                         >
-                          <CircleDot size={14} strokeWidth={1.7} />
+                          <CircleDot size={14} />
                           <span>{t("math.fitsCalc")}</span>
                         </button>
                         <button
@@ -4113,7 +4129,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowMohrCircle(true); }}
                         >
-                          <Circle size={14} strokeWidth={1.7} />
+                          <Circle size={14} />
                           <span>{t("math.mohrCircle")}</span>
                         </button>
                         <button
@@ -4121,7 +4137,7 @@ export const App: React.FC = () => {
                           className="om-wiz-item"
                           onClick={() => { setShowWizardsMenu(false); setShowCalculator(true); }}
                         >
-                          <Calculator size={14} strokeWidth={1.7} />
+                          <Calculator size={14} />
                           <span>{t("math.calculator")}</span>
                         </button>
                       </div>
@@ -4134,7 +4150,7 @@ export const App: React.FC = () => {
                       title="Оптимизация параметров расчётного листа"
                       onClick={() => setShowOptimize(true)}
                     >
-                      <SlidersHorizontal size={13} strokeWidth={1.7} />
+                      <SlidersHorizontal size={13} />
                       <span>{t("math.optimize")}</span>
                     </button>
                     <button
@@ -4143,7 +4159,7 @@ export const App: React.FC = () => {
                       title="Пакетный расчёт серии вариантов"
                       onClick={() => setShowBatch(true)}
                     >
-                      <Table2 size={13} strokeWidth={1.7} />
+                      <Table2 size={13} />
                       <span>{t("math.batchWizard")}</span>
                     </button>
                   </div>
@@ -4154,7 +4170,7 @@ export const App: React.FC = () => {
                       title="Анализ чувствительности и допусков (Торнадо / Риск)"
                       onClick={() => setShowSensitivity(true)}
                     >
-                      <BarChart2 size={13} strokeWidth={1.7} />
+                      <BarChart2 size={13} />
                       <span>{t("ctrl.tornado")}</span>
                     </button>
                     <button
@@ -4163,7 +4179,7 @@ export const App: React.FC = () => {
                       title="Интерактивный граф зависимостей формул листа"
                       onClick={() => setShowDepGraph(true)}
                     >
-                      <Network size={13} strokeWidth={1.7} />
+                      <Network size={13} />
                       <span>{t("math.depGraph")}</span>
                     </button>
                   </div>
@@ -4181,7 +4197,7 @@ export const App: React.FC = () => {
                     title="Пересчитать весь расчётный лист (F9)"
                     onClick={() => triggerEvaluate(worksheet, true)}
                   >
-                    <RefreshCw size={24} strokeWidth={1.55} />
+                    <RefreshCw size={24} />
                     <span>{t("math.recalc")}</span>
                   </button>
                   <div className="om-rstack om-rstack-3">
@@ -4200,7 +4216,7 @@ export const App: React.FC = () => {
                         });
                       }}
                     >
-                      <ListTree size={13} strokeWidth={1.7} />
+                      <ListTree size={13} />
                       <span>
                         {t("ctrl.variables")} ({totalVarsCount})
                       </span>
@@ -4220,7 +4236,7 @@ export const App: React.FC = () => {
                         });
                       }}
                     >
-                      <CheckCircle2 size={13} strokeWidth={1.7} />
+                      <CheckCircle2 size={13} />
                       <span>{t("ctrl.checks")}</span>
                     </button>
                     <button
@@ -4231,7 +4247,7 @@ export const App: React.FC = () => {
                       disabled={lintBusy}
                       onClick={handleRunLint}
                     >
-                      <ShieldCheck size={13} strokeWidth={1.7} />
+                      <ShieldCheck size={13} />
                       <span>{lintBusy ? t("ctrl.lintBusy") : (lang === "ru" ? "Линтер" : "Lint")}</span>
                     </button>
                   </div>
@@ -4250,7 +4266,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => addRegion("table")}
                   >
-                    <Table2 size={24} strokeWidth={1.55} />
+                    <Table2 size={24} />
                     <span>{t("mat.addTable")}</span>
                   </button>
                   <button
@@ -4258,7 +4274,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => setShowMatrixEditor(true)}
                   >
-                    <Grid3X3 size={24} strokeWidth={1.55} />
+                    <Grid3X3 size={24} />
                     <span>{t("math.matrixEditor")}</span>
                   </button>
                   <div className="om-rstack om-rstack-2">
@@ -4298,7 +4314,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => addRegion("math", 'D := READEXCEL("data.xlsx", "Sheet1", "A1:C5")')}
                     >
-                      <FileSpreadsheet size={13} strokeWidth={1.7} />
+                      <FileSpreadsheet size={13} />
                       <span>+ READEXCEL</span>
                     </button>
                   </div>
@@ -4308,7 +4324,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      <FolderOpen size={13} strokeWidth={1.7} />
+                      <FolderOpen size={13} />
                       <span>XLSX / CSV...</span>
                     </button>
                     <label className="om-rfield">
@@ -4338,7 +4354,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => addRegion("plot")}
                   >
-                    <LineChart size={24} strokeWidth={1.55} />
+                    <LineChart size={24} />
                     <InsertLabel>{t("plot.addXy")}</InsertLabel>
                   </button>
                   <div className="om-rstack om-rstack-2">
@@ -4358,7 +4374,7 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <Orbit size={14} strokeWidth={1.7} />
+                      <Orbit size={14} />
                       <InsertLabel>{t("plot.addPolar")}</InsertLabel>
                     </button>
                     <button
@@ -4377,7 +4393,7 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <ChartColumn size={14} strokeWidth={1.7} />
+                      <ChartColumn size={14} />
                       <InsertLabel>{t("plot.addHistogram")}</InsertLabel>
                     </button>
                   </div>
@@ -4387,7 +4403,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
                     >
-                      <ChartNoAxesCombined size={14} strokeWidth={1.7} />
+                      <ChartNoAxesCombined size={14} />
                       <InsertLabel>{t("plot.addFunc")}</InsertLabel>
                     </button>
                     <button
@@ -4403,7 +4419,7 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <Filter size={14} strokeWidth={1.7} />
+                      <Filter size={14} />
                       <InsertLabel>{t("plot.addTornado")}</InsertLabel>
                     </button>
                   </div>
@@ -4433,7 +4449,7 @@ export const App: React.FC = () => {
                       })
                     }
                   >
-                    <Box size={24} strokeWidth={1.55} />
+                    <Box size={24} />
                     <InsertLabel>{t("plot.addSurface")}</InsertLabel>
                   </button>
                   <div className="om-rstack om-rstack-3">
@@ -4453,7 +4469,7 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <Spline size={14} strokeWidth={1.7} />
+                      <Spline size={14} />
                       <InsertLabel>{t("plot.addContour")}</InsertLabel>
                     </button>
                     <button
@@ -4475,7 +4491,7 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <MoveUpRight size={14} strokeWidth={1.7} />
+                      <MoveUpRight size={14} />
                       <InsertLabel>{t("plot.addQuiver")}</InsertLabel>
                     </button>
                     <button
@@ -4491,7 +4507,7 @@ export const App: React.FC = () => {
                         })
                       }
                     >
-                      <Triangle size={14} strokeWidth={1.7} />
+                      <Triangle size={14} />
                       <InsertLabel>{t("plot.addTruss2d")}</InsertLabel>
                     </button>
                   </div>
@@ -4549,7 +4565,7 @@ export const App: React.FC = () => {
                           title="Переключить логарифмическую шкалу оси X"
                           onClick={() => toggleLogAxis("log_x")}
                         >
-                          <span>Log X</span>
+                          <MoveHorizontal size={15} /><span>Log X</span>
                         </button>
                         <button
                           type="button"
@@ -4557,7 +4573,7 @@ export const App: React.FC = () => {
                           title="Переключить логарифмическую шкалу оси Y"
                           onClick={() => toggleLogAxis("log_y")}
                         >
-                          <span>Log Y</span>
+                          <MoveVertical size={15} /><span>Log Y</span>
                         </button>
                       </div>
                     );
@@ -4681,7 +4697,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => setShowReportSettings(true)}
                   >
-                    <Cog size={24} strokeWidth={1.55} />
+                    <Cog size={24} />
                     <span>{t("doc.reportSettings")}</span>
                   </button>
                 </div>
@@ -4699,7 +4715,7 @@ export const App: React.FC = () => {
                     className={`om-rbtn-lg ${ps.gost_frame ? "om-tool-active" : ""}`}
                     onClick={() => updatePageSettings({ gost_frame: !ps.gost_frame })}
                   >
-                    <Frame size={24} strokeWidth={1.55} />
+                    <Frame size={24} />
                     <span>{t("doc.gostFrame")}</span>
                   </button>
                   <div className="om-rstack om-rstack-2">
@@ -4717,7 +4733,7 @@ export const App: React.FC = () => {
                       className="om-rbtn-sm"
                       onClick={() => setShowReportSettings(true)}
                     >
-                      <Cog size={13} strokeWidth={1.7} />
+                      <Cog size={13} />
                       <span>{t("doc.reportSettings")}</span>
                     </button>
                   </div>
@@ -4754,7 +4770,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => handleExportFormat("pdf")}
                   >
-                    <FileDown size={24} strokeWidth={1.55} />
+                    <FileDown size={24} />
                     <span>PDF 2D</span>
                   </button>
                   <button
@@ -4762,7 +4778,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => handleExportFormat("docx")}
                   >
-                    <FileText size={24} strokeWidth={1.55} />
+                    <FileText size={24} />
                     <span>DOCX (OMML)</span>
                   </button>
                   <div className="om-rstack om-rstack-2">
@@ -4835,9 +4851,9 @@ export const App: React.FC = () => {
                     onClick={() => setShowSignoff(true)}
                   >
                     {hasSignoff ? (
-                      <Check size={24} strokeWidth={1.8} />
+                      <Check size={24} />
                     ) : (
-                      <ShieldCheck size={24} strokeWidth={1.55} />
+                      <ShieldCheck size={24} />
                     )}
                     <span>{t("ctrl.signoff")}</span>
                   </button>
@@ -4846,7 +4862,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => setShowCad(true)}
                   >
-                    <Boxes size={24} strokeWidth={1.55} />
+                    <Boxes size={24} />
                     <span>CAD 3D</span>
                   </button>
                   <button
@@ -4854,7 +4870,7 @@ export const App: React.FC = () => {
                     className="om-rbtn-lg"
                     onClick={() => setShowBatch(true)}
                   >
-                    <Layers size={24} strokeWidth={1.55} />
+                    <Layers size={24} />
                     <span>{t("top.batch")}</span>
                   </button>
                 </div>
@@ -5219,7 +5235,7 @@ export const App: React.FC = () => {
               title={t("nav.prevPage")}
               onClick={() => scrollToPage(currentPage - 1)}
             >
-              <ChevronUp size={13} strokeWidth={1.75} />
+              <ChevronUp size={13} />
             </button>
             <label className="om-inline-field">
               <span>{t("nav.page")}:</span>
@@ -5244,12 +5260,12 @@ export const App: React.FC = () => {
               title={t("nav.nextPage")}
               onClick={() => scrollToPage(currentPage + 1)}
             >
-              <ChevronDown size={13} strokeWidth={1.75} />
+              <ChevronDown size={13} />
             </button>
           </div>
           <div className="om-statusbar-right">
             <span>
-              {worksheet.regions.length} {lang === "en" ? "blocks" : "блоков"}
+              {worksheet.regions.length} {lang === "en" ? "blocks" : blockPlural === "one" ? "блок" : blockPlural === "few" ? "блока" : "блоков"}
             </span>
             {selectedIds.length === 1 &&
               (dependencyChain.upstreamIds.size > 0 || dependencyChain.downstreamIds.size > 0) && (
@@ -5269,11 +5285,11 @@ export const App: React.FC = () => {
             <span className="om-sb-sep" aria-hidden="true" />
             <span data-testid="eval-telemetry">
               {lastEvalMs !== null ? `${lastEvalMs} ms · ` : ""}
-              {worksheet.regions.filter((r) => r.kind === "math").length}{" "}
-              {lang === "en" ? "eqs" : "формул"}
+              {formulaCount}{" "}
+              {lang === "en" ? "eqs" : plural === "one" ? "формула" : plural === "few" ? "формулы" : "формул"}
             </span>
             <span className="om-sb-sep" aria-hidden="true" />
-            <span>{Math.round(zoom * 100)}%</span>
+            <span className="om-zoom-level"><Scaling size={13} />{Math.round(zoom * 100)}%</span>
             <button
               type="button"
               className="om-statusbar-btn"
@@ -5312,7 +5328,7 @@ export const App: React.FC = () => {
                 });
               }}
             >
-              {lockLayout ? <Lock size={12} strokeWidth={1.75} /> : <Unlock size={12} strokeWidth={1.75} />}
+              {lockLayout ? <Lock size={12} /> : <Unlock size={12} />}
               <span>{lockLayout ? t("doc.layoutLocked") : t("doc.lockLayout")}</span>
             </button>
             <span className="om-sb-sep" aria-hidden="true" />
@@ -5325,7 +5341,7 @@ export const App: React.FC = () => {
               title={t("doctor.statusBtn")}
               onClick={() => setShowDoctor(true)}
             >
-              <Stethoscope size={12} strokeWidth={1.75} />
+              <Stethoscope size={12} />
               <span>{t("doctor.statusBtn")}</span>
             </button>
           </div>

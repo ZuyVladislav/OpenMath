@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React from "react";
 import { useI18n } from "../i18n";
 
@@ -78,7 +79,7 @@ export const HotkeysModal: React.FC<HotkeysModalProps> = ({ onClose }) => {
         <div className="om-modal-header">
           <h3>{t("hotkeys.title")}</h3>
           <button type="button" className="om-btn" onClick={onClose}>
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

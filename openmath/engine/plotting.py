@@ -1082,7 +1082,7 @@ def build_surface3d_svg(
     lines.append(f'<line x1="{zb0[0]:.1f}" y1="{zb0[1]:.1f}" x2="{zb1[0]:.1f}" y2="{zb1[1]:.1f}" stroke="#555555" stroke-width="1"/>')
 
     # Collect quads & sort back-to-front (painter's algorithm)
-    quads: list[tuple[float, str, str]] = []
+    quads: list[tuple[float, str, str, int, int]] = []
     ny_len, nx_len = len(ys), len(xs)
     for j in range(ny_len - 1):
         for i in range(nx_len - 1):
@@ -1100,12 +1100,13 @@ def build_surface3d_svg(
             z_avg = 0.25 * (z00 + z10 + z11 + z01)
             col = _rgb_hex(_colormap_engineering((z_avg - zmin) / zspan))
             pts_str = f"{p00[0]:.1f},{p00[1]:.1f} {p10[0]:.1f},{p10[1]:.1f} {p11[0]:.1f},{p11[1]:.1f} {p01[0]:.1f},{p01[1]:.1f}"
-            quads.append((avg_depth, pts_str, col))
+            quads.append((avg_depth, pts_str, col, i, j))
 
     quads.sort(key=lambda q: q[0])
-    for _d, pts_str, col in quads:
+    for _d, pts_str, col, i, j in quads:
         lines.append(
-            f'<polygon points="{pts_str}" fill="{col}" stroke="#263b4e" stroke-width="0.48" stroke-linejoin="round"/>'
+            f'<polygon points="{pts_str}" data-grid-x="{i}" data-grid-y="{j}" '
+            f'fill="{col}" stroke="#263b4e" stroke-width="0.48" stroke-linejoin="round"/>'
         )
 
     # Подписи под передними ребрами остаются вне сетки при вращении.

@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import {
@@ -79,7 +80,7 @@ export const HandbookModal: React.FC<HandbookModalProps> = ({
             </div>
           </div>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

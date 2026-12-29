@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 
@@ -139,7 +140,7 @@ export const JointWizardModal: React.FC<JointWizardModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("joint.title")}</h3>
           <button type="button" className="om-mini-btn" aria-label="Закрыть" onClick={onClose}>
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

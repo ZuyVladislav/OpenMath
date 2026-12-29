@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { previewBatch } from "../api";
 import { useI18n } from "../i18n";
@@ -290,7 +291,7 @@ export const SensitivityModal: React.FC<SensitivityModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("sens.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

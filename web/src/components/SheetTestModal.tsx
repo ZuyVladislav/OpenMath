@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { evaluateWorksheet } from "../api";
 import { useI18n } from "../i18n";
@@ -253,7 +254,7 @@ export const SheetTestModal: React.FC<SheetTestModalProps> = ({ worksheet, onClo
             </div>
           </div>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 

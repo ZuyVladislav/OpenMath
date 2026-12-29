@@ -5,7 +5,7 @@
 ; `.omath.json`, `.mcdx`, and `.xmcd`, and clean uninstallation.
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.7.7"
+  !define APP_VERSION "0.7.8"
 !endif
 !ifndef STAGE_DIR
   !define STAGE_DIR "..\..\build\windows-portable\dist-portable"

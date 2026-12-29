@@ -486,8 +486,8 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "depGraph.affects": { ru: "Влияет на", en: "Affects" },
   "depGraph.jumpBtn": { ru: "Перейти к формуле", en: "Jump to Formula" },
   "depGraph.hint": {
-    ru: "Клик по узлу — подсветить цепочку предков (синий) и потомков (красный) · Двойной клик — перейти к формуле",
-    en: "Click a node to highlight ancestors (blue) and descendants (red) · Double-click to jump to formula",
+    ru: "Выберите узел, чтобы увидеть исходные данные и зависимые формулы. Двойной щелчок открывает формулу",
+    en: "Select a node to trace inputs and dependent formulas. Double-click to open the formula",
   },
 
   // System Doctor Modal & CAD STEP hint (W27)
@@ -602,7 +602,7 @@ const DICT: Record<string, { ru: string; en: string }> = {
   "handbook.insertBtn": { ru: "+ Вставить на лист", en: "+ Insert on Sheet" },
 
   // Visual Matrix Editor & Alignment Toolbar (W33)
-  "matEdit.title": { ru: "Конструктор матриц и векторов (Insert Matrix)", en: "Matrix & Vector Builder (Insert Matrix)" },
+  "matEdit.title": { ru: "Конструктор матриц и векторов", en: "Matrix & Vector Builder (Insert Matrix)" },
   "matEdit.name": { ru: "Имя", en: "Name" },
   "matEdit.unit": { ru: "Единица", en: "Unit" },
   "matEdit.presets": { ru: "Пресеты", en: "Presets" },

@@ -1,5 +1,6 @@
 import { Network, X } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import { localizeDisplayUnit } from "../displayUnits";
 import { useI18n } from "../i18n";
 import type { Region, Worksheet } from "../types";
 
@@ -204,7 +205,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
   onJumpToRegion,
   onClose,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -335,7 +336,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#185abd" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
                 </marker>
                 <marker
                   id="om-dep-arrow-desc"
@@ -346,7 +347,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#147660" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success)" />
                 </marker>
               </defs>
 
@@ -387,7 +388,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                     key={`${e.from}_${e.to}_${idx}`}
                     d={route}
                     fill="none"
-                    stroke={isAncEdge ? "#185abd" : isDescEdge ? "#147660" : "#9ca3af"}
+                    stroke={isAncEdge ? "var(--accent)" : isDescEdge ? "var(--success)" : "#9ca3af"}
                     strokeWidth={isAncEdge || isDescEdge ? 1.9 : 1.1}
                     opacity={active ? 1 : 0.16}
                     markerEnd={
@@ -406,16 +407,19 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                 const active = isNodeHighlighted(node.id);
                 const plotBreak = node.role === "plot" ? node.name.lastIndexOf(" ", 19) : -1;
                 const label = plotBreak > 0 ? node.name.slice(0, plotBreak) : node.name;
+                const display = lang === "ru"
+                  ? node.displayValue.replace(/ defined$/, "").replace(/^(\d+) rows$/, "Строки $1")
+                  : node.displayValue;
                 const value = plotBreak > 0
                   ? node.name.slice(plotBreak + 1)
-                  : node.displayValue
-                    ? [node.displayValue, node.unit].join(" ").trim()
+                  : display
+                    ? [display, localizeDisplayUnit(node.unit, lang === "ru")].join(" ").trim()
                     : node.role === "plot" ? "График" : "Стр. " + (node.region.page || 1);
                 const isSel = node.id === selectedNodeId;
                 const isAnc = chain.ancestors.has(node.id);
                 const isDesc = chain.descendants.has(node.id);
-                const strokeColor = node.hasError ? "#b43131"
-                  : isSel ? "#17478d"
+                const strokeColor = node.hasError ? "var(--danger)"
+                  : isSel ? "var(--accent)"
                   : node.role === "in" ? "#788da8"
                   : node.role === "mid" ? "#4879bf" : "#26816e";
                 return (
@@ -441,8 +445,8 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                       width={nodeW}
                       height={nodeH}
                       rx={6}
-                      fill={isSel ? "#e9f1fd" : "#ffffff"}
-                      stroke={active ? strokeColor : "#cbd5e1"}
+                      fill={isSel ? "var(--accent-soft)" : "var(--bg-surface)"}
+                      stroke={active ? strokeColor : "var(--border-control)"}
                       strokeWidth={isSel ? 2 : isAnc || isDesc ? 1.4 : 1}
                       strokeDasharray={node.role === "in" ? "4,3" : undefined}
                     />
@@ -452,7 +456,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                       fontFamily="Consolas, monospace"
                       fontSize={12}
                       fontWeight={600}
-                      fill={node.hasError ? "#b43131" : "#111111"}
+                      fill={node.hasError ? "var(--danger)" : "var(--ink)"}
                     >
                       {label.length > 19 ? label.slice(0, 18).trimEnd() + "…" : label}
                     </text>
@@ -461,7 +465,7 @@ export const DependencyGraphModal: React.FC<DependencyGraphModalProps> = ({
                       y={35}
                       fontFamily="Segoe UI, sans-serif"
                       fontSize={11.5}
-                      fill="#4b5563"
+                      fill="var(--text-muted)"
                     >
                       {value.length > 20 ? value.slice(0, 19).trimEnd() + "…" : value}
                     </text>

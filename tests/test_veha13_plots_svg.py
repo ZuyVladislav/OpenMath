@@ -120,6 +120,9 @@ def test_surface_fits_between_title_and_labels(azimuth, elevation) -> None:
     root = etree.fromstring(svg.encode())
     polygons = root.findall("{*}polygon")
     assert len(polygons) == 5
+    assert {(p.get("data-grid-x"), p.get("data-grid-y")) for p in polygons[1:]} == {
+        ("0", "0"), ("1", "0"), ("0", "1"), ("1", "1")
+    }
     for polygon in polygons:
         for point in polygon.attrib["points"].split():
             x, y = map(float, point.split(","))

@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useEffect, useRef } from "react";
 import { useI18n } from "../i18n";
 
@@ -135,7 +136,7 @@ export const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
           title="Закрыть поиск (Esc)"
           onClick={onClose}
         >
-          ✕
+          <CloseIcon />
         </button>
       </div>
 

@@ -1,3 +1,4 @@
+import { CloseIcon } from "./CloseIcon";
 import React, { useCallback, useEffect, useState } from "react";
 import { convertUnitsApi, fetchUnitsCatalog } from "../api";
 import { useI18n } from "../i18n";
@@ -91,7 +92,7 @@ export const UnitConverterModal: React.FC<UnitConverterModalProps> = ({
         <div className="om-modal-header">
           <h3>{t("units.title")}</h3>
           <button type="button" className="om-mini-btn" onClick={onClose} title="Закрыть">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
