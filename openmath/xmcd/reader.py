@@ -882,6 +882,13 @@ def _parse_xmcd_ml_node(
     if tag == "sequence":
         return ", ".join(_parse_xmcd_ml_node(ch, colliding_subs) for ch in el)
 
+    if tag in ("tryCatch", "tryOnError", "onError", "try") and len(el) >= 2:
+        try_s = _parse_xmcd_ml_node(el[0], colliding_subs).strip()
+        catch_s = _parse_xmcd_ml_node(el[1], colliding_subs).strip()
+        if try_s and catch_s:
+            return f"on_error(({try_s}), ({catch_s}))"
+        return try_s or catch_s
+
     parts = [_parse_xmcd_ml_node(ch, colliding_subs) for ch in el]
     return " ".join(p for p in parts if p)
 

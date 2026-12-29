@@ -1690,6 +1690,25 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                             or (la.ndim == 1 and ra.ndim == 2 and la.shape[0] == ra.shape[0])
                         ):
                             return _matmul_any(left, right)
+                else:
+                    # Inside `vectorize(...)`, preserve matrix multiplication when a nested helper
+                    # multiplies non-broadcastable 2D matrices (e.g. (12, 3) * (3, 1)).
+                    l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+                    r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+                    if l_is_arr and r_is_arr:
+                        la = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
+                        ra = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+                        if (
+                            la.ndim == 2
+                            and ra.ndim == 2
+                            and la.shape != ra.shape
+                            and la.shape[1] == ra.shape[0]
+                            and not (la.shape[0] == 1 or la.shape[1] == 1 or ra.shape[0] == 1 or ra.shape[1] == 1 and la.shape[0] == ra.shape[0])
+                        ):
+                            try:
+                                np.broadcast_shapes(la.shape, ra.shape)
+                            except ValueError:
+                                return _matmul_any(left, right)
                 if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
                     return _object_array_scale(left, right, op="mul", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
@@ -1712,6 +1731,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     left = left.astype(float)
                 elif isinstance(right, np.ndarray) and right.dtype == bool and isinstance(left, pint.Quantity):
                     right = right.astype(float)
+                # Prevent NumPy outer-broadcast `(n,) * (n, 1) -> (n, n)`; preserve column vector `(n, 1)`
+                l_arr_m = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+                r_arr_m = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+                if l_arr_m and r_arr_m:
+                    la_m = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
+                    ra_m = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+                    if la_m.ndim == 1 and ra_m.ndim == 2 and ra_m.shape[1] == 1 and la_m.shape[0] == ra_m.shape[0]:
+                        left = ureg.Quantity(la_m.reshape(-1, 1), left.units) if isinstance(left, pint.Quantity) else la_m.reshape(-1, 1)
+                    elif ra_m.ndim == 1 and la_m.ndim == 2 and la_m.shape[1] == 1 and ra_m.shape[0] == la_m.shape[0]:
+                        right = ureg.Quantity(ra_m.reshape(-1, 1), right.units) if isinstance(right, pint.Quantity) else ra_m.reshape(-1, 1)
                 return left * right
             if isinstance(node.op, ast.MatMult):
                 return _matmul_any(left, right)
@@ -1738,6 +1767,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     left = left.astype(float)
                 elif isinstance(right, np.ndarray) and right.dtype == bool and isinstance(left, pint.Quantity):
                     right = right.astype(float)
+                # Prevent NumPy outer-broadcast `(n,) / (n, 1) -> (n, n)`; preserve column vector `(n, 1)`
+                l_arr_d = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+                r_arr_d = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+                if l_arr_d and r_arr_d:
+                    la_d = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
+                    ra_d = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+                    if la_d.ndim == 1 and ra_d.ndim == 2 and ra_d.shape[1] == 1 and la_d.shape[0] == ra_d.shape[0]:
+                        left = ureg.Quantity(la_d.reshape(-1, 1), left.units) if isinstance(left, pint.Quantity) else la_d.reshape(-1, 1)
+                    elif ra_d.ndim == 1 and la_d.ndim == 2 and la_d.shape[1] == 1 and ra_d.shape[0] == la_d.shape[0]:
+                        right = ureg.Quantity(ra_d.reshape(-1, 1), right.units) if isinstance(right, pint.Quantity) else ra_d.reshape(-1, 1)
                 return left / right
             if isinstance(node.op, ast.FloorDiv):
                 return left // right
@@ -1900,6 +1939,19 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             res = target[i0]
             return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "on_error" and len(node.args) >= 2:
+                try:
+                    val = _visit(node.args[0])
+                    raw_v = val.magnitude if isinstance(val, pint.Quantity) else val
+                    if isinstance(raw_v, (float, np.floating)) and (math.isnan(raw_v) or math.isinf(raw_v)):
+                        raise ValueError("Non-finite result in on_error")
+                    if isinstance(raw_v, (complex, np.complexfloating)) and (
+                        math.isnan(raw_v.real) or math.isnan(raw_v.imag) or math.isinf(raw_v.real) or math.isinf(raw_v.imag)
+                    ):
+                        raise ValueError("Non-finite complex result in on_error")
+                    return val
+                except Exception:
+                    return _visit(node.args[1])
             if isinstance(node.func, ast.Name) and node.func.id == "vectorize" and len(node.args) == 1:
                 vec_env = dict(env)
                 vec_env["__vectorize_mode__"] = True
@@ -3722,7 +3774,14 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 vec_np = None
                                             if vec_np is not None:
                                                 max_pos_v = max(int(np.max(positions)), max(buf.keys()) if buf else -1)
-                                                out_dtype = complex if np.iscomplexobj(vec_np) else float
+                                                buf_has_complex = any(
+                                                    isinstance(
+                                                        bv.magnitude if isinstance(bv, pint.Quantity) else bv,
+                                                        (complex, np.complexfloating),
+                                                    )
+                                                    for bv in buf.values()
+                                                )
+                                                out_dtype = complex if (np.iscomplexobj(vec_np) or buf_has_complex) else float
                                                 base_mags = np.zeros(max_pos_v + 1, dtype=out_dtype)
                                                 for bk, bv in buf.items():
                                                     if vec_u is not None and isinstance(bv, pint.Quantity):
@@ -3750,9 +3809,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 live_arr: list[Any] = []
                                 if buf and not arr_was_callable:
                                     live_arr = [buf.get(k, 0.0) for k in range(max(buf.keys()) + 1)]
+                                    has_obj = any(isinstance(x, (str, np.ndarray, list, pint.Quantity)) for x in live_arr)
+                                    has_cplx = any(isinstance(x, (complex, np.complexfloating)) for x in live_arr)
+                                    live_dtype = object if has_obj else (complex if has_cplx else float)
                                     le[arr_name] = np.array(
-                                        [float(x.magnitude) if isinstance(x, pint.Quantity) else x for x in live_arr],
-                                        dtype=object if any(isinstance(x, (str, np.ndarray, list, pint.Quantity)) for x in live_arr) else float,
+                                        [
+                                            x.magnitude if isinstance(x, pint.Quantity) else x
+                                            for x in live_arr
+                                        ],
+                                        dtype=live_dtype,
                                     )
                                 t0_rng1 = time.monotonic()
                                 active_dl1 = get_active_deadline()
@@ -3789,12 +3854,29 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                         le[arr_name] = live_arr
                                     range_vals_list.append(val_i)
                                 max_pos = max(buf.keys()) if buf else -1
+                                buf_has_complex = bool(buf) and any(
+                                    isinstance(
+                                        bv.magnitude if isinstance(bv, pint.Quantity) else bv,
+                                        (complex, np.complexfloating),
+                                    )
+                                    for bv in buf.values()
+                                )
+                                mixed_real_complex = buf_has_complex and not has_complex
                                 num_cast = complex if has_complex else float
                                 np_dtype = complex if has_complex else float
                                 if has_nested or has_str:
                                     out_arr: Any = np.empty(max_pos + 1, dtype=object)
                                     for k in range(max_pos + 1):
                                         out_arr[k] = buf.get(k, "" if has_str else None)
+                                elif mixed_real_complex and common_u is None:
+                                    out_arr = np.empty(max_pos + 1, dtype=object)
+                                    for k in range(max_pos + 1):
+                                        v_k = buf.get(k, 0.0)
+                                        if isinstance(v_k, pint.Quantity):
+                                            v_k = v_k.magnitude
+                                        if isinstance(v_k, np.generic):
+                                            v_k = v_k.item()
+                                        out_arr[k] = v_k
                                 elif common_u is not None:
                                     mags = [num_cast(buf[k].to(common_u).magnitude) if k in buf and isinstance(buf[k], pint.Quantity) else num_cast(buf.get(k, 0.0)) for k in range(max_pos + 1)]
                                     out_arr = get_ureg().Quantity(np.array(mags, dtype=np_dtype), common_u)
