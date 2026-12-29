@@ -57,6 +57,9 @@ _MODULE_SECTIONS: dict[str, tuple[int, str]] = {
     "openmath.standards.additive_metallurgy": (40, "Аддитивное производство (SLM/FDM) и металлургия/свариваемость (IIW/ASTM E140)"),
     "openmath.standards.optics_photonics": (41, "Оптика, лазерная фотоника (гауссовы пучки) и ВОЛС"),
     "openmath.standards.rail_mining_cranes": (42, "Грузоподъемные краны (ГОСТ 33709), контакт колесо-рельс и тяга поездов"),
+    "openmath.engine.image_processing": (43, "Обработка изображений и 2D-спектры (READRGB/READBMP, Canny, Sobel, 2D FFT/DCT)"),
+    "openmath.engine.wavelets_dsp": (44, "Вейвлеты и цифровая обработка сигналов (DWT/IDWT, FIR, IIR, Butterworth, Chebyshev, PSD)"),
+    "openmath.engine.user_efi": (45, "Пользовательские расширения UserEFI (C/Rust/WebAssembly песочница)"),
 }
 
 

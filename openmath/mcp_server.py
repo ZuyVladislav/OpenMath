@@ -519,6 +519,31 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["session_id", "region_id"],
         },
     },
+    {
+        "name": "efi_registry",
+        "description": "Manage and invoke sandboxed UserEFI (C/Rust/WebAssembly) external functions in OpenMath.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "register_wasm", "call", "unregister", "sdk_template"],
+                    "default": "list",
+                },
+                "name": {"type": "string"},
+                "wasm_base64": {"type": "string"},
+                "export_name": {"type": "string"},
+                "runtime": {"type": "string", "enum": ["wasm", "rust_wasm", "c_wasm"], "default": "wasm"},
+                "param_units": {"type": "array", "items": {"type": "string"}},
+                "return_unit": {"type": "string"},
+                "description": {"type": "string"},
+                "max_fuel": {"type": "integer", "default": 100000},
+                "args": {"type": "array"},
+                "language": {"type": "string", "enum": ["c", "rust"], "default": "rust"},
+            },
+            "required": ["action"],
+        },
+    },
 ]
 
 
@@ -968,6 +993,41 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             source="mcp",
         )
         return {"ok": True, "session": snap.model_dump(mode="json")}
+
+    if name == "efi_registry":
+        import pint as _pint
+
+        from openmath.engine.user_efi import DEFAULT_EFI_REGISTRY, efi_c_header, efi_rust_template
+
+        action = str(args.get("action") or "list").strip().lower()
+        if action == "list":
+            return {"ok": True, "functions": DEFAULT_EFI_REGISTRY.list_functions()}
+        if action == "register_wasm":
+            spec = DEFAULT_EFI_REGISTRY.register_wasm_base64(
+                str(args["name"]),
+                str(args["wasm_base64"]),
+                export_name=str(args.get("export_name") or ""),
+                runtime=str(args.get("runtime") or "wasm"),
+                param_units=list(args.get("param_units") or []),
+                return_unit=str(args.get("return_unit") or ""),
+                description=str(args.get("description") or ""),
+                max_fuel=int(args.get("max_fuel", 100_000)),
+            )
+            return {"ok": True, "function": spec.to_dict()}
+        if action == "call":
+            res = DEFAULT_EFI_REGISTRY.call(str(args["name"]), *list(args.get("args") or []))
+            if isinstance(res, _pint.Quantity):
+                return {"ok": True, "name": str(args["name"]), "value": float(res.magnitude), "unit": str(res.units)}
+            return {"ok": True, "name": str(args["name"]), "value": res, "unit": ""}
+        if action == "unregister":
+            removed = DEFAULT_EFI_REGISTRY.unregister(str(args["name"]))
+            return {"ok": removed, "name": str(args["name"]), "removed": removed}
+        if action == "sdk_template":
+            lang = str(args.get("language") or "rust").strip().lower()
+            fn = str(args.get("name") or "my_efi_fn")
+            code = efi_c_header(fn) if lang == "c" else efi_rust_template(fn)
+            return {"ok": True, "language": lang, "name": fn, "source": code}
+        raise ValueError(f"Unsupported efi_registry action: {action!r}")
 
     raise KeyError(f"Unknown tool: {name}")
 

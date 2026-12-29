@@ -3,8 +3,8 @@
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
 - **OpenMath version:** `0.8.0`
-- **Domains covered:** **42**
-- **Canonical engineering functions:** **207** (plus Russian aliases, full Pint physical-unit support)
+- **Domains covered:** **45**
+- **Canonical engineering functions:** **235** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -50,6 +50,9 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 40. Аддитивное производство (SLM/FDM) и металлургия/свариваемость (IIW/ASTM E140) (4)
 41. Оптика, лазерная фотоника (гауссовы пучки) и ВОЛС (3)
 42. Грузоподъемные краны (ГОСТ 33709), контакт колесо-рельс и тяга поездов (3)
+43. Обработка изображений и 2D-спектры (READRGB/READBMP, Canny, Sobel, 2D FFT/DCT) (15)
+44. Вейвлеты и цифровая обработка сигналов (DWT/IDWT, FIR, IIR, Butterworth, Chebyshev, PSD) (8)
+45. Пользовательские расширения UserEFI (C/Rust/WebAssembly песочница) (5)
 
 ## 1. ГОСТ прокат, болты и стали (GOST 8239/8240/8509/10704/30245/7798)
 
@@ -467,6 +470,49 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `crane_wheel_hertz_contact(F_wheel: 'Any', D_wheel: 'Any', b_rail: 'Any', E: 'Any' = 210000.0, prop: 'str' = 'sigma_H') -> 'pint.Quantity'` | `колесо_герц` | Compute Hertz line-contact stress sigma_H and contact half-width for a steel crane wheel on rail. |
 | `train_traction_davis(mass_t: 'Any', V_kmh: 'Any', grade_permille: 'Any' = 0.0, a_start: 'Any' = 0.0, prop: 'str' = 'F_tr') -> 'pint.Quantity'` | `тяга_поезда` | Compute railway train running resistance, tractive effort, and wheel-rim power via Davis formula. |
 | `wire_rope_safety_gost(Q_load: 'Any', n_falls: 'Any', F_break: 'Any', regime: 'str' = 'M5', pulley_eta: 'Any' = 0.98, prop: 'str' = 'Z_p') -> 'pint.Quantity \| float \| bool'` | `канат_запас` | Check crane wire rope maximum line pull and safety factor Z_p per GOST 33709.1 / ISO 4308-1. |
+
+## 43. Обработка изображений и 2D-спектры (READRGB/READBMP, Canny, Sobel, 2D FFT/DCT)
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `READBMP(path: 'str') -> 'np.ndarray'` | - | Read a BMP/PNG/PGM image file as a 2D grayscale H x W float matrix (0..255). |
+| `READRGB(path: 'str') -> 'np.ndarray'` | - | Read an image file (BMP/PNG/PPM) as a Mathcad-compatible H x (3*W) `[R \| G \| B]` float matrix. |
+| `WRITEBMP(path: 'str', img: 'Any') -> 'np.ndarray'` | - | Write a 2D grayscale H x W matrix (0..255) to an 8-bit BMP/PNG/PGM file. |
+| `WRITERGB(path: 'str', img: 'Any') -> 'np.ndarray'` | - | Write a Mathcad-compatible H x (3*W) `[R \| G \| B]` (or H x W x 3) matrix to a BMP/PNG/PPM file. |
+| `canny(img: 'Any', sigma: 'Any' = 1.0, low_ratio: 'Any' = 0.1, high_ratio: 'Any' = 0.25) -> 'np.ndarray'` | - | Detect 2D edges via Canny algorithm (Gaussian blur, Sobel, NMS, dual-threshold hysteresis). |
+| `convol2d(img: 'Any', kernel: 'Any', mode: 'str' = 'same') -> 'np.ndarray'` | - | Compute 2D discrete convolution of matrix `img` with `kernel` (`same`, `full`, or `valid`). |
+| `dct2d(img: 'Any') -> 'np.ndarray'` | - | Compute the orthonormal 2D Discrete Cosine Transform (Type-II DCT). |
+| `fft2d(img: 'Any') -> 'np.ndarray'` | - | Compute the 2D Fast Fourier Transform of a 2D image/matrix. |
+| `gaussian_blur(img: 'Any', sigma: 'Any' = 1.0) -> 'np.ndarray'` | - | Apply an isotropic 2D Gaussian low-pass filter with standard deviation `sigma`. |
+| `idct2d(spec: 'Any') -> 'np.ndarray'` | - | Compute the inverse orthonormal 2D Discrete Cosine Transform (Type-II IDCT). |
+| `ifft2d(spec: 'Any') -> 'np.ndarray'` | - | Compute the inverse 2D Fast Fourier Transform (returns real matrix if imaginary part is negligible). |
+| `median2d(img: 'Any', size: 'Any' = 3) -> 'np.ndarray'` | `median_filter2d` | Apply a 2D median filter of window `size` (odd integer >= 1) to remove salt-and-pepper noise. |
+| `rgb_to_gray(img: 'Any') -> 'np.ndarray'` | - | Convert a Mathcad H x (3*W) `[R \| G \| B]` matrix to H x W grayscale (ITU-R BT.601). |
+| `sobel(img: 'Any') -> 'np.ndarray'` | - | Compute 2D Sobel gradient magnitude `sqrt(Gx^2 + Gy^2)` for edge detection. |
+| `threshold_otsu(img: 'Any') -> 'np.ndarray'` | - | Binarize a 2D grayscale image using Otsu's optimal inter-class variance threshold (`0.0`/`1.0`). |
+
+## 44. Вейвлеты и цифровая обработка сигналов (DWT/IDWT, FIR, IIR, Butterworth, Chebyshev, PSD)
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `butter(x: 'Any', cutoff: 'Any', fs: 'Any' = 1.0, order: 'Any' = 4, btype: 'str' = 'low') -> 'Any'` | - | Apply a digital Butterworth filter (`low`/`high`/`bandpass`/`bandstop`) in numerically stable SOS form. |
+| `cheby(x: 'Any', cutoff: 'Any', fs: 'Any' = 1.0, order: 'Any' = 4, rp: 'Any' = 1.0, btype: 'str' = 'low', kind: 'Any' = 1) -> 'Any'` | - | Apply a digital Chebyshev Type I (`kind=1`, ripple `rp` dB) or Type II (`kind=2`, stopband `rp` dB) filter. |
+| `dwt(x: 'Any', wavelet: 'str' = 'haar') -> 'Any'` | `wave` | Compute 1-level orthonormal Discrete Wavelet Transform `[cA \| cD]` (`haar`, `db2`, `db4`, `db6`, `sym4`). |
+| `fir(x: 'Any', cutoff: 'Any', fs: 'Any' = 1.0, numtaps: 'Any' = 31, btype: 'str' = 'low', window: 'str' = 'hamming') -> 'Any'` | - | Filter 1D signal `x` with a windowed-sinc FIR filter (zero-phase when signal length permits). |
+| `fir_coeffs(cutoff: 'Any', fs: 'Any' = 1.0, numtaps: 'Any' = 31, btype: 'str' = 'low', window: 'str' = 'hamming') -> 'np.ndarray'` | - | Design FIR filter tap coefficients `b` using the window method (`scipy.signal.firwin`). |
+| `idwt(c: 'Any', cD: 'Any' = None, wavelet: 'str' = 'haar') -> 'Any'` | `iwave` | Compute 1-level inverse orthonormal Discrete Wavelet Transform from `[cA \| cD]` or `(cA, cD)`. |
+| `iir(x: 'Any', b: 'Any', a: 'Any', zero_phase: 'Any' = False) -> 'Any'` | - | Filter 1D signal `x` using IIR transfer function coefficients `b` (numerator) and `a` (denominator). |
+| `psd(x: 'Any', fs: 'Any' = 1.0, nperseg: 'Any' = None) -> 'np.ndarray'` | - | Estimate Power Spectral Density via Welch's method; returns N x 2 matrix `[freq_Hz, Pxx]`. |
+
+## 45. Пользовательские расширения UserEFI (C/Rust/WebAssembly песочница)
+
+| Function & Signature | RU / Extra Aliases | Description |
+|---|---|---|
+| `efi_c_header(func_name: 'str' = 'my_efi_fn') -> 'str'` | - | Generate a ready-to-compile C99 WebAssembly (`clang --target=wasm32`) UserEFI template. |
+| `efi_call(name: 'str', *args: 'Any') -> 'Any'` | - | Invoke a registered sandboxed UserEFI WebAssembly function by name. |
+| `efi_info(name: 'str') -> 'dict[str, Any]'` | - | Return metadata, signature, units, and SHA-256 hash of a registered UserEFI function. |
+| `efi_list() -> 'list[str]'` | - | Return sorted names of all currently registered UserEFI functions. |
+| `efi_rust_template(func_name: 'str' = 'my_efi_fn') -> 'str'` | - | Generate a ready-to-compile Rust (`wasm32-unknown-unknown`) UserEFI template. |
 
 ## Regenerating
 

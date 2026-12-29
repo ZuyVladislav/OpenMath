@@ -183,6 +183,22 @@ class SessionControlTriggerRequest(BaseModel):
     value: Any = None
 
 
+class EfiRegisterRequest(BaseModel):
+    name: str
+    wasm_base64: str
+    export_name: str = ""
+    runtime: str = "wasm"
+    param_units: list[str] = Field(default_factory=list)
+    return_unit: str = ""
+    description: str = ""
+    max_fuel: int = 100_000
+
+
+class EfiCallRequest(BaseModel):
+    name: str
+    args: list[Any] = Field(default_factory=list)
+
+
 class UnitConvertRequest(BaseModel):
     expr: str
     to: str
@@ -1171,6 +1187,60 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             DEFAULT_SESSION_MANAGER.unsubscribe(session_id, sub)
 
     app.include_router(cad_router)
+
+    # --- Open Sandboxed UserEFI (C / Rust / WebAssembly) REST API ---
+
+    @app.get("/api/efi/functions")
+    def api_efi_list():
+        from openmath.engine.user_efi import DEFAULT_EFI_REGISTRY
+
+        return {"ok": True, "functions": DEFAULT_EFI_REGISTRY.list_functions()}
+
+    @app.post("/api/efi/register")
+    def api_efi_register(req: EfiRegisterRequest):
+        from openmath.engine.user_efi import DEFAULT_EFI_REGISTRY, WasmSandboxError
+
+        try:
+            spec = DEFAULT_EFI_REGISTRY.register_wasm_base64(
+                req.name,
+                req.wasm_base64,
+                export_name=req.export_name,
+                runtime=req.runtime,
+                param_units=req.param_units,
+                return_unit=req.return_unit,
+                description=req.description,
+                max_fuel=req.max_fuel,
+            )
+            return {"ok": True, "function": spec.to_dict()}
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ValueError, WasmSandboxError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/efi/call")
+    def api_efi_call(req: EfiCallRequest):
+        import pint as _pint
+
+        from openmath.engine.user_efi import DEFAULT_EFI_REGISTRY, WasmSandboxError
+
+        try:
+            res = DEFAULT_EFI_REGISTRY.call(req.name, *req.args)
+            if isinstance(res, _pint.Quantity):
+                return {"ok": True, "name": req.name, "value": float(res.magnitude), "unit": str(res.units)}
+            return {"ok": True, "name": req.name, "value": res, "unit": ""}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, TypeError, WasmSandboxError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/efi/functions/{name}")
+    def api_efi_unregister(name: str):
+        from openmath.engine.user_efi import DEFAULT_EFI_REGISTRY
+
+        removed = DEFAULT_EFI_REGISTRY.unregister(name)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"UserEFI function '{name}' not found")
+        return {"ok": True, "name": name, "removed": True}
 
     @app.post("/mcp")
     async def mcp_streamable_http(request: Request):
