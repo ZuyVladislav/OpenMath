@@ -4345,7 +4345,7 @@ export const App: React.FC = () => {
                     <Grid3X3 size={24} />
                     <span>{t("math.matrixEditor")}</span>
                   </button>
-                  <div className="om-rstack om-rstack-2">
+                  <div className="om-rstack om-rstack-3">
                     <button
                       type="button"
                       className="om-rbtn-sm"
@@ -4359,6 +4359,44 @@ export const App: React.FC = () => {
                       onClick={() => addRegion("math", "v := 0, 1..5")}
                     >
                       <span>{t("mat.addRange")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      data-testid="ribbon-add-excel-component"
+                      title="Вставить живой ExcelComponent с формулами и привязкой переменных листа"
+                      onClick={() => {
+                        const maxPage = Math.max(minPages, 1, ...worksheet.regions.map((r) => r.page || 1));
+                        const onLast = worksheet.regions.filter((r) => (r.page || 1) === maxPage);
+                        const maxY = onLast.reduce((acc, r) => Math.max(acc, r.y + estimateRegionHeightMm(r)), 15);
+                        const candY = Math.ceil(maxY / 5) * 5 + 5;
+                        const safeBot = getPageSafeBottomMm(worksheet.page_settings, maxPage);
+                        const targetPage = cursor?.page ?? (candY + 55 > safeBot ? maxPage + 1 : maxPage);
+                        const nextY = cursor?.y ?? (candY + 55 > safeBot ? 18 : candY);
+                        const base = makeBlankRegion("table", nextY, targetPage);
+                        if (cursor) base.x = cursor.x;
+                        const reg: Region = {
+                          ...base,
+                          width: 155,
+                          table_name: "ExcelComponent",
+                          headers: ["Параметр", "Значение"],
+                          column_units: ["", ""],
+                          rows: [
+                            ["Нагрузка", "10"],
+                            ["Коэффициент", "1.25"],
+                            ["Итого", "=B1*B2"],
+                            ["Статус", '=IF(B3>=12,"OK","CHECK")'],
+                          ],
+                          excel_inputs: [],
+                          excel_outputs: [{ name: "xl_total", cell_range: "B3", unit: "kN" }],
+                        };
+                        commitWorksheet((prev) => ({ ...prev, regions: [...prev.regions, reg] }), true);
+                        setSelectedIds([reg.id]);
+                        setCursor(null);
+                        showToast("Добавлен живой ExcelComponent");
+                      }}
+                    >
+                      <span>Excel-компонент</span>
                     </button>
                   </div>
                 </div>

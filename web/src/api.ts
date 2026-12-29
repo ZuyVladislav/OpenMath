@@ -118,6 +118,39 @@ export async function pushLiveSessionWorksheet(sessionId: string, worksheet: Wor
   });
 }
 
+export async function exportExcelComponentXlsx(
+  rows: Array<Array<string | number>>,
+  headers: string[] = [],
+  sheetName = "Sheet1",
+): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/api/excel-component/export-xlsx`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rows, headers, sheet_name: sheetName, include_headers_row: false }),
+  });
+  if (!res.ok) {
+    throw new Error((await res.text()) || `HTTP ${res.status}`);
+  }
+  return await res.blob();
+}
+
+export async function importExcelComponentXlsx(file: File): Promise<{
+  sheet_name: string;
+  rows: string[][];
+  headers: string[];
+  formula_count: number;
+  filename: string;
+  excel_xlsx_b64: string;
+}> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/api/excel-component/import-xlsx`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson(res);
+}
+
 export async function listExamples(): Promise<ExampleMeta[]> {
   const res = await fetch(`${API_BASE}/api/examples`);
   return handleJson<ExampleMeta[]>(res);

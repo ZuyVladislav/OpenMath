@@ -2113,6 +2113,100 @@
         }
       }
     },
+    "/api/excel-component/export-xlsx": {
+      "post": {
+        "summary": "Api Excel Component Export Xlsx",
+        "operationId": "api_excel_component_export_xlsx_api_excel_component_export_xlsx_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExcelComponentExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/excel-component/import-xlsx": {
+      "post": {
+        "summary": "Api Excel Component Import Xlsx",
+        "operationId": "api_excel_component_import_xlsx_api_excel_component_import_xlsx_post",
+        "parameters": [
+          {
+            "name": "sheet_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sheet Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_api_excel_component_import_xlsx_api_excel_component_import_xlsx_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Api Excel Component Import Xlsx Api Excel Component Import Xlsx Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions": {
       "get": {
         "summary": "Api Session List",
@@ -3545,6 +3639,21 @@
         ],
         "title": "Body_api_cad_kompas_table_import_api_cad_kompas_table_import_post"
       },
+      "Body_api_excel_component_import_xlsx_api_excel_component_import_xlsx_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_api_excel_component_import_xlsx_api_excel_component_import_xlsx_post"
+      },
       "Body_api_import_csv_api_import_csv_post": {
         "properties": {
           "file": {
@@ -4906,6 +5015,37 @@
         "type": "object",
         "title": "EvalResult",
         "description": "Evaluation output attached to a region after reactive calculation."
+      },
+      "ExcelComponentExportRequest": {
+        "properties": {
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "sheet_name": {
+            "type": "string",
+            "title": "Sheet Name",
+            "default": "Sheet1"
+          },
+          "include_headers_row": {
+            "type": "boolean",
+            "title": "Include Headers Row",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ExcelComponentExportRequest"
       },
       "GostStamp": {
         "properties": {

@@ -2,7 +2,7 @@ import { localizeDisplayUnit } from "../displayUnits";
 import { useI18n } from "../i18n";
 import { Download, Lock, LockOpen, Minus, Plus, Printer } from "lucide-react";
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { importTableFile } from "../api";
+import { exportExcelComponentXlsx, importExcelComponentXlsx, importTableFile } from "../api";
 import type { Region } from "../types";
 
 const plotNames: Record<string, string> = {
@@ -73,6 +73,33 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
   const [importNote, setImportNote] = useState<string | null>(null);
   const [autoFitCols, setAutoFitCols] = useState<boolean>(true);
   const [dragOver, setDragOver] = useState<boolean>(false);
+  const [excelModeManual, setExcelModeManual] = useState<boolean>(false);
+
+  const hasFormulas = React.useMemo(
+    () => region.rows.some((r) => r.some((c) => typeof c === "string" && c.trim().startsWith("="))),
+    [region.rows]
+  );
+  const isExcelMode =
+    excelModeManual ||
+    hasFormulas ||
+    Boolean(region.excel_inputs?.length) ||
+    Boolean(region.excel_outputs?.length) ||
+    Boolean(region.excel_xlsx_b64);
+
+  const computedGrid = Array.isArray(region.result?.value)
+    ? (region.result?.value as Array<Array<string | number | boolean>>)
+    : null;
+
+  const colIdxToLetter = (ci: number): string => {
+    let n = ci + 1;
+    let out = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  };
 
   const colCount = Math.max(region.headers.length, region.rows[0]?.length || 2);
   const units = Array.from({ length: colCount }, (_, i) => region.column_units?.[i] || "");
@@ -367,6 +394,18 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
     setImportErr(null);
     setImportNote(null);
     try {
+      if (isExcelMode && /\.xlsx$/i.test(file.name)) {
+        const parsed = await importExcelComponentXlsx(file);
+        onChange({
+          ...region,
+          headers: parsed.headers,
+          rows: parsed.rows,
+          column_units: parsed.headers.map(() => ""),
+          excel_xlsx_b64: "",
+        });
+        setImportNote(`ExcelComponent: ${parsed.rows.length}×${parsed.headers.length}, формул: ${parsed.formula_count} (${file.name})`);
+        return;
+      }
       const parsed = await importTableFile(file);
       onChange({
         ...region,
@@ -379,6 +418,32 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
     } catch (err) {
       setImportErr(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleExportXlsx = async () => {
+    setImportErr(null);
+    try {
+      const blob = await exportExcelComponentXlsx(region.rows, region.headers, region.table_name || "Sheet1");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(region.table_name || "ExcelComponent").replace(/[^\wА-Яа-я -]/g, "")}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setImportNote("Экспортировано в .xlsx (с формулами)");
+    } catch (err) {
+      setImportErr(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const excelInputs = region.excel_inputs ?? [];
+  const excelOutputs = region.excel_outputs ?? [];
+
+  const updateExcelInputs = (next: Array<{ sheet?: string; cell?: string; expr?: string; unit?: string }>) => {
+    onChange({ ...region, excel_inputs: next, excel_xlsx_b64: "" });
+  };
+  const updateExcelOutputs = (next: Array<{ name?: string; sheet?: string; cell_range?: string; unit?: string }>) => {
+    onChange({ ...region, excel_outputs: next, excel_xlsx_b64: "" });
   };
 
   const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -448,6 +513,25 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           </button>
           <button
             type="button"
+            className={`om-mini-btn ${isExcelMode ? "om-mini-btn-active" : ""}`}
+            data-testid="table-excel-mode-btn"
+            title="Включить режим живого ExcelComponent (формулы =SUM/AVERAGE/IF/VLOOKUP/INDEX/MATCH и связи с переменными листа)"
+            onClick={() => setExcelModeManual((v) => !v)}
+          >
+            fx Excel
+          </button>
+          {isExcelMode && (
+            <button
+              type="button"
+              className="om-mini-btn"
+              title="Экспортировать ExcelComponent в .xlsx с сохранением формул"
+              onClick={() => void handleExportXlsx()}
+            >
+              Экспорт .xlsx
+            </button>
+          )}
+          <button
+            type="button"
             className="om-mini-btn"
             title="Экспортировать таблицу в CSV (UTF-8)"
             onClick={handleExportCsv}
@@ -510,15 +594,57 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
           </button>
         </div>
       </div>
-      <table className="om-eng-table">
+      {isExcelMode && activeCell && (
+        <div
+          className="om-excel-formula-bar"
+          data-testid="excel-formula-bar"
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+            padding: "3px 6px",
+            borderBottom: "1px solid #d9dfe8",
+            background: "#f8fafc",
+            fontSize: "12px",
+          }}
+        >
+          <span style={{ fontFamily: "monospace", fontWeight: 600, minWidth: "34px", color: "#334155" }}>
+            {colIdxToLetter(activeCell.c)}
+            {activeCell.r + 1}
+          </span>
+          <span style={{ color: "#64748b", fontStyle: "italic", fontWeight: 600 }}>fx</span>
+          <input
+            type="text"
+            className="om-cell-input"
+            style={{ flex: 1, background: "#ffffff", border: "1px solid #cbd5e1", borderRadius: "3px", padding: "2px 6px" }}
+            value={String(region.rows[activeCell.r]?.[activeCell.c] ?? "")}
+            placeholder="Число, текст или формула (=SUM(A1:A3), =IF(...), =VLOOKUP(...))"
+            onChange={(e) => updateCell(activeCell.r, activeCell.c, e.target.value)}
+          />
+        </div>
+      )}
+      <table className="om-eng-table" data-excel-component={isExcelMode ? "true" : "false"}>
         <colgroup>
+          {isExcelMode && <col style={{ width: "26px" }} />}
           {colWidthsPct.map((wPct, ci) => (
             <col key={ci} style={{ width: wPct }} />
           ))}
         </colgroup>
         {region.headers.length > 0 && (
           <thead>
+            {isExcelMode && (
+              <tr style={{ background: "#f1f5f9", fontSize: "11px", color: "#475569" }}>
+                <th style={{ width: "26px", textAlign: "center" }}>#</th>
+                {Array.from({ length: colCount }, (_, ci) => (
+                  <th key={ci} style={{ textAlign: "center", fontWeight: 600, padding: "2px 4px" }}>
+                    {colIdxToLetter(ci)}
+                  </th>
+                ))}
+              </tr>
+            )}
             <tr>
+              {isExcelMode && <th style={{ width: "26px", background: "#f8fafc" }} />}
               {region.headers.map((h, ci) => (
                 <th key={ci} data-current={activeCell?.c === ci}>
                   <input
@@ -530,6 +656,7 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
               ))}
             </tr>
             <tr className="om-table-units-row">
+              {isExcelMode && <th style={{ width: "26px", background: "#f8fafc" }} />}
               {units.map((u, ci) => (
                 <th key={ci} title="Единица измерения столбца (например mm, kN, MPa)">
                   <input
@@ -546,28 +673,174 @@ export const TableRegionCard: React.FC<CardProps> = ({ region, selected, onChang
         <tbody>
           {region.rows.map((row, ri) => (
             <tr key={ri}>
-              {row.map((cell, ci) => (
-                <td key={ci} data-current={activeCell?.c === ci}>
-                  <input
-                    ref={(el) => {
-                      cellRefs.current[`${ri}:${ci}`] = el;
-                    }}
-                    className="om-cell-input"
-                    data-numeric={/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(String(cell).trim())}
-                    data-table-row={ri}
-                    data-table-col={ci}
-                    value={String(cell)}
-                    onFocus={() => setActiveCell({ r: ri, c: ci })}
-                    onKeyDown={(e) => handleTableCellKeyDown(e, ri, ci)}
-                    onPaste={(e) => handleCellPaste(e, ri, ci)}
-                    onChange={(e) => updateCell(ri, ci, e.target.value)}
-                  />
+              {isExcelMode && (
+                <td
+                  style={{
+                    width: "26px",
+                    textAlign: "center",
+                    fontSize: "11px",
+                    color: "#64748b",
+                    background: "#f8fafc",
+                    userSelect: "none",
+                  }}
+                >
+                  {ri + 1}
                 </td>
-              ))}
+              )}
+              {row.map((cell, ci) => {
+                const rawStr = String(cell ?? "");
+                const isFormula = rawStr.trim().startsWith("=");
+                const isFocusedCell = activeCell?.r === ri && activeCell?.c === ci;
+                const compVal = computedGrid?.[ri]?.[ci];
+                const displayVal =
+                  isExcelMode && isFormula && !isFocusedCell && compVal !== undefined && compVal !== ""
+                    ? String(compVal)
+                    : rawStr;
+                return (
+                  <td key={ci} data-current={activeCell?.c === ci} title={isFormula ? rawStr : undefined}>
+                    <input
+                      ref={(el) => {
+                        cellRefs.current[`${ri}:${ci}`] = el;
+                      }}
+                      className="om-cell-input"
+                      data-numeric={/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(displayVal.trim())}
+                      data-formula={isFormula ? "true" : "false"}
+                      data-table-row={ri}
+                      data-table-col={ci}
+                      value={displayVal}
+                      onFocus={() => setActiveCell({ r: ri, c: ci })}
+                      onBlur={() => {
+                        if (isFocusedCell) setActiveCell(null);
+                      }}
+                      onKeyDown={(e) => handleTableCellKeyDown(e, ri, ci)}
+                      onPaste={(e) => handleCellPaste(e, ri, ci)}
+                      onChange={(e) => updateCell(ri, ci, e.target.value)}
+                    />
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>
       </table>
+      {isExcelMode && (selected || excelInputs.length > 0 || excelOutputs.length > 0) && (
+        <div
+          className="om-excel-bindings"
+          data-testid="excel-bindings-panel"
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+            padding: "6px 8px",
+            borderTop: "1px solid #d9dfe8",
+            background: "#f8fafc",
+            fontSize: "11px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+            <strong style={{ color: "#334155" }}>Входы листа:</strong>
+            {excelInputs.map((inp, idx) => (
+              <span key={idx} style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                <input
+                  className="om-mini-input"
+                  style={{ width: "42px" }}
+                  placeholder="A1"
+                  value={inp.cell || ""}
+                  onChange={(e) =>
+                    updateExcelInputs(excelInputs.map((x, i) => (i === idx ? { ...x, cell: e.target.value } : x)))
+                  }
+                />
+                <span>←</span>
+                <input
+                  className="om-mini-input"
+                  style={{ width: "74px" }}
+                  placeholder="F"
+                  value={inp.expr || ""}
+                  onChange={(e) =>
+                    updateExcelInputs(excelInputs.map((x, i) => (i === idx ? { ...x, expr: e.target.value } : x)))
+                  }
+                />
+                <input
+                  className="om-mini-input"
+                  style={{ width: "46px" }}
+                  placeholder="ед."
+                  value={inp.unit || ""}
+                  onChange={(e) =>
+                    updateExcelInputs(excelInputs.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x)))
+                  }
+                />
+                <button
+                  type="button"
+                  className="om-mini-btn"
+                  onClick={() => updateExcelInputs(excelInputs.filter((_, i) => i !== idx))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              className="om-mini-btn"
+              onClick={() => updateExcelInputs([...excelInputs, { cell: "A1", expr: "", unit: "" }])}
+            >
+              + Вход
+            </button>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+            <strong style={{ color: "#334155" }}>Выходы в лист:</strong>
+            {excelOutputs.map((out, idx) => (
+              <span key={idx} style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                <input
+                  className="om-mini-input"
+                  style={{ width: "74px" }}
+                  placeholder="res_xl"
+                  value={out.name || ""}
+                  onChange={(e) =>
+                    updateExcelOutputs(excelOutputs.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
+                  }
+                />
+                <span>←</span>
+                <input
+                  className="om-mini-input"
+                  style={{ width: "54px" }}
+                  placeholder="B4"
+                  value={out.cell_range || ""}
+                  onChange={(e) =>
+                    updateExcelOutputs(excelOutputs.map((x, i) => (i === idx ? { ...x, cell_range: e.target.value } : x)))
+                  }
+                />
+                <input
+                  className="om-mini-input"
+                  style={{ width: "46px" }}
+                  placeholder="ед."
+                  value={out.unit || ""}
+                  onChange={(e) =>
+                    updateExcelOutputs(excelOutputs.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x)))
+                  }
+                />
+                <button
+                  type="button"
+                  className="om-mini-btn"
+                  onClick={() => updateExcelOutputs(excelOutputs.filter((_, i) => i !== idx))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              className="om-mini-btn"
+              onClick={() => updateExcelOutputs([...excelOutputs, { name: "xl_out", cell_range: "B4", unit: "" }])}
+            >
+              + Выход
+            </button>
+          </div>
+        </div>
+      )}
+      {region.result && !region.result.ok && region.result.error && (
+        <div className="om-error-banner">{region.result.error}</div>
+      )}
       {importNote && <div className="om-table-note">{importNote}</div>}
       {importErr && <div className="om-error-banner">{importErr}</div>}
     </div>

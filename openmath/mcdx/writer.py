@@ -1370,6 +1370,22 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             reg_el.set("width", f"{width_px:.2f}")
             t_el = etree.SubElement(reg_el, f"{_WS}text")
             t_el.set("item-idref", rel_id)
+            if region.kind == "table":
+                import json as _json
+
+                tbl_meta = _json.dumps(
+                    {
+                        "table_name": region.table_name or "",
+                        "headers": list(region.headers or []),
+                        "column_units": list(region.column_units or []),
+                        "rows": [list(r) for r in (region.rows or [])],
+                        "excel_inputs": list(region.excel_inputs or []),
+                        "excel_outputs": list(region.excel_outputs or []),
+                        "excel_xlsx_b64": region.excel_xlsx_b64 or "",
+                    },
+                    ensure_ascii=False,
+                )
+                t_el.append(etree.Comment(f" openmath-table: {tbl_meta} "))
             fd = etree.SubElement(t_el, f"{{{XAML_NS}}}FlowDocument", nsmap={None: XAML_NS})
             fd.set("FontFamily", "Tahoma")
             fd.set("FontStyle", "Normal")

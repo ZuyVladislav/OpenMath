@@ -164,6 +164,13 @@ class SessionEvaluateRequest(BaseModel):
     inputs: dict[str, Any] | None = None
 
 
+class ExcelComponentExportRequest(BaseModel):
+    rows: list[list[Any]] = Field(default_factory=list)
+    headers: list[str] = Field(default_factory=list)
+    sheet_name: str = "Sheet1"
+    include_headers_row: bool = False
+
+
 class UnitConvertRequest(BaseModel):
     expr: str
     to: str
@@ -861,6 +868,44 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/excel-component/export-xlsx")
+    def api_excel_component_export_xlsx(req: ExcelComponentExportRequest) -> Response:
+        from openmath.engine.excel_component import grid_to_xlsx_bytes
+
+        try:
+            data = grid_to_xlsx_bytes(
+                req.rows,
+                headers=req.headers or None,
+                sheet_name=req.sheet_name or "Sheet1",
+                include_headers_row=req.include_headers_row,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="ExcelComponent.xlsx"'},
+        )
+
+    @app.post("/api/excel-component/import-xlsx")
+    async def api_excel_component_import_xlsx(file: UploadFile = File(...), sheet_name: str | None = None) -> dict[str, Any]:
+        import base64 as _b64
+
+        from openmath.engine.excel_component import xlsx_bytes_to_grid
+
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty file uploaded.")
+        try:
+            parsed = xlsx_bytes_to_grid(raw, sheet_name=sheet_name)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to parse ExcelComponent .xlsx: {exc}") from exc
+        return {
+            **parsed,
+            "filename": file.filename or "ExcelComponent.xlsx",
+            "excel_xlsx_b64": _b64.b64encode(raw).decode("ascii"),
+        }
 
     # --- Stateful Live Session API (REST + SSE + WebSocket) ---
 
