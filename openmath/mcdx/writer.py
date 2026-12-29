@@ -308,8 +308,27 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         return el
 
     if isinstance(node, ast.Name):
+        _CONST_MAP = {
+            "pi": "π",
+            "e": "e",
+            "inf": "∞",
+            "g_0": "g",
+            "c_0": "c",
+        }
+        if node.id not in defined_vars and node.id in _CONST_MAP:
+            return _ml_id(_CONST_MAP[node.id], label="CONSTANT", contextual=True)
         is_unit = (node.id in KNOWN_UNIT_SYMBOLS) and (node.id not in defined_vars)
-        return _ml_id(node.id, label="UNIT" if is_unit else "VARIABLE", contextual=True)
+        if is_unit and node.id == "rpm":
+            # Mathcad Prime defines `rpm = 2*pi/60 rad/s`, whereas OpenMath defines `rpm = 1/min` (Hz/60)
+            app_rpm = etree.Element(f"{_ML}apply")
+            etree.SubElement(app_rpm, f"{_ML}div")
+            r1 = etree.SubElement(app_rpm, f"{_ML}real")
+            r1.text = "1"
+            app_rpm.append(_ml_id("min", label="UNIT", contextual=True))
+            return app_rpm
+        _MC_UNIT_TOK = {"h": "hr", "g": "gm"}
+        u_tok = _MC_UNIT_TOK.get(node.id, node.id) if is_unit else node.id
+        return _ml_id(u_tok, label="UNIT" if is_unit else "VARIABLE", contextual=True)
 
     # Translate Pint `.to('mm').magnitude` into native Mathcad unit division `expr / mm`
     if (
@@ -378,13 +397,24 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         # Detect number * unit -> <ml:apply><ml:scale/>...
         if isinstance(op, ast.Mult) and isinstance(node.right, ast.Name):
             if node.right.id in KNOWN_UNIT_SYMBOLS and node.right.id not in defined_vars:
+                if node.right.id == "rpm":
+                    app = etree.Element(f"{_ML}apply")
+                    etree.SubElement(app, f"{_ML}div")
+                    lhs_el = _ast_to_ml(node.left, defined_vars)
+                    if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub)):
+                        lhs_el = _wrap_parens(lhs_el)
+                    app.append(lhs_el)
+                    app.append(_ml_id("min", label="UNIT", contextual=True))
+                    return app
                 app = etree.Element(f"{_ML}apply")
                 etree.SubElement(app, f"{_ML}scale")
                 lhs_el = _ast_to_ml(node.left, defined_vars)
                 if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub, ast.Mult)):
                     lhs_el = _wrap_parens(lhs_el)
                 app.append(lhs_el)
-                app.append(_ml_id(node.right.id, label="UNIT", contextual=True))
+                _MC_SCALE_TOK = {"h": "hr", "g": "gm"}
+                u_tok = _MC_SCALE_TOK.get(node.right.id, node.right.id)
+                app.append(_ml_id(u_tok, label="UNIT", contextual=True))
                 return app
 
         tag_map = {
@@ -470,9 +500,36 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             etree.SubElement(app, f"{_ML}transpose")
             app.append(_ast_to_ml(node.args[0], defined_vars))
             return app
+        if fn_name in ("integrate", "integral") and len(node.args) == 4:
+            var_s = ast.unparse(node.args[1]).strip()
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}integral")
+            lam = etree.SubElement(app, f"{_ML}lambda")
+            bv = etree.SubElement(lam, f"{_ML}boundVars")
+            bv.append(_ml_id(var_s, label="VARIABLE"))
+            lam.append(_ast_to_ml(node.args[0], defined_vars | {var_s}))
+            lb = etree.SubElement(app, f"{_ML}lowerBound")
+            lb.append(_ast_to_ml(node.args[2], defined_vars))
+            ub = etree.SubElement(app, f"{_ML}upperBound")
+            ub.append(_ast_to_ml(node.args[3], defined_vars))
+            return app
+        if fn_name in ("summation", "mproduct") and len(node.args) == 4:
+            var_s = ast.unparse(node.args[1]).strip()
+            app = etree.Element(f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}{'summation' if fn_name == 'summation' else 'product'}")
+            lam = etree.SubElement(app, f"{_ML}lambda")
+            bv = etree.SubElement(lam, f"{_ML}boundVars")
+            d_lo = etree.SubElement(bv, f"{_ML}define")
+            d_lo.append(_ml_id(var_s, label="VARIABLE"))
+            d_lo.append(_ast_to_ml(node.args[2], defined_vars))
+            lam.append(_ast_to_ml(node.args[0], defined_vars | {var_s}))
+            ub = etree.SubElement(app, f"{_ML}upperBound")
+            ub.append(_ast_to_ml(node.args[3], defined_vars))
+            return app
 
+        mc_fn_name = {"log10": "log", "arccos": "acos", "arcsin": "asin", "arctan": "atan"}.get(fn_name, fn_name)
         app = etree.Element(f"{_ML}apply")
-        app.append(_ml_id(fn_name, label="FUNCTION", contextual=True))
+        app.append(_ml_id(mc_fn_name, label="FUNCTION", contextual=True))
         if len(node.args) == 1:
             app.append(_ast_to_ml(node.args[0], defined_vars))
         elif len(node.args) > 1:
@@ -485,7 +542,12 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         app = etree.Element(f"{_ML}apply")
         etree.SubElement(app, f"{_ML}indexer")
         app.append(_ast_to_ml(node.value, defined_vars))
-        app.append(_ast_to_ml(node.slice, defined_vars))
+        if isinstance(node.slice, ast.Tuple):
+            seq = etree.SubElement(app, f"{_ML}sequence")
+            for elt in node.slice.elts:
+                seq.append(_ast_to_ml(elt, defined_vars))
+        else:
+            app.append(_ast_to_ml(node.slice, defined_vars))
         return app
 
     if isinstance(node, ast.List):
@@ -753,12 +815,23 @@ def _build_header_footer_parts(
     pkg_bytes = _build_xaml_package(clean)
 
     reg_el = etree.SubElement(regs, f"{_WS}region")
-    reg_el.set("region-id", f"{tag_name}_0")
+    reg_el.set("region-id", "0")
     reg_el.set("top", "8.00")
     reg_el.set("left", "20.00")
     reg_el.set("width", "640.00")
+    reg_el.set("actualWidth", "640.00")
+    reg_el.set("actualHeight", "24.00")
     t_el = etree.SubElement(reg_el, f"{_WS}text")
     t_el.set("item-idref", rel_id)
+    fd = etree.SubElement(t_el, f"{{{XAML_NS}}}FlowDocument", nsmap={None: XAML_NS})
+    fd.set("FontFamily", "Tahoma")
+    fd.set("FontStyle", "Normal")
+    fd.set("FontWeight", "Normal")
+    fd.set("FontSize", "12")
+    fd.set("Foreground", "#FF000000")
+    fd.set("Background", "#00FFFFFF")
+    fd.set("TextAlignment", "Left")
+    fd.set(f"{{{XML_NS}}}lang", "en-us")
 
     rels_root = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
     rel = etree.SubElement(rels_root, f"{{{REL_NS}}}Relationship")
@@ -1103,35 +1176,118 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             etree.SubElement(area_el, f"{_WS}regions")
 
         elif region.kind == "plot":
+            import json as _json
+
+            p_w = max(width_px, 320.0)
+            p_h = 240.0
+            reg_el.set("width", f"{p_w:.2f}")
+            reg_el.set("height", f"{p_h:.2f}")
+            reg_el.set("actualWidth", f"{p_w:.2f}")
+            reg_el.set("actualHeight", f"{p_h:.2f}")
+
             plot_el = etree.SubElement(reg_el, f"{_WS}plot")
-            plot_el.set("plot-type", region.plot_type or "xy")
-            plot_el.set("plot-var", region.plot_var or "x")
-            if region.plot_var_y:
-                plot_el.set("plot-var-y", str(region.plot_var_y))
-            if region.x_min:
-                plot_el.set("x-min", str(region.x_min))
-            if region.x_max:
-                plot_el.set("x-max", str(region.x_max))
-            if region.y_min:
-                plot_el.set("y-min", str(region.y_min))
-            if region.y_max:
-                plot_el.set("y-max", str(region.y_max))
-            if region.log_x:
-                plot_el.set("log-x", "true")
-            if region.log_y:
-                plot_el.set("log-y", "true")
-            if region.x_unit:
-                plot_el.set("x-unit", str(region.x_unit))
-            if region.y_unit:
-                plot_el.set("y-unit", str(region.y_unit))
-            if region.z_unit:
-                plot_el.set("z-unit", str(region.z_unit))
-            pt = etree.SubElement(plot_el, f"{_WS}plotTitle")
-            pt.text = region.plot_title or "Plot"
-            for p_expr in region.plot_exprs:
-                if p_expr and p_expr.strip():
-                    pe = etree.SubElement(plot_el, f"{_WS}plotEquation")
-                    pe.append(_expr_to_ml(p_expr.strip(), defined_vars | {region.plot_var or "x", region.plot_var_y or "y"}))
+            plot_el.set("origin-positioning", "true")
+            plot_meta = _json.dumps(
+                {
+                    "plot_type": region.plot_type or "xy",
+                    "plot_title": region.plot_title or "Plot",
+                    "plot_var": region.plot_var or "x",
+                    "plot_var_y": region.plot_var_y or "",
+                    "x_min": str(region.x_min or ""),
+                    "x_max": str(region.x_max or ""),
+                    "y_min": str(region.y_min or ""),
+                    "y_max": str(region.y_max or ""),
+                    "log_x": bool(region.log_x),
+                    "log_y": bool(region.log_y),
+                    "x_unit": str(region.x_unit or ""),
+                    "y_unit": str(region.y_unit or ""),
+                    "z_unit": str(region.z_unit or ""),
+                    "plot_exprs": list(region.plot_exprs or []),
+                },
+                ensure_ascii=False,
+            )
+            plot_el.append(etree.Comment(f" openmath-plot: {plot_meta} "))
+
+            xy = etree.SubElement(plot_el, f"{_WS}xyPlot")
+            etree.SubElement(xy, f"{_WS}title")
+            etree.SubElement(xy, f"{_WS}legend")
+            traces_el = etree.SubElement(xy, f"{_WS}traces")
+            valid_exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()] or ["x"]
+            p_var = region.plot_var or "x"
+            for _ in valid_exprs[:4]:
+                tr_res_id = str(math_res_counter)
+                math_res_counter += 1
+                tr_el = etree.SubElement(traces_el, f"{_WS}trace")
+                tr_el.set("num-of-points", "200")
+                tr_el.set("resultRef", tr_res_id)
+                ts_el = etree.SubElement(tr_el, f"{_WS}traceStyle")
+                ts_el.set("color", "#FF00008B")
+                ts_el.set("symbol", "none")
+                ts_el.set("line-weight", "1")
+                ts_el.set("line-style", "Solid")
+                ts_el.text = "lines"
+                rd_tr = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
+                rd_tr.set("result-id", tr_res_id)
+                rd_tr.set("calculation-status", "Pending")
+            gs_el = etree.SubElement(xy, f"{_WS}graph-size")
+            gs_el.set("width", "230.4")
+            gs_el.set("height", "192.0")
+            axes_el = etree.SubElement(xy, f"{_WS}axes")
+
+            # X Axis (logarithmic axis requires strictly positive start/end in Mathcad Prime)
+            x_start_s = "1" if region.log_x else "-10"
+            x_end_s = "1000" if region.log_x else "10"
+            xa = etree.SubElement(axes_el, f"{_WS}xAxis", rank="1", start=x_start_s, end=x_end_s)
+            xa.set("legend-position", "PlotBoundaryBottom")
+            etree.SubElement(xa, f"{_WS}axisLine", position="origin", positionticmark="3", legendWidth="68.38")
+            xg = etree.SubElement(xa, f"{_WS}axisGrid")
+            etree.SubElement(xg, f"{_WS}gridFrequency").text = "11"
+            etree.SubElement(xg, f"{_WS}gridLabels", display="true")
+            etree.SubElement(xg, f"{_WS}gridLines")
+            etree.SubElement(xg, f"{_WS}tickMarks", display="true")
+            etree.SubElement(xa, f"{_WS}axisLabel")
+            etree.SubElement(xa, f"{_WS}markers")
+            x_peqs = etree.SubElement(xa, f"{_WS}plotEquations")
+            x_peq = etree.SubElement(x_peqs, f"{_WS}plotEquation")
+            x_m1 = etree.SubElement(x_peq, f"{_WS}math")
+            x_m1.append(_ml_id(p_var, label="VARIABLE"))
+            x_m2 = etree.SubElement(x_peq, f"{_WS}math")
+            etree.SubElement(x_m2, f"{_ML}placeholder")
+            x_dom = etree.SubElement(xa, f"{_WS}xyDomain")
+            x_dom.set("scale-type", "logarithmic" if region.log_x else "linear")
+            x_dom.set("auto-scale", "true")
+            x_sv = etree.SubElement(x_dom, f"{_WS}startValue")
+            etree.SubElement(x_sv, f"{_ML}placeholder")
+            x_ev = etree.SubElement(x_dom, f"{_WS}endValue")
+            etree.SubElement(x_ev, f"{_ML}placeholder")
+
+            # Y Axis (logarithmic axis requires strictly positive start/end in Mathcad Prime)
+            y_start_s = "1" if region.log_y else "-10"
+            y_end_s = "1000" if region.log_y else "10"
+            ya = etree.SubElement(axes_el, f"{_WS}yAxis", rank="1", start=y_start_s, end=y_end_s)
+            ya.set("legend-position", "PlotBoundaryRight")
+            etree.SubElement(ya, f"{_WS}axisLine", position="origin", positionticmark="5", legendWidth="68.38")
+            yg = etree.SubElement(ya, f"{_WS}axisGrid")
+            etree.SubElement(yg, f"{_WS}gridFrequency").text = "11"
+            etree.SubElement(yg, f"{_WS}gridLabels", display="true")
+            etree.SubElement(yg, f"{_WS}gridLines")
+            etree.SubElement(yg, f"{_WS}tickMarks", display="true")
+            etree.SubElement(ya, f"{_WS}axisLabel")
+            etree.SubElement(ya, f"{_WS}markers")
+            y_peqs = etree.SubElement(ya, f"{_WS}plotEquations")
+            for p_expr in valid_exprs[:4]:
+                y_peq = etree.SubElement(y_peqs, f"{_WS}plotEquation")
+                y_m1 = etree.SubElement(y_peq, f"{_WS}math")
+                y_m1.append(_expr_to_ml(p_expr, defined_vars | {p_var, region.plot_var_y or "y"}))
+                y_m2 = etree.SubElement(y_peq, f"{_WS}math")
+                etree.SubElement(y_m2, f"{_ML}placeholder")
+            y_dom = etree.SubElement(ya, f"{_WS}xyDomain")
+            y_dom.set("scale-type", "logarithmic" if region.log_y else "linear")
+            y_dom.set("auto-scale", "true")
+            y_sv = etree.SubElement(y_dom, f"{_WS}startValue")
+            etree.SubElement(y_sv, f"{_ML}placeholder")
+            y_ev = etree.SubElement(y_dom, f"{_WS}endValue")
+            etree.SubElement(y_ev, f"{_ML}placeholder")
 
         else:
             # Render text, table, python script descriptions as valid FlowDocument text regions

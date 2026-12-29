@@ -150,6 +150,8 @@
         <xs:element ref="placeholder"/>
         <xs:element ref="transpose"/>
         <xs:element ref="integral"/>
+        <xs:element ref="summation"/>
+        <xs:element ref="product"/>
         <xs:element ref="factorial"/>
         <xs:element ref="matcol"/>
         <xs:element ref="matrow"/>
@@ -389,6 +391,8 @@
     <xs:anyAttribute processContents="lax"/>
   </xs:complexType>
   <xs:element name="factorial" type="OperatorTokenType"/>
+  <xs:element name="summation" type="OperatorTokenType"/>
+  <xs:element name="product" type="OperatorTokenType"/>
   <xs:element name="matrow" type="OperatorTokenType"/>
   <xs:element name="crossProduct" type="OperatorTokenType"/>
   <xs:element name="not" type="OperatorTokenType"/>

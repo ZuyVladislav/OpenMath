@@ -504,20 +504,27 @@ def _parse_ml_node(el: etree._Element | None) -> str:
             lam = args[0]
             var_s = ""
             body_s = ""
+            lo_s, hi_s = "", ""
             if localname(lam.tag) == "lambda":
                 lch = list(lam)
                 if len(lch) >= 2:
-                    var_s = _parse_ml_node(lch[0]).strip()
+                    bv = lch[0]
+                    if localname(bv.tag) == "boundVars" and len(bv) == 1 and localname(bv[0].tag) == "define":
+                        dch = list(bv[0])
+                        if len(dch) >= 2:
+                            var_s = _parse_ml_node(dch[0]).strip()
+                            lo_s = _parse_ml_node(dch[1]).strip()
+                    if not var_s:
+                        var_s = _parse_ml_node(bv).strip()
                     body_s = _parse_ml_node(lch[1]).strip()
             else:
                 body_s = _parse_ml_node(lam).strip()
-            lo_s, hi_s = "", ""
             for extra in args[1:]:
                 et = localname(extra.tag)
                 if et == "lowerBound":
-                    lo_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+                    lo_s = _parse_ml_node(extra[0]).strip() if len(extra) else lo_s
                 elif et == "upperBound":
-                    hi_s = _parse_ml_node(extra[0]).strip() if len(extra) else ""
+                    hi_s = _parse_ml_node(extra[0]).strip() if len(extra) else hi_s
             fn_kw = "summation" if op_tag == "summation" else "mproduct"
             if not var_s:
                 return f"sum_vec({body_s})" if op_tag == "summation" else f"prod_vec({body_s})"
@@ -1721,12 +1728,29 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
             # 2D/3D Plot region (<ws:plot>)
             plot_els = reg_el.xpath("./*[local-name()='plot']")
             if plot_els:
+                import json as _json
+
                 p_el = plot_els[0]
+                p_meta: dict[str, Any] = {}
+                for c_node in p_el:
+                    if isinstance(c_node, etree._Comment):
+                        ct = (c_node.text or "").strip()
+                        if ct.startswith("openmath-plot:"):
+                            try:
+                                parsed_pm = _json.loads(ct.split("openmath-plot:", 1)[1].strip())
+                                if isinstance(parsed_pm, dict):
+                                    p_meta = parsed_pm
+                            except Exception:
+                                pass
                 title_els = p_el.xpath(".//*[local-name()='plotTitle']//text()")
-                ptitle = "".join(title_els).strip() or "XY Plot"
-                eq_els = p_el.xpath(".//*[local-name()='plotEquation']/*")
-                p_exprs = [_parse_ml_node(e) for e in eq_els if _parse_ml_node(e)] or ["x"]
-                p_type_raw = (p_el.get("plot-type") or "xy").strip().lower()
+                ptitle = str(p_meta.get("plot_title") or "".join(title_els).strip() or "XY Plot")
+                if p_meta.get("plot_exprs"):
+                    p_exprs = [str(e) for e in p_meta["plot_exprs"] if str(e).strip()] or ["x"]
+                else:
+                    y_eq_els = p_el.xpath(".//*[local-name()='yAxis']//*[local-name()='plotEquation']/*[local-name()='math']/*")
+                    eq_els = y_eq_els or p_el.xpath(".//*[local-name()='plotEquation']/*")
+                    p_exprs = [_parse_ml_node(e) for e in eq_els if _parse_ml_node(e)] or ["x"]
+                p_type_raw = str(p_meta.get("plot_type") or p_el.get("plot-type") or "xy").strip().lower()
                 p_type = (
                     p_type_raw
                     if p_type_raw in ("xy", "contour", "surface3d", "quiver", "polar", "histogram", "truss2d", "tornado", "mesh2d", "truss3d")
@@ -1743,17 +1767,17 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         plot_type=p_type,
                         plot_title=ptitle,
                         plot_exprs=p_exprs[:4],
-                        plot_var=(p_el.get("plot-var") or "x").strip() or "x",
-                        plot_var_y=(p_el.get("plot-var-y") or "y").strip() or "y",
-                        x_min=(p_el.get("x-min") or "0").strip(),
-                        x_max=(p_el.get("x-max") or "10").strip(),
-                        y_min=(p_el.get("y-min") or "-3").strip(),
-                        y_max=(p_el.get("y-max") or "3").strip(),
-                        x_unit=(p_el.get("x-unit") or "").strip(),
-                        y_unit=(p_el.get("y-unit") or "").strip(),
-                        z_unit=(p_el.get("z-unit") or "").strip(),
-                        log_x=(p_el.get("log-x") or "").strip().lower() in ("true", "1"),
-                        log_y=(p_el.get("log-y") or "").strip().lower() in ("true", "1"),
+                        plot_var=(str(p_meta.get("plot_var") or p_el.get("plot-var") or "x")).strip() or "x",
+                        plot_var_y=(str(p_meta.get("plot_var_y") or p_el.get("plot-var-y") or "y")).strip() or "y",
+                        x_min=(str(p_meta.get("x_min") if "x_min" in p_meta else (p_el.get("x-min") or "0"))).strip(),
+                        x_max=(str(p_meta.get("x_max") if "x_max" in p_meta else (p_el.get("x-max") or "10"))).strip(),
+                        y_min=(str(p_meta.get("y_min") if "y_min" in p_meta else (p_el.get("y-min") or "-3"))).strip(),
+                        y_max=(str(p_meta.get("y_max") if "y_max" in p_meta else (p_el.get("y-max") or "3"))).strip(),
+                        x_unit=(str(p_meta.get("x_unit") if "x_unit" in p_meta else (p_el.get("x-unit") or ""))).strip(),
+                        y_unit=(str(p_meta.get("y_unit") if "y_unit" in p_meta else (p_el.get("y-unit") or ""))).strip(),
+                        z_unit=(str(p_meta.get("z_unit") if "z_unit" in p_meta else (p_el.get("z-unit") or ""))).strip(),
+                        log_x=bool(p_meta["log_x"]) if "log_x" in p_meta else ((p_el.get("log-x") or "").strip().lower() in ("true", "1")),
+                        log_y=bool(p_meta["log_y"]) if "log_y" in p_meta else ((p_el.get("log-y") or "").strip().lower() in ("true", "1")),
                     )
                 )
                 continue
