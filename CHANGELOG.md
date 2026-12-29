@@ -5,6 +5,19 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.8.0] - 2026-12-29
+
+### Added
+
+- **Protect Area Cryptography (AES-256-GCM + PBKDF2-HMAC-SHA256, 200k iterations, `PR #233`):** new `openmath/area_crypto.py`, REST endpoints `POST /api/area/lock` and `POST /api/area/unlock` (HTTP 403 on wrong password), full `.omath` and XSD-valid `.mcdx` round-trip, Mathcad 15 `<confidentialArea>` metadata extraction, and native Win11 Fluent lock/unlock controls on `AreaRegionCard` in Studio UI v6.
+- **Stateful Live Session API + WebSocket/SSE + 7 MCP Tools (`PR #234`):** thread-safe `openmath/sessions.py` registry with undo/redo stacks (50 steps), REST `/api/sessions/*` CRUD, Server-Sent Events (`GET /api/sessions/{id}/events`), bidirectional WebSocket (`WS /api/sessions/{id}/ws`), automatic Studio UI live synchronization via `?session=<id>`, and 7 new MCP tools (`session_create`, `session_list`, `session_get`, `session_upsert_region`, `session_delete_region`, `session_evaluate`, `session_delete` — 25 MCP tools total).
+- **Clean-Room Thermodynamic & EFI Compatibility (`openmath/engine/extensions_compat.py`, `PR #233`):** public NIST Chemistry WebBook / ASHRAE 34 refrigerant reference constants (`name_i`, `μ_i`, `T_tp_i`, `T_nb_i`, `T_c_i`, `p_c_i`, `ρ_c_i`, `z_c_i`, `acf_i`, `dip_i`, `R_i`, `x_kg`, `x_mol`, `rfp_set_fluids`) and pure math/string EFI helpers with zero third-party DLLs.
+
+### Fixed
+
+- **167/167 Prime 10 `.xmcd -> .mcdx` Converter Parity (`PR #232`):** eliminated all `Open returned null` failures caused by empty `<ml:sequence/>` in `<solveblock>`, added native `odesolve`/`pdesolve` solve modes, top-level relational constraint splitting (preserving nested `=` inside `solve(...)`), and exact rational fractional unit powers (`m^(2/3)`) across Pint formatting, parsing, and `<u:unitMonomial>` export (`167/167` opened, `879/879 = 100.00%` deterministic values `<= 1e-6`, `EX40 40/40`, `VB250 250/250`).
+- **Real-World 1,923-Sheet Corpus Parity & Speed (`PR #233`):** native Mathcad cubic spline coefficient vectors `[type, 3, 1, S''(x_0), ...]` in `cspline`/`lspline`/`pspline` + `interp`, deterministic complex root ordering in `polyroots`, Mathcad 15 `Given...Find` positioning at `solver_region` coordinates, complex residual handling in `solver.py`, additive 2-eval Simpson cumulative-integral fast-path in range loops, and pure lexical memoization for scalar user functions (`10-15x` speedup; `xmcd_expanded_853` reached `97.26%`, aggregate `ALL_1923` reached `96.39%` with `1,150` exact-100% files and `0` timeouts).
+
 ## [0.7.10] - 2026-12-29
 
 ### Added
