@@ -1,6 +1,6 @@
 """OpenMath — Open Source engineering calculation notebook compatible with .mcdx."""
 
-__version__ = "0.7.9"
+__version__ = "0.7.10"
 
 from openmath.batch import batch_variants
 from openmath.engine.evaluator import evaluate_worksheet

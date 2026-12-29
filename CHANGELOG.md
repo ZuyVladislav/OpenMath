@@ -5,6 +5,20 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.7.10] - 2026-12-29
+
+### Added
+
+- **BVP Shooting Solvers (`sbval`, `bvalfit`):** Mathcad-compatible single-point and two-point shooting boundary-value ODE solvers (`DOP853`/`Radau` + `root`/`least_squares`) with Pint physical unit support (`<= 1e-6` vs closed-form analytical solutions).
+- **2D PDE Solvers (`pdesolve_poisson_2d`, `pdesolve_heat_2d`, `pdesolve_2d`):** sparse LU elliptic Poisson/Laplace solver with Dirichlet/Neumann BCs and sparse MOL+BDF 2D transient heat conduction solver with Pint units (`< 0.3%` / `< 0.5%` vs analytical Fourier series).
+- **Quadratic 8-Node (Q8) 2D Elasticity & Thermal FEM:** added `fem_rect_mesh_q8`, `fem_nafems_le1_mesh_q8`, `fem_plane_stress_q8` (3x3 Gauss integration, curved quadratic-edge normal pressure, superconvergent 2x2 Barlow nodal stress recovery), and `fem_thermal_2d_q8` (Robin convection), verified against NAFEMS LE1 (`0.225%`), Timoshenko cantilever beam (`0.286%` deflection, `0.000%` bending stress), and NAFEMS T4 (`0.154%`).
+- **Stiff ODE & Solve Block Enhancements:** added `stiffb`/`Stiffb`/`stiffr`/`Stiffr` aliases, per-component heterogeneous Pint unit propagation in `ode_solve_ivp`/`radau`/`bdf`/`Odesolve`, full `Minerr` solve-block mode (`trf` nonlinear least squares + Powell fallback), and improved unit-normalized feasibility checks in constrained `Minimize`/`Maximize`.
+
+### Fixed
+
+- **Native Mathcad Prime 10 `.mcdx` Export Parity (`PR #228`):** integer `region-id` + `<FlowDocument>` in `header.xml`, native `<plot><xyPlot>` with `scale-type="logarithmic"` and positive log bounds (plus lossless reader round-trip), Prime 10 constant/unit mapping (`pi -> π`, `g -> gm`, `rpm -> 1/min`), native `<ml:integral>/<ml:summation>/<ml:product>` `boundVars`, and arbitrary fractional/negative Unicode superscript unit parsing (`MPa·m⁰⋅⁵`). Verified 40/40 built-in examples (371/371 formulas `<= 1e-6`) and 250/250 Verification Book sheets (172/172 standard formulas `<= 1e-6`, `0` mismatches).
+- **Real-World `.mcdx`/`.xmcd` Corpus Parity (`PR #229`):** zero-magnitude Pint Quantity absorption in trig/exp/pow/Add/Sub, `%` / `0.01` numeric `unitOverride` scaling, inline math inside Mathcad 15 `<text><p><region><math>`, `<confidentialArea>` and `<ml:limit>` parsing, 2D range-indexed `program_target` with dynamic `ORIGIN`, complex matrix `det`/`inv`/`lsolve`, relative small-step `mrange`, `Angstrom`/`pci`/`kci` units and `μ_0`/`ε_0`/`c_0` constants, parametric Solve Block argument guesses, and TRF least squares for overdetermined equality systems (`1 923` real worksheets, `0` timeouts, `95.92%` clean / `96.29%` on expanded `.xmcd`).
+
 ## [0.7.9] - 2026-12-29
 
 ### Added
