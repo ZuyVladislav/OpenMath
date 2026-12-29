@@ -108,6 +108,13 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         "audit_worksheet",
         "verify_benchmarks",
         "run_sheet_tests",
+        "session_create",
+        "session_list",
+        "session_get",
+        "session_upsert_region",
+        "session_delete_region",
+        "session_evaluate",
+        "session_delete",
     }
 
     # math_open_mcdx on real io.mcdx
