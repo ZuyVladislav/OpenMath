@@ -299,7 +299,8 @@
             "plot",
             "solve",
             "program",
-            "area"
+            "area",
+            "control"
           ],
           "title": "Kind",
           "type": "string"
@@ -661,6 +662,64 @@
           "default": 0,
           "title": "Area Protected Count",
           "type": "integer"
+        },
+        "control_type": {
+          "default": "slider",
+          "enum": [
+            "slider",
+            "checkbox",
+            "combobox",
+            "button",
+            "textbox"
+          ],
+          "title": "Control Type",
+          "type": "string"
+        },
+        "control_var": {
+          "default": "x_ctrl",
+          "title": "Control Var",
+          "type": "string"
+        },
+        "control_label": {
+          "default": "",
+          "title": "Control Label",
+          "type": "string"
+        },
+        "control_value": {
+          "default": 0,
+          "title": "Control Value"
+        },
+        "control_unit": {
+          "default": "",
+          "title": "Control Unit",
+          "type": "string"
+        },
+        "control_min": {
+          "default": 0.0,
+          "title": "Control Min",
+          "type": "number"
+        },
+        "control_max": {
+          "default": 100.0,
+          "title": "Control Max",
+          "type": "number"
+        },
+        "control_step": {
+          "default": 1.0,
+          "title": "Control Step",
+          "type": "number"
+        },
+        "control_options": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Control Options",
+          "type": "array"
+        },
+        "control_script": {
+          "default": "",
+          "title": "Control Script",
+          "type": "string"
         },
         "solve_mode": {
           "default": "find",

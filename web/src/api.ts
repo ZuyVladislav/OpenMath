@@ -118,6 +118,25 @@ export async function pushLiveSessionWorksheet(sessionId: string, worksheet: Wor
   });
 }
 
+export async function triggerWorksheetControl(
+  worksheet: Worksheet,
+  regionId: string,
+  action: "change" | "click" | "reset" = "change",
+  value?: string | number | boolean,
+): Promise<Worksheet> {
+  const res = await fetch(`${API_BASE}/api/controls/trigger`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      worksheet,
+      region_id: regionId,
+      action,
+      value,
+    }),
+  });
+  return handleJson<Worksheet>(res);
+}
+
 export async function exportExcelComponentXlsx(
   rows: Array<Array<string | number>>,
   headers: string[] = [],

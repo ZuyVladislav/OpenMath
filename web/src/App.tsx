@@ -98,6 +98,7 @@ import {
   listExamples,
   loadExample,
   lockWorksheetArea,
+  triggerWorksheetControl,
   unlockWorksheetArea,
   type ExportFormat,
 } from "./api";
@@ -268,6 +269,16 @@ function makeBlankRegion(kind: RegionKind, y: number, page: number, presetExpr?:
     area_title: "Вспомогательные выкладки (ГОСТ / расчёт)",
     area_collapsed: false,
     area_height_mm: 65,
+    control_type: "slider",
+    control_var: "F_ctrl",
+    control_label: "Нагрузка F",
+    control_value: 25,
+    control_unit: "kN",
+    control_min: 0,
+    control_max: 100,
+    control_step: 5,
+    control_options: ["С245", "С255", "С345"],
+    control_script: "",
     solve_mode: "find",
     guesses: { x: "1" },
     constraints: ["x^2 = 9"],
@@ -3948,7 +3959,7 @@ export const App: React.FC = () => {
                       <span>{t("ctrl.diff")}</span>
                     </button>
                   </div>
-                  <div className="om-rstack om-rstack-2">
+                  <div className="om-rstack om-rstack-3">
                     <button
                       type="button"
                       className={`om-rbtn-sm ${snapshotBaseline ? "om-tool-active" : ""}`}
@@ -3959,6 +3970,19 @@ export const App: React.FC = () => {
                           ? `${t("ctrl.snapshot")} (${snapshotBaseline.savedAt})`
                           : t("ctrl.snapshot")}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="om-rbtn-sm"
+                      data-testid="ribbon-add-control"
+                      title="Вставить интерактивный контрол на лист (Slider / Checkbox / ComboBox / Button / TextBox)"
+                      onClick={() => {
+                        addRegion("control");
+                        showToast("Добавлен интерактивный контрол");
+                      }}
+                    >
+                      <SlidersHorizontal size={13} />
+                      <span>{lang === "ru" ? "Контрол" : "Control"}</span>
                     </button>
                     {snapshotBaseline && (
                       <button
@@ -5302,6 +5326,15 @@ export const App: React.FC = () => {
               : await unlockWorksheetArea(worksheet, areaId, password);
             commitWorksheet(() => nextWs, true);
             showToast(shouldLock ? "Область защищена (AES-256-GCM)" : "Область разблокирована");
+          }}
+          onTriggerControl={(regionId, action, value) => {
+            void triggerWorksheetControl(worksheet, regionId, action, value)
+              .then((nextWs) => {
+                commitWorksheet(() => nextWs, false);
+              })
+              .catch((err) => {
+                showToast(err instanceof Error ? err.message : "Ошибка скрипта контрола");
+              });
           }}
         />
         {showVariables && !reportMode && (

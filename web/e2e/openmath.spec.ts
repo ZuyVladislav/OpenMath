@@ -3877,4 +3877,36 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedHttp).toEqual([]);
   });
+
+  test("W54: Interactive Control (Slider/ComboBox/Button) & live ExcelComponent on A4 sheet", async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/", { waitUntil: "networkidle" });
+
+    // 1. Insert Interactive Control from Document tab
+    await openTab(page, "Документ");
+    const addCtrlBtn = page.getByTestId("ribbon-add-control");
+    await expect(addCtrlBtn).toBeVisible();
+    await addCtrlBtn.click();
+    const ctrlCard = page.getByTestId("control-region-card").first();
+    await expect(ctrlCard).toBeVisible();
+    await expect(ctrlCard.getByTestId("control-binding-badge")).toContainText("F_ctrl");
+
+    // 2. Insert live ExcelComponent from Matrices tab and verify evaluated output
+    await openTab(page, "Матрицы и таблицы");
+    const addXlBtn = page.getByTestId("ribbon-add-excel-component");
+    await expect(addXlBtn).toBeVisible();
+    await addXlBtn.click();
+    const xlTable = page.locator('table[data-excel-component="true"]').first();
+    await expect(xlTable).toBeVisible({ timeout: 10_000 });
+    // Evaluated formula `=B1*B2` (10 * 1.25 = 12.5) must render cleanly
+    await expect(xlTable.locator('input[data-formula="true"]').first()).toHaveValue("12.5", {
+      timeout: 10_000,
+    });
+
+    expect(consoleErrors).toEqual([]);
+  });
 });

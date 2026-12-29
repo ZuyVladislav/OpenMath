@@ -3136,6 +3136,25 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
             region.result = EvalResult(ok=True, display_value=region.area_title or "Area")
             continue
 
+        if region.kind == "control":
+            try:
+                from openmath.engine.controls import resolve_control_binding
+
+                c_var, c_bound, c_disp, c_unit = resolve_control_binding(region)
+                if c_var:
+                    env[c_var] = c_bound
+                    defined_vars.add(c_var)
+                out_val = c_bound.magnitude if isinstance(c_bound, pint.Quantity) else c_bound
+                region.result = EvalResult(
+                    ok=True,
+                    value=out_val,
+                    display_value=c_disp,
+                    unit=c_unit,
+                )
+            except Exception as exc:
+                region.result = EvalResult(ok=False, error=str(exc))
+            continue
+
         if region.kind == "table":
             try:
                 computed_grid_rows: list[list[Any]] | None = None

@@ -1310,6 +1310,34 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                     )
                             except Exception:
                                 restored_table = None
+                        elif ct.startswith("openmath-control:"):
+                            import json as _json
+
+                            try:
+                                cm = _json.loads(ct.split("openmath-control:", 1)[1].strip())
+                                if isinstance(cm, dict):
+                                    c_type_raw = str(cm.get("control_type") or "slider")
+                                    c_type = c_type_raw if c_type_raw in ("slider", "checkbox", "combobox", "button", "textbox") else "slider"
+                                    restored_table = Region(
+                                        id=f"r{rid_attr}",
+                                        kind="control",
+                                        page=page_num,
+                                        x=x_mm,
+                                        y=y_mm,
+                                        width=max(w_mm, 110.0),
+                                        control_type=c_type,  # type: ignore[arg-type]
+                                        control_var=str(cm.get("control_var") or "x_ctrl"),
+                                        control_label=str(cm.get("control_label") or ""),
+                                        control_value=cm.get("control_value", 0),
+                                        control_unit=str(cm.get("control_unit") or ""),
+                                        control_min=float(cm.get("control_min", 0.0)),
+                                        control_max=float(cm.get("control_max", 100.0)),
+                                        control_step=float(cm.get("control_step", 1.0)),
+                                        control_options=[str(o) for o in (cm.get("control_options") or [])],
+                                        control_script=str(cm.get("control_script") or ""),
+                                    )
+                            except Exception:
+                                restored_table = None
                 if restored_table is not None:
                     regions.append(restored_table)
                     continue

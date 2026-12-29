@@ -97,7 +97,7 @@ export interface EvalResult {
   solved_variables?: Record<string, { value: number; display: string; unit: string }> | null;
 }
 
-export type RegionKind = "math" | "text" | "table" | "plot" | "solve" | "program" | "area";
+export type RegionKind = "math" | "text" | "table" | "plot" | "solve" | "program" | "area" | "control";
 
 export interface Region {
   id: string;
@@ -163,6 +163,17 @@ export interface Region {
   area_kdf_salt?: string;
   area_kdf_iterations?: number;
   area_protected_count?: number;
+
+  control_type?: "slider" | "checkbox" | "combobox" | "button" | "textbox";
+  control_var?: string;
+  control_label?: string;
+  control_value?: string | number | boolean;
+  control_unit?: string;
+  control_min?: number;
+  control_max?: number;
+  control_step?: number;
+  control_options?: string[];
+  control_script?: string;
 
   solve_mode: "find" | "minimize" | "maximize" | "minerr" | "odesolve" | "pdesolve";
   guesses: Record<string, string>;

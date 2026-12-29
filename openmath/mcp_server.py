@@ -505,6 +505,20 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["session_id"],
         },
     },
+    {
+        "name": "session_trigger_control",
+        "description": "Trigger an interactive worksheet Control (Slider/Checkbox/ComboBox/Button/TextBox) in a live session, execute its sandbox script, recalculate, and broadcast to Studio UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "region_id": {"type": "string"},
+                "action": {"type": "string", "enum": ["change", "click", "reset"], "default": "change"},
+                "value": {"description": "Optional new control value (number, boolean, or string)."},
+            },
+            "required": ["session_id", "region_id"],
+        },
+    },
 ]
 
 
@@ -944,6 +958,16 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "session_delete":
         deleted = DEFAULT_SESSION_MANAGER.delete_session(str(args["session_id"]))
         return {"ok": deleted, "session_id": str(args["session_id"]), "deleted": deleted}
+
+    if name == "session_trigger_control":
+        snap = DEFAULT_SESSION_MANAGER.trigger_control(
+            str(args["session_id"]),
+            str(args["region_id"]),
+            action=str(args.get("action") or "change"),
+            value=args.get("value"),
+            source="mcp",
+        )
+        return {"ok": True, "session": snap.model_dump(mode="json")}
 
     raise KeyError(f"Unknown tool: {name}")
 

@@ -1894,6 +1894,278 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
   );
 };
 
+interface ControlCardProps extends CardProps {
+  onTriggerControl?: (regionId: string, action: "change" | "click" | "reset", value?: string | number | boolean) => void;
+}
+
+export const ControlRegionCard: React.FC<ControlCardProps> = ({
+  region,
+  selected,
+  onChange,
+  onTriggerControl,
+}) => {
+  const ctype = region.control_type || "slider";
+  const cvar = region.control_var || "x_ctrl";
+  const clabel = region.control_label || cvar;
+  const cunit = region.control_unit || "";
+  const cmin = region.control_min ?? 0;
+  const cmax = region.control_max ?? 100;
+  const cstep = region.control_step ?? 1;
+  const cval = region.control_value ?? 0;
+  const opts = region.control_options && region.control_options.length > 0 ? region.control_options : ["С245", "С255", "С345"];
+
+  const emitChange = (nextVal: string | number | boolean, action: "change" | "click" | "reset" = "change") => {
+    if (onTriggerControl && (action === "click" || action === "reset" || Boolean(region.control_script?.trim()))) {
+      onTriggerControl(region.id, action, nextVal);
+    } else {
+      onChange({ ...region, control_value: nextVal });
+    }
+  };
+
+  return (
+    <div
+      className="om-control-card"
+      data-testid="control-region-card"
+      data-control-type={ctype}
+      onMouseDown={(e) => e.stopPropagation()}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "6px",
+        padding: "7px 10px",
+        borderRadius: "6px",
+        border: "1px solid #cbd5e1",
+        background: "#ffffff",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <span style={{ fontSize: "12px", fontWeight: 600, color: "#1e293b", minWidth: "70px" }}>
+          {clabel}
+        </span>
+
+        {ctype === "slider" && (
+          <>
+            <input
+              type="range"
+              data-testid="control-slider-input"
+              min={cmin}
+              max={cmax}
+              step={cstep}
+              value={Number(cval) || 0}
+              onChange={(e) => emitChange(Number(e.target.value), "change")}
+              style={{ flex: 1, minWidth: "120px", accentColor: "#2563eb" }}
+            />
+            <input
+              type="number"
+              className="om-mini-input"
+              style={{ width: "68px", textAlign: "right" }}
+              value={Number(cval) || 0}
+              step={cstep}
+              onChange={(e) => emitChange(Number(e.target.value), "change")}
+            />
+          </>
+        )}
+
+        {ctype === "checkbox" && (
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              data-testid="control-checkbox-input"
+              checked={Boolean(cval)}
+              onChange={(e) => emitChange(e.target.checked, "change")}
+            />
+            <span>{Boolean(cval) ? "Включено (1)" : "Выключено (0)"}</span>
+          </label>
+        )}
+
+        {ctype === "combobox" && (
+          <select
+            data-testid="control-combobox-input"
+            className="om-mini-input"
+            style={{ minWidth: "120px" }}
+            value={String(cval)}
+            onChange={(e) => emitChange(e.target.value, "change")}
+          >
+            {opts.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {ctype === "button" && (
+          <button
+            type="button"
+            data-testid="control-button-trigger"
+            className="om-mini-btn"
+            style={{
+              padding: "3px 10px",
+              borderRadius: "4px",
+              border: "1px solid #2563eb",
+              background: "#2563eb",
+              color: "#ffffff",
+              fontWeight: 500,
+              cursor: "pointer",
+            }}
+            onClick={() => emitChange(Number(cval) || 0, "click")}
+          >
+            {clabel} ({String(cval)})
+          </button>
+        )}
+
+        {ctype === "textbox" && (
+          <input
+            type="text"
+            data-testid="control-textbox-input"
+            className="om-mini-input"
+            style={{ flex: 1, minWidth: "120px" }}
+            value={String(cval ?? "")}
+            onChange={(e) => emitChange(e.target.value, "change")}
+          />
+        )}
+
+        <span
+          data-testid="control-binding-badge"
+          style={{
+            marginLeft: "auto",
+            fontSize: "11px",
+            fontFamily: "Cambria Math, Georgia, serif",
+            color: "#334155",
+            background: "#f1f5f9",
+            padding: "2px 6px",
+            borderRadius: "4px",
+          }}
+        >
+          {cvar} := {region.result?.display_value ?? String(cval)}
+          {cunit ? ` ${cunit}` : ""}
+        </span>
+      </div>
+
+      {selected && (
+        <div
+          className="om-region-inspector"
+          style={{ display: "flex", flexWrap: "wrap", gap: "6px", fontSize: "11px", borderTop: "1px solid #e2e8f0", paddingTop: "6px" }}
+        >
+          <label>
+            Тип:
+            <select
+              className="om-mini-input"
+              value={ctype}
+              onChange={(e) =>
+                onChange({
+                  ...region,
+                  control_type: e.target.value as Region["control_type"],
+                })
+              }
+            >
+              <option value="slider">Slider</option>
+              <option value="checkbox">Checkbox</option>
+              <option value="combobox">ComboBox</option>
+              <option value="button">Button</option>
+              <option value="textbox">TextBox</option>
+            </select>
+          </label>
+          <label>
+            Переменная:
+            <input
+              className="om-mini-input"
+              style={{ width: "74px" }}
+              value={cvar}
+              onChange={(e) => onChange({ ...region, control_var: e.target.value })}
+            />
+          </label>
+          <label>
+            Ед.:
+            <input
+              className="om-mini-input"
+              style={{ width: "48px" }}
+              value={cunit}
+              placeholder="kN"
+              onChange={(e) => onChange({ ...region, control_unit: e.target.value })}
+            />
+          </label>
+          <label>
+            Подпись:
+            <input
+              className="om-mini-input"
+              style={{ width: "96px" }}
+              value={region.control_label || ""}
+              onChange={(e) => onChange({ ...region, control_label: e.target.value })}
+            />
+          </label>
+          {ctype === "slider" && (
+            <>
+              <label>
+                Min:
+                <input
+                  type="number"
+                  className="om-mini-input"
+                  style={{ width: "52px" }}
+                  value={cmin}
+                  onChange={(e) => onChange({ ...region, control_min: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                Max:
+                <input
+                  type="number"
+                  className="om-mini-input"
+                  style={{ width: "52px" }}
+                  value={cmax}
+                  onChange={(e) => onChange({ ...region, control_max: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                Step:
+                <input
+                  type="number"
+                  className="om-mini-input"
+                  style={{ width: "48px" }}
+                  value={cstep}
+                  onChange={(e) => onChange({ ...region, control_step: Number(e.target.value) || 1 })}
+                />
+              </label>
+            </>
+          )}
+          {ctype === "combobox" && (
+            <label style={{ flex: 1 }}>
+              Варианты (через запятую):
+              <input
+                className="om-mini-input"
+                style={{ width: "160px" }}
+                value={opts.join(", ")}
+                onChange={(e) =>
+                  onChange({
+                    ...region,
+                    control_options: e.target.value
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+          )}
+          <label style={{ width: "100%", display: "flex", alignItems: "center", gap: "6px" }}>
+            <span>Скрипт (sandbox):</span>
+            <input
+              className="om-mini-input"
+              style={{ flex: 1, fontFamily: "monospace" }}
+              placeholder="например: value = clamp(value, min_val, max_val)"
+              value={region.control_script || ""}
+              onChange={(e) => onChange({ ...region, control_script: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+      {region.result && !region.result.ok && region.result.error && (
+        <div className="om-error-banner">{region.result.error}</div>
+      )}
+    </div>
+  );
+};
+
 export const SolveRegionCard: React.FC<CardProps> = ({ region, selected, onChange }) => {
   const guessesText = Object.entries(region.guesses)
     .map(([k, v]) => `${k} := ${v}`)

@@ -16,6 +16,7 @@ import { MathRegionCard, parseNumericDefinition } from "./MathRegionCard";
 import type { ContextMenuState } from "./ContextMenu";
 import {
   AreaRegionCard,
+  ControlRegionCard,
   PlotRegionCard,
   ProgramRegionCard,
   SolveRegionCard,
@@ -65,6 +66,7 @@ interface MathCanvasProps {
   onDeleteRegion: (id: string) => void;
   onFocusMathField: (mf: MathfieldElement | null) => void;
   onToggleAreaLock?: (areaId: string, password: string, lock: boolean) => Promise<void>;
+  onTriggerControl?: (regionId: string, action: "change" | "click" | "reset", value?: string | number | boolean) => void;
 }
 
 function estHeightPx(r: Region): number {
@@ -99,6 +101,7 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
   onDeleteRegion,
   onFocusMathField,
   onToggleAreaLock,
+  onTriggerControl,
 }) => {
   const ps = worksheet.page_settings;
   const pageWmm = ps.orientation === "landscape" ? 297 : 210;
@@ -908,6 +911,14 @@ export const MathCanvas: React.FC<MathCanvasProps> = ({
                         childCount={areaChildCount.get(region.id) ?? 0}
                         onChange={(u) => onUpdateRegion(u, true)}
                         onToggleAreaLock={onToggleAreaLock}
+                      />
+                    )}
+                    {region.kind === "control" && (
+                      <ControlRegionCard
+                        region={region}
+                        selected={isPrimarySelected}
+                        onChange={(u) => onUpdateRegion(u, false)}
+                        onTriggerControl={onTriggerControl}
                       />
                     )}
 

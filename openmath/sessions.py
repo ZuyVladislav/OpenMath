@@ -302,6 +302,38 @@ class SessionManager:
             self._broadcast(entry, "evaluated", {"source": source})
             return self._to_snapshot(entry)
 
+    def trigger_control(
+        self,
+        session_id: str,
+        region_id: str,
+        *,
+        action: str = "change",
+        value: Any = None,
+        source: str = "api",
+    ) -> SessionSnapshot:
+        from openmath.engine.controls import trigger_control as _trigger_control
+
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is None:
+                raise KeyError(f"Session '{session_id}' not found.")
+            ws_next = copy.deepcopy(entry.worksheet)
+            target = next((r for r in ws_next.regions if r.id == region_id), None)
+            if target is None:
+                raise KeyError(f"Region '{region_id}' not found in session '{session_id}'.")
+            _trigger_control(target, action=action, value=value)
+            self._push_undo(entry)
+            ws_eval = evaluate_worksheet(ws_next)
+            entry.worksheet = ws_eval
+            entry.version += 1
+            entry.updated_at = _utc_now_iso()
+            self._broadcast(
+                entry,
+                "control_triggered",
+                {"region_id": region_id, "action": action, "value": target.control_value, "source": source},
+            )
+            return self._to_snapshot(entry)
+
     def undo(self, session_id: str, *, evaluate: bool = True) -> SessionSnapshot:
         with self._lock:
             entry = self._sessions.get(session_id)

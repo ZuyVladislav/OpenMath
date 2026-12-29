@@ -2545,6 +2545,102 @@
         }
       }
     },
+    "/api/controls/trigger": {
+      "post": {
+        "summary": "Api Controls Trigger",
+        "operationId": "api_controls_trigger_api_controls_trigger_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlTriggerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/controls/{region_id}/trigger": {
+      "post": {
+        "summary": "Api Session Trigger Control",
+        "operationId": "api_session_trigger_control_api_sessions__session_id__controls__region_id__trigger_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Region Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionControlTriggerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions/{session_id}/evaluate": {
       "post": {
         "summary": "Api Session Evaluate",
@@ -4632,6 +4728,31 @@
         "type": "object",
         "title": "CadTemplateRequest"
       },
+      "ControlTriggerRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "region_id": {
+            "type": "string",
+            "title": "Region Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "default": "change"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet",
+          "region_id"
+        ],
+        "title": "ControlTriggerRequest"
+      },
       "DesignCheck": {
         "properties": {
           "id": {
@@ -5679,7 +5800,8 @@
               "plot",
               "solve",
               "program",
-              "area"
+              "area",
+              "control"
             ],
             "title": "Kind",
             "default": "math"
@@ -6039,6 +6161,64 @@
             "title": "Area Protected Count",
             "default": 0
           },
+          "control_type": {
+            "type": "string",
+            "enum": [
+              "slider",
+              "checkbox",
+              "combobox",
+              "button",
+              "textbox"
+            ],
+            "title": "Control Type",
+            "default": "slider"
+          },
+          "control_var": {
+            "type": "string",
+            "title": "Control Var",
+            "default": "x_ctrl"
+          },
+          "control_label": {
+            "type": "string",
+            "title": "Control Label",
+            "default": ""
+          },
+          "control_value": {
+            "title": "Control Value",
+            "default": 0
+          },
+          "control_unit": {
+            "type": "string",
+            "title": "Control Unit",
+            "default": ""
+          },
+          "control_min": {
+            "type": "number",
+            "title": "Control Min",
+            "default": 0.0
+          },
+          "control_max": {
+            "type": "number",
+            "title": "Control Max",
+            "default": 100.0
+          },
+          "control_step": {
+            "type": "number",
+            "title": "Control Step",
+            "default": 1.0
+          },
+          "control_options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Control Options"
+          },
+          "control_script": {
+            "type": "string",
+            "title": "Control Script",
+            "default": ""
+          },
           "solve_mode": {
             "type": "string",
             "enum": [
@@ -6203,6 +6383,20 @@
         },
         "type": "object",
         "title": "ScaffoldCreateRequest"
+      },
+      "SessionControlTriggerRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "default": "change"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "title": "SessionControlTriggerRequest"
       },
       "SessionCreateRequest": {
         "properties": {

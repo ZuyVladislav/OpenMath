@@ -66,7 +66,7 @@ class Region(BaseModel):
     """A single positioned 2D block on the worksheet canvas."""
 
     id: str
-    kind: Literal["math", "text", "table", "plot", "solve", "program", "area"] = "math"
+    kind: Literal["math", "text", "table", "plot", "solve", "program", "area", "control"] = "math"
     page: int = 1
     x: float = 25.0  # mm from left page edge
     y: float = 20.0  # mm from top page edge
@@ -138,6 +138,18 @@ class Region(BaseModel):
     area_kdf_salt: str = ""
     area_kdf_iterations: int = 200_000
     area_protected_count: int = 0
+
+    # Interactive Controls fields (Slider, Checkbox, ComboBox, Button, TextBox)
+    control_type: Literal["slider", "checkbox", "combobox", "button", "textbox"] = "slider"
+    control_var: str = "x_ctrl"
+    control_label: str = ""
+    control_value: Any = 0
+    control_unit: str = ""
+    control_min: float = 0.0
+    control_max: float = 100.0
+    control_step: float = 1.0
+    control_options: list[str] = Field(default_factory=list)
+    control_script: str = ""
 
     # Solve block fields (Given / Constraints / Find / Minimize)
     solve_mode: Literal["find", "minimize", "maximize", "minerr", "odesolve", "pdesolve"] = "find"
