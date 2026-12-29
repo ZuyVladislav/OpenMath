@@ -1083,7 +1083,14 @@ def _eval_calculus_calls(
             # Fast-path additive cumulative-integral cache inside range loops (Simpson 2-eval step):
             # skips interior probing & quad when integrating over consecutive monotone sub-intervals
             # int_a^{b_k} = int_a^{b_{k-1}} + int_{b_{k-1}}^{b_k}.
+            # Disabled whenever the integrand itself depends on an enclosing range loop variable
+            # (e.g. Fourier / Legendre / Chebyshev / Bessel projections `A[n] := integrate(f(x)*P(n,x), x, -pi, pi)`).
             cum_cache = env.get("_om_quad_cum_cache")
+            loop_vars = env.get("_om_quad_loop_vars")
+            if isinstance(cum_cache, dict) and loop_vars:
+                int_free_names = set(re.findall(r"[^\W\d_]\w*", integrand_src)) - {var_name}
+                if int_free_names & set(loop_vars):
+                    cum_cache = None
             cum_key: tuple[Any, ...] | None = None
             if isinstance(cum_cache, dict) and math.isfinite(a_num) and math.isfinite(b_num) and abs(b_num - a_num) < 1e12:
                 cum_key = (integrand_src, var_name, round(a_num, 12), str(x_unit or ""))
@@ -3824,6 +3831,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 rng1_dl = min(t0_rng1 + 4.0, active_dl1) if active_dl1 is not None else (t0_rng1 + 4.0)
                                 le["_om_int_deadline"] = rng1_dl
                                 le["_om_quad_cum_cache"] = {}
+                                le["_om_quad_loop_vars"] = {ivar}
                                 for r_idx1, iv in enumerate(rng):
                                     if time.monotonic() > rng1_dl:
                                         raise RuntimeError("1D range assignment exceeded time budget")
@@ -3978,6 +3986,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 rng2_dl = min(t0_rng2 + 4.0, active_dl2) if active_dl2 is not None else (t0_rng2 + 4.0)
                                 le2["_om_int_deadline"] = rng2_dl
                                 le2["_om_quad_cum_cache"] = {}
+                                le2["_om_quad_loop_vars"] = {v for v in (iv1, iv2) if v}
                                 r_cnt2 = 0
                                 gram_done = False
                                 # Separable 2D Gram-matrix fast path: M[i, j] := integrate(f(t, i) * g(t, j), t, a, b)
@@ -4257,10 +4266,41 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     local_e["__vectorize_mode__"] = True
                                 for pname, aval in zip(pnames, call_args):
                                     local_e[pname] = aval
-                                if compiled_tree is not None and not is_calc:
-                                    res_v = _eval_parsed_ast(compiled_tree, local_e, local_v)
-                                else:
-                                    res_v = _eval_ast_expr(pre_b, local_e, local_v)
+                                try:
+                                    if compiled_tree is not None and not is_calc:
+                                        res_v = _eval_parsed_ast(compiled_tree, local_e, local_v)
+                                    else:
+                                        res_v = _eval_ast_expr(pre_b, local_e, local_v)
+                                except Exception:
+                                    # Elementwise fallback when a scalar calculus/root user function is called on a 1D vector (e.g. `E_f(T1)`).
+                                    if (
+                                        len(pnames) == 1
+                                        and is_calc
+                                        and (
+                                            isinstance(call_args[0], np.ndarray)
+                                            or (isinstance(call_args[0], pint.Quantity) and isinstance(call_args[0].magnitude, np.ndarray))
+                                        )
+                                    ):
+                                        arg0 = call_args[0]
+                                        a_u = arg0.units if isinstance(arg0, pint.Quantity) else None
+                                        a_raw = np.asarray(arg0.magnitude if isinstance(arg0, pint.Quantity) else arg0).ravel()
+                                        if 1 <= a_raw.size <= 500:
+                                            elems_v: list[Any] = []
+                                            out_u = None
+                                            for el_x in a_raw:
+                                                el_in = get_ureg().Quantity(float(el_x), a_u) if a_u is not None else float(el_x)
+                                                le_el = dict(base_env)
+                                                le_el[pnames[0]] = el_in
+                                                ev_el = _eval_ast_expr(pre_b, le_el, local_v)
+                                                if isinstance(ev_el, pint.Quantity):
+                                                    if out_u is None:
+                                                        out_u = ev_el.units
+                                                    elems_v.append(float(ev_el.to(out_u).magnitude))
+                                                else:
+                                                    elems_v.append(float(ev_el))
+                                            arr_out = np.array(elems_v, dtype=float)
+                                            return get_ureg().Quantity(arr_out, out_u) if out_u is not None else arr_out
+                                    raise
                                 if mkey is not None and (
                                     isinstance(res_v, (int, float, complex, str, bool, np.number))
                                     or (isinstance(res_v, pint.Quantity) and isinstance(res_v.magnitude, (int, float, complex, np.number)))
