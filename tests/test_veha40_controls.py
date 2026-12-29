@@ -73,7 +73,7 @@ def test_all_five_controls_evaluate_fast_with_units_and_mcdx_roundtrip(tmp_path:
     assert m_r.result is not None and m_r.result.ok
     # 40 kN * 5 m / 4 * 1.1 * 1.2 = 66 kN*m
     assert math.isclose(float(m_r.result.value), 66.0, rel_tol=1e-6)
-    assert m_r.result.unit == "kN·m"
+    assert (m_r.result.unit or "").replace("⋅", "·") == "kN·m"
 
     # Reactive re-evaluation budget check (warm call must be < 16 ms)
     t1 = time.perf_counter()

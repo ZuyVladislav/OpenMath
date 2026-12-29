@@ -3896,7 +3896,7 @@ test.describe("OpenMath 2D WYSIWYG E2E", () => {
     await expect(ctrlCard.getByTestId("control-binding-badge")).toContainText("F_ctrl");
 
     // 2. Insert live ExcelComponent from Matrices tab and verify evaluated output
-    await openTab(page, "Матрицы");
+    await openTab(page, "Матрицы и таблицы");
     const addXlBtn = page.getByTestId("ribbon-add-excel-component");
     await expect(addXlBtn).toBeVisible();
     await addXlBtn.click();
