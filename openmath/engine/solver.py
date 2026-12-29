@@ -164,7 +164,7 @@ def execute_solve_block(
         probe_types = [_eval_constraint_residual(c, eval_expr, probe_env)[0] for c in expanded_constraints]
         has_ineq = any(t == "ineq" for t in probe_types)
 
-        if not has_ineq and len(expanded_constraints) == len(targets):
+        if not has_ineq and len(expanded_constraints) >= len(targets):
             t_start_sb = time.monotonic()
             sb_budget_sec = 4.0
 
@@ -189,10 +189,27 @@ def execute_solve_block(
                 tol_ok = max(1e-3, 1e-5 * init_norm)
                 tol_accept = max(1e-2, 1e-4 * init_norm)
 
-                sol = optimize.root(_res_vec, x0_arr, method="hybr", tol=1e-7, options={"maxfev": 150})
-                sol_msg = str(sol.message)
-                best_x = sol.x if np.all(np.isfinite(sol.x)) else x0_arr
-                best_norm = float(np.linalg.norm(_res_vec(best_x)))
+                if len(expanded_constraints) == len(targets):
+                    sol = optimize.root(_res_vec, x0_arr, method="hybr", tol=1e-7, options={"maxfev": 150})
+                    sol_msg = str(sol.message)
+                    best_x = sol.x if np.all(np.isfinite(sol.x)) else x0_arr
+                    best_norm = float(np.linalg.norm(_res_vec(best_x)))
+                else:
+                    # Overdetermined equality system (M > N, e.g. Markov chains with normalization):
+                    # Trust-Region Reflective nonlinear least-squares (`trf`) handles rank-deficient/redundant eqs cleanly.
+                    sol_ov = optimize.least_squares(
+                        _res_vec,
+                        x0_arr,
+                        method="trf",
+                        xtol=1e-10,
+                        ftol=1e-10,
+                        gtol=1e-10,
+                        x_scale="jac",
+                        max_nfev=300,
+                    )
+                    sol_msg = str(sol_ov.message)
+                    best_x = sol_ov.x if np.all(np.isfinite(sol_ov.x)) else x0_arr
+                    best_norm = float(np.linalg.norm(_res_vec(best_x)))
                 if best_norm > tol_ok:
                     sol_ls = optimize.least_squares(
                         _res_vec,

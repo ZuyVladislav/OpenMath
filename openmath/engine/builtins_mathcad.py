@@ -90,7 +90,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             step = sec_val - s_val
         else:
             step = 1.0 if e_val >= s_val else -1.0
-        if abs(step) < 1e-15:
+        scale_ref = max(abs(s_val), abs(e_val), 1e-300)
+        if step == 0.0 or (abs(e_val - s_val) > 0.0 and abs(step) < 1e-15 * scale_ref):
             arr = np.array([s_val], dtype=float)
         else:
             n_steps = int(math.floor((e_val - s_val) / step + 1e-9)) + 1
@@ -178,7 +179,11 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         rawb = _mag(b)
         arrA_obj = np.asarray(rawA)
         arrb_obj = np.asarray(rawb)
-        if arrA_obj.dtype == object or arrb_obj.dtype == object:
+        has_obj_q = (
+            (arrA_obj.dtype == object and any(isinstance(el, pint.Quantity) for el in arrA_obj.ravel()))
+            or (arrb_obj.dtype == object and any(isinstance(el, pint.Quantity) for el in arrb_obj.ravel()))
+        )
+        if has_obj_q:
             # Heterogeneous Quantity matrix/vector (e.g. structural stiffness matrices mixing N/m, N, N*m)
             def _to_scalar_float(val: Any) -> float:
                 if isinstance(val, np.ndarray):
@@ -222,7 +227,15 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                     b_units[r_i] = q_b.units
                 else:
                     b_si[r_i] = _to_scalar_float(el)
-            x_si = np.linalg.solve(a_si, b_si)
+            try:
+                x_si = np.linalg.solve(a_si, b_si)
+            except np.linalg.LinAlgError:
+                x_cand, *_ = np.linalg.lstsq(a_si, b_si, rcond=None)
+                res_norm = float(np.linalg.norm(a_si @ x_cand - b_si))
+                if res_norm <= 1e-6 * max(1.0, float(np.linalg.norm(b_si))):
+                    x_si = x_cand
+                else:
+                    raise
             # Infer each x[j] unit prioritizing the diagonal equation (r_i == c_i) first
             # (crucial for structural stiffness matrices where off-diagonals couple force/moment DOFs).
             x_units: list[pint.Unit | None] = [None] * n
@@ -267,12 +280,28 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 else:
                     out_obj[c_i] = float(x_si[c_i])
             return out_obj
-        arrA = np.asarray(rawA, dtype=float)
-        arrb = np.asarray(rawb, dtype=float)
+        is_cplx_ab = (
+            np.iscomplexobj(rawA)
+            or np.iscomplexobj(rawb)
+            or (arrA_obj.dtype == object and any(isinstance(el, (complex, np.complexfloating)) for el in arrA_obj.ravel()))
+            or (arrb_obj.dtype == object and any(isinstance(el, (complex, np.complexfloating)) for el in arrb_obj.ravel()))
+        )
+        arrA = np.asarray(rawA, dtype=complex if is_cplx_ab else float)
+        arrb = np.asarray(rawb, dtype=complex if is_cplx_ab else float)
         if arrA.ndim == 2 and arrA.shape[0] != arrA.shape[1]:
             x, *_ = np.linalg.lstsq(arrA, arrb, rcond=None)
         else:
-            x = np.linalg.solve(arrA, arrb)
+            try:
+                x = np.linalg.solve(arrA, arrb)
+            except np.linalg.LinAlgError:
+                x_cand, *_ = np.linalg.lstsq(arrA, arrb, rcond=None)
+                res_norm = float(np.linalg.norm(arrA @ x_cand - arrb))
+                if res_norm <= 1e-6 * max(1.0, float(np.linalg.norm(arrb))):
+                    x = x_cand
+                else:
+                    raise
+        if np.iscomplexobj(x) and np.max(np.abs(np.imag(x))) < 1e-12 * max(1.0, float(np.max(np.abs(x)))):
+            x = np.real(x)
         if ub is not None and uA is not None:
             return ureg.Quantity(x, ub / uA)
         if ub is not None:

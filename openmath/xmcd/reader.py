@@ -802,6 +802,16 @@ def _parse_xmcd_ml_node(
                 body_s = _parse_xmcd_ml_node(lam, colliding_subs).strip()
             order_s = _parse_xmcd_ml_node(args[1], colliding_subs).strip() if len(args) >= 2 else "1"
             return f"diff({body_s}, {var_s}, {var_s}, {order_s or '1'})"
+        if op_tag == "limit" and args:
+            lam = args[0]
+            var_s, body_s = "x", ""
+            if localname(lam.tag) == "lambda" and len(lam) >= 2:
+                var_s = _parse_xmcd_ml_node(lam[0], colliding_subs).strip() or "x"
+                body_s = _parse_xmcd_ml_node(lam[1], colliding_subs).strip()
+            else:
+                body_s = _parse_xmcd_ml_node(lam, colliding_subs).strip()
+            pt_s = _parse_xmcd_ml_node(args[1], colliding_subs).strip() if len(args) >= 2 else "0"
+            return f"limit({body_s}, {var_s}, {pt_s})"
         if op_tag == "integral" and args:
             lam = args[0]
             var_s, body_s = "x", ""
@@ -1057,7 +1067,7 @@ def _iter_xmcd_regions(
         if not isinstance(child.tag, str):
             continue
         ct = localname(child.tag)
-        if ct == "area":
+        if ct in ("area", "confidentialArea"):
             _descend_area(child, y_offset)
             continue
         if ct != "region":
@@ -1067,11 +1077,17 @@ def _iter_xmcd_regions(
         except ValueError:
             top_pt = 0.0
         eff_top = y_offset + top_pt * y_scale
-        area_els = child.xpath("./*[local-name()='area']")
+        area_els = child.xpath("./*[local-name()='area' or local-name()='confidentialArea']")
         if area_els:
             _descend_area(area_els[0], eff_top)
             continue
         out.append((child, eff_top))
+        # Extract Mathcad 15 math regions embedded inline inside text paragraphs (`<text><p><region><math>`)
+        text_els = child.xpath("./*[local-name()='text']")
+        if text_els:
+            inline_regs = text_els[0].xpath(".//*[local-name()='region'][./*[local-name()='math']]")
+            for k_in, ireg in enumerate(inline_regs):
+                out.append((ireg, eff_top + (k_in + 1) * 1e-4 * y_scale))
     def _sort_key(pair: tuple[etree._Element, float]) -> tuple[float, float]:
         el_s, eff_top = pair
         try:
@@ -1165,6 +1181,7 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
             # Scan forward until the terminating Find/Minimize/Maximize/Minerr region
             j = i + 1
             constraints: list[str] = []
+            passthrough_defs: list[Region] = []
             solver_region: Region | None = None
             while j < n:
                 cand = regions[j]
@@ -1178,10 +1195,19 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                 if _SOLVE_CALL_RE.search(ce_core):
                     solver_region = cand
                     break
-                if any(op in ce_core for op in ("==", "<=", ">=", "<", ">", "!=")):
+                if ":=" in ce_core and not any(op in ce_core.split(":=", 1)[1] for op in ("==", "<=", ">=", "<", ">")):
+                    # Ordinary definition placed alongside Given (e.g. V1 := 50) — keep it in the sheet!
+                    passthrough_defs.append(cand)
+                    lhs_p, rhs_p = ce_core.split(":=", 1)
+                    lhs_p = lhs_p.strip()
+                    rhs_p = rhs_p.strip()
+                    if re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", lhs_p) and rhs_p:
+                        prior_defs[lhs_p] = rhs_p
+                elif any(op in ce_core for op in ("==", "<=", ">=", "<", ">", "!=")):
                     constraints.append(ce_core.replace("==", "="))
                 j += 1
             if solver_region is not None:
+                out.extend(passthrough_defs)
                 se = (solver_region.expression or "").strip()
                 se_core = se.split("->", 1)[0].strip() if "->" in se else se
                 mode, targets = _extract_target_list(se_core)
