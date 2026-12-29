@@ -135,7 +135,7 @@ class Region(BaseModel):
     area_hide_on_export: bool = False
 
     # Solve block fields (Given / Constraints / Find / Minimize)
-    solve_mode: Literal["find", "minimize", "maximize", "minerr"] = "find"
+    solve_mode: Literal["find", "minimize", "maximize", "minerr", "odesolve", "pdesolve"] = "find"
     solve_func_name: str = ""
     solve_func_params: list[str] = Field(default_factory=list)
     guesses: dict[str, str] = Field(default_factory=dict)
