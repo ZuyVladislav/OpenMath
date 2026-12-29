@@ -3138,7 +3138,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "table":
             try:
-                # Reactive ExcelComponent recalculation (embedded .xlsx with input/output bindings)
+                computed_grid_rows: list[list[Any]] | None = None
+                has_grid_formulas = any(
+                    isinstance(c, str) and c.strip().startswith("=")
+                    for r_row in region.rows
+                    for c in r_row
+                )
+
+                # Reactive ExcelComponent recalculation:
+                # 1) Embedded .xlsx archive with input/output bindings
                 if region.excel_xlsx_b64 and (region.excel_inputs or region.excel_outputs):
                     import base64 as _b64
                     from openmath.engine.excel_component import recalculate_embedded_xlsx
@@ -3179,18 +3187,76 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 env[out_name] = out_v
                                 defined_vars.add(out_name)
                     if xl_res["preview_rows"]:
-                        region.rows = [[str(c) for c in r] for r in xl_res["preview_rows"]]
+                        computed_grid_rows = xl_res["preview_rows"]
+                        if not has_grid_formulas:
+                            region.rows = [[str(c) for c in r] for r in xl_res["preview_rows"]]
+                    if xl_res.get("xlsx_b64"):
+                        region.excel_xlsx_b64 = xl_res["xlsx_b64"]
                     if xl_res["errors"]:
                         region.result = EvalResult(ok=False, error="; ".join(xl_res["errors"]))
                         continue
 
+                # 2) Live inline ExcelComponent grid on A4 sheet (formulas `=...` and/or input/output bindings)
+                elif has_grid_formulas or region.excel_inputs or region.excel_outputs:
+                    from openmath.engine.excel_component import evaluate_grid_excel_component
+
+                    in_map_grid: dict[str, Any] = {}
+                    for inp in region.excel_inputs:
+                        cell_spec = (inp.get("cell") or "").strip()
+                        sh_spec = (inp.get("sheet") or "").strip()
+                        expr_spec = (inp.get("expr") or "").strip()
+                        unit_spec = (inp.get("unit") or "").strip()
+                        if not cell_spec or not expr_spec:
+                            continue
+                        key = f"{sh_spec}!{cell_spec}" if (sh_spec and "!" not in cell_spec) else cell_spec
+                        val_in = _eval_ast_expr(expr_spec, env, defined_vars)
+                        if isinstance(val_in, pint.Quantity) and unit_spec:
+                            val_in = val_in.to(unit_spec).magnitude
+                        elif isinstance(val_in, pint.Quantity):
+                            val_in = val_in.magnitude
+                        in_map_grid[key] = val_in
+
+                    grid_res = evaluate_grid_excel_component(
+                        region.rows,
+                        inputs=in_map_grid,
+                        outputs=region.excel_outputs,
+                    )
+                    computed_grid_rows = grid_res["computed_rows"]
+                    for spec in region.excel_outputs:
+                        out_name = (spec.get("name") or "").strip()
+                        out_unit = (spec.get("unit") or "").strip()
+                        if out_name in grid_res["outputs"]:
+                            out_v = grid_res["outputs"][out_name]
+                            if out_unit and isinstance(out_v, (int, float, np.number, np.ndarray)):
+                                out_v = make_quantity(out_v, out_unit)
+                            m_idx_out = re.match(
+                                r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\[\s*([^\]]+)\s*\]$",
+                                out_name,
+                            )
+                            if m_idx_out:
+                                arr_nm = m_idx_out.group(1)
+                                idx_val = _eval_ast_expr(m_idx_out.group(2), env, defined_vars)
+                                env[arr_nm] = _om_prog_setitem(env.get(arr_nm), idx_val, out_v, origin)
+                                defined_vars.add(arr_nm)
+                            else:
+                                env[out_name] = out_v
+                                defined_vars.add(out_name)
+                    if grid_res["errors"]:
+                        region.result = EvalResult(
+                            ok=False,
+                            value=computed_grid_rows,
+                            error="; ".join(grid_res["errors"]),
+                        )
+                        continue
+
                 # Bind table columns and matrix to environment if table_name is given
+                source_rows = computed_grid_rows if computed_grid_rows is not None else region.rows
                 if region.table_name:
                     num_rows = []
-                    for r in region.rows:
+                    for r in source_rows:
                         row_vals = []
                         for c_idx, cell in enumerate(r):
-                            val = float(cell) if isinstance(cell, (int, float)) else _try_float(cell)
+                            val = float(cell) if isinstance(cell, (int, float)) and not isinstance(cell, bool) else _try_float(cell)
                             row_vals.append(val)
                         num_rows.append(row_vals)
                     # Bind named columns if headers exist
@@ -3210,9 +3276,17 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         defined_vars.add(region.table_name)
                 if region.excel_outputs:
                     out_names = ", ".join(o.get("name", "") for o in region.excel_outputs if o.get("name"))
-                    region.result = EvalResult(ok=True, display_value=f"ExcelComponent: {out_names}")
+                    region.result = EvalResult(
+                        ok=True,
+                        value=computed_grid_rows,
+                        display_value=f"ExcelComponent: {out_names}",
+                    )
                 else:
-                    region.result = EvalResult(ok=True, display_value=f"{len(region.rows)} rows")
+                    region.result = EvalResult(
+                        ok=True,
+                        value=computed_grid_rows,
+                        display_value=f"{len(region.rows)} rows",
+                    )
             except Exception as exc:
                 region.result = EvalResult(ok=False, error=str(exc))
             continue

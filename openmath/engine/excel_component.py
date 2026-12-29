@@ -321,6 +321,32 @@ class _ExcelFormulaEvaluator:
                 return False
             if (nxt := self._peek()) is not None and nxt[0] == "OP" and nxt[1] == "(":
                 self._eat("OP", "(")
+                if name in ("IFERROR", "ЕСЛИОШИБКА"):
+                    first_val: Any = None
+                    first_err = False
+                    try:
+                        first_val = self._parse_comparison()
+                    except Exception:
+                        first_err = True
+                        # Skip remaining tokens of the first argument until top-level `,` or `;` or `)`
+                        depth = 0
+                        while (t_sk := self._peek()) is not None:
+                            if t_sk[0] == "OP" and t_sk[1] == "(":
+                                depth += 1
+                            elif t_sk[0] == "OP" and t_sk[1] == ")":
+                                if depth == 0:
+                                    break
+                                depth -= 1
+                            elif t_sk[0] == "OP" and t_sk[1] in (",", ";") and depth == 0:
+                                break
+                            self._eat()
+                    fallback_val: Any = ""
+                    sep = self._peek()
+                    if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
+                        self._eat()
+                        fallback_val = self._parse_comparison()
+                    self._eat("OP", ")")
+                    return fallback_val if first_err else first_val
                 args: list[Any] = []
                 if not ((cur := self._peek()) is not None and cur[0] == "OP" and cur[1] == ")"):
                     while True:
@@ -338,17 +364,185 @@ class _ExcelFormulaEvaluator:
     def _call_func(self, name: str, args: list[Any]) -> Any:
         if name == "PI":
             return math.pi
-        if name == "IF":
+        if name in ("IF", "ЕСЛИ"):
             cond = bool(args[0]) if args else False
             if cond:
                 return args[1] if len(args) > 1 else True
             return args[2] if len(args) > 2 else False
-        if name == "AND":
+        if name in ("AND", "И"):
             return all(bool(a) for a in args)
-        if name == "OR":
+        if name in ("OR", "ИЛИ"):
             return any(bool(a) for a in args)
-        if name == "NOT":
+        if name in ("NOT", "НЕ"):
             return not bool(args[0]) if args else True
+        if name in ("COUNTA", "СЧЁТЗ", "СЧЕТЗ"):
+            cnt = 0
+            for a in args:
+                if isinstance(a, list):
+                    for row in a:
+                        if isinstance(row, list):
+                            cnt += sum(1 for cell in row if cell not in ("", None))
+                        elif row not in ("", None):
+                            cnt += 1
+                elif a not in ("", None):
+                    cnt += 1
+            return float(cnt)
+        if name in ("VLOOKUP", "ВПР"):
+            if len(args) < 3 or not isinstance(args[1], list):
+                raise _FormulaError("VLOOKUP requires (lookup_value, table_array, col_index, [range_lookup])")
+            key = args[0]
+            table = args[1]
+            col_idx = int(_to_number(args[2])) - 1
+            approx = bool(args[3]) if len(args) >= 4 else True
+            if col_idx < 0:
+                raise _FormulaError("VLOOKUP col_index must be >= 1")
+            if not approx:
+                for row in table:
+                    if not isinstance(row, list) or not row:
+                        continue
+                    cell0 = row[0]
+                    if _excel_values_equal(cell0, key):
+                        if col_idx >= len(row):
+                            raise _FormulaError("VLOOKUP col_index out of range")
+                        return row[col_idx]
+                raise _FormulaError(f"VLOOKUP value '{key}' not found")
+            # Approximate match: largest value <= key (assuming sorted ascending column 0)
+            best_row: list[Any] | None = None
+            key_num = _try_excel_num(key)
+            for row in table:
+                if not isinstance(row, list) or not row:
+                    continue
+                c0 = row[0]
+                if key_num is not None:
+                    c0_num = _try_excel_num(c0)
+                    if c0_num is not None and c0_num <= key_num + 1e-12:
+                        best_row = row
+                    elif c0_num is not None and c0_num > key_num + 1e-12:
+                        break
+                elif str(c0).lower() <= str(key).lower():
+                    best_row = row
+            if best_row is None or col_idx >= len(best_row):
+                raise _FormulaError(f"VLOOKUP value '{key}' not found")
+            return best_row[col_idx]
+        if name in ("HLOOKUP", "ГПР"):
+            if len(args) < 3 or not isinstance(args[1], list) or not args[1]:
+                raise _FormulaError("HLOOKUP requires (lookup_value, table_array, row_index, [range_lookup])")
+            key = args[0]
+            table = args[1]
+            row_idx = int(_to_number(args[2])) - 1
+            approx = bool(args[3]) if len(args) >= 4 else True
+            top_row = table[0] if isinstance(table[0], list) else [table[0]]
+            if row_idx < 0 or row_idx >= len(table):
+                raise _FormulaError("HLOOKUP row_index out of range")
+            matched_col = -1
+            if not approx:
+                for ci, val_c in enumerate(top_row):
+                    if _excel_values_equal(val_c, key):
+                        matched_col = ci
+                        break
+            else:
+                key_num = _try_excel_num(key)
+                for ci, val_c in enumerate(top_row):
+                    if key_num is not None:
+                        c_num = _try_excel_num(val_c)
+                        if c_num is not None and c_num <= key_num + 1e-12:
+                            matched_col = ci
+                        elif c_num is not None and c_num > key_num + 1e-12:
+                            break
+                    elif str(val_c).lower() <= str(key).lower():
+                        matched_col = ci
+            if matched_col < 0 or matched_col >= len(table[row_idx]):
+                raise _FormulaError(f"HLOOKUP value '{key}' not found")
+            return table[row_idx][matched_col]
+        if name in ("INDEX", "ИНДЕКС"):
+            if len(args) < 2 or not isinstance(args[0], list):
+                raise _FormulaError("INDEX requires (array, row_num, [col_num])")
+            arr = args[0]
+            r_num = int(_to_number(args[1]))
+            c_num = int(_to_number(args[2])) if len(args) >= 3 else 0
+            if not arr:
+                raise _FormulaError("INDEX array is empty")
+            is_2d = isinstance(arr[0], list)
+            if is_2d:
+                if r_num == 0 and c_num > 0:
+                    return [[row[c_num - 1]] for row in arr if c_num - 1 < len(row)]
+                if c_num == 0 and r_num > 0:
+                    # Single-row or single-column 1D range convenience
+                    if len(arr) == 1 and r_num <= len(arr[0]):
+                        return arr[0][r_num - 1]
+                    if len(arr[0]) == 1 and r_num <= len(arr):
+                        return arr[r_num - 1][0]
+                    if 1 <= r_num <= len(arr):
+                        return [arr[r_num - 1]]
+                    raise _FormulaError("INDEX row_num out of range")
+                if 1 <= r_num <= len(arr) and 1 <= c_num <= len(arr[r_num - 1]):
+                    return arr[r_num - 1][c_num - 1]
+                raise _FormulaError("INDEX coordinates out of range")
+            if 1 <= r_num <= len(arr):
+                return arr[r_num - 1]
+            raise _FormulaError("INDEX index out of range")
+        if name in ("MATCH", "ПОИСКПОЗ"):
+            if len(args) < 2 or not isinstance(args[1], list):
+                raise _FormulaError("MATCH requires (lookup_value, lookup_array, [match_type])")
+            key = args[0]
+            raw_arr = args[1]
+            match_type = int(_to_number(args[2])) if len(args) >= 3 else 1
+            flat_vals: list[Any] = []
+            for item in raw_arr:
+                if isinstance(item, list):
+                    flat_vals.extend(item)
+                else:
+                    flat_vals.append(item)
+            if match_type == 0:
+                for idx_m, v_m in enumerate(flat_vals, 1):
+                    if _excel_values_equal(v_m, key):
+                        return float(idx_m)
+                raise _FormulaError(f"MATCH exact value '{key}' not found")
+            key_num = _try_excel_num(key)
+            if match_type > 0:
+                best_idx = -1
+                for idx_m, v_m in enumerate(flat_vals, 1):
+                    if key_num is not None:
+                        vn = _try_excel_num(v_m)
+                        if vn is not None and vn <= key_num + 1e-12:
+                            best_idx = idx_m
+                        elif vn is not None and vn > key_num + 1e-12:
+                            break
+                    elif str(v_m).lower() <= str(key).lower():
+                        best_idx = idx_m
+                if best_idx > 0:
+                    return float(best_idx)
+                raise _FormulaError(f"MATCH value '{key}' not found")
+            # match_type < 0: smallest value >= key (descending array)
+            best_idx = -1
+            for idx_m, v_m in enumerate(flat_vals, 1):
+                if key_num is not None:
+                    vn = _try_excel_num(v_m)
+                    if vn is not None and vn >= key_num - 1e-12:
+                        best_idx = idx_m
+                    elif vn is not None and vn < key_num - 1e-12:
+                        break
+                elif str(v_m).lower() >= str(key).lower():
+                    best_idx = idx_m
+            if best_idx > 0:
+                return float(best_idx)
+            raise _FormulaError(f"MATCH value '{key}' not found")
+        if name in ("SUMIF", "СУММЕСЛИ", "COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ"):
+            if len(args) < 2 or not isinstance(args[0], list):
+                raise _FormulaError(f"{name} requires (range, criteria, [sum_range])")
+            rng_flat = _flatten_raw(args[0])
+            crit = args[1]
+            sum_flat = _flatten_raw(args[2]) if len(args) >= 3 and isinstance(args[2], list) else rng_flat
+            total = 0.0
+            cnt_m = 0
+            for i_c, val_c in enumerate(rng_flat):
+                if _match_excel_criteria(val_c, crit):
+                    cnt_m += 1
+                    if i_c < len(sum_flat):
+                        sn = _try_excel_num(sum_flat[i_c])
+                        if sn is not None:
+                            total += sn
+            return float(cnt_m) if name in ("COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ") else float(total)
 
         nums = _flatten_args(args)
         if name in ("SUM", "СУММ"):
@@ -807,3 +1001,315 @@ def format_table_clipboard(
         "</table>"
     )
     return {"tsv": tsv, "html": html_table}
+
+
+def _try_excel_num(val: Any) -> float | None:
+    if isinstance(val, bool):
+        return 1.0 if val else 0.0
+    if isinstance(val, (int, float, np.number)):
+        f = float(val)
+        return f if math.isfinite(f) else None
+    try:
+        s = str(val).strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
+        if not s:
+            return None
+        f = float(s)
+        return f if math.isfinite(f) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _excel_values_equal(a: Any, b: Any) -> bool:
+    na = _try_excel_num(a)
+    nb = _try_excel_num(b)
+    if na is not None and nb is not None:
+        return math.isclose(na, nb, rel_tol=1e-9, abs_tol=1e-12)
+    return str(a).strip().lower() == str(b).strip().lower()
+
+
+def _flatten_raw(arr: Any) -> list[Any]:
+    out: list[Any] = []
+    if isinstance(arr, list):
+        for item in arr:
+            if isinstance(item, list):
+                out.extend(item)
+            else:
+                out.append(item)
+    else:
+        out.append(arr)
+    return out
+
+
+def _match_excel_criteria(val: Any, crit: Any) -> bool:
+    if isinstance(crit, str):
+        cs = crit.strip()
+        for op in ("<>", "<=", ">=", "<", ">", "="):
+            if cs.startswith(op):
+                rhs = cs[len(op) :].strip()
+                vn = _try_excel_num(val)
+                rn = _try_excel_num(rhs)
+                if vn is not None and rn is not None:
+                    if op == "<>":
+                        return not math.isclose(vn, rn, rel_tol=1e-9, abs_tol=1e-12)
+                    if op == "<=":
+                        return vn <= rn + 1e-12
+                    if op == ">=":
+                        return vn >= rn - 1e-12
+                    if op == "<":
+                        return vn < rn - 1e-12
+                    if op == ">":
+                        return vn > rn + 1e-12
+                    return math.isclose(vn, rn, rel_tol=1e-9, abs_tol=1e-12)
+                eq = str(val).strip().lower() == rhs.lower()
+                return (not eq) if op == "<>" else eq
+    return _excel_values_equal(val, crit)
+
+
+def evaluate_grid_excel_component(
+    rows: list[list[Any]],
+    inputs: dict[str, Any] | None = None,
+    outputs: list[dict[str, str]] | None = None,
+    sheet_name: str = "Sheet1",
+) -> dict[str, Any]:
+    """Evaluate a live editable 2D ExcelComponent grid with formulas (`=...`), inputs, and outputs.
+
+    Preserves the caller's original `rows` formulas intact while returning `computed_rows`,
+    resolved `outputs` (scalars or numpy arrays), and any formula `errors`.
+    """
+    sheets: dict[str, dict[tuple[int, int], Any]] = {sheet_name: {}}
+    formulas: dict[str, dict[tuple[int, int], str]] = {sheet_name: {}}
+
+    n_rows = len(rows)
+    n_cols = max((len(r) for r in rows), default=0)
+
+    for ri, row in enumerate(rows):
+        for ci, raw_cell in enumerate(row):
+            if isinstance(raw_cell, str) and raw_cell.strip().startswith("="):
+                formulas[sheet_name][(ri, ci)] = raw_cell.strip()[1:].strip()
+                sheets[sheet_name][(ri, ci)] = ""
+            else:
+                num_v = _try_excel_num(raw_cell)
+                if num_v is not None and not isinstance(raw_cell, bool):
+                    sheets[sheet_name][(ri, ci)] = num_v
+                else:
+                    sheets[sheet_name][(ri, ci)] = raw_cell if raw_cell is not None else ""
+
+    errors: list[str] = []
+
+    # 1. Inject worksheet input variables into grid cells
+    for raw_spec, val in (inputs or {}).items():
+        _sh, rng_spec = _split_sheet_and_ref(raw_spec, sheet_name, [sheet_name])
+        try:
+            r0, c0, _, _ = _parse_range(rng_spec)
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        if isinstance(val, pint.Quantity):
+            val = val.magnitude
+        if isinstance(val, np.ndarray):
+            arr = val if val.ndim == 2 else val.reshape(-1, 1)
+            for dr in range(arr.shape[0]):
+                for dc in range(arr.shape[1]):
+                    cv = arr[dr, dc]
+                    sheets[sheet_name][(r0 + dr, c0 + dc)] = float(cv) if isinstance(cv, (int, float, np.number)) else str(cv)
+                    formulas[sheet_name].pop((r0 + dr, c0 + dc), None)
+                    n_rows = max(n_rows, r0 + dr + 1)
+                    n_cols = max(n_cols, c0 + dc + 1)
+        else:
+            sheets[sheet_name][(r0, c0)] = float(val) if isinstance(val, (int, float, np.number)) and not isinstance(val, bool) else val
+            formulas[sheet_name].pop((r0, c0), None)
+            n_rows = max(n_rows, r0 + 1)
+            n_cols = max(n_cols, c0 + 1)
+
+    # 2. Evaluate all formulas lazily with cycle protection
+    evaluator = _ExcelFormulaEvaluator(sheets, formulas, sheet_name)
+    for (r, c) in list(formulas[sheet_name].keys()):
+        try:
+            evaluator.get_cell(sheet_name, r, c)
+        except Exception as exc:
+            errors.append(f"{_index_to_col(c)}{r + 1}: {exc}")
+
+    # 3. Extract outputs
+    out_values: dict[str, Any] = {}
+    for spec in (outputs or []):
+        out_name = (spec.get("name") or "").strip()
+        cell_spec = (spec.get("cell_range") or spec.get("cell") or "").strip()
+        if not out_name or not cell_spec:
+            continue
+        _sh, rng_spec = _split_sheet_and_ref(cell_spec, sheet_name, [sheet_name])
+        try:
+            r0, c0, r1, c1 = _parse_range(rng_spec)
+        except ValueError as exc:
+            errors.append(f"output {out_name}: {exc}")
+            continue
+        if r0 == r1 and c0 == c1:
+            out_values[out_name] = evaluator.get_cell(sheet_name, r0, c0)
+        else:
+            mat = evaluator.get_range(sheet_name, r0, c0, r1, c1)
+            try:
+                num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
+                out_values[out_name] = num_mat.ravel() if (num_mat.shape[0] == 1 or num_mat.shape[1] == 1) else num_mat
+            except (ValueError, TypeError):
+                out_values[out_name] = mat
+
+    # 4. Build computed 2D preview grid
+    computed_rows: list[list[Any]] = []
+    for ri in range(n_rows):
+        row_out: list[Any] = []
+        for ci in range(n_cols):
+            val = sheets[sheet_name].get((ri, ci), "")
+            if isinstance(val, float) and val.is_integer():
+                row_out.append(int(val))
+            elif isinstance(val, float):
+                row_out.append(round(val, 10))
+            else:
+                row_out.append(val)
+        computed_rows.append(row_out)
+
+    return {
+        "computed_rows": computed_rows,
+        "outputs": out_values,
+        "errors": errors,
+    }
+
+
+def grid_to_xlsx_bytes(
+    rows: list[list[Any]],
+    *,
+    headers: list[str] | None = None,
+    sheet_name: str = "Sheet1",
+    include_headers_row: bool = False,
+) -> bytes:
+    """Serialize a live ExcelComponent grid (preserving `=...` formulas + cached values) to `.xlsx` bytes."""
+    eval_res = evaluate_grid_excel_component(rows, sheet_name=sheet_name)
+    computed = eval_res["computed_rows"]
+
+    ws_root = etree.Element(f"{{{_SS_NS}}}worksheet", nsmap={None: _SS_NS})
+    sd = etree.SubElement(ws_root, f"{{{_SS_NS}}}sheetData")
+
+    row_offset = 0
+    if include_headers_row and headers:
+        r_el = etree.SubElement(sd, f"{{{_SS_NS}}}row", r="1")
+        for ci, h in enumerate(headers):
+            c_el = etree.SubElement(r_el, f"{{{_SS_NS}}}c", r=f"{_index_to_col(ci)}1", t="inlineStr")
+            is_el = etree.SubElement(c_el, f"{{{_SS_NS}}}is")
+            t_el = etree.SubElement(is_el, f"{{{_SS_NS}}}t")
+            t_el.text = str(h)
+        row_offset = 1
+
+    for ri, raw_row in enumerate(rows):
+        excel_r = ri + 1 + row_offset
+        r_el = etree.SubElement(sd, f"{{{_SS_NS}}}row", r=str(excel_r))
+        comp_row = computed[ri] if ri < len(computed) else []
+        for ci, raw_cell in enumerate(raw_row):
+            ref = f"{_index_to_col(ci)}{excel_r}"
+            c_el = etree.SubElement(r_el, f"{{{_SS_NS}}}c", r=ref)
+            if isinstance(raw_cell, str) and raw_cell.strip().startswith("="):
+                f_el = etree.SubElement(c_el, f"{{{_SS_NS}}}f")
+                f_el.text = raw_cell.strip()[1:].strip()
+                cval = comp_row[ci] if ci < len(comp_row) else ""
+                v_el = etree.SubElement(c_el, f"{{{_SS_NS}}}v")
+                if isinstance(cval, bool):
+                    c_el.set("t", "b")
+                    v_el.text = "1" if cval else "0"
+                elif isinstance(cval, (int, float, np.number)):
+                    v_el.text = repr(float(cval))
+                else:
+                    c_el.set("t", "str")
+                    v_el.text = str(cval)
+            else:
+                num_v = _try_excel_num(raw_cell)
+                if isinstance(raw_cell, bool):
+                    c_el.set("t", "b")
+                    etree.SubElement(c_el, f"{{{_SS_NS}}}v").text = "1" if raw_cell else "0"
+                elif num_v is not None:
+                    etree.SubElement(c_el, f"{{{_SS_NS}}}v").text = repr(num_v)
+                else:
+                    c_el.set("t", "inlineStr")
+                    is_el = etree.SubElement(c_el, f"{{{_SS_NS}}}is")
+                    etree.SubElement(is_el, f"{{{_SS_NS}}}t").text = str(raw_cell if raw_cell is not None else "")
+
+    sheet_xml = etree.tostring(ws_root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    safe_sheet = _html.escape(sheet_name or "Sheet1", quote=True)
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        "</Types>"
+    ).encode("utf-8")
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    ).encode("utf-8")
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<workbook xmlns="{_SS_NS}" xmlns:r="{_R_NS}">'
+        f'<sheets><sheet name="{safe_sheet}" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    ).encode("utf-8")
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    ).encode("utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+    return buf.getvalue()
+
+
+def xlsx_bytes_to_grid(xlsx_bytes: bytes, sheet_name: str | None = None) -> dict[str, Any]:
+    """Read an `.xlsx` workbook into an editable 2D ExcelComponent grid preserving `=...` formulas."""
+    sheet_paths, sheets, formulas = _load_workbook_state(xlsx_bytes)
+    if not sheet_paths:
+        return {"sheet_name": "Sheet1", "rows": [[""]], "headers": ["A"], "formula_count": 0}
+
+    target_name = sheet_paths[0][0]
+    if sheet_name:
+        for nm, _ in sheet_paths:
+            if nm.lower() == sheet_name.strip().lower():
+                target_name = nm
+                break
+
+    val_map = sheets.get(target_name, {})
+    f_map = formulas.get(target_name, {})
+    all_keys = set(val_map.keys()) | set(f_map.keys())
+    if not all_keys:
+        return {"sheet_name": target_name, "rows": [[""]], "headers": ["A"], "formula_count": 0}
+
+    max_r = max(r for r, _ in all_keys) + 1
+    max_c = max(c for _, c in all_keys) + 1
+    rows: list[list[str]] = []
+    f_count = 0
+    for r in range(max_r):
+        row: list[str] = []
+        for c in range(max_c):
+            if (r, c) in f_map:
+                row.append("=" + f_map[(r, c)])
+                f_count += 1
+            else:
+                v = val_map.get((r, c), "")
+                if isinstance(v, float) and v.is_integer():
+                    row.append(str(int(v)))
+                else:
+                    row.append("" if v is None else str(v))
+        rows.append(row)
+
+    headers = [_index_to_col(c) for c in range(max_c)]
+    return {
+        "sheet_name": target_name,
+        "rows": rows,
+        "headers": headers,
+        "formula_count": f_count,
+    }

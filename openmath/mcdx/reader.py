@@ -1279,10 +1279,40 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
 
             alias_name, alias_role = aliases.get(rid_attr, (None, None))
 
-            # Text region
+            # Text region (or lossless OpenMath table / ExcelComponent encoded via XML comment)
             text_els = reg_el.xpath("./*[local-name()='text']")
             if text_els:
                 t_el = text_els[0]
+                restored_table: Region | None = None
+                for c_node in t_el:
+                    if isinstance(c_node, etree._Comment):
+                        ct = (c_node.text or "").strip()
+                        if ct.startswith("openmath-table:"):
+                            import json as _json
+
+                            try:
+                                tm = _json.loads(ct.split("openmath-table:", 1)[1].strip())
+                                if isinstance(tm, dict):
+                                    restored_table = Region(
+                                        id=f"r{rid_attr}",
+                                        kind="table",
+                                        page=page_num,
+                                        x=x_mm,
+                                        y=y_mm,
+                                        width=max(w_mm, 120.0),
+                                        table_name=str(tm.get("table_name") or ""),
+                                        headers=[str(h) for h in (tm.get("headers") or [])],
+                                        column_units=[str(u) for u in (tm.get("column_units") or [])],
+                                        rows=[list(r) for r in (tm.get("rows") or [])],
+                                        excel_inputs=list(tm.get("excel_inputs") or []),
+                                        excel_outputs=list(tm.get("excel_outputs") or []),
+                                        excel_xlsx_b64=str(tm.get("excel_xlsx_b64") or ""),
+                                    )
+                            except Exception:
+                                restored_table = None
+                if restored_table is not None:
+                    regions.append(restored_table)
+                    continue
                 ref = t_el.get("item-idref")
                 txt = ""
                 if ref and ref in rels:

@@ -131,6 +131,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/verify` | Verify worksheet SHA-256 stamp and calculation reproducibility. |
 | `POST /api/table/parse-clipboard` | Parse pasted Excel TSV, CSV, or Word HTML `<table>` preserving column units. |
 | `POST /api/table/format-clipboard` | Format a table/matrix into Excel TSV and monochrome Word HTML `<table>` with units. |
+| `POST /api/excel-component/export-xlsx` | Export a live ExcelComponent grid (preserving Excel `=...` formulas and cached values) to `.xlsx`. |
+| `POST /api/excel-component/import-xlsx` | Import an `.xlsx` workbook into a live ExcelComponent grid preserving `=...` formulas and base64 archive. |
 | `GET /api/bridge/info` | Open Core Local Bridge API version, registered connectors, and active plugin count. |
 | `POST /api/bridge/sync` | Synchronize typed parameters with physical units between external CAD/CAE tools and a worksheet. |
 | `GET /api/gost/handbook` | Searchable GOST engineering handbook (rolled steel profiles, ESDP fits, M3..M64 metric threads, steels, aluminum, concrete, rebar) with SI formula snippets. |
