@@ -1386,6 +1386,25 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     ensure_ascii=False,
                 )
                 t_el.append(etree.Comment(f" openmath-table: {tbl_meta} "))
+            elif region.kind == "control":
+                import json as _json
+
+                ctrl_meta = _json.dumps(
+                    {
+                        "control_type": region.control_type or "slider",
+                        "control_var": region.control_var or "x_ctrl",
+                        "control_label": region.control_label or "",
+                        "control_value": region.control_value,
+                        "control_unit": region.control_unit or "",
+                        "control_min": float(region.control_min),
+                        "control_max": float(region.control_max),
+                        "control_step": float(region.control_step),
+                        "control_options": list(region.control_options or []),
+                        "control_script": region.control_script or "",
+                    },
+                    ensure_ascii=False,
+                )
+                t_el.append(etree.Comment(f" openmath-control: {ctrl_meta} "))
             fd = etree.SubElement(t_el, f"{{{XAML_NS}}}FlowDocument", nsmap={None: XAML_NS})
             fd.set("FontFamily", "Tahoma")
             fd.set("FontStyle", "Normal")
@@ -1492,4 +1511,8 @@ def _region_as_text(region: Region) -> str:
         return f"{header}\n{region.program_code}{out}"
     if region.kind == "plot":
         return f"2D Plot: {region.plot_title or ', '.join(region.plot_exprs)} ({region.plot_var} in [{region.x_min}, {region.x_max}])"
+    if region.kind == "control":
+        lbl = region.control_label or region.control_var or "Control"
+        u_s = f" {region.control_unit}" if region.control_unit else ""
+        return f"Control ({region.control_type}): {lbl} := {region.control_value}{u_s}"
     return ""

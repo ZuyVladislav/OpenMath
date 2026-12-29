@@ -43,6 +43,7 @@ export function getPageSafeBottomMm(ps: Worksheet["page_settings"], pageNum: num
  */
 export function estimateRegionHeightMm(r: Region): number {
   if (r.kind === "area") return 14;
+  if (r.kind === "control") return 18;
   if (r.kind === "plot") {
     const ptype = r.plot_type || "xy";
     const aspect =

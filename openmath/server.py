@@ -171,6 +171,18 @@ class ExcelComponentExportRequest(BaseModel):
     include_headers_row: bool = False
 
 
+class ControlTriggerRequest(BaseModel):
+    worksheet: Worksheet
+    region_id: str
+    action: str = "change"
+    value: Any = None
+
+
+class SessionControlTriggerRequest(BaseModel):
+    action: str = "change"
+    value: Any = None
+
+
 class UnitConvertRequest(BaseModel):
     expr: str
     to: str
@@ -982,6 +994,44 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.post("/api/controls/trigger", response_model=Worksheet)
+    def api_controls_trigger(req: ControlTriggerRequest) -> Worksheet:
+        import copy as _copy
+        from openmath.engine.controls import ControlSandboxError, trigger_control
+
+        ws_next = _copy.deepcopy(req.worksheet)
+        target = next((r for r in ws_next.regions if r.id == req.region_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"Control region '{req.region_id}' not found.")
+        try:
+            trigger_control(target, action=req.action, value=req.value)
+            return evaluate_worksheet(ws_next)
+        except ControlSandboxError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/controls/{region_id}/trigger", response_model=SessionSnapshot)
+    def api_session_trigger_control(
+        session_id: str,
+        region_id: str,
+        req: SessionControlTriggerRequest,
+    ) -> SessionSnapshot:
+        from openmath.engine.controls import ControlSandboxError
+
+        try:
+            return DEFAULT_SESSION_MANAGER.trigger_control(
+                session_id,
+                region_id,
+                action=req.action,
+                value=req.value,
+                source="rest",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ControlSandboxError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/sessions/{session_id}/evaluate", response_model=SessionSnapshot)
     def api_session_evaluate(session_id: str, req: SessionEvaluateRequest | None = None) -> SessionSnapshot:
         try:
@@ -1105,6 +1155,14 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 elif action == "evaluate":
                     DEFAULT_SESSION_MANAGER.evaluate_session(
                         session_id, inputs=msg.get("inputs"), source="ws"
+                    )
+                elif action == "trigger_control" and msg.get("region_id"):
+                    DEFAULT_SESSION_MANAGER.trigger_control(
+                        session_id,
+                        str(msg["region_id"]),
+                        action=str(msg.get("control_action") or "change"),
+                        value=msg.get("value"),
+                        source="ws",
                     )
         except (WebSocketDisconnect, Exception):
             pass

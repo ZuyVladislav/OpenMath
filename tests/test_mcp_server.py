@@ -115,6 +115,7 @@ def test_mcp_stdio_end_to_end(tmp_path: pathlib.Path):
         "session_delete_region",
         "session_evaluate",
         "session_delete",
+        "session_trigger_control",
     }
 
     # math_open_mcdx on real io.mcdx
