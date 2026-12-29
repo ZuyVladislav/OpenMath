@@ -132,6 +132,8 @@ export interface Region {
   plot_exprs: string[];
   plot_secondary_exprs?: string[];
   plot_markers?: string[];
+  annotate_extrema?: boolean;
+  project_contours?: boolean;
   plot_var: string;
   plot_var_y?: string;
   x_min: string;

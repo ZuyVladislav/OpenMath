@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -105,6 +106,8 @@ class Region(BaseModel):
     plot_exprs: list[str] = Field(default_factory=list)
     plot_secondary_exprs: list[str] = Field(default_factory=list)
     plot_markers: list[str] = Field(default_factory=list)
+    annotate_extrema: bool = False
+    project_contours: bool = False
     plot_var: str = "x"
     plot_var_y: str = "y"
     x_min: str = "0"
@@ -211,5 +214,5 @@ class Worksheet(BaseModel):
         return self.model_dump_json(indent=indent)
 
     @classmethod
-    def from_json(cls, data: str) -> "Worksheet":
+    def from_json(cls, data: str) -> Worksheet:
         return cls.model_validate_json(data)

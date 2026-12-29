@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenMath API",
     "description": "Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
-    "version": "0.7.8"
+    "version": "0.7.9"
   },
   "paths": {
     "/api/health": {
@@ -5102,6 +5102,16 @@
             },
             "type": "array",
             "title": "Plot Markers"
+          },
+          "annotate_extrema": {
+            "type": "boolean",
+            "title": "Annotate Extrema",
+            "default": false
+          },
+          "project_contours": {
+            "type": "boolean",
+            "title": "Project Contours",
+            "default": false
           },
           "plot_var": {
             "type": "string",
