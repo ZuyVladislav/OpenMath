@@ -155,7 +155,11 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `GET /api/sessions/{session_id}/events` | Stream Server-Sent Events (`text/event-stream`) for live Studio synchronization. |
 | `WS /api/sessions/{session_id}/ws` | Bidirectional WebSocket live sync channel between Studio UI, REST, and MCP clients. |
 | `GET /api/plugins` | List currently registered OpenMath plugin functions. |
-| `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (26 engineering tools). |
+| `GET /api/efi/functions` | List registered sandboxed UserEFI (C/Rust/WASM) external functions. |
+| `POST /api/efi/register` | Validate and register a compiled WebAssembly UserEFI function (base64 `.wasm` + units + fuel cap). |
+| `POST /api/efi/call` | Execute a registered sandboxed UserEFI WebAssembly function with automatic unit handling. |
+| `DELETE /api/efi/functions/{name}` | Unregister a UserEFI external function by name. |
+| `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (27 engineering tools). |
 
 ### CAD REST API (`/api/cad/*`, 12 Endpoints)
 
@@ -176,9 +180,9 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/cad/kompas/table/export` | Export worksheet parameters as a KOMPAS-3D external variables table (`.csv` UTF-8 BOM or monochrome `.xlsx`). |
 | `POST /api/cad/kompas/table/import` | Import a KOMPAS-3D external variables table (`.csv`/`.xlsx`, multipart upload) into a worksheet and recalculate. |
 
-## 3. MCP Server (`POST /mcp` and `openmath-mcp` stdio — 26 Tools)
+## 3. MCP Server (`POST /mcp` and `openmath-mcp` stdio — 27 Tools)
 
-OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) with 26 engineering tools:
+OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) with 27 engineering tools:
 
 - `math_open_mcdx` — open and evaluate `.mcdx` or `.omath.json`.
 - `math_create_sheet` — create and evaluate a new calculation sheet from structured expressions.
@@ -206,3 +210,4 @@ OpenMath exposes a JSON-RPC 2.0 MCP server (`protocolVersion: "2025-03-26"`) wit
 - `session_evaluate` — recalculate a live session with optional input overrides and broadcast updates.
 - `session_delete` — close and remove an active live session.
 - `session_trigger_control` — trigger an interactive worksheet Control (Slider/Checkbox/ComboBox/Button/TextBox) in a live session and broadcast updates.
+- `efi_registry` — list, register, call, unregister, and scaffold C/Rust/WebAssembly UserEFI external functions.

@@ -3398,6 +3398,131 @@
         }
       }
     },
+    "/api/efi/functions": {
+      "get": {
+        "summary": "Api Efi List",
+        "operationId": "api_efi_list_api_efi_functions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/efi/register": {
+      "post": {
+        "summary": "Api Efi Register",
+        "operationId": "api_efi_register_api_efi_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EfiRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/efi/call": {
+      "post": {
+        "summary": "Api Efi Call",
+        "operationId": "api_efi_call_api_efi_call_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EfiCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/efi/functions/{name}": {
+      "delete": {
+        "summary": "Api Efi Unregister",
+        "operationId": "api_efi_unregister_api_efi_functions__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/mcp": {
       "post": {
         "summary": "Mcp Streamable Http",
@@ -5021,6 +5146,74 @@
           "engine_selftest_ms"
         ],
         "title": "DoctorReport"
+      },
+      "EfiCallRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "args": {
+            "items": {},
+            "type": "array",
+            "title": "Args"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "EfiCallRequest"
+      },
+      "EfiRegisterRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "wasm_base64": {
+            "type": "string",
+            "title": "Wasm Base64"
+          },
+          "export_name": {
+            "type": "string",
+            "title": "Export Name",
+            "default": ""
+          },
+          "runtime": {
+            "type": "string",
+            "title": "Runtime",
+            "default": "wasm"
+          },
+          "param_units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Param Units"
+          },
+          "return_unit": {
+            "type": "string",
+            "title": "Return Unit",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "max_fuel": {
+            "type": "integer",
+            "title": "Max Fuel",
+            "default": 100000
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "wasm_base64"
+        ],
+        "title": "EfiRegisterRequest"
       },
       "EvalResult": {
         "properties": {

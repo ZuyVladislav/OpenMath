@@ -42,6 +42,7 @@ from openmath.engine.fem_truss_3d import make_fem_truss_3d_builtins
 from openmath.engine.fem_winkler_beam import make_fem_winkler_beam_builtins
 from openmath.engine.geometry_tensors import make_geometry_tensors_builtins
 from openmath.engine.gost_catalog import make_gost_builtins
+from openmath.engine.image_processing import make_image_processing_builtins, median2d
 from openmath.engine.kalman_nd_wavelets import make_kalman_nd_wavelets_builtins
 from openmath.engine.linalg_advanced import make_linalg_advanced_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
@@ -58,6 +59,8 @@ from openmath.engine.pdesolve import (
 )
 from openmath.engine.plasticity_shells import make_plasticity_shells_builtins
 from openmath.engine.state_space_kalman import make_state_space_kalman_builtins
+from openmath.engine.user_efi import make_user_efi_builtins
+from openmath.engine.wavelets_dsp import make_wavelets_dsp_builtins
 from openmath.engine.stats_advanced import make_stats_advanced_builtins
 from openmath.engine.surrogate_kriging import make_surrogate_kriging_builtins
 from openmath.engine.symbolic_advanced import make_symbolic_advanced_builtins
@@ -994,7 +997,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.polyfit(x, y, int(_strip_dimless(deg)))[::-1]
 
     # --- Statistics & Probability ---
-    def median(v: Any) -> Any:
+    def median(v: Any, size: Any = None) -> Any:
+        if size is not None:
+            return median2d(v, size)
         u = _unit_of(v)
         val = float(np.median(np.asarray(_mag(v), dtype=float)))
         return ureg.Quantity(val, u) if u is not None else val
@@ -2106,5 +2111,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_linalg_advanced_builtins(),
         **make_engineering_econ_builtins(),
         **make_stats_advanced_builtins(),
+        **make_image_processing_builtins(),
+        **make_wavelets_dsp_builtins(),
+        **make_user_efi_builtins(),
         **build_extensions_compat_builtins(),
     }
