@@ -1355,6 +1355,53 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             y_ev = etree.SubElement(y_dom, f"{_WS}endValue")
             etree.SubElement(y_ev, f"{_ML}placeholder")
 
+        elif region.kind == "control":
+            import json as _json
+            from openmath.engine.controls import resolve_control_binding
+
+            ctrl_meta = _json.dumps(
+                {
+                    "control_type": region.control_type or "slider",
+                    "control_var": region.control_var or "x_ctrl",
+                    "control_label": region.control_label or "",
+                    "control_value": region.control_value,
+                    "control_unit": region.control_unit or "",
+                    "control_min": float(region.control_min),
+                    "control_max": float(region.control_max),
+                    "control_step": float(region.control_step),
+                    "control_options": list(region.control_options or []),
+                    "control_script": region.control_script or "",
+                },
+                ensure_ascii=False,
+            )
+            c_var, c_val, _c_disp, _c_u = resolve_control_binding(region)
+            if not c_var:
+                c_var = "x_ctrl"
+            res_id = str(math_res_counter)
+            math_res_counter += 1
+            math_el = etree.SubElement(reg_el, f"{_WS}math")
+            math_el.set("resultRef", res_id)
+
+            raw_val_c = c_val.magnitude if hasattr(c_val, "magnitude") and hasattr(c_val, "units") else c_val
+            if isinstance(raw_val_c, bool):
+                rhs_expr_c = "1" if raw_val_c else "0"
+            elif isinstance(raw_val_c, (int, float)):
+                rhs_expr_c = repr(float(raw_val_c)) if isinstance(raw_val_c, float) else str(raw_val_c)
+            else:
+                rhs_expr_c = f'"{str(raw_val_c)}"'
+            c_unit = (region.control_unit or "").strip()
+            if c_unit and isinstance(raw_val_c, (int, float)) and not isinstance(raw_val_c, bool):
+                rhs_expr_c = f"({rhs_expr_c}) * ({c_unit})"
+            def_el = etree.SubElement(math_el, f"{_ML}define")
+            def_el.append(_ml_id(c_var, label="VARIABLE", contextual=False))
+            def_el.append(_expr_to_ml(rhs_expr_c, defined_vars))
+            defined_vars.add(c_var)
+            math_el.append(etree.Comment(f" openmath-control: {ctrl_meta} "))
+
+            rd = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
+            rd.set("result-id", res_id)
+            rd.set("calculation-status", "Synchronized")
+
         else:
             # Render text, table, python script descriptions as valid FlowDocument text regions
             text_body = _region_as_text(region)
