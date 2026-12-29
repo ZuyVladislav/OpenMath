@@ -105,7 +105,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             arr = np.array([s_val], dtype=float)
         else:
             n_steps = int(math.floor((e_val - s_val) / step + 1e-9)) + 1
-            n_steps = max(1, min(n_steps, 25_000))
+            n_steps = max(1, min(n_steps, 200_000))
             arr = s_val + step * np.arange(n_steps, dtype=float)
         return ureg.Quantity(arr, u) if u is not None else arr
 
