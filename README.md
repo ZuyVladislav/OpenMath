@@ -3,18 +3,18 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[Pre-release v0.7.10](CHANGELOG.md#0710---2026-12-29)
+[Pre-release v0.8.0](CHANGELOG.md#080---2026-12-29)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
 
-Write live 2D mathematical formulas on multi-tab A4 calculation sheets with automatic physical unit checking, symbolic algebra & Laplace transforms, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D/3D structural, modal, buckling, dynamic (Newmark-beta) & thermal FEM (`mesh2d`/`truss3d` SVG), control/LQR/Kalman/DSP, DoE/RSM/Sobol/Kriging, elastoplasticity/Hertz contact/1D transient PDEs, universal worksheet optimization (`openmath optimize`), 42 engineering standards domains (200 canonical functions), Mathcad & Python program blocks, GOST 2.104 PDF (title page, TOC, `/Outlines`, merged batch albums, monochrome diff reports), Word 365-audited native OMML (`<m:oMath>`) DOCX, bidirectional Jupyter `.ipynb`, LaTeX/Markdown/HTML/Gallery/Excel/Python/MATLAB/BOM export, `.mcdx` / `.xmcd` (Mathcad 12–15) / `.sm` / `.m` / `.xlsx` / `.csv` / `.ipynb` import & parallel directory migration (`openmath convert-dir`), bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, watertight 3D STL including gears & vessels, layered 2D DXF R12 drawings, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks, Quality Audit (`openmath audit`), declarative CI test runner (`openmath test` + `openmath ci-init`), 250-case Analytical Verification Book (`openmath verify-benchmarks`), SHA-256 sign-off, Python SDK & plugins (`py.typed`), and an 18-tool Model Context Protocol (`openmath-mcp`) server.
+Write live 2D mathematical formulas on multi-tab A4 calculation sheets with automatic physical unit checking, symbolic algebra & Laplace transforms, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D/3D structural, modal, buckling, dynamic (Newmark-beta) & thermal FEM (`mesh2d`/`truss3d` SVG), control/LQR/Kalman/DSP, DoE/RSM/Sobol/Kriging, elastoplasticity/Hertz contact/1D transient PDEs, universal worksheet optimization (`openmath optimize`), 42 engineering standards domains (200 canonical functions), Mathcad & Python program blocks, GOST 2.104 PDF (title page, TOC, `/Outlines`, merged batch albums, monochrome diff reports), Word 365-audited native OMML (`<m:oMath>`) DOCX, bidirectional Jupyter `.ipynb`, LaTeX/Markdown/HTML/Gallery/Excel/Python/MATLAB/BOM export, `.mcdx` / `.xmcd` (Mathcad 12–15) / `.sm` / `.m` / `.xlsx` / `.csv` / `.ipynb` import & parallel directory migration (`openmath convert-dir`), bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, watertight 3D STL including gears & vessels, layered 2D DXF R12 drawings, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks, Quality Audit (`openmath audit`), declarative CI test runner (`openmath test` + `openmath ci-init`), 250-case Analytical Verification Book (`openmath verify-benchmarks`), SHA-256 sign-off, AES-256-GCM Protect Area, Stateful Live Session API (WebSocket/SSE), Python SDK & plugins (`py.typed`), and a 25-tool Model Context Protocol (`openmath-mcp`) server.
 
 ---
 
 ## Studio Interface
 
-OpenMath Studio 0.7.10 (UI v6) keeps formulas, tables and charts on white A4 paper in both light and graphite workspaces. Select an operator in the math palette or hover over a Greek letter to see its keyboard shortcut.
+OpenMath Studio 0.8.0 (UI v6) keeps formulas, tables and charts on white A4 paper in both light and graphite workspaces. Select an operator in the math palette or hover over a Greek letter to see its keyboard shortcut.
 
 ### Plate Deflection in the Graphite Workspace
 
