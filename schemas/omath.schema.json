@@ -1,5 +1,4 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "EvalResult": {
       "description": "Evaluation output attached to a region after reactive calculation.",
@@ -638,12 +637,40 @@
           "title": "Area Hide On Export",
           "type": "boolean"
         },
+        "area_locked": {
+          "default": false,
+          "title": "Area Locked",
+          "type": "boolean"
+        },
+        "area_encrypted_payload": {
+          "default": "",
+          "title": "Area Encrypted Payload",
+          "type": "string"
+        },
+        "area_kdf_salt": {
+          "default": "",
+          "title": "Area Kdf Salt",
+          "type": "string"
+        },
+        "area_kdf_iterations": {
+          "default": 200000,
+          "title": "Area Kdf Iterations",
+          "type": "integer"
+        },
+        "area_protected_count": {
+          "default": 0,
+          "title": "Area Protected Count",
+          "type": "integer"
+        },
         "solve_mode": {
           "default": "find",
           "enum": [
             "find",
             "minimize",
-            "maximize"
+            "maximize",
+            "minerr",
+            "odesolve",
+            "pdesolve"
           ],
           "title": "Solve Mode",
           "type": "string"
@@ -785,5 +812,6 @@
     }
   },
   "title": "Worksheet",
-  "type": "object"
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

@@ -2037,6 +2037,82 @@
         }
       }
     },
+    "/api/area/lock": {
+      "post": {
+        "summary": "Api Area Lock",
+        "operationId": "api_area_lock_api_area_lock_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AreaLockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/area/unlock": {
+      "post": {
+        "summary": "Api Area Unlock",
+        "operationId": "api_area_unlock_api_area_unlock_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AreaUnlockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worksheet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cad/inspect": {
       "post": {
         "tags": [
@@ -2632,6 +2708,57 @@
   },
   "components": {
     "schemas": {
+      "AreaLockRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "area_id": {
+            "type": "string",
+            "title": "Area Id"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Password"
+          },
+          "hide_on_export": {
+            "type": "boolean",
+            "title": "Hide On Export",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet",
+          "area_id",
+          "password"
+        ],
+        "title": "AreaLockRequest"
+      },
+      "AreaUnlockRequest": {
+        "properties": {
+          "worksheet": {
+            "$ref": "#/components/schemas/Worksheet"
+          },
+          "area_id": {
+            "type": "string",
+            "title": "Area Id"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worksheet",
+          "area_id",
+          "password"
+        ],
+        "title": "AreaUnlockRequest"
+      },
       "AssertionResult": {
         "properties": {
           "name": {
@@ -5227,6 +5354,31 @@
             "type": "boolean",
             "title": "Area Hide On Export",
             "default": false
+          },
+          "area_locked": {
+            "type": "boolean",
+            "title": "Area Locked",
+            "default": false
+          },
+          "area_encrypted_payload": {
+            "type": "string",
+            "title": "Area Encrypted Payload",
+            "default": ""
+          },
+          "area_kdf_salt": {
+            "type": "string",
+            "title": "Area Kdf Salt",
+            "default": ""
+          },
+          "area_kdf_iterations": {
+            "type": "integer",
+            "title": "Area Kdf Iterations",
+            "default": 200000
+          },
+          "area_protected_count": {
+            "type": "integer",
+            "title": "Area Protected Count",
+            "default": 0
           },
           "solve_mode": {
             "type": "string",

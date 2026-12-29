@@ -61,6 +61,42 @@ export async function evaluateWorksheet(ws: Worksheet, signal?: AbortSignal): Pr
   return handleJson<Worksheet>(res);
 }
 
+export async function lockWorksheetArea(
+  worksheet: Worksheet,
+  areaId: string,
+  password: string,
+  hideOnExport = true,
+): Promise<Worksheet> {
+  const res = await fetch(`${API_BASE}/api/area/lock`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      worksheet,
+      area_id: areaId,
+      password,
+      hide_on_export: hideOnExport,
+    }),
+  });
+  return handleJson<Worksheet>(res);
+}
+
+export async function unlockWorksheetArea(
+  worksheet: Worksheet,
+  areaId: string,
+  password: string,
+): Promise<Worksheet> {
+  const res = await fetch(`${API_BASE}/api/area/unlock`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      worksheet,
+      area_id: areaId,
+      password,
+    }),
+  });
+  return handleJson<Worksheet>(res);
+}
+
 export async function listExamples(): Promise<ExampleMeta[]> {
   const res = await fetch(`${API_BASE}/api/examples`);
   return handleJson<ExampleMeta[]>(res);

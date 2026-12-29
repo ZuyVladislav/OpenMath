@@ -46,6 +46,7 @@ dependencies = [
     "reportlab>=4.2.0",
     "latex2mathml>=3.77.0",
     "python-multipart>=0.0.9",
+    "cryptography>=42.0.0",
 ]
 
 [project.optional-dependencies]

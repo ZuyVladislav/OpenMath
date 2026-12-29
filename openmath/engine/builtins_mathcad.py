@@ -28,6 +28,7 @@ from openmath.engine.doe_rsm import make_doe_rsm_builtins
 from openmath.engine.dsp_graphs_pro import make_dsp_graphs_pro_builtins
 from openmath.engine.engineering_econ import make_engineering_econ_builtins
 from openmath.engine.excel_io import make_excel_builtins
+from openmath.engine.extensions_compat import build_extensions_compat_builtins
 from openmath.engine.fatigue_fracture import make_fatigue_fracture_builtins
 from openmath.engine.fem_buckling_2d import make_fem_buckling_2d_builtins
 from openmath.engine.fem_dynamics_newmark import make_fem_dynamics_newmark_builtins
@@ -152,7 +153,19 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         # Return real array if all imaginary parts negligible
         if np.all(np.abs(np.imag(roots)) < 1e-10):
             return np.sort(np.real(roots))
-        return roots
+        # Clean tiny numerical imaginary noise on real roots while preserving complex conjugates
+        cleaned = np.array(
+            [
+                complex(float(r.real), 0.0)
+                if abs(float(r.imag)) < 1e-10 * max(1.0, abs(float(r.real)))
+                else r
+                for r in roots
+            ],
+            dtype=complex,
+        )
+        # Canonical deterministic order matching Mathcad (ascending real part, then imaginary)
+        order = sorted(range(len(cleaned)), key=lambda i: (round(float(cleaned[i].real), 9), float(cleaned[i].imag)))
+        return cleaned[order]
 
     def root(fn: Callable[[Any], Any], x_or_a: Any, b: Any = None) -> Any:
         """Mathcad root(f, guess) or bracketed root(f, a, b), preserving Pint units."""
@@ -860,54 +873,59 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return ureg.Quantity(res, uM) if uM is not None else res
 
     # --- Splines & Regression ---
-    def _spline_coeffs(xs: Any, ys: Any, bc_type: str) -> dict[str, Any]:
-        x_arr = np.asarray(_mag(xs), dtype=float).ravel()
-        y_arr = np.asarray(_mag(ys), dtype=float).ravel()
-        cs = sp_interp.CubicSpline(x_arr, y_arr, bc_type=bc_type)
-        return {"spline": cs, "x_unit": _unit_of(xs), "y_unit": _unit_of(ys)}
+    def _ppoly_from_second_derivs(x_arr: np.ndarray, y_arr: np.ndarray, m_arr: np.ndarray) -> sp_interp.PPoly:
+        """Reconstruct a piecewise cubic spline PPoly from knots (x, y) and nodal second derivatives M = S''(x)."""
+        h = np.diff(x_arr)
+        c3 = (m_arr[1:] - m_arr[:-1]) / (6.0 * h)
+        c2 = m_arr[:-1] / 2.0
+        c1 = (y_arr[1:] - y_arr[:-1]) / h - h * (2.0 * m_arr[:-1] + m_arr[1:]) / 6.0
+        c0 = y_arr[:-1]
+        return sp_interp.PPoly(np.vstack([c3, c2, c1, c0]), x_arr)
 
-    def cspline_coeffs(xs: Any, ys: Any, xq: Any = None) -> Any:
-        """Supports both 3-arg direct evaluation cspline(vx, vy, x) and Mathcad 2-arg cspline(vx, vy) + interp."""
-        model = _spline_coeffs(xs, ys, "not-a-knot")
-        if xq is not None:
-            return interp(model, xs, ys, xq)
-        return model
-
-    def lspline(xs: Any, ys: Any) -> dict[str, Any]:
-        return _spline_coeffs(xs, ys, "natural")
-
-    def pspline(xs: Any, ys: Any) -> dict[str, Any]:
-        """Mathcad parabolic cubic spline: S''(x_0) = S''(x_1) and S''(x_{n-1}) = S''(x_n)."""
+    def _spline_vector(xs: Any, ys: Any, mode_code: int) -> np.ndarray:
+        """Return Mathcad-compatible cubic spline vector `[type_code, 3, 1, S''(x_0), ..., S''(x_{n-1})]`."""
         x_arr = np.asarray(_mag(xs), dtype=float).ravel()
         y_arr = np.asarray(_mag(ys), dtype=float).ravel()
         n = len(x_arr)
-        if n < 4:
-            return _spline_coeffs(xs, ys, "not-a-knot")
-        h = np.diff(x_arr)
-        A = np.zeros((n, n), dtype=float)
-        rhs = np.zeros(n, dtype=float)
-        # Parabolic boundary conditions: M[0] - M[1] = 0 and M[n-1] - M[n-2] = 0
-        A[0, 0], A[0, 1] = 1.0, -1.0
-        A[n - 1, n - 2], A[n - 1, n - 1] = -1.0, 1.0
-        for i in range(1, n - 1):
-            A[i, i - 1] = h[i - 1] / 6.0
-            A[i, i] = (h[i - 1] + h[i]) / 3.0
-            A[i, i + 1] = h[i] / 6.0
-            rhs[i] = (y_arr[i + 1] - y_arr[i]) / h[i] - (y_arr[i] - y_arr[i - 1]) / h[i - 1]
-        M = np.linalg.solve(A, rhs)
-        # Build piecewise cubic polynomial coefficients for PPoly (shape (4, n-1))
-        c3 = (M[1:] - M[:-1]) / (6.0 * h)
-        c2 = M[:-1] / 2.0
-        c1 = (y_arr[1:] - y_arr[:-1]) / h - h * (2.0 * M[:-1] + M[1:]) / 6.0
-        c0 = y_arr[:-1]
-        pp = sp_interp.PPoly(np.vstack([c3, c2, c1, c0]), x_arr)
-        return {"spline": pp, "x_unit": _unit_of(xs), "y_unit": _unit_of(ys)}
+        if mode_code == 2 and n >= 4:
+            # Parabolic boundary conditions: S''(x_0) = S''(x_1) and S''(x_{n-1}) = S''(x_{n-2})
+            h = np.diff(x_arr)
+            A = np.zeros((n, n), dtype=float)
+            rhs = np.zeros(n, dtype=float)
+            A[0, 0], A[0, 1] = 1.0, -1.0
+            A[n - 1, n - 2], A[n - 1, n - 1] = -1.0, 1.0
+            for i in range(1, n - 1):
+                A[i, i - 1] = h[i - 1] / 6.0
+                A[i, i] = (h[i - 1] + h[i]) / 3.0
+                A[i, i + 1] = h[i] / 6.0
+                rhs[i] = (y_arr[i + 1] - y_arr[i]) / h[i] - (y_arr[i] - y_arr[i - 1]) / h[i - 1]
+            m_vals = np.linalg.solve(A, rhs)
+        else:
+            bc = "natural" if mode_code == 1 else "not-a-knot"
+            cs = sp_interp.CubicSpline(x_arr, y_arr, bc_type=bc)
+            m_vals = np.asarray(cs(x_arr, 2), dtype=float).ravel()
+        return np.concatenate(([float(mode_code), 3.0, 1.0], m_vals))
+
+    def cspline_coeffs(xs: Any, ys: Any, xq: Any = None) -> Any:
+        """Supports both 3-arg direct evaluation cspline(vx, vy, x) and Mathcad 2-arg cspline(vx, vy) + interp."""
+        vec = _spline_vector(xs, ys, 0)
+        if xq is not None:
+            return interp(vec, xs, ys, xq)
+        return vec
+
+    def lspline(xs: Any, ys: Any) -> np.ndarray:
+        return _spline_vector(xs, ys, 1)
+
+    def pspline(xs: Any, ys: Any) -> np.ndarray:
+        """Mathcad parabolic cubic spline: S''(x_0) = S''(x_1) and S''(x_{n-1}) = S''(x_n)."""
+        return _spline_vector(xs, ys, 2)
 
     def interp(vs: Any, vx: Any, vy: Any, xq: Any) -> Any:
-        if isinstance(vs, np.ndarray) and vs.ndim == 1 and len(vs) >= 4 and vs[0] == 3.0 and vs[1] == 3.0:
+        vs_arr = np.asarray(_mag(vs), dtype=float).ravel() if isinstance(vs, (np.ndarray, list, tuple)) else None
+        if vs_arr is not None and len(vs_arr) >= 4 and vs_arr[0] == 3.0 and vs_arr[1] == 3.0:
             # Polynomial regression descriptor produced by regress(vx, vy, k)
-            deg_k = int(round(float(vs[2])))
-            coeffs_asc = vs[3 : 3 + deg_k + 1]
+            deg_k = int(round(float(vs_arr[2])))
+            coeffs_asc = vs_arr[3 : 3 + deg_k + 1]
             xv = float(_mag(xq))
             val = float(sum(float(c) * (xv ** p) for p, c in enumerate(coeffs_asc)))
             yu = _unit_of(vy)
@@ -932,6 +950,15 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         if isinstance(vs, dict) and "spline" in vs:
             cs = vs["spline"]
             xu, yu = vs["x_unit"], vs["y_unit"]
+        elif vs_arr is not None and len(vs_arr) >= 5 and vs_arr[0] in (0.0, 1.0, 2.0) and vs_arr[1] == 3.0 and vs_arr[2] == 1.0:
+            x_arr = np.asarray(_mag(vx), dtype=float).ravel()
+            y_arr = np.asarray(_mag(vy), dtype=float).ravel()
+            m_arr = vs_arr[3 : 3 + len(x_arr)]
+            if len(m_arr) == len(x_arr):
+                cs = _ppoly_from_second_derivs(x_arr, y_arr, m_arr)
+            else:
+                cs = sp_interp.CubicSpline(x_arr, y_arr)
+            xu, yu = _unit_of(vx), _unit_of(vy)
         else:
             cs = sp_interp.CubicSpline(np.asarray(_mag(vx), dtype=float).ravel(), np.asarray(_mag(vy), dtype=float).ravel())
             xu, yu = _unit_of(vx), _unit_of(vy)
@@ -2079,4 +2106,5 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_linalg_advanced_builtins(),
         **make_engineering_econ_builtins(),
         **make_stats_advanced_builtins(),
+        **build_extensions_compat_builtins(),
     }

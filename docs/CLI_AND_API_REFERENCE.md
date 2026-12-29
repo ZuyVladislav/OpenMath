@@ -135,6 +135,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/bridge/sync` | Synchronize typed parameters with physical units between external CAD/CAE tools and a worksheet. |
 | `GET /api/gost/handbook` | Searchable GOST engineering handbook (rolled steel profiles, ESDP fits, M3..M64 metric threads, steels, aluminum, concrete, rebar) with SI formula snippets. |
 | `GET /api/gost/fit` | Compute GOST 25346 / 25347 (ISO 286) hole/shaft deviations, clearances/interferences, and ready-to-insert SI formulas for a nominal diameter (1..500 mm). |
+| `POST /api/area/lock` | Encrypt a collapsible Area and its enclosed child regions with AES-256-GCM + PBKDF2-HMAC-SHA256 (`Protect Area`). |
+| `POST /api/area/unlock` | Verify password and decrypt a protected Area, restoring all enclosed child regions (HTTP 403 on wrong password). |
 | `GET /api/plugins` | List currently registered OpenMath plugin functions. |
 | `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (18 engineering tools). |
 

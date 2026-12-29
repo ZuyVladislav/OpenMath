@@ -1,6 +1,6 @@
 import { localizeDisplayUnit } from "../displayUnits";
 import { useI18n } from "../i18n";
-import { Download, Minus, Plus, Printer } from "lucide-react";
+import { Download, Lock, LockOpen, Minus, Plus, Printer } from "lucide-react";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { importTableFile } from "../api";
 import type { Region } from "../types";
@@ -1407,6 +1407,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
 
 interface AreaCardProps extends CardProps {
   childCount: number;
+  onToggleAreaLock?: (areaId: string, password: string, lock: boolean) => Promise<void>;
 }
 
 export const AreaRegionCard: React.FC<AreaCardProps> = ({
@@ -1414,42 +1415,108 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
   selected,
   childCount,
   onChange,
+  onToggleAreaLock,
 }) => {
   const collapsed = Boolean(region.area_collapsed);
   const hideOnExport = Boolean(region.area_hide_on_export);
+  const locked = Boolean(region.area_locked);
+  const protectedCount = Number(region.area_protected_count ?? 0);
   const heightMm = region.area_height_mm ?? 70;
+  const [showPwdForm, setShowPwdForm] = useState(false);
+  const [pwdValue, setPwdValue] = useState("");
+  const [pwdError, setPwdError] = useState("");
+  const [pwdBusy, setPwdBusy] = useState(false);
+
+  const handleLockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onToggleAreaLock || !pwdValue.trim()) return;
+    setPwdBusy(true);
+    setPwdError("");
+    try {
+      await onToggleAreaLock(region.id, pwdValue, !locked);
+      setPwdValue("");
+      setShowPwdForm(false);
+    } catch (err) {
+      setPwdError(err instanceof Error ? err.message : "Неверный пароль");
+    } finally {
+      setPwdBusy(false);
+    }
+  };
+
   return (
     <div
-      className={`om-area-card ${collapsed ? "om-area-collapsed" : "om-area-expanded"}`}
+      className={`om-area-card ${collapsed ? "om-area-collapsed" : "om-area-expanded"}${locked ? " om-area-locked" : ""}`}
       data-area-hide-export={hideOnExport ? "true" : "false"}
+      data-area-locked={locked ? "true" : "false"}
     >
       <div className="om-area-bar">
         <button
           type="button"
           className="om-area-toggle"
           aria-expanded={!collapsed}
-          aria-label={collapsed ? "Развернуть область" : "Свернуть область"}
-          title={collapsed ? "Развернуть область" : "Свернуть область (формулы продолжат вычисляться)"}
+          disabled={locked}
+          aria-label={locked ? "Область защищена паролем" : collapsed ? "Развернуть область" : "Свернуть область"}
+          title={
+            locked
+              ? "Область защищена паролем (AES-256-GCM). Нажмите на замок, чтобы разблокировать."
+              : collapsed
+                ? "Развернуть область"
+                : "Свернуть область (формулы продолжат вычисляться)"
+          }
           onClick={(e) => {
             e.stopPropagation();
-            onChange({ ...region, area_collapsed: !collapsed });
+            if (!locked) {
+              onChange({ ...region, area_collapsed: !collapsed });
+            }
           }}
         >
-          {collapsed ? <Plus size={12} /> : <Minus size={12} />}
+          {locked ? <Lock size={12} /> : collapsed ? <Plus size={12} /> : <Minus size={12} />}
         </button>
         <input
           className="om-area-title-input"
           title={region.area_title}
           aria-label="Название области расчёта"
           value={region.area_title ?? "Сворачиваемая область"}
+          disabled={locked}
           onChange={(e) => onChange({ ...region, area_title: e.target.value })}
           onMouseDown={(e) => e.stopPropagation()}
         />
         <span className="om-area-meta">
-          {collapsed
-            ? `Свёрнуто блоков: ${childCount} (активны в расчёте)`
-            : `${childCount} бл.`}
+          {locked
+            ? `Защищено (AES-256-GCM${protectedCount > 0 ? `, ${protectedCount} бл.` : ""})`
+            : collapsed
+              ? `Свёрнуто блоков: ${childCount} (активны в расчёте)`
+              : `${childCount} бл.`}
         </span>
+        {onToggleAreaLock && (
+          <button
+            type="button"
+            className="om-area-lock-btn"
+            data-testid="area-protect-toggle"
+            title={locked ? "Разблокировать область паролем" : "Защитить область паролем (AES-256-GCM)"}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPwdError("");
+              setShowPwdForm((prev) => !prev);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              padding: "2px 6px",
+              fontSize: "11px",
+              borderRadius: "4px",
+              border: "1px solid var(--border-subtle, #cfd5de)",
+              background: locked ? "#f3f6fa" : "#ffffff",
+              color: "#1f2937",
+              cursor: "pointer",
+            }}
+          >
+            {locked ? <LockOpen size={12} aria-hidden="true" /> : <Lock size={12} aria-hidden="true" />}
+            <span>{locked ? "Разблокировать" : "Защитить"}</span>
+          </button>
+        )}
         <label
           className="om-area-export-check"
           title="Скрывать промежуточные формулы внутри этой области при печати и экспорте ГОСТ 2.104 PDF / OMML DOCX (расчёт и зависимости сохраняются)"
@@ -1465,7 +1532,66 @@ export const AreaRegionCard: React.FC<AreaCardProps> = ({
           <span>Скрыть при печати</span>
         </label>
       </div>
-      {selected && !collapsed && (
+      {showPwdForm && onToggleAreaLock && (
+        <form
+          className="om-region-inspector"
+          onSubmit={handleLockSubmit}
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}
+        >
+          <input
+            type="password"
+            data-testid="area-password-input"
+            className="om-mini-input"
+            placeholder={locked ? "Пароль для разблокировки..." : "Задайте пароль защиты..."}
+            value={pwdValue}
+            onChange={(e) => setPwdValue(e.target.value)}
+            autoFocus
+            style={{ width: "180px" }}
+          />
+          <button
+            type="submit"
+            data-testid="area-password-submit"
+            disabled={pwdBusy || !pwdValue.trim()}
+            style={{
+              padding: "2px 8px",
+              fontSize: "11px",
+              borderRadius: "4px",
+              border: "1px solid #2563eb",
+              background: "#2563eb",
+              color: "#ffffff",
+              cursor: "pointer",
+            }}
+          >
+            {pwdBusy ? "..." : locked ? "Разблокировать" : "Зашифровать"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowPwdForm(false);
+              setPwdValue("");
+              setPwdError("");
+            }}
+            style={{
+              padding: "2px 8px",
+              fontSize: "11px",
+              borderRadius: "4px",
+              border: "1px solid #cbd5e1",
+              background: "#ffffff",
+              color: "#334155",
+              cursor: "pointer",
+            }}
+          >
+            Отмена
+          </button>
+          {pwdError && (
+            <span data-testid="area-password-error" style={{ color: "#b91c1c", fontSize: "11px" }}>
+              {pwdError}
+            </span>
+          )}
+        </form>
+      )}
+      {selected && !collapsed && !locked && (
         <div className="om-region-inspector" onMouseDown={(e) => e.stopPropagation()}>
           <label>
             Высота области (мм):

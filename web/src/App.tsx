@@ -95,6 +95,8 @@ import {
   lintWorksheetApi,
   listExamples,
   loadExample,
+  lockWorksheetArea,
+  unlockWorksheetArea,
   type ExportFormat,
 } from "./api";
 import { AuditModal } from "./components/AuditModal";
@@ -5189,6 +5191,14 @@ export const App: React.FC = () => {
           onDuplicateRegion={handleDuplicateRegion}
           onDeleteRegion={handleDeleteRegion}
           onFocusMathField={handleFocusMathField}
+          onToggleAreaLock={async (areaId, password, shouldLock) => {
+            const areaReg = worksheet.regions.find((r) => r.id === areaId && r.kind === "area");
+            const nextWs = shouldLock
+              ? await lockWorksheetArea(worksheet, areaId, password, Boolean(areaReg?.area_hide_on_export ?? true))
+              : await unlockWorksheetArea(worksheet, areaId, password);
+            commitWorksheet(() => nextWs, true);
+            showToast(shouldLock ? "Область защищена (AES-256-GCM)" : "Область разблокирована");
+          }}
         />
         {showVariables && !reportMode && (
           <VariablesDrawer

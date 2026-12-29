@@ -1227,13 +1227,17 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             reg_el.set("height", f"{float(region.area_height_mm or 70.0) * PX_PER_MM:.2f}")
             area_el = etree.SubElement(reg_el, f"{_WS}Area")
             area_el.set("IsCollapsed", "true" if region.area_collapsed else "false")
-            meta_payload = _json.dumps(
-                {
-                    "title": region.area_title or "Area",
-                    "hide_on_export": bool(region.area_hide_on_export),
-                },
-                ensure_ascii=False,
-            )
+            meta_obj: dict[str, Any] = {
+                "title": region.area_title or "Area",
+                "hide_on_export": bool(region.area_hide_on_export),
+            }
+            if region.area_locked:
+                meta_obj["locked"] = True
+                meta_obj["encrypted_payload"] = region.area_encrypted_payload or ""
+                meta_obj["kdf_salt"] = region.area_kdf_salt or ""
+                meta_obj["kdf_iterations"] = int(region.area_kdf_iterations or 200_000)
+                meta_obj["protected_count"] = int(region.area_protected_count or 0)
+            meta_payload = _json.dumps(meta_obj, ensure_ascii=False)
             area_el.append(etree.Comment(f" openmath-area: {meta_payload} "))
             etree.SubElement(area_el, f"{_WS}regions")
 

@@ -40,6 +40,8 @@ from openmath.engine.program import (
     worksheet_heavy_deadline_context,
 )
 
+_GL4_X, _GL4_W = np.polynomial.legendre.leggauss(4)
+_GL8_X, _GL8_W = np.polynomial.legendre.leggauss(8)
 _GL16_X, _GL16_W = np.polynomial.legendre.leggauss(16)
 _GL32_X, _GL32_W = np.polynomial.legendre.leggauss(32)
 _GL64_X, _GL64_W = np.polynomial.legendre.leggauss(64)
@@ -1077,6 +1079,60 @@ def _eval_calculus_calls(
             integrand_tree = ast.parse(integrand_src, mode="eval")
             dv_int = defined_vars | {var_name}
             use_fast_int = not any(k in integrand_src for k in ("summation(", "mproduct(", "integrate(", "diff("))
+
+            # Fast-path additive cumulative-integral cache inside range loops (Simpson 2-eval step):
+            # skips interior probing & quad when integrating over consecutive monotone sub-intervals
+            # int_a^{b_k} = int_a^{b_{k-1}} + int_{b_{k-1}}^{b_k}.
+            cum_cache = env.get("_om_quad_cum_cache")
+            cum_key: tuple[Any, ...] | None = None
+            if isinstance(cum_cache, dict) and math.isfinite(a_num) and math.isfinite(b_num) and abs(b_num - a_num) < 1e12:
+                cum_key = (integrand_src, var_name, round(a_num, 12), str(x_unit or ""))
+                prev_entry = cum_cache.get(cum_key)
+                if prev_entry is not None:
+                    b_prev, val_prev, y_unit_prev, f_b_prev = prev_entry
+                    span_step = abs(b_num - b_prev)
+                    span_full = max(1e-12, abs(b_num - a_num))
+                    if span_step < 1e-15:
+                        val_fast = val_prev
+                        if y_unit_prev is not None and x_unit is not None:
+                            return simplify_quantity(ureg.Quantity(val_fast, y_unit_prev * x_unit))
+                        if y_unit_prev is not None:
+                            return simplify_quantity(ureg.Quantity(val_fast, y_unit_prev))
+                        if x_unit is not None:
+                            return simplify_quantity(ureg.Quantity(val_fast, x_unit))
+                        return float(val_fast)
+                    if span_step <= 0.55 * span_full and f_b_prev is not None and math.isfinite(f_b_prev):
+                        try:
+                            le_fast = dict(env)
+
+                            def _f_fast(xv: float) -> float:
+                                le_fast[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
+                                yv = _eval_parsed_ast(integrand_tree, le_fast, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_fast, dv_int)
+                                if y_unit_prev is not None and isinstance(yv, pint.Quantity):
+                                    yv = yv.to(y_unit_prev).magnitude
+                                if isinstance(yv, (complex, np.complexfloating)) and abs(float(yv.imag)) < 1e-8 * max(1.0, abs(float(yv.real))):
+                                    return float(yv.real)
+                                return float(yv)
+
+                            h_step = b_num - b_prev
+                            f_mid = _f_fast(0.5 * (b_prev + b_num))
+                            f_new = _f_fast(b_num)
+                            if math.isfinite(f_mid) and math.isfinite(f_new):
+                                d_trap = 0.5 * h_step * (f_b_prev + f_new)
+                                d_simp = (h_step / 6.0) * (f_b_prev + 4.0 * f_mid + f_new)
+                                if abs(d_simp - d_trap) <= 2e-3 * max(1e-12, abs(val_prev) + abs(d_simp)):
+                                    val_fast = val_prev + d_simp
+                                    cum_cache[cum_key] = (b_num, val_fast, y_unit_prev, f_new)
+                                    if y_unit_prev is not None and x_unit is not None:
+                                        return simplify_quantity(ureg.Quantity(val_fast, y_unit_prev * x_unit))
+                                    if y_unit_prev is not None:
+                                        return simplify_quantity(ureg.Quantity(val_fast, y_unit_prev))
+                                    if x_unit is not None:
+                                        return simplify_quantity(ureg.Quantity(val_fast, x_unit))
+                                    return float(val_fast)
+                        except Exception:
+                            pass
+
             probe_y = None
             probe_err: Exception | None = None
             if math.isfinite(a_num) and math.isfinite(b_num):
@@ -1236,6 +1292,15 @@ def _eval_calculus_calls(
                         except (ZeroDivisionError, ValueError, OverflowError):
                             ys[idx_i] = 0.0
                     val = float(sp_integrate.simpson(ys, x=xs))
+            if isinstance(cum_cache, dict) and cum_key is not None and val is not None and math.isfinite(float(val)):
+                f_end: float | None = None
+                try:
+                    f_end = _f(b_num)
+                    if not math.isfinite(f_end):
+                        f_end = None
+                except Exception:
+                    f_end = None
+                cum_cache[cum_key] = (b_num, float(val), y_unit, f_end)
             if y_unit is not None and x_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, y_unit * x_unit))
             if y_unit is not None:
@@ -3600,6 +3665,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 active_dl1 = get_active_deadline()
                                 rng1_dl = min(t0_rng1 + 4.0, active_dl1) if active_dl1 is not None else (t0_rng1 + 4.0)
                                 le["_om_int_deadline"] = rng1_dl
+                                le["_om_quad_cum_cache"] = {}
                                 for r_idx1, iv in enumerate(rng):
                                     if time.monotonic() > rng1_dl:
                                         raise RuntimeError("1D range assignment exceeded time budget")
@@ -3736,6 +3802,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 active_dl2 = get_active_deadline()
                                 rng2_dl = min(t0_rng2 + 4.0, active_dl2) if active_dl2 is not None else (t0_rng2 + 4.0)
                                 le2["_om_int_deadline"] = rng2_dl
+                                le2["_om_quad_cum_cache"] = {}
                                 r_cnt2 = 0
                                 gram_done = False
                                 # Separable 2D Gram-matrix fast path: M[i, j] := integrate(f(t, i) * g(t, j), t, a, b)
@@ -3970,18 +4037,63 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             except SyntaxError:
                                 compiled_tree = None
                                 is_calc = False
+                            is_pure_memo = not any(
+                                tok in pre_b
+                                for tok in (
+                                    "rnd(",
+                                    "runif(",
+                                    "rnorm(",
+                                    "rbeta(",
+                                    "rbinom(",
+                                    "rgamma(",
+                                    "rpois(",
+                                    "READ",
+                                    "WRITE",
+                                    "rfp_set_fluids",
+                                )
+                            )
+                            _memo: dict[tuple[Any, ...], Any] = {}
 
                             def _user_fn(*call_args):
                                 if len(call_args) != len(pnames):
                                     raise TypeError(f"{fn_name}() expects {len(pnames)} arguments, got {len(call_args)}")
+                                vec_mode = _VECTORIZE_MODE.get()
+                                mkey: tuple[Any, ...] | None = None
+                                if is_pure_memo and not vec_mode:
+                                    k_parts: list[Any] = []
+                                    ok_key = True
+                                    for a in call_args:
+                                        if isinstance(a, (int, float, complex, str, bool)):
+                                            k_parts.append(a)
+                                        elif isinstance(a, np.number):
+                                            k_parts.append(a.item())
+                                        elif isinstance(a, pint.Quantity) and isinstance(a.magnitude, (int, float, complex, np.number)):
+                                            k_parts.append(("Q", float(a.magnitude) if not isinstance(a.magnitude, complex) else a.magnitude, str(a.units)))
+                                        else:
+                                            ok_key = False
+                                            break
+                                    if ok_key:
+                                        mkey = tuple(k_parts)
+                                        cached_v = _memo.get(mkey)
+                                        if cached_v is not None:
+                                            return cached_v
                                 local_e = dict(base_env)
-                                if _VECTORIZE_MODE.get():
+                                if vec_mode:
                                     local_e["__vectorize_mode__"] = True
                                 for pname, aval in zip(pnames, call_args):
                                     local_e[pname] = aval
                                 if compiled_tree is not None and not is_calc:
-                                    return _eval_parsed_ast(compiled_tree, local_e, local_v)
-                                return _eval_ast_expr(pre_b, local_e, local_v)
+                                    res_v = _eval_parsed_ast(compiled_tree, local_e, local_v)
+                                else:
+                                    res_v = _eval_ast_expr(pre_b, local_e, local_v)
+                                if mkey is not None and (
+                                    isinstance(res_v, (int, float, complex, str, bool, np.number))
+                                    or (isinstance(res_v, pint.Quantity) and isinstance(res_v.magnitude, (int, float, complex, np.number)))
+                                ):
+                                    if len(_memo) >= 2048:
+                                        _memo.clear()
+                                    _memo[mkey] = res_v
+                                return res_v
                             _user_fn._om_fn_meta = (list(pnames), body_str, base_env)  # type: ignore[attr-defined]
                             return _user_fn
 

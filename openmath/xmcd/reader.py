@@ -1245,9 +1245,9 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                     Region(
                         id=solver_region.id,
                         kind="solve",
-                        page=r.page,
-                        x=r.x,
-                        y=r.y,
+                        page=solver_region.page,
+                        x=solver_region.x,
+                        y=solver_region.y,
                         width=max(r.width, solver_region.width),
                         alias=solve_alias,
                         solve_mode=mode,  # type: ignore[arg-type]
@@ -1580,6 +1580,49 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
 
     regions = _collapse_given_solve_blocks(regions)
 
+    # Record Mathcad 15 <confidentialArea> metadata and represent locked/encrypted areas cleanly
+    confidential_areas: list[dict[str, Any]] = []
+    conf_nodes = root.xpath(".//*[local-name()='confidentialArea']")
+    for c_idx, ca in enumerate(conf_nodes):
+        ca_name = (ca.get("name") or ca.get("label") or f"Защищённая область {c_idx + 1}").strip()
+        is_locked_attr = (ca.get("is-locked") or ca.get("locked") or "").strip().lower() in ("true", "1")
+        has_open_regions = bool(ca.xpath(".//*[local-name()='region'][./*[local-name()='math']]"))
+        is_encrypted = is_locked_attr or not has_open_regions
+        confidential_areas.append(
+            {
+                "name": ca_name,
+                "locked": is_encrypted,
+                "has_open_regions": has_open_regions,
+            }
+        )
+        if is_encrypted:
+            parent_reg = ca.getparent()
+            top_pt = 0.0
+            left_pt = 20.0
+            if parent_reg is not None and localname(parent_reg.tag) == "region":
+                try:
+                    top_pt = float(parent_reg.get("top") or 0.0)
+                    left_pt = float(parent_reg.get("left") or 20.0)
+                except ValueError:
+                    pass
+            top_mm = top_pt * _PT_TO_MM
+            p_num = max(1, int(top_mm // 265.0) + 1)
+            y_on_page = max(10.0, top_mm - (p_num - 1) * 265.0)
+            regions.append(
+                Region(
+                    id=f"xconf_{c_idx}",
+                    kind="area",
+                    page=p_num,
+                    x=max(10.0, left_pt * _PT_TO_MM),
+                    y=round(y_on_page, 2),
+                    width=165.0,
+                    area_title=ca_name,
+                    area_collapsed=True,
+                    area_hide_on_export=True,
+                    area_locked=True,
+                )
+            )
+
     # Remap bare Mathcad 15 physical constants (`c`, `ε0`, `g`) only if never user-defined in the sheet.
     # In Mathcad 15, bare `g` is standard gravity (9.80665 m/s^2), whereas gram is `gm` or labels="UNIT".
     const_fallback: dict[str, str] = {}
@@ -1606,16 +1649,20 @@ def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source
                     code_new = re.sub(rf'(?<![\w."]){re.escape(src_c)}(?![\w("])', dst_c, code_new)
                 reg.program_code = code_new
 
+    meta_dict: dict[str, Any] = {
+        "source_format": "xmcd",
+        "source_file": source_file,
+        "unit_system": unit_system,
+    }
+    if confidential_areas:
+        meta_dict["confidential_areas"] = confidential_areas
+
     return Worksheet(
         title=doc_title,
         author=author,
         page_settings=page_settings,
         regions=regions,
-        metadata={
-            "source_format": "xmcd",
-            "source_file": source_file,
-            "unit_system": unit_system,
-        },
+        metadata=meta_dict,
     )
 
 
