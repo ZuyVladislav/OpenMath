@@ -4,7 +4,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 
 - **OpenMath version:** `0.7.9`
 - **Domains covered:** **42**
-- **Canonical engineering functions:** **204** (plus Russian aliases, full Pint physical-unit support)
+- **Canonical engineering functions:** **207** (plus Russian aliases, full Pint physical-unit support)
 
 ## Table of Contents
 
@@ -34,7 +34,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 24. Вибрация, виброизоляция и промышленная акустика (4)
 25. Строительная акустика СП 51.13330 (затухание, закон массы, Сэбин) (3)
 26. ВЧ/ЭМ, оптика, геодезия WGS-84 и 3D-кинематика (8)
-27. 2D континуальный МКЭ (CST плоское НДС и фон Мизес) (9)
+27. 2D континуальный МКЭ (CST плоское НДС и фон Мизес) (12)
 28. Инженерная статистика, проверка гипотез, PCA и сглаживание датчиков (8)
 29. Технико-экономический анализ (NPV/IRR/LCOE) и надежность ГОСТ 27.002 (11)
 30. Робототехника, ЧПУ (ШВП) и сервоприводы (5)
@@ -319,13 +319,16 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 |---|---|---|
 | `fem_mesh_elements(mesh: 'Any') -> 'np.ndarray'` | - | Return `(M, 3)` element connectivity matrix from a `fem_rect_mesh` dict. |
 | `fem_mesh_nodes(mesh: 'Any') -> 'np.ndarray'` | - | Return `(N, 2)` node coordinate matrix (m) from a `fem_rect_mesh` dict. |
+| `fem_nafems_le1_mesh_q8(n_rad: 'Any' = 6, n_ang: 'Any' = 12, a_in: 'Any' = 2.0, b_in: 'Any' = 1.0, a_out: 'Any' = 3.25, b_out: 'Any' = 2.75) -> 'dict[str, Any]'` | - | Generate curved Q8 quarter-symmetry mesh for NAFEMS LE1 elliptic membrane benchmark. |
 | `fem_plane_stress(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', mode: 'str' = 'stress') -> 'dict[str, Any]'` | - | Solve 2D plane-stress or plane-strain elasticity on triangular CST elements. |
 | `fem_plane_stress_nl(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', sigma_y: 'Any', H_hard: 'Any' = 0.0, n_steps: 'Any' = 10, mode: 'str' = 'stress', tol: 'Any' = 1e-05, max_iter: 'Any' = 30) -> 'dict[str, Any]'` | - | Solve 2D elastoplastic plane-stress problem (J2 von Mises, bilinear isotropic hardening). |
+| `fem_plane_stress_q8(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', mode: 'str' = 'stress', edge_pressures: 'Any' = None) -> 'dict[str, Any]'` | - | Solve 2D plane-stress or plane-strain elasticity on 8-node quadratic (Q8) elements. |
 | `fem_plate_hole_mesh(W_half: 'Any', H_half: 'Any', R_hole: 'Any', n_rad: 'Any' = 8, n_ang: 'Any' = 16) -> 'dict[str, Any]'` | - | Generate a quarter-symmetry graded CST mesh for a plate with a central circular hole. |
 | `fem_plate_max_disp(res: 'Any') -> 'pint.Quantity'` | - | Return maximum resultant nodal displacement from `fem_plane_stress` as Pint Quantity (`mm`). |
 | `fem_plate_max_pstrain(res: 'Any') -> 'float'` | - | Return maximum equivalent plastic strain from `fem_plane_stress_nl`. |
 | `fem_plate_max_vm(res: 'Any') -> 'pint.Quantity'` | - | Return maximum von Mises equivalent stress from `fem_plane_stress` as Pint Quantity (`MPa`). |
 | `fem_rect_mesh(L: 'Any', H: 'Any', nx: 'Any', ny: 'Any') -> 'dict[str, Any]'` | - | Generate a symmetric Constant Strain Triangle (CST) mesh on `[0, L] x [0, H]`. |
+| `fem_rect_mesh_q8(L: 'Any', H: 'Any', nx: 'Any', ny: 'Any') -> 'dict[str, Any]'` | - | Generate a structured 8-node quadratic Serendipity (Q8) mesh on `[0, L] x [0, H]`. |
 
 ## 28. Инженерная статистика, проверка гипотез, PCA и сглаживание датчиков
 

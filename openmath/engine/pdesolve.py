@@ -16,6 +16,8 @@ import numpy as np
 import pint
 from scipy import integrate as sp_integrate
 from scipy import interpolate as sp_interp
+from scipy import sparse as sp_sparse
+from scipy.sparse import linalg as sp_spla
 
 from openmath.units import get_ureg
 
@@ -381,3 +383,322 @@ def pdesolve_wave(
         order=2,
         method="RK45",
     )
+
+
+def _eval_bc_2d(bc: Any, coord: float, coord_u: pint.Unit | None, target_u: pint.Unit | None) -> tuple[str, float]:
+    """Evaluate a 2D boundary spec (scalar, callable g(s), or ('dirichlet'|'neumann', val_or_fn))."""
+    kind = "dirichlet"
+    spec = bc
+    if isinstance(bc, (tuple, list)) and len(bc) == 2 and isinstance(bc[0], str):
+        kind = bc[0].strip().lower()
+        spec = bc[1]
+    if kind not in ("dirichlet", "neumann"):
+        raise ValueError(f"Unsupported 2D BC kind: {kind!r}")
+    if callable(spec):
+        arg = get_ureg().Quantity(coord, coord_u) if coord_u is not None else coord
+        val = spec(arg)
+    else:
+        val = spec
+    return kind, _to_float_in(val, target_u)
+
+
+def pdesolve_poisson_2d(
+    rhs_fn: Any,
+    x_domain: Any,
+    y_domain: Any,
+    bc_left: Any = 0.0,
+    bc_right: Any = 0.0,
+    bc_bottom: Any = 0.0,
+    bc_top: Any = 0.0,
+    nx: Any = 41,
+    ny: Any = 41,
+) -> Callable[[Any, Any], Any]:
+    """Solve 2D elliptic Poisson/Laplace PDE ``-(u_xx + u_yy) = f(x, y)`` on ``[x0, x1] x [y0, y1]``.
+
+    Uses 2nd-order central finite differences with ghost-node Neumann BCs and sparse direct
+    LU solve (`scipy.sparse.linalg.spsolve`). Supports Pint units on `x`, `y`, and `u`.
+    Returns a Pint-aware interpolated callable `U(x, y)`.
+    """
+    ureg = get_ureg()
+    x0, x1, x_u = _parse_domain(x_domain)
+    y0, y1, y_u = _parse_domain(y_domain)
+    if x_u is not None and y_u is not None and x_u != y_u:
+        y0 = float(ureg.Quantity(y0, y_u).to(x_u).magnitude)
+        y1 = float(ureg.Quantity(y1, y_u).to(x_u).magnitude)
+        y_u = x_u
+    space_u = x_u or y_u
+    nx_i = max(5, min(int(round(float(_mag(nx)))), 201))
+    ny_i = max(5, min(int(round(float(_mag(ny)))), 201))
+    xs = np.linspace(x0, x1, nx_i)
+    ys = np.linspace(y0, y1, ny_i)
+    dx = float(xs[1] - xs[0])
+    dy = float(ys[1] - ys[0])
+    inv_dx2 = 1.0 / (dx * dx)
+    inv_dy2 = 1.0 / (dy * dy)
+
+    # Probe u_unit from BCs or rhs_fn
+    u_u: pint.Unit | None = None
+    for cand_bc in (bc_left, bc_right, bc_bottom, bc_top):
+        spec = cand_bc[1] if (isinstance(cand_bc, (tuple, list)) and len(cand_bc) == 2 and isinstance(cand_bc[0], str)) else cand_bc
+        if isinstance(spec, pint.Quantity):
+            u_u = spec.units
+            break
+        if callable(spec):
+            try:
+                p_arg = ureg.Quantity(0.5 * (y0 + y1), space_u) if space_u is not None else 0.5 * (y0 + y1)
+                pv = spec(p_arg)
+                if isinstance(pv, pint.Quantity):
+                    u_u = pv.units
+                    break
+            except Exception:
+                pass
+
+    rhs_u = (u_u / (space_u ** 2)) if (u_u is not None and space_u is not None) else None
+    if u_u is None and callable(rhs_fn):
+        try:
+            xa = ureg.Quantity(0.5 * (x0 + x1), space_u) if space_u is not None else 0.5 * (x0 + x1)
+            ya = ureg.Quantity(0.5 * (y0 + y1), space_u) if space_u is not None else 0.5 * (y0 + y1)
+            rv = rhs_fn(xa, ya)
+            if isinstance(rv, pint.Quantity) and space_u is not None:
+                u_u = (rv * ureg.Quantity(1.0, space_u ** 2)).to_reduced_units().units
+                rhs_u = u_u / (space_u ** 2)
+        except Exception:
+            pass
+    grad_u = (u_u / space_u) if (u_u is not None and space_u is not None) else None
+
+    def _idx(ix: int, iy: int) -> int:
+        return iy * nx_i + ix
+
+    n_tot = nx_i * ny_i
+    rows: list[int] = []
+    cols: list[int] = []
+    vals: list[float] = []
+    rhs_vec = np.zeros(n_tot, dtype=float)
+
+    def _eval_f(xv: float, yv: float) -> float:
+        if callable(rhs_fn):
+            xa = ureg.Quantity(xv, space_u) if space_u is not None else xv
+            ya = ureg.Quantity(yv, space_u) if space_u is not None else yv
+            out = rhs_fn(xa, ya)
+            return _to_float_in(out, rhs_u)
+        return _to_float_in(rhs_fn, rhs_u)
+
+    for iy in range(ny_i):
+        yv = float(ys[iy])
+        for ix in range(nx_i):
+            xv = float(xs[ix])
+            row_id = _idx(ix, iy)
+            # Check Dirichlet boundaries first
+            bc_applied = False
+            if ix == 0:
+                k_l, v_l = _eval_bc_2d(bc_left, yv, space_u, u_u if not (isinstance(bc_left, (tuple, list)) and str(bc_left[0]).lower() == "neumann") else grad_u)
+                if k_l == "dirichlet":
+                    rows.append(row_id); cols.append(row_id); vals.append(1.0); rhs_vec[row_id] = v_l
+                    bc_applied = True
+            if not bc_applied and ix == nx_i - 1:
+                k_r, v_r = _eval_bc_2d(bc_right, yv, space_u, u_u if not (isinstance(bc_right, (tuple, list)) and str(bc_right[0]).lower() == "neumann") else grad_u)
+                if k_r == "dirichlet":
+                    rows.append(row_id); cols.append(row_id); vals.append(1.0); rhs_vec[row_id] = v_r
+                    bc_applied = True
+            if not bc_applied and iy == 0:
+                k_b, v_b = _eval_bc_2d(bc_bottom, xv, space_u, u_u if not (isinstance(bc_bottom, (tuple, list)) and str(bc_bottom[0]).lower() == "neumann") else grad_u)
+                if k_b == "dirichlet":
+                    rows.append(row_id); cols.append(row_id); vals.append(1.0); rhs_vec[row_id] = v_b
+                    bc_applied = True
+            if not bc_applied and iy == ny_i - 1:
+                k_t, v_t = _eval_bc_2d(bc_top, xv, space_u, u_u if not (isinstance(bc_top, (tuple, list)) and str(bc_top[0]).lower() == "neumann") else grad_u)
+                if k_t == "dirichlet":
+                    rows.append(row_id); cols.append(row_id); vals.append(1.0); rhs_vec[row_id] = v_t
+                    bc_applied = True
+            if bc_applied:
+                continue
+
+            # Interior or Neumann boundary node: -(u_xx + u_yy) = f(x, y)
+            diag = 2.0 * (inv_dx2 + inv_dy2)
+            f_val = _eval_f(xv, yv)
+
+            if ix == 0:
+                _, g_l = _eval_bc_2d(bc_left, yv, space_u, grad_u)  # du/dx = g_l
+                rows.append(row_id); cols.append(_idx(1, iy)); vals.append(-2.0 * inv_dx2)
+                f_val -= (2.0 / dx) * g_l
+            elif ix == nx_i - 1:
+                _, g_r = _eval_bc_2d(bc_right, yv, space_u, grad_u)  # du/dx = g_r
+                rows.append(row_id); cols.append(_idx(nx_i - 2, iy)); vals.append(-2.0 * inv_dx2)
+                f_val += (2.0 / dx) * g_r
+            else:
+                rows.append(row_id); cols.append(_idx(ix - 1, iy)); vals.append(-inv_dx2)
+                rows.append(row_id); cols.append(_idx(ix + 1, iy)); vals.append(-inv_dx2)
+
+            if iy == 0:
+                _, g_b = _eval_bc_2d(bc_bottom, xv, space_u, grad_u)  # du/dy = g_b
+                rows.append(row_id); cols.append(_idx(ix, 1)); vals.append(-2.0 * inv_dy2)
+                f_val -= (2.0 / dy) * g_b
+            elif iy == ny_i - 1:
+                _, g_t = _eval_bc_2d(bc_top, xv, space_u, grad_u)  # du/dy = g_t
+                rows.append(row_id); cols.append(_idx(ix, ny_i - 2)); vals.append(-2.0 * inv_dy2)
+                f_val += (2.0 / dy) * g_t
+            else:
+                rows.append(row_id); cols.append(_idx(ix, iy - 1)); vals.append(-inv_dy2)
+                rows.append(row_id); cols.append(_idx(ix, iy + 1)); vals.append(-inv_dy2)
+
+            rows.append(row_id); cols.append(row_id); vals.append(diag)
+            rhs_vec[row_id] = f_val
+
+    A_mat = sp_sparse.coo_matrix((vals, (rows, cols)), shape=(n_tot, n_tot)).tocsc()
+    u_sol = sp_spla.spsolve(A_mat, rhs_vec).reshape((ny_i, nx_i))
+
+    interp_xy = sp_interp.RegularGridInterpolator(
+        (ys, xs), u_sol, method="linear", bounds_error=False, fill_value=None
+    )
+
+    def _u_eval_2d(xq: Any, yq: Any) -> Any:
+        xv = xq.to(space_u).magnitude if (space_u is not None and isinstance(xq, pint.Quantity)) else _mag(xq)
+        yv = yq.to(space_u).magnitude if (space_u is not None and isinstance(yq, pint.Quantity)) else _mag(yq)
+        if not isinstance(xv, np.ndarray) and not isinstance(yv, np.ndarray):
+            res = float(interp_xy(np.array([[float(yv), float(xv)]]))[0])
+            return ureg.Quantity(res, u_u) if u_u is not None else res
+        xb, yb = np.broadcast_arrays(np.asarray(xv, dtype=float), np.asarray(yv, dtype=float))
+        pts = np.column_stack([yb.ravel(), xb.ravel()])
+        out_arr = interp_xy(pts).reshape(xb.shape)
+        return ureg.Quantity(out_arr, u_u) if u_u is not None else out_arr
+
+    _u_eval_2d.x_grid = ureg.Quantity(xs, space_u) if space_u is not None else xs  # type: ignore[attr-defined]
+    _u_eval_2d.y_grid = ureg.Quantity(ys, space_u) if space_u is not None else ys  # type: ignore[attr-defined]
+    _u_eval_2d.values = ureg.Quantity(u_sol, u_u) if u_u is not None else u_sol  # type: ignore[attr-defined]
+    return _u_eval_2d
+
+
+def pdesolve_heat_2d(
+    alpha: Any,
+    x_domain: Any,
+    y_domain: Any,
+    t_domain: Any,
+    u0: Any,
+    bc_left: Any = 0.0,
+    bc_right: Any = 0.0,
+    bc_bottom: Any = 0.0,
+    bc_top: Any = 0.0,
+    nx: Any = 25,
+    ny: Any = 25,
+    nt: Any = 41,
+) -> Callable[[Any, Any, Any], Any]:
+    """Solve 2D transient heat equation ``u_t = alpha * (u_xx + u_yy)`` via sparse MOL + BDF.
+
+    Supports Pint physical units on diffusivity `alpha`, space `x, y`, time `t`, and field `u`.
+    Returns a Pint-aware interpolated callable `U(x, y, t)`.
+    """
+    ureg = get_ureg()
+    x0, x1, x_u = _parse_domain(x_domain)
+    y0, y1, y_u = _parse_domain(y_domain)
+    if x_u is not None and y_u is not None and x_u != y_u:
+        y0 = float(ureg.Quantity(y0, y_u).to(x_u).magnitude)
+        y1 = float(ureg.Quantity(y1, y_u).to(x_u).magnitude)
+        y_u = x_u
+    space_u = x_u or y_u
+    t0, t1, t_u = _parse_domain(t_domain)
+
+    nx_i = max(5, min(int(round(float(_mag(nx)))), 81))
+    ny_i = max(5, min(int(round(float(_mag(ny)))), 81))
+    nt_i = max(3, min(int(round(float(_mag(nt)))), 401))
+
+    xs = np.linspace(x0, x1, nx_i)
+    ys = np.linspace(y0, y1, ny_i)
+    ts = np.linspace(t0, t1, nt_i)
+    dx = float(xs[1] - xs[0])
+    dy = float(ys[1] - ys[0])
+
+    # Convert alpha to space_u^2 / t_u
+    if isinstance(alpha, pint.Quantity) and space_u is not None and t_u is not None:
+        alpha_f = float(alpha.to((space_u ** 2) / t_u).magnitude)
+    else:
+        alpha_f = float(_mag(alpha))
+
+    # Build initial 2D grid u0(x, y)
+    u_u: pint.Unit | None = None
+    U0 = np.zeros((ny_i, nx_i), dtype=float)
+    if callable(u0):
+        for iy, yv in enumerate(ys):
+            ya = ureg.Quantity(float(yv), space_u) if space_u is not None else float(yv)
+            for ix, xv in enumerate(xs):
+                xa = ureg.Quantity(float(xv), space_u) if space_u is not None else float(xv)
+                val = u0(xa, ya)
+                if isinstance(val, pint.Quantity):
+                    if u_u is None:
+                        u_u = val.units
+                    U0[iy, ix] = float(val.to(u_u).magnitude)
+                else:
+                    U0[iy, ix] = float(val)
+    elif isinstance(u0, pint.Quantity):
+        u_u = u0.units
+        U0.fill(float(u0.magnitude))
+    else:
+        U0.fill(float(u0))
+
+    # Assemble sparse Laplacian matrix L (only interior nodes evolve; Dirichlet boundary nodes fixed)
+    n_tot = nx_i * ny_i
+    inv_dx2 = alpha_f / (dx * dx)
+    inv_dy2 = alpha_f / (dy * dy)
+    rows: list[int] = []
+    cols: list[int] = []
+    vals: list[float] = []
+
+    def _idx(ix: int, iy: int) -> int:
+        return iy * nx_i + ix
+
+    for iy in range(ny_i):
+        yv = float(ys[iy])
+        for ix in range(nx_i):
+            xv = float(xs[ix])
+            rid = _idx(ix, iy)
+            if ix == 0:
+                _, v = _eval_bc_2d(bc_left, yv, space_u, u_u)
+                U0[iy, ix] = v
+                continue
+            if ix == nx_i - 1:
+                _, v = _eval_bc_2d(bc_right, yv, space_u, u_u)
+                U0[iy, ix] = v
+                continue
+            if iy == 0:
+                _, v = _eval_bc_2d(bc_bottom, xv, space_u, u_u)
+                U0[iy, ix] = v
+                continue
+            if iy == ny_i - 1:
+                _, v = _eval_bc_2d(bc_top, xv, space_u, u_u)
+                U0[iy, ix] = v
+                continue
+            rows.extend([rid, rid, rid, rid, rid])
+            cols.extend([rid, _idx(ix - 1, iy), _idx(ix + 1, iy), _idx(ix, iy - 1), _idx(ix, iy + 1)])
+            vals.extend([-2.0 * (inv_dx2 + inv_dy2), inv_dx2, inv_dx2, inv_dy2, inv_dy2])
+
+    L_sp = sp_sparse.coo_matrix((vals, (rows, cols)), shape=(n_tot, n_tot)).tocsc()
+
+    sol = sp_integrate.solve_ivp(
+        lambda _t, y: L_sp.dot(y),
+        (t0, t1),
+        U0.ravel(),
+        method="BDF",
+        jac=L_sp,
+        t_eval=ts,
+        rtol=1e-6,
+        atol=1e-8,
+    )
+    if not sol.success:
+        raise RuntimeError(f"pdesolve_heat_2d failed: {sol.message}")
+
+    U_txy = sol.y.T.reshape((nt_i, ny_i, nx_i))
+    interp_3d = sp_interp.RegularGridInterpolator(
+        (sol.t, ys, xs), U_txy, method="linear", bounds_error=False, fill_value=None
+    )
+
+    def _u_eval_3d(xq: Any, yq: Any, tq: Any) -> Any:
+        xv = xq.to(space_u).magnitude if (space_u is not None and isinstance(xq, pint.Quantity)) else _mag(xq)
+        yv = yq.to(space_u).magnitude if (space_u is not None and isinstance(yq, pint.Quantity)) else _mag(yq)
+        tv = tq.to(t_u).magnitude if (t_u is not None and isinstance(tq, pint.Quantity)) else _mag(tq)
+        res = float(interp_3d(np.array([[float(tv), float(yv), float(xv)]]))[0])
+        return ureg.Quantity(res, u_u) if u_u is not None else res
+
+    _u_eval_3d.x_grid = ureg.Quantity(xs, space_u) if space_u is not None else xs  # type: ignore[attr-defined]
+    _u_eval_3d.y_grid = ureg.Quantity(ys, space_u) if space_u is not None else ys  # type: ignore[attr-defined]
+    _u_eval_3d.t_grid = ureg.Quantity(sol.t, t_u) if t_u is not None else sol.t  # type: ignore[attr-defined]
+    _u_eval_3d.values = ureg.Quantity(U_txy, u_u) if u_u is not None else U_txy  # type: ignore[attr-defined]
+    return _u_eval_3d

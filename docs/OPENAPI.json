@@ -5233,7 +5233,8 @@
             "enum": [
               "find",
               "minimize",
-              "maximize"
+              "maximize",
+              "minerr"
             ],
             "title": "Solve Mode",
             "default": "find"

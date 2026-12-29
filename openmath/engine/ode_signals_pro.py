@@ -60,6 +60,29 @@ def _scalar_float(val: Any) -> float:
     return float(val)
 
 
+def _unwrap_state_units(val: Any) -> tuple[np.ndarray, list[Any], bool]:
+    """Unwrap scalar/vector state `y0` preserving per-component Pint units."""
+    if isinstance(val, pint.Quantity):
+        mag = val.magnitude
+        if np.ndim(mag) == 0:
+            return np.array([float(mag)], dtype=float), [val.units], True
+        arr = np.asarray(mag, dtype=float).ravel()
+        return arr, [val.units] * arr.size, False
+    if isinstance(val, (int, float, np.number)) and not isinstance(val, bool):
+        return np.array([float(val)], dtype=float), [None], True
+    arr = np.asarray(val, dtype=object).ravel()
+    mags = np.empty(arr.size, dtype=float)
+    units_list: list[Any] = []
+    for idx_i, it in enumerate(arr):
+        if isinstance(it, pint.Quantity):
+            mags[idx_i] = float(it.magnitude)
+            units_list.append(it.units)
+        else:
+            mags[idx_i] = float(it)
+            units_list.append(None)
+    return mags, units_list, False
+
+
 def ode_solve_ivp(
     rhs: Callable[[Any, Any], Any],
     y0: Any,
@@ -70,10 +93,11 @@ def ode_solve_ivp(
     rtol: Any = 1e-6,
     atol: Any = 1e-9,
 ) -> np.ndarray:
-    """Solve initial value problem `dy/dt = rhs(t, y)` on `[t_start, t_end]`.
+    """Solve initial value problem `dy/dt = rhs(t, y)` on `[t_start, t_end]` with full Pint unit support.
 
     Supports both non-stiff (`RK45`, `RK23`, `DOP853`) and stiff (`Radau`, `BDF`, `LSODA`)
-    solvers. Returns a 2D NumPy matrix of shape `(n_points, 1 + dim)` with columns `[t, y1, ...]`.
+    solvers, including homogeneous and heterogeneous per-component physical units on `t` and `y`.
+    Returns a 2D NumPy matrix of shape `(n_points, 1 + dim)` with columns `[t, y1, ...]`.
     """
     if not callable(rhs):
         raise TypeError("ode_solve_ivp requires a callable rhs(t, y) as first argument.")
@@ -84,6 +108,7 @@ def ode_solve_ivp(
             f"Unsupported ODE method {method!r}; expected one of {', '.join(_VALID_IVP_METHODS.values())}."
         )
     scipy_method = _VALID_IVP_METHODS[m_key]
+    ureg = get_ureg()
 
     t_u = t_start.units if isinstance(t_start, pint.Quantity) else (t_end.units if isinstance(t_end, pint.Quantity) else None)
     t0 = float(t_start.to(t_u).magnitude) if (t_u is not None and isinstance(t_start, pint.Quantity)) else float(_scalar_float(t_start))
@@ -92,18 +117,59 @@ def ode_solve_ivp(
     if n_pts > 50_000:
         raise ValueError("ode_solve_ivp n_points must be <= 50000.")
 
-    y0_arr, _ = _to_1d_float(y0)
-    is_scalar_y = y0_arr.size == 1 and not isinstance(y0, (list, tuple, np.ndarray))
+    y0_arr, y_units, is_scalar_y = _unwrap_state_units(y0)
     dim = int(y0_arr.size)
     if dim < 1:
         raise ValueError("ode_solve_ivp requires a non-empty initial state y0.")
 
+    has_any_unit = (t_u is not None) or any(u is not None for u in y_units)
+    rate_units: list[Any] = []
+    for yu in y_units:
+        if yu is not None and t_u is not None:
+            rate_units.append(yu / t_u)
+        elif yu is not None:
+            rate_units.append(yu)
+        elif t_u is not None:
+            rate_units.append(t_u ** (-1))
+        else:
+            rate_units.append(None)
+
+    def _pack_y_arg(y_vec: np.ndarray) -> Any:
+        if is_scalar_y:
+            return ureg.Quantity(float(y_vec[0]), y_units[0]) if y_units[0] is not None else float(y_vec[0])
+        if all(u is None for u in y_units):
+            return y_vec
+        if all(u == y_units[0] for u in y_units) and y_units[0] is not None:
+            return ureg.Quantity(y_vec, y_units[0])
+        out_o = np.empty(dim, dtype=object)
+        for idx_i in range(dim):
+            out_o[idx_i] = ureg.Quantity(float(y_vec[idx_i]), y_units[idx_i]) if y_units[idx_i] is not None else float(y_vec[idx_i])
+        return out_o
+
     def _wrapped_rhs(t_val: float, y_vec: np.ndarray) -> np.ndarray:
-        arg_y: Any = float(y_vec[0]) if is_scalar_y else y_vec
-        raw = rhs(t_val, arg_y)
-        out_arr, _ = _to_1d_float(raw)
-        if out_arr.size != dim:
-            raise ValueError(f"rhs(t, y) returned length {out_arr.size}, expected {dim}.")
+        t_arg: Any = ureg.Quantity(t_val, t_u) if t_u is not None else t_val
+        arg_y = _pack_y_arg(y_vec)
+        raw = rhs(t_arg, arg_y)
+        if isinstance(raw, pint.Quantity):
+            mag = np.atleast_1d(np.asarray(raw.magnitude, dtype=float)).ravel()
+            if mag.size != dim:
+                raise ValueError(f"rhs(t, y) returned length {mag.size}, expected {dim}.")
+            out_arr = np.empty(dim, dtype=float)
+            for idx_i in range(dim):
+                ru = rate_units[idx_i]
+                out_arr[idx_i] = float(ureg.Quantity(float(mag[idx_i]), raw.units).to(ru).magnitude) if ru is not None else float(mag[idx_i])
+            return out_arr
+        raw_arr = np.atleast_1d(np.asarray(raw, dtype=object)).ravel()
+        if raw_arr.size != dim:
+            raise ValueError(f"rhs(t, y) returned length {raw_arr.size}, expected {dim}.")
+        out_arr = np.empty(dim, dtype=float)
+        for idx_i in range(dim):
+            el = raw_arr[idx_i]
+            ru = rate_units[idx_i]
+            if isinstance(el, pint.Quantity):
+                out_arr[idx_i] = float(el.to(ru).magnitude) if ru is not None else float(el.magnitude)
+            else:
+                out_arr[idx_i] = float(el)
         return out_arr
 
     rtol_f = max(1e-12, min(1e-1, float(_scalar_float(rtol))))
