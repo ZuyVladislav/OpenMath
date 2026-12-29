@@ -1130,16 +1130,24 @@ def _extract_text_region(text_el: etree._Element) -> tuple[str, str]:
 
 
 def _extract_target_list(expr_core: str) -> tuple[str, list[str]]:
-    """Return `(mode, targets)` for a `Find/Minimize/Maximize/Minerr(...)` call."""
+    """Return `(mode, targets)` for a `Find/Minimize/Maximize/Minerr/Odesolve/Pdesolve(...)` call."""
     low = expr_core.lower()
     mode = "find"
-    if "minimize" in low:
+    if "odesolve" in low:
+        mode = "odesolve"
+    elif "pdesolve" in low:
+        mode = "pdesolve"
+    elif "minimize" in low:
         mode = "minimize"
     elif "maximize" in low:
         mode = "maximize"
     elif "minerr" in low:
         mode = "minerr"
-    m = re.search(r"(?:find|minimize|maximize|minerr)\s*\((.+)\)\s*$", expr_core, re.IGNORECASE)
+    m = re.search(
+        r"(?:find|minimize|maximize|minerr|odesolve|pdesolve)\s*\((.+)\)\s*$",
+        expr_core,
+        re.IGNORECASE,
+    )
     if not m:
         return mode, []
     raw_args = m.group(1).strip()
@@ -1228,10 +1236,11 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                 if solver_region.result_unit and len(targets) == 1:
                     target_units[targets[0]] = solver_region.result_unit
                 guesses: dict[str, str] = {}
-                guess_cands = targets[1:] if (mode in ("minimize", "maximize") and len(targets) >= 2) else targets
-                for t_name in guess_cands:
-                    if re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", t_name):
-                        guesses[t_name] = prior_defs.get(t_name, "1")
+                if mode not in ("odesolve", "pdesolve"):
+                    guess_cands = targets[1:] if (mode in ("minimize", "maximize") and len(targets) >= 2) else targets
+                    for t_name in guess_cands:
+                        if re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", t_name):
+                            guesses[t_name] = prior_defs.get(t_name, "1")
                 out.append(
                     Region(
                         id=solver_region.id,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from fractions import Fraction
 from functools import lru_cache
 from typing import Any
 
@@ -237,25 +238,68 @@ def get_ureg() -> pint.UnitRegistry:
     return ureg
 
 
+def _snap_rational_exponent(exp_txt: str) -> str:
+    """Snap rounded decimal unit exponents (e.g. '0.666667' -> '2/3') to exact low-denominator rationals."""
+    s = exp_txt.strip()
+    if "." not in s or "/" in s:
+        return s
+    try:
+        dec_digits = len(s.split(".", 1)[1])
+        if dec_digits < 4:
+            return s
+        val = float(s)
+    except ValueError:
+        return s
+    if not math.isfinite(val):
+        return s
+    fr = Fraction(val).limit_denominator(24)
+    if fr.denominator > 1 and abs(val - float(fr)) < 2e-5:
+        return f"{fr.numerator}/{fr.denominator}"
+    return s
+
+
+def _is_terminating_decimal_denominator(den: int) -> bool:
+    d = abs(int(den))
+    if d <= 1:
+        return True
+    while d % 2 == 0:
+        d //= 2
+    while d % 5 == 0:
+        d //= 5
+    return d == 1
+
+
 def normalize_unit_expr(unit_str: str) -> str:
     """Normalize Russian/engineering unit notation to a Pint-parsable expression."""
     if not unit_str or not unit_str.strip():
         return ""
     s = unit_str.strip()
-    # Convert general Unicode superscript exponents (including negative/decimal like ⁰⋅⁵, ⁻¹⋅⁵, ⁴) before replacing ·/⋅
+    # Convert general Unicode superscript exponents (including negative/decimal like ⁰⋅⁵, ⁻¹⋅⁵, ⁰⋅⁶⁶⁶⁶⁶⁷, ⁴)
     _sup_map = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 
     def _sup_repl(m: re.Match[str]) -> str:
         exp_txt = m.group(0).translate(_sup_map).replace("⋅", ".").replace("·", ".")
         if not exp_txt:
             return ""
-        return f"**({exp_txt})" if ("." in exp_txt or "-" in exp_txt or "+" in exp_txt) else f"**{exp_txt}"
+        exp_txt = _snap_rational_exponent(exp_txt)
+        return f"**({exp_txt})" if ("." in exp_txt or "/" in exp_txt or "-" in exp_txt or "+" in exp_txt) else f"**{exp_txt}"
 
     s = re.sub(r"[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[⋅·][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?", _sup_repl, s)
     # Replace unicode multiplication/power symbols and Cyrillic compound units
     s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("−", "-").replace("–", "-")
     s = s.replace("^", "**")
+    # Also snap rounded decimal exponents written as `**(0.666667)` or `**0.666667`
+    s = re.sub(
+        r"\*\*\s*\(\s*([+-]?\d+\.\d{4,})\s*\)",
+        lambda m: f"**({_snap_rational_exponent(m.group(1))})",
+        s,
+    )
+    s = re.sub(
+        r"\*\*\s*([+-]?\d+\.\d{4,})(?![0-9/])",
+        lambda m: f"**({_snap_rational_exponent(m.group(1))})",
+        s,
+    )
     s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
     s = s.replace("Δ°F", "delta_degF").replace("Δ°C", "delta_degC")
     s = s.replace("°F", "degF").replace("°C", "degC")
@@ -322,6 +366,46 @@ def format_unit_short(unit: pint.Unit | str) -> str:
 
     if unit == get_ureg().dimensionless:
         return ""
+
+    # Preserve exact rational fractional powers (e.g. m^(2/3)) instead of rounded 6-digit decimals (`m⁰⋅⁶⁶⁶⁶⁶⁷`)
+    # which lose Pint dimensionality equality on round-trip parsing.
+    u_dict = getattr(unit, "_units", None)
+    if u_dict:
+        has_repeating_frac = False
+        for pw in u_dict.values():
+            pf = float(pw)
+            if abs(pf - round(pf)) > 1e-9:
+                fr = Fraction(pf).limit_denominator(24)
+                if abs(pf - float(fr)) < 1e-6 and not _is_terminating_decimal_denominator(fr.denominator):
+                    has_repeating_frac = True
+                    break
+        if has_repeating_frac:
+            ureg = get_ureg()
+            num_parts: list[str] = []
+            den_parts: list[str] = []
+            for uname, pw in u_dict.items():
+                sym = PRETTY_UNIT_MAP.get(str(uname)) or f"{ureg.Unit(uname):~P}"
+                pf = float(pw)
+                abs_pf = abs(pf)
+                if abs(abs_pf - 1.0) < 1e-9:
+                    tok = sym
+                elif abs(abs_pf - round(abs_pf)) < 1e-9:
+                    tok = f"{sym}^{int(round(abs_pf))}"
+                else:
+                    fr = Fraction(abs_pf).limit_denominator(24)
+                    if abs(abs_pf - float(fr)) < 1e-6 and fr.denominator > 1:
+                        tok = f"{sym}^({fr.numerator}/{fr.denominator})"
+                    else:
+                        tok = f"{sym}^{abs_pf:g}"
+                if pf >= 0:
+                    num_parts.append(tok)
+                else:
+                    den_parts.append(tok)
+            num_s = "·".join(num_parts) if num_parts else "1"
+            if den_parts:
+                den_s = "·".join(den_parts)
+                return f"{num_s}/({den_s})" if len(den_parts) > 1 else f"{num_s}/{den_s}"
+            return num_s
 
     # Use Pint compact format '~P' and polish symbols
     s = f"{unit:~P}"

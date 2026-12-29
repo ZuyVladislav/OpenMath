@@ -126,10 +126,10 @@ def _build_unit_monomial(unit_str: str) -> etree._Element | None:
         ur.set("power-denominator", "1")
         return um
     try:
-        from openmath.units import get_ureg
+        from openmath.units import get_ureg, normalize_unit_expr
 
         ureg = get_ureg()
-        parsed = ureg.parse_units(raw.replace("^", "**"))
+        parsed = ureg.parse_units(normalize_unit_expr(raw))
         units_dict = getattr(parsed, "_units", {})
         if not units_dict:
             return None
@@ -581,6 +581,14 @@ def _expr_to_ml(expr_str: str, defined_vars: set[str]) -> etree._Element:
         tree = ast.parse(pre, mode="eval")
         return _ast_to_ml(tree, defined_vars)
     except Exception:
+        # Handle Mathcad single `=` boolean equality inside nested calls (e.g. `solve(t^2 = 4*t - 5, t)`)
+        pre_eq = re.sub(r"(?<![:<>!=])=(?!=)", "==", pre)
+        if pre_eq != pre:
+            try:
+                tree = ast.parse(pre_eq, mode="eval")
+                return _ast_to_ml(tree, defined_vars)
+            except Exception:
+                pass
         return _ml_id(expr_str.strip(), label="VARIABLE", contextual=True)
 
 
@@ -931,6 +939,34 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
     return prog
 
 
+def _split_top_level_relation(expr: str) -> tuple[str, str, str] | None:
+    """Split a constraint on a top-level relational operator (ignoring nested parentheses/brackets)."""
+    ops = (("<=", "lessOrEqual"), (">=", "greaterOrEqual"), ("==", "equal"), ("!=", "notEqual"), ("=", "equal"))
+    depth = 0
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            for sym, tag in ops:
+                if expr.startswith(sym, i):
+                    if sym == "=" and i > 0 and expr[i - 1] in ":<>!=":
+                        continue
+                    lhs = expr[:i].strip()
+                    rhs = expr[i + len(sym) :].strip()
+                    if lhs and rhs:
+                        return lhs, tag, rhs
+        i += 1
+    return None
+
+
+_SIMPLE_IDENT_RE = re.compile(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$")
+
+
 def _emit_solveblock_region(
     reg_el: etree._Element,
     region: Region,
@@ -972,6 +1008,9 @@ def _emit_solveblock_region(
         y_cur += 32.0
 
     for c_str in region.constraints:
+        c_clean = (c_str or "").strip()
+        if not c_clean:
+            continue
         sr = etree.SubElement(sub_regs, f"{_WS}region")
         sr.set("region-id", str(sub_reg_id))
         sr.set("actualWidth", "120.00")
@@ -980,23 +1019,21 @@ def _emit_solveblock_region(
         sr.set("left", "18.00")
         sr.set("solve-block-category", "constraint")
         m_el = etree.SubElement(sr, f"{_WS}math", resultRef=str(res_id))
-        if "<=" in c_str or ">=" in c_str or "=" in c_str:
-            for sym, tag in (("<=", "lessOrEqual"), (">=", "greaterOrEqual"), ("==", "equal"), ("=", "equal")):
-                if sym in c_str:
-                    l_s, r_s = c_str.split(sym, 1)
-                    app = etree.SubElement(m_el, f"{_ML}apply")
-                    etree.SubElement(app, f"{_ML}{tag}")
-                    app.append(_expr_to_ml(l_s.strip(), local_vars))
-                    app.append(_expr_to_ml(r_s.strip(), local_vars))
-                    break
+        rel = _split_top_level_relation(c_clean)
+        if rel is not None:
+            l_s, tag, r_s = rel
+            app = etree.SubElement(m_el, f"{_ML}apply")
+            etree.SubElement(app, f"{_ML}{tag}")
+            app.append(_expr_to_ml(l_s, local_vars))
+            app.append(_expr_to_ml(r_s, local_vars))
         else:
-            m_el.append(_expr_to_ml(c_str, local_vars))
+            m_el.append(_expr_to_ml(c_clean, local_vars))
         _add_rd(str(res_id))
         res_id += 1
         sub_reg_id += 1
         y_cur += 32.0
 
-    # Solver call: Find(targets...) =
+    # Solver call: Find/Minimize/Maximize/Minerr/odesolve/pdesolve(...)
     sr = etree.SubElement(sub_regs, f"{_WS}region")
     sr.set("region-id", str(sub_reg_id))
     sr.set("actualWidth", "120.00")
@@ -1005,20 +1042,45 @@ def _emit_solveblock_region(
     sr.set("left", "18.00")
     sr.set("solve-block-category", "solver")
     m_el = etree.SubElement(sr, f"{_WS}math", resultRef=str(res_id))
-    fn_label = {"find": "Find", "minimize": "Minimize", "maximize": "Maximize"}.get(region.solve_mode, "Find")
-    ev = etree.SubElement(m_el, f"{_ML}eval")
-    app = etree.SubElement(ev, f"{_ML}apply")
+    fn_label = {
+        "find": "Find",
+        "minimize": "Minimize",
+        "maximize": "Maximize",
+        "minerr": "Minerr",
+        "odesolve": "odesolve",
+        "pdesolve": "pdesolve",
+    }.get(region.solve_mode, "Find")
+
+    def _target_to_ml(tok: str) -> etree._Element:
+        t_clean = (tok or "").strip()
+        if _SIMPLE_IDENT_RE.match(t_clean):
+            return _ml_id(t_clean, label="VARIABLE", contextual=True)
+        return _expr_to_ml(t_clean, local_vars)
+
+    app = etree.Element(f"{_ML}apply")
     app.append(_ml_id(fn_label, label="FUNCTION", contextual=True))
-    tgts = region.targets or list(region.guesses.keys())
-    if len(tgts) == 1:
-        app.append(_ml_id(tgts[0], label="VARIABLE", contextual=True))
+    tgts = [t for t in (region.targets or list(region.guesses.keys())) if (t or "").strip()]
+    if len(tgts) == 0:
+        # Never emit an empty <ml:sequence/> (rejected by Mathcad Prime XSD)
+        etree.SubElement(app, f"{_ML}placeholder")
+        t_unit = ""
+    elif len(tgts) == 1:
+        app.append(_target_to_ml(tgts[0]))
         t_unit = region.target_units.get(tgts[0], "")
     else:
         seq = etree.SubElement(app, f"{_ML}sequence")
         for t in tgts:
-            seq.append(_ml_id(t, label="VARIABLE", contextual=True))
+            seq.append(_target_to_ml(t))
         t_unit = ""
-    ev.append(_build_unit_override(t_unit))
+
+    if region.alias and _SIMPLE_IDENT_RE.match(region.alias.strip()):
+        d_sol = etree.SubElement(m_el, f"{_ML}define")
+        d_sol.append(_ml_id(region.alias.strip(), label="VARIABLE"))
+        d_sol.append(app)
+    else:
+        ev = etree.SubElement(m_el, f"{_ML}eval")
+        ev.append(app)
+        ev.append(_build_unit_override(t_unit))
     _add_rd(str(res_id))
     return res_id + 1, sub_reg_id + 1
 
