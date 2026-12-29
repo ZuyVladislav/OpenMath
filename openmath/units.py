@@ -238,11 +238,19 @@ def normalize_unit_expr(unit_str: str) -> str:
     if not unit_str or not unit_str.strip():
         return ""
     s = unit_str.strip()
+    # Convert general Unicode superscript exponents (including negative/decimal like ⁰⋅⁵, ⁻¹⋅⁵, ⁴) before replacing ·/⋅
+    _sup_map = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
+
+    def _sup_repl(m: re.Match[str]) -> str:
+        exp_txt = m.group(0).translate(_sup_map).replace("⋅", ".").replace("·", ".")
+        if not exp_txt:
+            return ""
+        return f"**({exp_txt})" if ("." in exp_txt or "-" in exp_txt or "+" in exp_txt) else f"**{exp_txt}"
+
+    s = re.sub(r"[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[⋅·][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?", _sup_repl, s)
     # Replace unicode multiplication/power symbols and Cyrillic compound units
     s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("−", "-").replace("–", "-")
-    s = s.replace("²", "**2").replace("³", "**3").replace("⁴", "**4")
-    s = s.replace("⁻¹", "**(-1)").replace("⁻²", "**(-2)").replace("⁻³", "**(-3)")
     s = s.replace("^", "**")
     s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
     s = s.replace("Δ°F", "delta_degF").replace("Δ°C", "delta_degC")
