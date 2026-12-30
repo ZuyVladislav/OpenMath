@@ -83,6 +83,9 @@ _FORBIDDEN_ATTRS = frozenset(
         "ctypeslib",
         "ctypes",
         "DataSource",
+        "testing",
+        "f2py",
+        "distutils",
     }
 )
 
@@ -145,6 +148,12 @@ _ACTIVE_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 _WORKSHEET_HEAVY_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "openmath_ws_heavy_deadline", default=None
 )
+_PROGRAM_CALL_SEQ: int = 0
+
+
+def get_program_call_count() -> int:
+    """Return monotonic counter of user program-function invocations (used for deterministic integrand profiling)."""
+    return _PROGRAM_CALL_SEQ
 
 
 def get_active_deadline() -> float | None:
@@ -186,21 +195,56 @@ def _om_check_time(t0: float) -> None:
     now = time.monotonic()
     dl = get_active_deadline()
     if (now - t0) > _MAX_PROGRAM_SECONDS or (dl is not None and now > dl):
-        raise RuntimeError(f"Program execution exceeded {_MAX_PROGRAM_SECONDS}s time budget")
+        raise ProgramLimitError(f"Program execution exceeded {_MAX_PROGRAM_SECONDS}s time budget")
 
 
 class SecurityError(RuntimeError):
     """Raised when a program block attempts an unsafe operation."""
 
 
-def _validate_python_ast(code: str) -> ast.Module:
+class ProgramLimitError(RuntimeError):
+    """Raised when a program block exceeds loop iteration or execution time budgets."""
+
+
+_TRANSPILER_ALLOWED_DUNDER_LOADS = frozenset(
+    {
+        "__openmath_prog__",
+        "__om_unpack_row__",
+        "__om_try__",
+        "__om_setcol__",
+        "__om_setrow__",
+        "__om_unit__",
+    }
+)
+_PYTHON_ALLOWED_DUNDER_LOADS = frozenset({"__om_unit__"})
+
+
+_TRANSPILER_PAR_TMP_RE = re.compile(r"^__om_par_\d+__$")
+
+
+def _validate_python_ast(code: str, *, allow_transpiler_helpers: bool = False) -> ast.Module:
     """Validate that a program block uses only safe computational Python constructs."""
     tree = ast.parse(code, mode="exec")
+    allowed_loads = _TRANSPILER_ALLOWED_DUNDER_LOADS if allow_transpiler_helpers else _PYTHON_ALLOWED_DUNDER_LOADS
+    allowed_stores = frozenset({"__result__"}) if allow_transpiler_helpers else frozenset()
     for node in ast.walk(tree):
         if isinstance(node, _FORBIDDEN_AST_NODES):
             raise SecurityError(f"Disallowed statement in program block: {type(node).__name__}")
-        if isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
-            raise SecurityError(f"Disallowed identifier in program block: {node.id}")
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("__"):
+            if not (allow_transpiler_helpers and node.name == "__openmath_prog__"):
+                raise SecurityError(f"Disallowed function name in program block: {node.name}")
+        if isinstance(node, ast.arg) and node.arg.startswith("__"):
+            raise SecurityError(f"Disallowed parameter name in program block: {node.arg}")
+        if isinstance(node, ast.Name):
+            if node.id in _FORBIDDEN_NAMES:
+                raise SecurityError(f"Disallowed identifier in program block: {node.id}")
+            if node.id.startswith("__"):
+                if allow_transpiler_helpers and _TRANSPILER_PAR_TMP_RE.match(node.id):
+                    continue
+                if isinstance(node.ctx, ast.Load) and node.id not in allowed_loads:
+                    raise SecurityError(f"Disallowed identifier in program block: {node.id}")
+                if isinstance(node.ctx, (ast.Store, ast.Del)) and node.id not in allowed_stores:
+                    raise SecurityError(f"Disallowed assignment to internal identifier: {node.id}")
         if isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in _FORBIDDEN_ATTRS):
             raise SecurityError(f"Disallowed attribute access in program block: {node.attr}")
     return tree
@@ -1450,7 +1494,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             keywords=[],
         )
         guard = ast.parse(
-            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\n__om_check_time__(__om_t0__)"
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise __om_lim_err__('Program loop iteration limit exceeded')\n__om_check_time__(__om_t0__)"
         ).body
         node.body = guard + node.body
         return node
@@ -1459,9 +1503,69 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         node = self.generic_visit(node)  # type: ignore[assignment]
         assert isinstance(node, ast.While)
         guard = ast.parse(
-            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise RuntimeError('Program loop iteration limit exceeded')\n__om_check_time__(__om_t0__)"
+            f"__om_steps__ = __om_steps__ + 1\nif __om_steps__ > {_MAX_LOOP_STEPS}: raise __om_lim_err__('Program loop iteration limit exceeded')\n__om_check_time__(__om_t0__)"
         ).body
         node.body = guard + node.body
+        return node
+
+    def visit_Try(self, node: ast.Try) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.Try)
+        node.handlers = [_make_sandbox_try_guard()] + list(node.handlers)
+        return node
+
+
+def _make_sandbox_try_guard() -> ast.ExceptHandler:
+    """Prevent user try/except blocks from catching sandbox SecurityError or budget timeouts."""
+    return ast.ExceptHandler(
+        type=ast.Tuple(
+            elts=[
+                ast.Name(id="__om_sec_err__", ctx=ast.Load()),
+                ast.Name(id="__om_lim_err__", ctx=ast.Load()),
+                ast.Name(id="__om_to_err__", ctx=ast.Load()),
+            ],
+            ctx=ast.Load(),
+        ),
+        name=None,
+        body=[ast.Raise(exc=None, cause=None)],
+    )
+
+
+class _PythonProgramGuard(ast.NodeTransformer):
+    """Inject iteration/time budget ticks and uncatchable sandbox error guards into Python program blocks."""
+
+    @staticmethod
+    def _tick_stmt() -> ast.stmt:
+        return ast.Expr(
+            value=ast.Call(
+                func=ast.Name(id="__om_tick__", ctx=ast.Load()),
+                args=[],
+                keywords=[],
+            )
+        )
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.FunctionDef)
+        node.body = [self._tick_stmt()] + list(node.body)
+        return node
+
+    def visit_For(self, node: ast.For) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.For)
+        node.body = [self._tick_stmt()] + list(node.body)
+        return node
+
+    def visit_While(self, node: ast.While) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.While)
+        node.body = [self._tick_stmt()] + list(node.body)
+        return node
+
+    def visit_Try(self, node: ast.Try) -> ast.AST:
+        node = self.generic_visit(node)  # type: ignore[assignment]
+        assert isinstance(node, ast.Try)
+        node.handlers = [_make_sandbox_try_guard()] + list(node.handlers)
         return node
 
 
@@ -1594,43 +1698,87 @@ def _transpile_mathcad_program(
 
 
 def _rewrite_on_error_calls(line: str) -> str:
-    """Rewrite inline `on_error(expr, fallback)` calls into lazy `__om_try__` lambdas."""
+    """Rewrite inline `on_error(expr, fallback)` calls into lazy `__om_try__` lambdas.
+
+    Tracks string literals (`"..."` / `'...'` with backslash escapes) and nested
+    `()`, `[]`, `{}` delimiters so 2D matrix indexing (`M[i, j]`) and string commas/parens
+    never split arguments prematurely or rewrite inside quoted text.
+    """
     out: list[str] = []
     i = 0
     n = len(line)
     token = "on_error("
+    tlen = len(token)
     while i < n:
-        pos = line.find(token, i)
-        if pos == -1:
-            out.append(line[i:])
-            break
-        if pos > 0 and (line[pos - 1].isalnum() or line[pos - 1] == "_"):
-            out.append(line[i : pos + len(token)])
-            i = pos + len(token)
-            continue
-        out.append(line[i:pos])
-        j = pos + len(token)
-        depth = 1
-        comma_pos = -1
-        while j < n and depth > 0:
-            ch = line[j]
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
+        ch0 = line[i]
+        if ch0 in ('"', "'"):
+            q = ch0
+            k = i + 1
+            while k < n:
+                if line[k] == "\\":
+                    k += 2
+                    continue
+                if line[k] == q:
+                    k += 1
                     break
-            elif ch == "," and depth == 1 and comma_pos == -1:
-                comma_pos = j
-            j += 1
-        if depth == 0 and comma_pos != -1:
-            primary = _rewrite_on_error_calls(line[pos + len(token) : comma_pos].strip())
-            fallback = _rewrite_on_error_calls(line[comma_pos + 1 : j].strip())
-            out.append(f"__om_try__(lambda: {primary}, lambda: {fallback})")
-            i = j + 1
-        else:
-            out.append(line[pos : pos + len(token)])
-            i = pos + len(token)
+                k += 1
+            out.append(line[i:k])
+            i = k
+            continue
+        if line.startswith(token, i) and not (i > 0 and (line[i - 1].isalnum() or line[i - 1] == "_")):
+            j = i + tlen
+            paren_depth = 1
+            bracket_depth = 0
+            brace_depth = 0
+            comma_pos = -1
+            while j < n and paren_depth > 0:
+                ch = line[j]
+                if ch in ('"', "'"):
+                    q = ch
+                    j += 1
+                    while j < n:
+                        if line[j] == "\\":
+                            j += 2
+                            continue
+                        if line[j] == q:
+                            j += 1
+                            break
+                        j += 1
+                    continue
+                if ch == "(":
+                    paren_depth += 1
+                elif ch == ")":
+                    paren_depth -= 1
+                    if paren_depth == 0:
+                        break
+                elif ch == "[":
+                    bracket_depth += 1
+                elif ch == "]":
+                    bracket_depth = max(0, bracket_depth - 1)
+                elif ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    brace_depth = max(0, brace_depth - 1)
+                elif (
+                    ch == ","
+                    and paren_depth == 1
+                    and bracket_depth == 0
+                    and brace_depth == 0
+                    and comma_pos == -1
+                ):
+                    comma_pos = j
+                j += 1
+            if paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 and comma_pos != -1:
+                primary = _rewrite_on_error_calls(line[i + tlen : comma_pos].strip())
+                fallback = _rewrite_on_error_calls(line[comma_pos + 1 : j].strip())
+                out.append(f"__om_try__(lambda: {primary}, lambda: {fallback})")
+                i = j + 1
+                continue
+            out.append(token)
+            i += tlen
+            continue
+        out.append(ch0)
+        i += 1
     return "".join(out)
 
 
@@ -1638,7 +1786,12 @@ def _om_prog_try(fn: Any, fallback_fn: Any) -> Any:
     """Mathcad inline `try expr on error fallback` evaluator."""
     try:
         return fn()
+    except (SecurityError, ProgramLimitError, TimeoutError):
+        raise
     except Exception:
+        dl = get_active_deadline()
+        if dl is not None and time.monotonic() > dl:
+            raise ProgramLimitError(f"Program execution exceeded {_MAX_PROGRAM_SECONDS}s time budget")
         return fallback_fn()
 
 
@@ -1743,11 +1896,24 @@ def execute_program_block(
     else:
         py_code = code
 
-    tree = _validate_python_ast(py_code)
+    tree = _validate_python_ast(py_code, allow_transpiler_helpers=(region.program_lang == "mathcad"))
     if region.program_lang == "mathcad":
         tree = _MathcadProgramRewriter(origin=origin).visit(tree)
         _ensure_conditional_locals_init(tree, set(env.keys()))
         ast.fix_missing_locations(tree)
+    else:
+        tree = _PythonProgramGuard().visit(tree)
+        ast.fix_missing_locations(tree)
+
+    _py_steps = [0]
+    _py_t0 = [time.monotonic()]
+
+    def _om_tick() -> None:
+        _py_steps[0] += 1
+        if _py_steps[0] > _MAX_LOOP_STEPS:
+            raise ProgramLimitError("Program loop iteration limit exceeded")
+        if (_py_steps[0] & 63) == 0 or _py_steps[0] <= 4:
+            _om_check_time(_py_t0[0])
 
     # Prepare execution namespace with worksheet variables, math/numpy and unit helpers
     ns: dict[str, Any] = {
@@ -1774,6 +1940,10 @@ def execute_program_block(
         "__om_setrow__": lambda a, idx, v: _om_prog_setrow(a, idx, v, origin),
         "__om_unpack_row__": _om_unpack_row,
         "__om_try__": _om_prog_try,
+        "__om_sec_err__": SecurityError,
+        "__om_lim_err__": ProgramLimitError,
+        "__om_to_err__": TimeoutError,
+        "__om_tick__": _om_tick,
         "__om_getitem__": _om_prog_getitem,
         "__om_iter__": _om_iter_range,
         "__om_mul__": _om_prog_mul,
@@ -1821,6 +1991,10 @@ def execute_program_block(
         res_unit = region.program_result_unit
 
         def _wrapped_prog_fn(*args):
+            global _PROGRAM_CALL_SEQ
+            _PROGRAM_CALL_SEQ += 1
+            _py_steps[0] = 0
+            _py_t0[0] = time.monotonic()
             if _ACTIVE_DEADLINE.get() is not None:
                 out = raw_fn(*args)
             else:

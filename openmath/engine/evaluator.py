@@ -32,11 +32,14 @@ from openmath.engine.builtins_mathcad import make_mathcad_builtins
 from openmath.engine.latex_parser import expr_to_latex, identifier_to_latex, latex_to_expr
 from openmath.engine.plotting import evaluate_plot_region
 from openmath.engine.program import (
+    ProgramLimitError,
+    SecurityError,
     _om_prog_setcol,
     _om_prog_setitem,
     _om_prog_setrow,
     execute_program_block,
     get_active_deadline,
+    get_program_call_count,
     worksheet_heavy_deadline_context,
 )
 
@@ -793,27 +796,43 @@ def _vectorize_apply(fn: Any, args: list[Any], kwargs: dict[str, Any]) -> Any:
     n_elems = int(np.prod(target_shape))
     if n_elems > 50000:
         raise ValueError(f"Vectorized scalar fallback exceeded limit ({n_elems} elements)")
+    prep_args: list[tuple[int, Any, Any]] = []
+    for a in args:
+        if isinstance(a, pint.Quantity) and isinstance(a.magnitude, np.ndarray):
+            if not a._units:
+                prep_args.append((1, a.magnitude.ravel().tolist(), None))
+            elif a.dimensionless and "degree" not in a._units and "radian" not in a._units:
+                a_base = a.to_base_units()
+                if not a_base._units:
+                    prep_args.append((1, np.asarray(a_base.magnitude).ravel().tolist(), None))
+                else:
+                    prep_args.append((2, a.magnitude.ravel().tolist(), a.units))
+            else:
+                prep_args.append((2, a.magnitude.ravel().tolist(), a.units))
+        elif isinstance(a, np.ndarray):
+            prep_args.append((1, a.ravel().tolist(), None))
+        elif isinstance(a, pint.Quantity) and not a._units and not isinstance(a.magnitude, np.ndarray):
+            prep_args.append((0, a.magnitude.item() if isinstance(a.magnitude, np.generic) else a.magnitude, None))
+        else:
+            prep_args.append((0, a, None))
+
+    q_cls = ureg.Quantity
     results: list[Any] = []
     for idx in range(n_elems):
-        el_args = []
-        for a in args:
-            if isinstance(a, pint.Quantity) and isinstance(a.magnitude, np.ndarray):
-                raw_el = a.magnitude.ravel()[idx]
-                el_args.append(ureg.Quantity(raw_el.item() if isinstance(raw_el, np.generic) else raw_el, a.units))
-            elif isinstance(a, np.ndarray):
-                raw_el = a.ravel()[idx]
-                el_args.append(raw_el.item() if isinstance(raw_el, np.generic) else raw_el)
-            else:
-                el_args.append(a)
+        el_args = [
+            val[idx] if kind == 1 else (q_cls(val[idx], u_a) if kind == 2 else val)
+            for kind, val, u_a in prep_args
+        ]
         results.append(fn(*el_args, **kwargs))
 
     if results and all(isinstance(r, pint.Quantity) for r in results):
         u0 = results[0].units
-        conv_mags = [r.to(u0).magnitude for r in results]
+        u0_raw = results[0]._units
+        conv_mags = [r.magnitude if r._units == u0_raw else r.to(u0).magnitude for r in results]
         has_c = any(isinstance(m, (complex, np.complexfloating)) for m in conv_mags)
         cast_fn = complex if has_c else float
         mags = np.array([cast_fn(m) for m in conv_mags], dtype=complex if has_c else float).reshape(target_shape)
-        return ureg.Quantity(mags, u0)
+        return q_cls(mags, u0)
     if results and all(isinstance(r, (int, float, complex, np.number, bool)) for r in results):
         has_c = any(isinstance(r, (complex, np.complexfloating)) for r in results)
         cast_fn = complex if has_c else float
@@ -1284,7 +1303,7 @@ def _eval_calculus_calls(
             b_num = float(b_val.to(x_unit).magnitude) if x_unit is not None and isinstance(b_val, pint.Quantity) else float(b_val)
 
             # Probe interior points to discover integrand unit (avoiding exact-midpoint singularities like sinc)
-            integrand_tree = ast.parse(integrand_src, mode="eval")
+            integrand_tree = _parse_ast_cached(integrand_src)
             dv_int = defined_vars | {var_name}
             use_fast_int = not any(k in integrand_src for k in ("summation(", "mproduct(", "integrate(", "diff("))
 
@@ -1359,6 +1378,8 @@ def _eval_calculus_calls(
             else:
                 probe_pts = [0.0, 1.0, -1.0, 2.0, -2.0]
             is_complex_int = False
+            dt_probe = 0.0
+            calls_prog = False
             for pt in probe_pts:
                 probe_env = dict(env)
                 probe_env[var_name] = ureg.Quantity(pt, x_unit) if x_unit is not None else pt
@@ -1373,15 +1394,23 @@ def _eval_calculus_calls(
                     return float(val_c)
 
                 try:
+                    pseq0 = get_program_call_count()
+                    t0_pr = time.monotonic()
                     cand_y = _eval_parsed_ast(integrand_tree, probe_env, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, probe_env, dv_int)
+                    dt_cand = time.monotonic() - t0_pr
+                    pseq1 = get_program_call_count()
                     cand_mag = _num_val(cand_y)
                     if isinstance(cand_mag, complex):
                         if math.isfinite(cand_mag.real) and math.isfinite(cand_mag.imag):
                             probe_y = cand_y
+                            dt_probe = dt_cand
+                            calls_prog = pseq1 != pseq0
                             is_complex_int = True
                             break
                     elif math.isfinite(cand_mag):
                         probe_y = cand_y
+                        dt_probe = dt_cand
+                        calls_prog = pseq1 != pseq0
                         break
                 except (ZeroDivisionError, ValueError, OverflowError) as exc:
                     probe_err = exc
@@ -1402,11 +1431,13 @@ def _eval_calculus_calls(
 
             from openmath.engine.program import _ACTIVE_DEADLINE as _OM_PROG_DL_CHK
 
+            _slow_integrand = calls_prog or (dt_probe >= 0.00025)
             _in_heavy_int = (
                 bool(env.get("_om_quad_loop_vars"))
                 or (_OM_PROG_DL_CHK.get() is not None)
                 or _IN_ROOT_OR_LOOP.get()
                 or bool(env.get("_om_in_root"))
+                or _slow_integrand
             )
             # Fast vectorized 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for finite smooth integrals
             val: float | complex | None = None
@@ -1420,40 +1451,41 @@ def _eval_calculus_calls(
                         mid_ab = 0.5 * (a_num + b_num)
                         le_vec = dict(env)
                         le_vec["__vectorize_mode__"] = True
-                        x16 = mid_ab + half_ab * _GL16_X
-                        le_vec[var_name] = ureg.Quantity(x16, x_unit) if x_unit is not None else x16
-                        y16_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
-                        if y_unit is not None and isinstance(y16_raw, pint.Quantity):
-                            y16_arr = np.asarray(y16_raw.to(y_unit).magnitude)
-                        else:
-                            y16_arr = np.asarray(y16_raw.magnitude if isinstance(y16_raw, pint.Quantity) else y16_raw)
-                        if y16_arr.shape == (16,) and np.all(np.isfinite(y16_arr)):
-                            if np.iscomplexobj(y16_arr):
-                                if np.max(np.abs(y16_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y16_arr.real)))):
-                                    y16_arr = y16_arr.real
-                                else:
-                                    is_complex_int = True
-                            i16 = complex(half_ab * np.dot(_GL16_W, y16_arr)) if is_complex_int else float(half_ab * np.dot(_GL16_W, y16_arr))
-                            x32 = mid_ab + half_ab * _GL32_X
-                            le_vec[var_name] = ureg.Quantity(x32, x_unit) if x_unit is not None else x32
-                            y32_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
-                            if y_unit is not None and isinstance(y32_raw, pint.Quantity):
-                                y32_arr = np.asarray(y32_raw.to(y_unit).magnitude)
+                        with _vectorize_mode_context(True):
+                            x16 = mid_ab + half_ab * _GL16_X
+                            le_vec[var_name] = ureg.Quantity(x16, x_unit) if x_unit is not None else x16
+                            y16_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
+                            if y_unit is not None and isinstance(y16_raw, pint.Quantity):
+                                y16_arr = np.asarray(y16_raw.to(y_unit).magnitude)
                             else:
-                                y32_arr = np.asarray(y32_raw.magnitude if isinstance(y32_raw, pint.Quantity) else y32_raw)
-                            if y32_arr.shape == (32,) and np.all(np.isfinite(y32_arr)):
-                                if np.iscomplexobj(y32_arr):
-                                    if np.max(np.abs(y32_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y32_arr.real)))):
-                                        y32_arr = y32_arr.real
+                                y16_arr = np.asarray(y16_raw.magnitude if isinstance(y16_raw, pint.Quantity) else y16_raw)
+                            if y16_arr.shape == (16,) and np.all(np.isfinite(y16_arr)):
+                                if np.iscomplexobj(y16_arr):
+                                    if np.max(np.abs(y16_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y16_arr.real)))):
+                                        y16_arr = y16_arr.real
                                     else:
                                         is_complex_int = True
-                                i32 = complex(half_ab * np.dot(_GL32_W, y32_arr)) if is_complex_int else float(half_ab * np.dot(_GL32_W, y32_arr))
-                                ok32 = (math.isfinite(i32.real) and math.isfinite(i32.imag)) if isinstance(i32, complex) else math.isfinite(i32)
-                                gl_tol_vec = 1e-5 if _in_heavy_int else 1e-7
-                                if ok32:
-                                    gl32_fallback = _snap_zero_imag(i32)
-                                    if abs(i32 - i16) <= gl_tol_vec * max(1e-12, abs(i32)):
-                                        val = gl32_fallback
+                                i16 = complex(half_ab * np.dot(_GL16_W, y16_arr)) if is_complex_int else float(half_ab * np.dot(_GL16_W, y16_arr))
+                                x32 = mid_ab + half_ab * _GL32_X
+                                le_vec[var_name] = ureg.Quantity(x32, x_unit) if x_unit is not None else x32
+                                y32_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
+                                if y_unit is not None and isinstance(y32_raw, pint.Quantity):
+                                    y32_arr = np.asarray(y32_raw.to(y_unit).magnitude)
+                                else:
+                                    y32_arr = np.asarray(y32_raw.magnitude if isinstance(y32_raw, pint.Quantity) else y32_raw)
+                                if y32_arr.shape == (32,) and np.all(np.isfinite(y32_arr)):
+                                    if np.iscomplexobj(y32_arr):
+                                        if np.max(np.abs(y32_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y32_arr.real)))):
+                                            y32_arr = y32_arr.real
+                                        else:
+                                            is_complex_int = True
+                                    i32 = complex(half_ab * np.dot(_GL32_W, y32_arr)) if is_complex_int else float(half_ab * np.dot(_GL32_W, y32_arr))
+                                    ok32 = (math.isfinite(i32.real) and math.isfinite(i32.imag)) if isinstance(i32, complex) else math.isfinite(i32)
+                                    gl_tol_vec = 1e-5 if _in_heavy_int else 1e-7
+                                    if ok32:
+                                        gl32_fallback = _snap_zero_imag(i32)
+                                        if abs(i32 - i16) <= gl_tol_vec * max(1e-12, abs(i32)):
+                                            val = gl32_fallback
                 except Exception:
                     val = None
 
@@ -1517,8 +1549,9 @@ def _eval_calculus_calls(
                     val = None
 
             if val is None:
-                _q_limit = 30 if _in_heavy_int else 40
-                _q_epsrel = 1e-5 if _in_heavy_int else 1e-7
+                _finite_bounds = math.isfinite(a_num) and math.isfinite(b_num)
+                _q_limit = 10 if (_slow_integrand and _finite_bounds) else (30 if _in_heavy_int else 40)
+                _q_epsrel = 1e-4 if (_slow_integrand and _finite_bounds) else (1e-5 if _in_heavy_int else 1e-7)
                 try:
                     import warnings as _warnings
                     with _warnings.catch_warnings():
@@ -2429,16 +2462,23 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     ):
                         raise ValueError("Non-finite complex result in on_error")
                     return val
+                except (SecurityError, ProgramLimitError, TimeoutError):
+                    raise
                 except Exception:
                     return _visit(node.args[1])
             if isinstance(node.func, ast.Name) and node.func.id == "vectorize" and len(node.args) == 1:
-                vec_env = dict(env)
-                vec_env["__vectorize_mode__"] = True
-                inner_src = ast.unparse(node.args[0])
-                with _vectorize_mode_context(True):
-                    return _eval_ast_expr(inner_src, vec_env, defined_vars)
+                prev_vm = env.get("__vectorize_mode__")
+                env["__vectorize_mode__"] = True
+                try:
+                    with _vectorize_mode_context(True):
+                        return _visit(node.args[0])
+                finally:
+                    if prev_vm is None:
+                        env.pop("__vectorize_mode__", None)
+                    else:
+                        env["__vectorize_mode__"] = prev_vm
             if isinstance(node.func, ast.Name) and node.func.id in _CALCULUS_CALL_NAMES:
-                sub_res = _eval_calculus_calls(ast.unparse(node), env, defined_vars)
+                sub_res = _eval_calculus_calls("", env, defined_vars, tree=ast.Expression(body=node))
                 if sub_res is not None:
                     return sub_res
             if isinstance(node.func, ast.Name) and node.func.id in ("abs", "Abs") and len(node.args) == 1:
@@ -4692,35 +4732,39 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 le["_om_int_deadline"] = rng1_dl
                                 le["_om_quad_cum_cache"] = {}
                                 le["_om_quad_loop_vars"] = {ivar}
-                                for r_idx1, iv in enumerate(rng):
-                                    if time.monotonic() > rng1_dl:
-                                        raise RuntimeError("1D range assignment exceeded time budget")
-                                    le[ivar] = int(round(float(iv)))
-                                    pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
-                                    val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
-                                    if isinstance(val_i, pint.Quantity) and isinstance(val_i.magnitude, np.ndarray) and val_i.magnitude.size == 1:
-                                        val_i = get_ureg().Quantity(val_i.magnitude.item(), val_i.units)
-                                    elif isinstance(val_i, np.ndarray) and val_i.size == 1:
-                                        val_i = val_i.item()
-                                    if isinstance(val_i, pint.Quantity):
-                                        if common_u is None:
-                                            common_u = val_i.units
-                                        val_i = val_i.to(common_u)
-                                        if isinstance(val_i.magnitude, (complex, np.complexfloating)):
+                                tok_rng1 = _IN_ROOT_OR_LOOP.set(True)
+                                try:
+                                    for r_idx1, iv in enumerate(rng):
+                                        if time.monotonic() > rng1_dl:
+                                            raise RuntimeError("1D range assignment exceeded time budget")
+                                        le[ivar] = int(round(float(iv)))
+                                        pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
+                                        val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
+                                        if isinstance(val_i, pint.Quantity) and isinstance(val_i.magnitude, np.ndarray) and val_i.magnitude.size == 1:
+                                            val_i = get_ureg().Quantity(val_i.magnitude.item(), val_i.units)
+                                        elif isinstance(val_i, np.ndarray) and val_i.size == 1:
+                                            val_i = val_i.item()
+                                        if isinstance(val_i, pint.Quantity):
+                                            if common_u is None:
+                                                common_u = val_i.units
+                                            val_i = val_i.to(common_u)
+                                            if isinstance(val_i.magnitude, (complex, np.complexfloating)):
+                                                has_complex = True
+                                        elif isinstance(val_i, (complex, np.complexfloating)):
                                             has_complex = True
-                                    elif isinstance(val_i, (complex, np.complexfloating)):
-                                        has_complex = True
-                                    elif isinstance(val_i, str):
-                                        has_str = True
-                                    elif isinstance(val_i, (np.ndarray, list)):
-                                        has_nested = True
-                                    buf[pos] = val_i
-                                    if pos >= 0 and not arr_was_callable:
-                                        while len(live_arr) <= pos:
-                                            live_arr.append(0.0)
-                                        live_arr[pos] = val_i
-                                        le[arr_name] = live_arr
-                                    range_vals_list.append(val_i)
+                                        elif isinstance(val_i, str):
+                                            has_str = True
+                                        elif isinstance(val_i, (np.ndarray, list)):
+                                            has_nested = True
+                                        buf[pos] = val_i
+                                        if pos >= 0 and not arr_was_callable:
+                                            while len(live_arr) <= pos:
+                                                live_arr.append(0.0)
+                                            live_arr[pos] = val_i
+                                            le[arr_name] = live_arr
+                                        range_vals_list.append(val_i)
+                                finally:
+                                    _IN_ROOT_OR_LOOP.reset(tok_rng1)
                                 max_pos = max(buf.keys()) if buf else -1
                                 buf_has_complex = bool(buf) and any(
                                     isinstance(
@@ -4915,19 +4959,20 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                     def _eval_factor_rows(tree_f: ast.Expression, var_i: str, coords_list: list[tuple[Any, int]], x_nodes: np.ndarray) -> np.ndarray | None:
                                                         mat_f = np.empty((len(coords_list), x_nodes.size), dtype=float)
                                                         _le_g[_ig_v] = x_nodes
-                                                        for row_k, (vv, _) in enumerate(coords_list):
-                                                            _le_g[var_i] = int(round(float(vv)))
-                                                            yv = _eval_parsed_ast(tree_f, _le_g, _dv_g)
-                                                            if isinstance(yv, pint.Quantity):
-                                                                return None
-                                                            ya = np.asarray(yv, dtype=float)
-                                                            if ya.ndim == 0:
-                                                                ya = np.full(x_nodes.size, float(ya))
-                                                            elif ya.shape != (x_nodes.size,):
-                                                                return None
-                                                            if not np.all(np.isfinite(ya)):
-                                                                return None
-                                                            mat_f[row_k] = ya
+                                                        with _vectorize_mode_context(True):
+                                                            for row_k, (vv, _) in enumerate(coords_list):
+                                                                _le_g[var_i] = int(round(float(vv)))
+                                                                yv = _eval_parsed_ast(tree_f, _le_g, _dv_g)
+                                                                if isinstance(yv, pint.Quantity):
+                                                                    return None
+                                                                ya = np.asarray(yv, dtype=float)
+                                                                if ya.ndim == 0:
+                                                                    ya = np.full(x_nodes.size, float(ya))
+                                                                elif ya.shape != (x_nodes.size,):
+                                                                    return None
+                                                                if not np.all(np.isfinite(ya)):
+                                                                    return None
+                                                                mat_f[row_k] = ya
                                                         return mat_f
 
                                                     _L32 = _eval_factor_rows(_lt, iv1, coords_r, _x32)
@@ -4973,54 +5018,62 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     pass
                                 elif iv1 is not None and iv1 == iv2:
                                     # Same range variable in both indices (e.g. diagonal `M[n, n] := 3*n + 0.1`)
-                                    for (v1, p1), (_, p2) in zip(coords_r, coords_c):
-                                        r_cnt2 += 1
-                                        if time.monotonic() > rng2_dl:
-                                            raise RuntimeError("2D range assignment exceeded time budget")
-                                        le2[iv1] = int(round(float(v1)))
-                                        val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
-                                        if isinstance(val_ij, pint.Quantity):
-                                            if common_u is None:
-                                                common_u = val_ij.units
-                                                if not arr2_was_callable:
-                                                    le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
-                                            num_ij = float(val_ij.to(common_u).magnitude)
-                                        else:
-                                            num_ij = float(val_ij)
-                                        if p1 >= 0 and p2 >= 0:
-                                            live_mat[p1, p2] = num_ij
-                                else:
-                                    for v1, p1 in coords_r:
-                                        if iv1:
-                                            le2[iv1] = int(round(float(v1)))
-                                        for v2, p2 in coords_c:
+                                    tok_rng2d = _IN_ROOT_OR_LOOP.set(True)
+                                    try:
+                                        for (v1, p1), (_, p2) in zip(coords_r, coords_c):
                                             r_cnt2 += 1
                                             if time.monotonic() > rng2_dl:
                                                 raise RuntimeError("2D range assignment exceeded time budget")
-                                            if iv2:
-                                                le2[iv2] = int(round(float(v2)))
+                                            le2[iv1] = int(round(float(v1)))
                                             val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
                                             if isinstance(val_ij, pint.Quantity):
                                                 if common_u is None:
                                                     common_u = val_ij.units
                                                     if not arr2_was_callable:
                                                         le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
-                                                raw_ij = val_ij.to(common_u).magnitude
+                                                num_ij = float(val_ij.to(common_u).magnitude)
                                             else:
-                                                raw_ij = val_ij
-                                            if isinstance(raw_ij, (complex, np.complexfloating)):
-                                                if abs(float(raw_ij.imag)) < 1e-12:
-                                                    num_ij: Any = float(raw_ij.real)
-                                                else:
-                                                    if not np.iscomplexobj(live_mat):
-                                                        live_mat = live_mat.astype(complex)
-                                                        if not arr2_was_callable:
-                                                            le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
-                                                    num_ij = complex(raw_ij)
-                                            else:
-                                                num_ij = float(raw_ij)
+                                                num_ij = float(val_ij)
                                             if p1 >= 0 and p2 >= 0:
                                                 live_mat[p1, p2] = num_ij
+                                    finally:
+                                        _IN_ROOT_OR_LOOP.reset(tok_rng2d)
+                                else:
+                                    tok_rng2 = _IN_ROOT_OR_LOOP.set(True)
+                                    try:
+                                        for v1, p1 in coords_r:
+                                            if iv1:
+                                                le2[iv1] = int(round(float(v1)))
+                                            for v2, p2 in coords_c:
+                                                r_cnt2 += 1
+                                                if time.monotonic() > rng2_dl:
+                                                    raise RuntimeError("2D range assignment exceeded time budget")
+                                                if iv2:
+                                                    le2[iv2] = int(round(float(v2)))
+                                                val_ij = _eval_parsed_ast(t_rhs2, le2, dv_2) if use_fast2 else _eval_ast_expr(pre_rhs_2, le2, dv_2)
+                                                if isinstance(val_ij, pint.Quantity):
+                                                    if common_u is None:
+                                                        common_u = val_ij.units
+                                                        if not arr2_was_callable:
+                                                            le2[arr_name] = get_ureg().Quantity(live_mat, common_u)
+                                                    raw_ij = val_ij.to(common_u).magnitude
+                                                else:
+                                                    raw_ij = val_ij
+                                                if isinstance(raw_ij, (complex, np.complexfloating)):
+                                                    if abs(float(raw_ij.imag)) < 1e-12:
+                                                        num_ij: Any = float(raw_ij.real)
+                                                    else:
+                                                        if not np.iscomplexobj(live_mat):
+                                                            live_mat = live_mat.astype(complex)
+                                                            if not arr2_was_callable:
+                                                                le2[arr_name] = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
+                                                        num_ij = complex(raw_ij)
+                                                else:
+                                                    num_ij = float(raw_ij)
+                                                if p1 >= 0 and p2 >= 0:
+                                                    live_mat[p1, p2] = num_ij
+                                    finally:
+                                        _IN_ROOT_OR_LOOP.reset(tok_rng2)
                                 out_mat: Any = get_ureg().Quantity(live_mat, common_u) if common_u is not None else live_mat
                                 env[arr_name] = out_mat
                                 defined_vars.add(arr_name)
@@ -5115,8 +5168,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 )
                             )
                             _memo: dict[tuple[Any, ...], Any] = {}
+                            _work_env = dict(base_env)
+                            _busy = False
 
                             def _user_fn(*call_args):
+                                nonlocal _busy
                                 if len(call_args) != len(pnames):
                                     raise TypeError(f"{fn_name}() expects {len(pnames)} arguments, got {len(call_args)}")
                                 vec_mode = _VECTORIZE_MODE.get()
@@ -5125,7 +5181,10 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     k_parts: list[Any] = []
                                     ok_key = True
                                     for a in call_args:
-                                        if isinstance(a, (int, float, complex, str, bool)):
+                                        t_a = type(a)
+                                        if t_a is float or t_a is int:
+                                            k_parts.append(a)
+                                        elif isinstance(a, (int, float, complex, str, bool)):
                                             k_parts.append(a)
                                         elif isinstance(a, np.number):
                                             k_parts.append(a.item())
@@ -5139,9 +5198,14 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                         cached_v = _memo.get(mkey)
                                         if cached_v is not None:
                                             return cached_v
-                                local_e = dict(base_env)
-                                if vec_mode:
-                                    local_e["__vectorize_mode__"] = True
+                                use_shared = (not _busy) and (not vec_mode) and (compiled_tree is not None) and (not is_calc)
+                                if use_shared:
+                                    _busy = True
+                                    local_e = _work_env
+                                else:
+                                    local_e = dict(base_env)
+                                    if vec_mode:
+                                        local_e["__vectorize_mode__"] = True
                                 for pname, aval in zip(pnames, call_args):
                                     local_e[pname] = aval
                                 try:
@@ -5179,6 +5243,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                             arr_out = np.array(elems_v, dtype=float)
                                             return get_ureg().Quantity(arr_out, out_u) if out_u is not None else arr_out
                                     raise
+                                finally:
+                                    if use_shared:
+                                        _busy = False
                                 if mkey is not None and (
                                     isinstance(res_v, (int, float, complex, str, bool, np.number))
                                     or (isinstance(res_v, pint.Quantity) and isinstance(res_v.magnitude, (int, float, complex, np.number)))

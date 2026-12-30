@@ -2104,6 +2104,11 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
     for reg in regions:
         if reg.kind == "math" and reg.expression and ":=" in reg.expression:
             lhs_part = reg.expression.split(":=", 1)[0].strip()
+            if lhs_part.startswith("matrix(") and lhs_part.endswith(")"):
+                for cell_nm in re.findall(r"[^\W\d_]\w*", lhs_part):
+                    if cell_nm != "matrix":
+                        mcdx_user_defined.add(cell_nm)
+                continue
             fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$", lhs_part)
             if fn_m:
                 mcdx_user_defined.add(fn_m.group(1))
@@ -2115,30 +2120,46 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 base_nm = lhs_part.split("[", 1)[0].strip().lstrip("(").rstrip(")")
                 if base_nm:
                     mcdx_user_defined.add(base_nm)
-        elif reg.kind == "program" and reg.program_target:
-            pt = reg.program_target.strip()
-            fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$", pt)
-            if fn_m:
-                mcdx_user_defined.add(fn_m.group(1))
-                for arg_nm in fn_m.group(2).split(","):
-                    arg_c = arg_nm.strip()
-                    if arg_c:
-                        mcdx_user_defined.add(arg_c)
-            else:
-                mcdx_user_defined.add(pt.split("[", 1)[0].strip())
+        elif reg.kind == "program":
+            if reg.program_target:
+                pt = reg.program_target.strip()
+                if pt.startswith("matrix(") and pt.endswith(")"):
+                    for cell_nm in re.findall(r"[^\W\d_]\w*", pt):
+                        if cell_nm != "matrix":
+                            mcdx_user_defined.add(cell_nm)
+                else:
+                    fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$", pt)
+                    if fn_m:
+                        mcdx_user_defined.add(fn_m.group(1))
+                        for arg_nm in fn_m.group(2).split(","):
+                            arg_c = arg_nm.strip()
+                            if arg_c:
+                                mcdx_user_defined.add(arg_c)
+                    else:
+                        mcdx_user_defined.add(pt.split("[", 1)[0].strip())
         elif reg.kind == "solve":
             mcdx_user_defined.update(reg.guesses.keys())
             mcdx_user_defined.update(reg.targets)
     if "g" not in mcdx_user_defined:
-        _bare_g_re = re.compile(r'(?<![\w."])g(?![\w("])')
+        _str_or_g_re = re.compile(r"""("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*')|(?<![\w."])g(?![\w("])""")
+        _prog_local_g_re = re.compile(
+            r"(?:^|\n)\s*(?:g(?:\s*\[[^\]]+\])?(?:\s*\([^)]*\))?\s*(?:←|:=)|for\s+g\s+(?:in|∈)\b|matrix\s*\([^)]*\bg\b[^)]*\)\s*(?:←|:=))"
+        )
+
+        def _replace_bare_g(src: str) -> str:
+            if "g" not in src:
+                return src
+            return _str_or_g_re.sub(lambda m: m.group(1) if m.group(1) is not None else "g_0", src)
+
         for reg in regions:
             if reg.kind == "math" and reg.expression:
-                new_e = _bare_g_re.sub("g_0", reg.expression)
+                new_e = _replace_bare_g(reg.expression)
                 if new_e != reg.expression:
                     reg.expression = new_e
                     reg.latex = expr_to_latex(new_e)
             elif reg.kind == "program" and reg.program_code:
-                reg.program_code = _bare_g_re.sub("g_0", reg.program_code)
+                if not _prog_local_g_re.search(reg.program_code):
+                    reg.program_code = _replace_bare_g(reg.program_code)
 
     return Worksheet(
         title=title,
