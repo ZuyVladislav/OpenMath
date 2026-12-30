@@ -3975,8 +3975,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                         continue
 
-                    # Indexed vector/matrix definition using range variables: X[i] := expr, Data[i + N] := expr, or M[i, j] := expr
-                    idx_m = re.match(r"^([^\W\d_]\w*)\s*\[([^\]]+)\]$", lhs)
+                    # Indexed vector/matrix definition using range variables: X[i] := expr, (tEL1)[i] := expr, Data[i + N] := expr, or M[i, j] := expr
+                    idx_m = re.match(r"^\(?([^\W\d_]\w*)\)?\s*\[([^\]]+)\]$", lhs)
                     if idx_m:
                         arr_name = idx_m.group(1)
                         range_vars.discard(arr_name)

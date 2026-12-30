@@ -40,6 +40,27 @@ def _safe_diff(lhs_v: Any, rhs_v: Any) -> Any:
     return lhs_v - rhs_v
 
 
+def _strip_outer_parens(expr_s: str) -> str:
+    """Remove balanced outer parentheses wrapping an entire constraint (e.g. `(lhs = rhs)`)."""
+    s = expr_s.strip()
+    while len(s) >= 2 and s[0] == "(" and s[-1] == ")":
+        depth = 0
+        wraps = True
+        for i, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i < len(s) - 1:
+                    wraps = False
+                    break
+        if wraps and depth == 0:
+            s = s[1:-1].strip()
+        else:
+            break
+    return s
+
+
 def _eval_constraint_residual(
     constraint: str,
     eval_expr: Callable[[str, dict[str, Any]], Any],
@@ -47,7 +68,7 @@ def _eval_constraint_residual(
     fixed_scale: float | None = None,
 ) -> tuple[str, float]:
     """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', 'lhs >= rhs', 'lhs < rhs', or 'lhs > rhs'."""
-    s = constraint.strip()
+    s = _strip_outer_parens(constraint)
     for op in ("<=", ">=", "==", "<", ">"):
         if op in s:
             lhs_s, rhs_s = s.split(op, 1)
@@ -86,7 +107,7 @@ def _probe_constraint_scales(
     """
     scales: list[float] = []
     for raw in constraints:
-        s = raw.strip()
+        s = _strip_outer_parens(raw)
         sc = 1.0
         for op in ("<=", ">=", "==", "<", ">", "="):
             if op in s and (op != "=" or ":=" not in s):
