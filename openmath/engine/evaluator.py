@@ -2515,20 +2515,31 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
             "Leg", "Her", "Lag", "Tcheb", "Ucheb", "Jac",
         })
         for _ek, _ev in env.items():
-            if _ek in _reserved_sym_fns or _ek in local_ns:
+            if _ek in _reserved_sym_fns:
                 continue
             if callable(_ev) and (getattr(_ev, "_om_fn_meta", None) is not None or getattr(_ev, "_om_sym_expr", None) is not None):
                 local_ns[_ek] = sp.Function(_ek)
+            elif _ek in local_ns:
+                continue
             elif isinstance(_ev, sp.MatrixBase) and _ev.rows * _ev.cols <= 64:
-                local_ns[_ek] = _sym_matrix(_ev.tolist())
+                if not re.search(rf"__om_sym_idx__\s*\(\s*{re.escape(_ek)}\b", s) and not re.search(rf"\b{re.escape(_ek)}\s*\[", s):
+                    local_ns[_ek] = _sym_matrix(_ev.tolist())
             elif isinstance(_ev, pint.Quantity) and isinstance(_ev.magnitude, np.ndarray) and 0 < _ev.magnitude.size <= 64:
-                if re.search(rf"\b{re.escape(_ek)}\b", s):
+                if (
+                    re.search(rf"\b{re.escape(_ek)}\b", s)
+                    and not re.search(rf"__om_sym_idx__\s*\(\s*{re.escape(_ek)}\b", s)
+                    and not re.search(rf"\b{re.escape(_ek)}\s*\[", s)
+                ):
                     try:
                         local_ns[_ek] = _sym_matrix(_env_to_sym_mat(_ev).tolist())
                     except Exception:
                         pass
             elif isinstance(_ev, np.ndarray) and 0 < _ev.size <= 64 and _ev.ndim == 2:
-                if re.search(rf"\b{re.escape(_ek)}\b", s) and not re.search(rf"\b{re.escape(_ek)}\s*\[", s):
+                if (
+                    re.search(rf"\b{re.escape(_ek)}\b", s)
+                    and not re.search(rf"__om_sym_idx__\s*\(\s*{re.escape(_ek)}\b", s)
+                    and not re.search(rf"\b{re.escape(_ek)}\s*\[", s)
+                ):
                     try:
                         local_ns[_ek] = _sym_matrix(_env_to_sym_mat(_ev).tolist())
                     except Exception:
@@ -2908,6 +2919,21 @@ def _eval_symbolic_full(
             elif isinstance(val, (int, float, np.number)) and not isinstance(val, bool):
                 env_subs[sym] = sp.Float(float(val))
 
+    def _resolve_sym_var(v_name: str, expr_ref: Any) -> sp.Symbol:
+        vn = v_name.strip()
+        f_syms = (
+            set().union(*(getattr(e, "free_symbols", set()) for e in expr_ref))
+            if isinstance(expr_ref, list)
+            else set(getattr(expr_ref, "free_symbols", set()))
+        )
+        for fs in f_syms:
+            if str(fs) == vn:
+                return fs
+        for av in assume_sym_map.values():
+            if str(av) == vn:
+                return av
+        return sp.Symbol(vn)
+
     res: Any = sym_obj
     if not other_ops:
         other_ops = [("simplify", [])]
@@ -2921,7 +2947,7 @@ def _eval_symbolic_full(
             continue
         if op_name == "solve":
             if is_system:
-                target_syms = [sp.Symbol(a) for a in op_args] if op_args else sorted(free_syms - set(env_subs.keys()), key=str)
+                target_syms = [_resolve_sym_var(a, res) for a in op_args] if op_args else sorted(free_syms - set(env_subs.keys()), key=str)
                 eqs_sub = [eq.subs(env_subs) for eq in res] if env_subs else res
                 sol = sp.solve(eqs_sub, target_syms, dict=True, simplify=False, check=False)
                 if isinstance(sol, list) and len(sol) == 1:
@@ -2931,7 +2957,7 @@ def _eval_symbolic_full(
                 else:
                     res = sol
             else:
-                var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
+                var = _resolve_sym_var(op_args[0], res) if op_args else sorted(res.free_symbols - set(env_subs.keys()), key=str)[0]
                 eq_sub = res.subs(env_subs) if env_subs else res
                 # Guard against SymPy BooleanTrue/BooleanFalse after env substitution
                 expr_check = (eq_sub.lhs - eq_sub.rhs) if isinstance(eq_sub, sp.Equality) else eq_sub
@@ -2997,7 +3023,7 @@ def _eval_symbolic_full(
                         res = []
         elif op_name == "coeffs":
             cand_c = res.subs(env_subs) if env_subs and isinstance(res, sp.Basic) else res
-            var_c = sp.Symbol(op_args[0]) if op_args else (sorted(cand_c.free_symbols, key=str)[0] if cand_c.free_symbols else sp.Symbol("x"))
+            var_c = _resolve_sym_var(op_args[0], cand_c) if op_args else (sorted(cand_c.free_symbols, key=str)[0] if cand_c.free_symbols else sp.Symbol("x"))
             poly_c = sp.Poly(sp.expand(cand_c), var_c)
             # Mathcad `coeffs` returns column vector from lowest degree (a0) to highest (an) for `polyroots`
             res = list(reversed(poly_c.all_coeffs()))
@@ -3035,14 +3061,14 @@ def _eval_symbolic_full(
                 var = sorted(res.free_symbols, key=str)[0]
                 res = sp.collect(sp.expand(res), var)
         elif op_name == "diff":
-            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            var = _resolve_sym_var(op_args[0], res) if op_args else sorted(res.free_symbols, key=str)[0]
             order = int(op_args[1]) if len(op_args) > 1 else 1
             res = sp.diff(res, var, order)
         elif op_name == "integrate":
-            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            var = _resolve_sym_var(op_args[0], res) if op_args else sorted(res.free_symbols, key=str)[0]
             res = sp.integrate(res, var)
         elif op_name == "series":
-            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
+            var = _resolve_sym_var(op_args[0], res) if op_args else sorted(res.free_symbols, key=str)[0]
             order = int(op_args[1]) if len(op_args) > 1 else 6
             res = sp.series(res, var, 0, order).removeO()
         elif op_name == "laplace":
