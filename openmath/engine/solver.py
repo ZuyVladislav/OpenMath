@@ -44,6 +44,7 @@ def _eval_constraint_residual(
     constraint: str,
     eval_expr: Callable[[str, dict[str, Any]], Any],
     env: dict[str, Any],
+    fixed_scale: float | None = None,
 ) -> tuple[str, float]:
     """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', 'lhs >= rhs', 'lhs < rhs', or 'lhs > rhs'."""
     s = constraint.strip()
@@ -53,7 +54,7 @@ def _eval_constraint_residual(
             lhs_v = eval_expr(lhs_s.strip(), env)
             rhs_v = eval_expr(rhs_s.strip(), env)
             diff = _safe_diff(lhs_v, rhs_v)
-            scale = max(1.0, abs(_strip_quantity(rhs_v)))
+            scale = fixed_scale if (fixed_scale is not None and fixed_scale > 0) else max(1.0, abs(_strip_quantity(rhs_v)))
             val = _strip_quantity(diff) / scale
             if op in ("<=", "<"):
                 return ("ineq", -val)  # scipy SLSQP expects >= 0
@@ -66,11 +67,41 @@ def _eval_constraint_residual(
         lhs_v = eval_expr(lhs_s.strip(), env)
         rhs_v = eval_expr(rhs_s.strip(), env)
         diff = _safe_diff(lhs_v, rhs_v)
-        scale = max(1.0, abs(_strip_quantity(rhs_v)))
+        scale = fixed_scale if (fixed_scale is not None and fixed_scale > 0) else max(1.0, abs(_strip_quantity(rhs_v)))
         return ("eq", _strip_quantity(diff) / scale)
 
     v = eval_expr(s, env)
     return ("eq", _strip_quantity(v))
+
+
+def _probe_constraint_scales(
+    constraints: list[str],
+    eval_expr: Callable[[str, dict[str, Any]], Any],
+    env: dict[str, Any],
+) -> list[float]:
+    """Compute constant per-constraint normalization scales once at the initial guess.
+
+    Using a fixed scale per equation preserves exact linearity and smooth Jacobians
+    when the right-hand side depends on the solve variables (e.g. `(x - a)/b = (y - c)/d`).
+    """
+    scales: list[float] = []
+    for raw in constraints:
+        s = raw.strip()
+        sc = 1.0
+        for op in ("<=", ">=", "==", "<", ">", "="):
+            if op in s and (op != "=" or ":=" not in s):
+                lhs_s, rhs_s = s.split(op, 1)
+                try:
+                    rv = abs(_strip_quantity(eval_expr(rhs_s.strip(), env)))
+                    lv = abs(_strip_quantity(eval_expr(lhs_s.strip(), env)))
+                    cand = max(1.0, rv, lv)
+                    if math.isfinite(cand):
+                        sc = cand
+                except Exception:
+                    pass
+                break
+        scales.append(sc)
+    return scales
 
 
 def _expand_chained_constraints(constraints: list[str]) -> list[str]:
@@ -173,7 +204,11 @@ def execute_solve_block(
     if mode == "find":
         # Check if pure equality system of n equations for n unknowns -> use root / least_squares
         probe_env = _build_env(x0_arr)
-        probe_types = [_eval_constraint_residual(c, eval_expr, probe_env)[0] for c in expanded_constraints]
+        fixed_scales = _probe_constraint_scales(expanded_constraints, eval_expr, probe_env)
+        probe_types = [
+            _eval_constraint_residual(c, eval_expr, probe_env, fixed_scale=sc)[0]
+            for c, sc in zip(expanded_constraints, fixed_scales)
+        ]
         has_ineq = any(t == "ineq" for t in probe_types)
 
         if not has_ineq and len(expanded_constraints) >= len(targets):
@@ -188,7 +223,10 @@ def execute_solve_block(
                     raise _SolveBudgetExceeded()
                 le = _build_env(vec)
                 return np.array(
-                    [_eval_constraint_residual(c, eval_expr, le)[1] for c in expanded_constraints],
+                    [
+                        _eval_constraint_residual(c, eval_expr, le, fixed_scale=sc)[1]
+                        for c, sc in zip(expanded_constraints, fixed_scales)
+                    ],
                     dtype=float,
                 )
 

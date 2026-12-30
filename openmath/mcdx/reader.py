@@ -212,7 +212,10 @@ def _parse_ml_node(el: etree._Element | None) -> str:
     tag = localname(el.tag)
 
     if tag == "real":
-        return (el.text or "0").strip()
+        raw_r = (el.text or "0").strip()
+        if re.fullmatch(r"0+\d+", raw_r):
+            return str(int(raw_r))
+        return raw_r
     if tag == "imag":
         return f"{(el.text or '1').strip()}j"
     if tag == "str":
@@ -869,6 +872,22 @@ def _parse_program_node(prog_el: etree._Element, indent: int = 0) -> list[str]:
             return _parse_program_node(stmt, cur_indent)
         if tag == "localDefine" and len(ch) >= 2:
             sub_lines.append(f"{spad}{_parse_ml_node(ch[0])} ← {_parse_ml_node(ch[1])}")
+        elif tag == "matrix" and ch and all(localname(c.tag) == "localDefine" and len(c) >= 2 for c in ch):
+            # Mathcad Prime allows parallel local assignments placed inside a 1xN/Nx1 matrix row
+            pairs = [(_parse_ml_node(c[0]).strip(), _parse_ml_node(c[1]).strip()) for c in ch]
+            lhs_names = {lhs for lhs, _ in pairs}
+            needs_tmp = any(
+                any(re.search(rf"\b{re.escape(nm)}\b", rhs) for nm in lhs_names)
+                for _, rhs in pairs
+            )
+            if needs_tmp and len(pairs) > 1:
+                for idx_p, (_, rhs) in enumerate(pairs):
+                    sub_lines.append(f"{spad}__om_par_{idx_p}__ ← {rhs}")
+                for idx_p, (lhs, _) in enumerate(pairs):
+                    sub_lines.append(f"{spad}{lhs} ← __om_par_{idx_p}__")
+            else:
+                for lhs, rhs in pairs:
+                    sub_lines.append(f"{spad}{lhs} ← {rhs}")
         elif tag == "return" and ch:
             sub_lines.append(f"{spad}return {_parse_ml_node(ch[0])}")
         elif tag == "break":
