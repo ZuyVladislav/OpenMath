@@ -61,6 +61,7 @@ def _parse_scriptable_control_rl(rl_b64: str) -> str:
 
 _CONSTANT_LABEL_MAP = {
     "c": "c_0",
+    "e": "e_const",
     "g": "g_0",
     "h": "h_planck",
     "ℏ": "hbar",
@@ -1002,7 +1003,7 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         expr_core = expr.split("->", 1)[0].strip() if "->" in expr else expr
         if not cat:
             low_core = expr_core.lower()
-            if _re.search(r"\b(?:find|minimize|maximize|minerr)\s*\(", low_core):
+            if _re.search(r"\b(?:find|minimize|maximize|minerr|odesolve|pdesolve)\s*\(", low_core):
                 cat = "solver"
             elif ":=" in expr_core:
                 cat = "guess"
@@ -1016,10 +1017,16 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
             constraints.append(expr_core.replace("==", "="))
         elif "solver" in cat:
             low = expr_core.lower()
-            if "minimize" in low:
+            if "odesolve" in low:
+                mode = "odesolve"
+            elif "pdesolve" in low:
+                mode = "pdesolve"
+            elif "minimize" in low:
                 mode = "minimize"
             elif "maximize" in low:
                 mode = "maximize"
+            elif "minerr" in low:
+                mode = "minerr"
             uo = _extract_unit_override(math_els[0])
             if ":=" in expr_core:
                 lhs_s = expr_core.split(":=", 1)[0].strip()
@@ -1029,8 +1036,12 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
                     func_params = [p.strip() for p in fm.group(2).split(",") if p.strip()]
                 elif _re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", lhs_s):
                     solve_alias = lhs_s
-            # Extract target variable names inside Find/Minimize/Maximize/Minerr(x, y)
-            m = _re.search(r"(?:find|minimize|maximize|minerr)\s*\((.+)\)\s*$", expr_core, _re.IGNORECASE)
+            # Extract target variable names inside Find/Minimize/Maximize/Minerr/Odesolve/Pdesolve(...)
+            m = _re.search(
+                r"(?:find|minimize|maximize|minerr|odesolve|pdesolve)\s*\((.+)\)\s*$",
+                expr_core,
+                _re.IGNORECASE,
+            )
             if m:
                 raw_args = m.group(1).strip()
                 # Split by top-level commas respecting nested parens
@@ -1063,10 +1074,11 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
 
     if not targets:
         targets = list(guesses.keys())
-    guess_candidates = targets[1:] if (mode in ("minimize", "maximize") and len(targets) >= 2) else targets
-    for t_name in guess_candidates:
-        if t_name not in guesses and _re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", t_name):
-            guesses[t_name] = "1"
+    if mode not in ("odesolve", "pdesolve"):
+        guess_candidates = targets[1:] if (mode in ("minimize", "maximize") and len(targets) >= 2) else targets
+        for t_name in guess_candidates:
+            if t_name not in guesses and _re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$", t_name):
+                guesses[t_name] = "1"
 
     return Region(
         id=f"r{reg_id}",

@@ -956,7 +956,12 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             if has_non_empty_trailing:
                 tmp_var = "__om_last_if__"
                 out: list[ast.stmt] = list(stmts[:idx_start])
-                out.append(ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=ast.Constant(value=None)))
+                init_expr: ast.expr = ast.Constant(value=None)
+                if out and isinstance(out[-1], ast.Expr):
+                    init_expr = out.pop().value
+                elif out and isinstance(out[-1], ast.Assign) and len(out[-1].targets) == 1 and isinstance(out[-1].targets[0], ast.Name):
+                    init_expr = ast.Name(id=out[-1].targets[0].id, ctx=ast.Load())
+                out.append(ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=init_expr))
                 for j in range(idx_start, len(stmts)):
                     br = stmts[j]
                     assert isinstance(br, ast.If)
@@ -985,14 +990,17 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 last.orelse = self._rewrite_body_return(last.orelse)
             for handler in last.handlers:
                 handler.body = self._rewrite_body_return(handler.body)
-        elif isinstance(last, (ast.For, ast.While)) and (self._has_tail_expr(last.body) or self._has_tail_expr(last.orelse)):
-            tmp_var = "__om_last_loop__"
-            last.body = self._rewrite_body_last_expr(last.body, tmp_var)
-            if last.orelse:
-                last.orelse = self._rewrite_body_last_expr(last.orelse, tmp_var)
-            stmts[-1] = ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=ast.Constant(value=None))
-            stmts.append(last)
-            stmts.append(ast.Return(value=ast.Name(id=tmp_var, ctx=ast.Load())))
+        elif isinstance(last, (ast.For, ast.While)):
+            if self._has_tail_expr(last.body) or self._has_tail_expr(last.orelse):
+                tmp_var = "__om_last_loop__"
+                last.body = self._rewrite_body_last_expr(last.body, tmp_var)
+                if last.orelse:
+                    last.orelse = self._rewrite_body_last_expr(last.orelse, tmp_var)
+                stmts[-1] = ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=ast.Constant(value=None))
+                stmts.append(last)
+                stmts.append(ast.Return(value=ast.Name(id=tmp_var, ctx=ast.Load())))
+            elif last.body and isinstance(last.body[-1], ast.Assign) and len(last.body[-1].targets) == 1 and isinstance(last.body[-1].targets[0], ast.Name):
+                stmts.append(ast.Return(value=ast.Name(id=last.body[-1].targets[0].id, ctx=ast.Load())))
         return stmts
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
