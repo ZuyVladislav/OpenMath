@@ -78,6 +78,15 @@ def _unit_of(val: Any) -> pint.Unit | None:
     return val.units if isinstance(val, pint.Quantity) else None
 
 
+def _strip_dimless_any(val: Any) -> Any:
+    """Strip dimensionless Pint wrapper while preserving complex scalars and ndarrays."""
+    if isinstance(val, pint.Quantity):
+        if val.dimensionless:
+            return val.to(get_ureg().dimensionless).magnitude
+        return val.magnitude
+    return val
+
+
 def _strip_dimless(val: Any) -> float:
     if isinstance(val, pint.Quantity):
         if val.dimensionless:
@@ -1295,13 +1304,132 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         xv = float(_strip_dimless(x))
         return -1e307 if xv == 0 else math.log(xv, float(_strip_dimless(base)))
 
-    def _trig_rad(x: Any) -> float:
+    def _trig_rad(x: Any) -> Any:
         if isinstance(x, pint.Quantity):
             try:
-                return float(x.to("rad").magnitude)
+                return x.to("rad").magnitude
             except Exception:
-                return float(x.to(ureg.dimensionless).magnitude)
-        return float(x)
+                return x.to(ureg.dimensionless).magnitude
+        return x
+
+    def _trig_recip_fn(x: Any, kind: str) -> Any:
+        import cmath
+
+        xv = _trig_rad(x)
+        if isinstance(xv, np.ndarray):
+            arr = np.asarray(xv, dtype=complex if np.iscomplexobj(xv) else float)
+            if kind == "cot":
+                return 1.0 / np.tan(arr)
+            if kind == "sec":
+                return 1.0 / np.cos(arr)
+            return 1.0 / np.sin(arr)
+        if isinstance(xv, (complex, np.complexfloating)):
+            z = complex(xv)
+            if kind == "cot":
+                return 1.0 / cmath.tan(z)
+            if kind == "sec":
+                return 1.0 / cmath.cos(z)
+            return 1.0 / cmath.sin(z)
+        xf = float(xv)
+        if kind == "cot":
+            return 1.0 / math.tan(xf)
+        if kind == "sec":
+            return 1.0 / math.cos(xf)
+        return 1.0 / math.sin(xf)
+
+    def _inv_trig_rad_fn(x: Any, kind: str) -> Any:
+        import cmath
+
+        xv = _strip_dimless_any(x)
+        if isinstance(xv, np.ndarray):
+            arr = np.asarray(xv, dtype=complex if np.iscomplexobj(xv) else float)
+            if kind == "acot":
+                return ureg.Quantity(np.pi / 2.0 - np.arctan(arr), "rad")
+            need_c = np.iscomplexobj(arr) or np.any(np.abs(arr) < 1.0)
+            a_c = arr.astype(complex if need_c else float)
+            res = np.arccos(1.0 / a_c) if kind == "asec" else np.arcsin(1.0 / a_c)
+            return ureg.Quantity(res, "rad")
+        if isinstance(xv, (complex, np.complexfloating)):
+            z = complex(xv)
+            if kind == "acot":
+                return ureg.Quantity(math.pi / 2.0 - cmath.atan(z), "rad")
+            if kind == "asec":
+                return ureg.Quantity(cmath.acos(1.0 / z), "rad")
+            return ureg.Quantity(cmath.asin(1.0 / z), "rad")
+        xf = float(xv)
+        if kind == "acot":
+            return ureg.Quantity(math.pi / 2.0 - math.atan(xf), "rad")
+        if abs(xf) < 1.0:
+            val = cmath.acos(1.0 / xf) if kind == "asec" else cmath.asin(1.0 / xf)
+            return ureg.Quantity(val, "rad")
+        val_r = math.acos(1.0 / xf) if kind == "asec" else math.asin(1.0 / xf)
+        return ureg.Quantity(val_r, "rad")
+
+    def _hyp_complex_fn(x: Any, kind: str) -> Any:
+        import cmath
+
+        xv = _strip_dimless_any(x)
+        if isinstance(xv, np.ndarray):
+            arr = np.asarray(xv)
+            is_c = np.iscomplexobj(arr)
+            if kind == "coth":
+                return 1.0 / np.tanh(arr.astype(complex if is_c else float))
+            if kind == "sech":
+                return 1.0 / np.cosh(arr.astype(complex if is_c else float))
+            if kind == "csch":
+                return 1.0 / np.sinh(arr.astype(complex if is_c else float))
+            if kind == "asinh":
+                return np.arcsinh(arr.astype(complex if is_c else float))
+            if kind == "acosh":
+                need_c = is_c or np.any(arr < 1.0)
+                return np.arccosh(arr.astype(complex if need_c else float))
+            if kind == "atanh":
+                need_c = is_c or np.any(np.abs(arr) >= 1.0)
+                return np.arctanh(arr.astype(complex if need_c else float))
+            if kind == "acoth":
+                need_c = is_c or np.any(np.abs(arr) <= 1.0)
+                return np.arctanh(1.0 / arr.astype(complex if need_c else float))
+            if kind == "asech":
+                need_c = is_c or np.any((arr <= 0.0) | (arr > 1.0))
+                return np.arccosh(1.0 / arr.astype(complex if need_c else float))
+            return np.arcsinh(1.0 / arr.astype(complex if is_c else float))
+        if isinstance(xv, (complex, np.complexfloating)):
+            z = complex(xv)
+            if kind == "coth":
+                return 1.0 / cmath.tanh(z)
+            if kind == "sech":
+                return 1.0 / cmath.cosh(z)
+            if kind == "csch":
+                return 1.0 / cmath.sinh(z)
+            if kind == "asinh":
+                return cmath.asinh(z)
+            if kind == "acosh":
+                return cmath.acosh(z)
+            if kind == "atanh":
+                return cmath.atanh(z)
+            if kind == "acoth":
+                return cmath.atanh(1.0 / z)
+            if kind == "asech":
+                return cmath.acosh(1.0 / z)
+            return cmath.asinh(1.0 / z)
+        xf = float(xv)
+        if kind == "coth":
+            return 1.0 / math.tanh(xf)
+        if kind == "sech":
+            return 1.0 / math.cosh(xf)
+        if kind == "csch":
+            return 1.0 / math.sinh(xf)
+        if kind == "asinh":
+            return math.asinh(xf)
+        if kind == "acosh":
+            return cmath.acosh(xf) if xf < 1.0 else math.acosh(xf)
+        if kind == "atanh":
+            return cmath.atanh(xf) if abs(xf) >= 1.0 else math.atanh(xf)
+        if kind == "acoth":
+            return cmath.atanh(1.0 / xf) if abs(xf) <= 1.0 else math.atanh(1.0 / xf)
+        if kind == "asech":
+            return cmath.acosh(1.0 / xf) if (xf <= 0.0 or xf > 1.0) else math.acosh(1.0 / xf)
+        return math.asinh(1.0 / xf)
 
     def logspace_fn(a: Any, b: Any, n: Any) -> np.ndarray:
         av = float(_strip_dimless(a))
@@ -1643,12 +1771,41 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         """Direct Mathcad Minimize(f, x1, ...) / Maximize(f, x1, ...) outside Solve Block."""
         sign = -1.0 if maximize else 1.0
         g_units = [_unit_of(g) for g in guesses]
-        x0 = np.array([float(_mag(g)) for g in guesses], dtype=float)
+        x0_all = np.array([float(_mag(g)) for g in guesses], dtype=float)
+
+        # Mathcad allows extra trailing arguments in Minimize(f, x, extra1, ...) beyond f's arity:
+        # optimize only the leading arguments consumed by `fn` and keep trailing guesses unchanged.
+        eff_n = len(guesses)
+        try:
+            probe_all = [
+                ureg.Quantity(float(x0_all[i]), g_units[i]) if g_units[i] is not None else float(x0_all[i])
+                for i in range(len(guesses))
+            ]
+            fn(*probe_all)
+        except TypeError:
+            for cand_n in range(len(guesses) - 1, 0, -1):
+                try:
+                    probe_sub = [
+                        ureg.Quantity(float(x0_all[i]), g_units[i]) if g_units[i] is not None else float(x0_all[i])
+                        for i in range(cand_n)
+                    ]
+                    fn(*probe_sub)
+                    eff_n = cand_n
+                    break
+                except TypeError:
+                    continue
+                except Exception:
+                    eff_n = cand_n
+                    break
+        except Exception:
+            pass
+
+        x0 = x0_all[:eff_n]
 
         def _obj(xv: np.ndarray) -> float:
             call_args = [
                 ureg.Quantity(float(xv[i]), g_units[i]) if g_units[i] is not None else float(xv[i])
-                for i in range(len(xv))
+                for i in range(eff_n)
             ]
             val = fn(*call_args)
             if isinstance(val, pint.Quantity):
@@ -1658,7 +1815,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         res = sp_opt.minimize(_obj, x0, method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-8, "maxiter": 2000})
         if not res.success or not np.all(np.isfinite(res.x)):
             res = sp_opt.minimize(_obj, x0, method="BFGS")
-        xs = res.x
+        xs_opt = np.asarray(res.x, dtype=float).ravel()
+        xs = np.concatenate([xs_opt, x0_all[eff_n:]]) if eff_n < len(guesses) else xs_opt
         if len(guesses) == 1:
             return ureg.Quantity(float(xs[0]), g_units[0]) if g_units[0] is not None else float(xs[0])
         if all(u == g_units[0] for u in g_units) and g_units[0] is not None:
@@ -1842,21 +2000,21 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "Q_set": "Q",
         "ln0": ln0_fn,
         "log0": log0_fn,
-        "cot": lambda x: 1.0 / math.tan(_trig_rad(x)),
-        "sec": lambda x: 1.0 / math.cos(_trig_rad(x)),
-        "csc": lambda x: 1.0 / math.sin(_trig_rad(x)),
-        "acot": lambda x: ureg.Quantity(math.pi / 2.0 - math.atan(float(_strip_dimless(x))), "rad"),
-        "asec": lambda x: ureg.Quantity(math.acos(1.0 / float(_strip_dimless(x))), "rad"),
-        "acsc": lambda x: ureg.Quantity(math.asin(1.0 / float(_strip_dimless(x))), "rad"),
-        "coth": lambda x: 1.0 / math.tanh(float(_strip_dimless(x))),
-        "sech": lambda x: 1.0 / math.cosh(float(_strip_dimless(x))),
-        "csch": lambda x: 1.0 / math.sinh(float(_strip_dimless(x))),
-        "asinh": lambda x: math.asinh(float(_strip_dimless(x))),
-        "acosh": lambda x: math.acosh(float(_strip_dimless(x))),
-        "atanh": lambda x: math.atanh(float(_strip_dimless(x))),
-        "acoth": lambda x: math.atanh(1.0 / float(_strip_dimless(x))),
-        "asech": lambda x: math.acosh(1.0 / float(_strip_dimless(x))),
-        "acsch": lambda x: math.asinh(1.0 / float(_strip_dimless(x))),
+        "cot": lambda x: _trig_recip_fn(x, "cot"),
+        "sec": lambda x: _trig_recip_fn(x, "sec"),
+        "csc": lambda x: _trig_recip_fn(x, "csc"),
+        "acot": lambda x: _inv_trig_rad_fn(x, "acot"),
+        "asec": lambda x: _inv_trig_rad_fn(x, "asec"),
+        "acsc": lambda x: _inv_trig_rad_fn(x, "acsc"),
+        "coth": lambda x: _hyp_complex_fn(x, "coth"),
+        "sech": lambda x: _hyp_complex_fn(x, "sech"),
+        "csch": lambda x: _hyp_complex_fn(x, "csch"),
+        "asinh": lambda x: _hyp_complex_fn(x, "asinh"),
+        "acosh": lambda x: _hyp_complex_fn(x, "acosh"),
+        "atanh": lambda x: _hyp_complex_fn(x, "atanh"),
+        "acoth": lambda x: _hyp_complex_fn(x, "acoth"),
+        "asech": lambda x: _hyp_complex_fn(x, "asech"),
+        "acsch": lambda x: _hyp_complex_fn(x, "acsch"),
         "inf": math.inf,
         "i": 1j,
         "j": 1j,
@@ -2014,8 +2172,6 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "median": median,
         "var": var_pop,
         "Var": var_sample,
-        "Stdev": lambda v: ureg.Quantity(float(np.std(np.asarray(_mag(v), dtype=float), ddof=1)), _unit_of(v)) if _unit_of(v) is not None else float(np.std(np.asarray(_mag(v), dtype=float), ddof=1)),
-        "stdev": stdev_pop,
         "corr": corr,
         "dnorm": dnorm,
         "pnorm": pnorm,

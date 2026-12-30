@@ -255,14 +255,56 @@ def _matrix_fn(*args):
         return arr
 
 
+def _snap_zero_imag(val: Any) -> Any:
+    """Snap negligible complex imaginary noise from binary arithmetic (e.g. (a+bi)*(a-bi)) back to real float."""
+    if isinstance(val, (complex, np.complexfloating)):
+        if math.isfinite(val.real) and math.isfinite(val.imag) and abs(val.imag) <= 1e-13 * max(1.0, abs(val.real)):
+            return float(val.real)
+        return complex(val)
+    if isinstance(val, pint.Quantity) and isinstance(val.magnitude, (complex, np.complexfloating)):
+        mag = val.magnitude
+        if math.isfinite(mag.real) and math.isfinite(mag.imag) and abs(mag.imag) <= 1e-13 * max(1.0, abs(mag.real)):
+            return get_ureg().Quantity(float(mag.real), val.units)
+    return val
+
+
+def _strip_outer_parens(expr_s: str) -> str:
+    """Strip balanced outermost parentheses wrapping an entire expression (e.g. '(expr -> mod)')."""
+    s = expr_s.strip()
+    while len(s) >= 2 and s[0] == "(" and s[-1] == ")":
+        depth = 0
+        wraps = True
+        for idx, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(s) - 1:
+                    wraps = False
+                    break
+        if wraps and depth == 0:
+            s = s[1:-1].strip()
+        else:
+            break
+    return s
+
+
 def _mc_ln(x):
     if isinstance(x, pint.Quantity):
         if not x.dimensionless:
             raise pint.DimensionalityError(x.units, "dimensionless")
-        x = float(x.to(get_ureg().dimensionless).magnitude)
-    if isinstance(x, (int, float)) and x < 0:
+        x = x.to(get_ureg().dimensionless).magnitude
+    if isinstance(x, np.ndarray):
+        arr = np.asarray(x)
+        if np.iscomplexobj(arr) or (arr.dtype != object and np.any(arr < 0)):
+            return np.log(arr.astype(complex))
+        return np.log(arr.astype(float))
+    if isinstance(x, (complex, np.complexfloating)):
         import cmath
-        return cmath.log(x)
+        return cmath.log(complex(x))
+    if isinstance(x, (int, float, np.number)) and float(x) < 0:
+        import cmath
+        return cmath.log(float(x))
     return _math_unary(math.log, x)
 
 
@@ -402,10 +444,91 @@ def _mc_max(*args):
 
 
 def _mc_log(x, base=None):
-    xv = float(_strip_if_dimensionless(x))
-    if base is None:
-        return math.log10(xv)
-    return math.log(xv, float(_strip_if_dimensionless(base)))
+    import cmath
+
+    xv = _strip_if_dimensionless(x)
+    bv = _strip_if_dimensionless(base) if base is not None else None
+    if isinstance(xv, np.ndarray):
+        arr = np.asarray(xv)
+        need_c = np.iscomplexobj(arr) or (arr.dtype != object and np.any(arr < 0)) or isinstance(bv, (complex, np.complexfloating))
+        a_num = arr.astype(complex if need_c else float)
+        if bv is None:
+            return np.log10(a_num)
+        return np.log(a_num) / np.log(complex(bv) if need_c else float(bv))
+    if isinstance(xv, (complex, np.complexfloating)) or isinstance(bv, (complex, np.complexfloating)):
+        if bv is None:
+            return cmath.log10(complex(xv))
+        return cmath.log(complex(xv), complex(bv))
+    xf = float(xv)
+    if xf < 0:
+        if bv is None:
+            return cmath.log10(xf)
+        return cmath.log(xf, float(bv))
+    if bv is None:
+        return math.log10(xf)
+    bf = float(bv)
+    if bf < 0:
+        return cmath.log(xf, bf)
+    return math.log(xf, bf)
+
+
+def _mc_stat_reduce(args: tuple[Any, ...], *, kind: str) -> Any:
+    """Mathcad variadic mean(A, B, ...) / stdev / Stdev supporting scalars, arrays, Quantities, and complex."""
+    if not args:
+        raise ValueError(f"{kind}() requires at least one argument")
+    if len(args) == 1:
+        a = args[0]
+        if isinstance(a, pint.Quantity):
+            mag = np.asarray(a.magnitude)
+            val = np.mean(mag) if kind == "mean" else np.std(mag, ddof=0 if kind == "stdev" else 1)
+            return get_ureg().Quantity(val.item() if isinstance(val, np.generic) else val, a.units)
+        arr = np.asarray(a)
+        if arr.dtype == object:
+            flat = _flatten_to_scalars(arr)
+        else:
+            dt = complex if np.iscomplexobj(arr) else float
+            a_num = np.asarray(arr, dtype=dt)
+            val = np.mean(a_num) if kind == "mean" else np.std(a_num, ddof=0 if kind == "stdev" else 1)
+            return _snap_zero_imag(complex(val)) if isinstance(val, (complex, np.complexfloating)) else float(val)
+    else:
+        flat = []
+        for item in args:
+            flat.extend(_flatten_to_scalars(item))
+    if not flat:
+        raise ValueError(f"{kind}() received empty input")
+    q_items = [x for x in flat if isinstance(x, pint.Quantity)]
+    if q_items and all(isinstance(x, pint.Quantity) or _is_bare_zero(x) for x in flat):
+        u0 = q_items[0].units
+        mags = [x.to(u0).magnitude if isinstance(x, pint.Quantity) else 0.0 for x in flat]
+        is_c = any(isinstance(m, (complex, np.complexfloating)) for m in mags)
+        arr_m = np.asarray(mags, dtype=complex if is_c else float)
+        val = np.mean(arr_m) if kind == "mean" else np.std(arr_m, ddof=0 if kind == "stdev" else 1)
+        val_s = _snap_zero_imag(complex(val)) if isinstance(val, (complex, np.complexfloating)) else float(val)
+        return get_ureg().Quantity(val_s, u0)
+    is_c = any(isinstance(x, (complex, np.complexfloating)) for x in flat)
+    arr_f = np.asarray([complex(x) if is_c else float(x) for x in flat], dtype=complex if is_c else float)
+    val = np.mean(arr_f) if kind == "mean" else np.std(arr_f, ddof=0 if kind == "stdev" else 1)
+    return _snap_zero_imag(complex(val)) if isinstance(val, (complex, np.complexfloating)) else float(val)
+
+
+def _rows_fn(a: Any) -> int:
+    """Mathcad rows(M): returns 0 for scalars, N for 1D vectors, R for 2D matrices."""
+    raw = a.magnitude if isinstance(a, pint.Quantity) else a
+    if isinstance(raw, (str, bytes)):
+        return 0
+    arr = np.asarray(raw)
+    return int(arr.shape[0]) if arr.ndim >= 1 else 0
+
+
+def _cols_fn(a: Any) -> int:
+    """Mathcad cols(M): returns 0 for scalars, 1 for 1D vectors, C for 2D matrices."""
+    raw = a.magnitude if isinstance(a, pint.Quantity) else a
+    if isinstance(raw, (str, bytes)):
+        return 0
+    arr = np.asarray(raw)
+    if arr.ndim == 0:
+        return 0
+    return int(arr.shape[1]) if arr.ndim > 1 else 1
 
 
 def _det_fn(m):
@@ -896,16 +1019,24 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "log": _mc_log,
         "Log": _mc_log,
         "log10": lambda x: _math_unary(math.log10, x),
-        "ceil": lambda x: math.ceil(float(_strip_if_dimensionless(x))),
-        "floor": lambda x: math.floor(float(_strip_if_dimensionless(x))),
+        "ceil": lambda x: (
+            np.ceil(np.asarray(_strip_if_dimensionless(x), dtype=float))
+            if isinstance(_strip_if_dimensionless(x), np.ndarray)
+            else math.ceil(float(_strip_if_dimensionless(x)))
+        ),
+        "floor": lambda x: (
+            np.floor(np.asarray(_strip_if_dimensionless(x), dtype=float))
+            if isinstance(_strip_if_dimensionless(x), np.ndarray)
+            else math.floor(float(_strip_if_dimensionless(x)))
+        ),
         "round": lambda x, n=0: round(float(_strip_if_dimensionless(x)), int(n)),
         "min": _mc_min,
         "Min": _mc_min,
         "max": _mc_max,
         "Max": _mc_max,
-        "mean": lambda a: np.mean(a.magnitude) * a.units if isinstance(a, pint.Quantity) else float(np.mean(np.asarray(a, dtype=float))),
-        "stdev": lambda a: np.std(a.magnitude, ddof=0) * a.units if isinstance(a, pint.Quantity) else float(np.std(np.asarray(a, dtype=float), ddof=0)),
-        "Stdev": lambda a: np.std(a.magnitude, ddof=1) * a.units if isinstance(a, pint.Quantity) else float(np.std(np.asarray(a, dtype=float), ddof=1)),
+        "mean": lambda *a: _mc_stat_reduce(a, kind="mean"),
+        "stdev": lambda *a: _mc_stat_reduce(a, kind="stdev"),
+        "Stdev": lambda *a: _mc_stat_reduce(a, kind="Stdev"),
         # Matrices & linear algebra
         "matrix": _matrix_fn,
         "vector": lambda *args: np.array(args, dtype=float),
@@ -916,12 +1047,8 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "cross": _cross_fn,
         "stack": _stack_fn,
         "augment": _augment_fn,
-        "rows": lambda a: np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a).shape[0],
-        "cols": lambda a: (
-            np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a).shape[1]
-            if np.asarray(a.magnitude if isinstance(a, pint.Quantity) else a).ndim > 1
-            else 1
-        ),
+        "rows": _rows_fn,
+        "cols": _cols_fn,
         "prod_vec": lambda a: (
             ureg.Quantity(float(np.prod(a.magnitude)), a.units ** int(np.asarray(a.magnitude).size))
             if isinstance(a, pint.Quantity)
@@ -1629,7 +1756,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                                 return right
                             raise
                     try:
-                        return left + right
+                        return _snap_zero_imag(left + right)
                     except pint.DimensionalityError:
                         if isinstance(right, (int, float, np.number)) and not isinstance(right, bool) and float(right) == 0.0:
                             return left
@@ -1637,7 +1764,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                             return right
                         raise
                 try:
-                    return left - right
+                    return _snap_zero_imag(left - right)
                 except pint.DimensionalityError:
                     if isinstance(right, pint.Quantity) and np.isscalar(right.magnitude) and right.magnitude == 0 and "degC" not in str(right.units) and "degF" not in str(right.units):
                         return left
@@ -1748,7 +1875,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         left = ureg.Quantity(la_m.reshape(-1, 1), left.units) if isinstance(left, pint.Quantity) else la_m.reshape(-1, 1)
                     elif ra_m.ndim == 1 and la_m.ndim == 2 and la_m.shape[1] == 1 and ra_m.shape[0] == la_m.shape[0]:
                         right = ureg.Quantity(ra_m.reshape(-1, 1), right.units) if isinstance(right, pint.Quantity) else ra_m.reshape(-1, 1)
-                return left * right
+                return _snap_zero_imag(left * right)
             if isinstance(node.op, ast.MatMult):
                 return _matmul_any(left, right)
             if isinstance(node.op, ast.Div):
@@ -1784,7 +1911,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         left = ureg.Quantity(la_d.reshape(-1, 1), left.units) if isinstance(left, pint.Quantity) else la_d.reshape(-1, 1)
                     elif ra_d.ndim == 1 and la_d.ndim == 2 and la_d.shape[1] == 1 and ra_d.shape[0] == la_d.shape[0]:
                         right = ureg.Quantity(ra_d.reshape(-1, 1), right.units) if isinstance(right, pint.Quantity) else ra_d.reshape(-1, 1)
-                return left / right
+                return _snap_zero_imag(left / right)
             if isinstance(node.op, ast.FloorDiv):
                 return left // right
             if isinstance(node.op, ast.Mod):
@@ -1856,7 +1983,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     except Exception:
                         pass
                     return res_q
-                return left ** right
+                return _snap_zero_imag(left ** right)
             raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
         if isinstance(node, ast.Compare):
             left = _visit(node.left)
@@ -2291,9 +2418,10 @@ def _eval_symbolic_full(
                 parts_out.append(tok_c)
         return parts_out
 
+    expr_str = _strip_outer_parens(expr_str)
     if "->" in expr_str:
         parts_arrow = [p.strip() for p in expr_str.split("->") if p.strip()]
-        lhs = parts_arrow[0]
+        lhs = _strip_outer_parens(parts_arrow[0])
         tokens = []
         for seg in parts_arrow[1:]:
             tokens.extend(_split_top_level_commas(seg))
@@ -3388,12 +3516,14 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     if ":=" in raw and raw.index(":=") < raw.index("->"):
                         lhs_part, sym_input = raw.split(":=", 1)
                         lhs_assign = unicodedata.normalize("NFKC", lhs_part.strip()).replace("∞", "inf")
+                    sym_input = _strip_outer_parens(sym_input)
 
                     # Fast numeric path for `expr -> [substitute, k == val,] float, N` when RHS evaluates directly in Python env
                     num_direct = None
                     direct_float_prec: int | None = None
                     if "->" in sym_input and "==" not in sym_input.split("->", 1)[0]:
                         body_s, mod_s = sym_input.split("->", 1)
+                        body_s = _strip_outer_parens(body_s)
                         mod_low = mod_s.strip().lower()
                         float_m = re.search(r"\bfloat\s*,\s*(\d+)", mod_s, re.IGNORECASE)
                         if float_m:
@@ -3753,10 +3883,20 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 dv_i = defined_vars | {ivar, arr_name}
 
                                 # Vectorized NumPy fast path for large non-recurrent 1D range assignments (e.g. N=15000)
+                                # Also supports outer `summation(body, k, lo, hi)` over a small index range on large 1D vectors.
                                 rng_arr = np.asarray(rng)
                                 rhs_refs_arr = arr_name in set(re.findall(r"[^\W\d_]\w*", pre_rhs_i))
+                                is_vec_sum = (
+                                    isinstance(rhs_tree_i.body, ast.Call)
+                                    and isinstance(rhs_tree_i.body.func, ast.Name)
+                                    and rhs_tree_i.body.func.id == "summation"
+                                    and len(rhs_tree_i.body.args) == 4
+                                    and isinstance(rhs_tree_i.body.args[1], ast.Name)
+                                    and rhs_tree_i.body.args[1].id != ivar
+                                    and not any(k in pre_rhs_i for k in ("mproduct(", "integrate(", "diff("))
+                                )
                                 if (
-                                    use_fast_rhs
+                                    (use_fast_rhs or is_vec_sum)
                                     and not rhs_refs_arr
                                     and idx_expr.strip() == ivar
                                     and rng_arr.ndim == 1
@@ -3770,7 +3910,25 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                             le_vec = dict(env)
                                             le_vec[ivar] = rng_int
                                             le_vec["__vectorize_mode__"] = True
-                                            vec_val = _eval_parsed_ast(rhs_tree_i, le_vec, dv_i)
+                                            if is_vec_sum:
+                                                sum_call = rhs_tree_i.body
+                                                assert isinstance(sum_call, ast.Call) and isinstance(sum_call.args[1], ast.Name)
+                                                sum_idx_nm = sum_call.args[1].id
+                                                sum_lo = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[2]), env, dv_i)))))
+                                                sum_hi = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[3]), env, dv_i)))))
+                                                if 0 <= (sum_hi - sum_lo) <= 512:
+                                                    sum_body_expr = ast.Expression(sum_call.args[0])
+                                                    dv_sum = dv_i | {sum_idx_nm}
+                                                    acc_vec: Any = None
+                                                    for k_sum in range(sum_lo, sum_hi + 1):
+                                                        le_vec[sum_idx_nm] = k_sum
+                                                        term_v = _eval_parsed_ast(sum_body_expr, le_vec, dv_sum)
+                                                        acc_vec = term_v if acc_vec is None else (acc_vec + term_v)
+                                                    vec_val = acc_vec if acc_vec is not None else np.zeros(rng_arr.size, dtype=float)
+                                                else:
+                                                    raise RuntimeError("Summation range too large for vectorized fast path")
+                                            else:
+                                                vec_val = _eval_parsed_ast(rhs_tree_i, le_vec, dv_i)
                                             vec_u = vec_val.units if isinstance(vec_val, pint.Quantity) else None
                                             vec_raw = vec_val.magnitude if isinstance(vec_val, pint.Quantity) else vec_val
                                             if isinstance(vec_raw, (int, float, np.number, complex)):
@@ -4546,6 +4704,18 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     else:
                         mat = np.zeros((max(1, max_r + 1), max(1, max_c + 1)), dtype=object)
                     stdout_parts: list[str] = []
+                    code_tokens_2d = set(re.findall(r"[^\W\d_]\w*", region.program_code or ""))
+                    compiled_2d = None
+                    if region.program_lang == "mathcad" and arr_name not in code_tokens_2d:
+                        try:
+                            fn_reg_2d = region.model_copy(update={"program_target": f"om_idx_fn_tmp({r_name}, {c_name})"})
+                            fn_cand_2d, s_def_2d = execute_program_block(fn_reg_2d, env)
+                            if callable(fn_cand_2d):
+                                compiled_2d = fn_cand_2d
+                                if s_def_2d:
+                                    stdout_parts.append(s_def_2d)
+                        except Exception:
+                            compiled_2d = None
                     sub_reg = region.model_copy(update={"program_target": ""})
                     for raw_ri, r_pos in zip(r_seq, r_positions):
                         if r_pos < 0:
@@ -4555,12 +4725,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             if c_pos < 0:
                                 continue
                             ci_val = raw_ci.item() if isinstance(raw_ci, np.generic) else raw_ci
-                            sub_env = dict(env)
-                            sub_env[r_name] = ri_val
-                            sub_env[c_name] = ci_val
-                            v_ij, s_ij = execute_program_block(sub_reg, sub_env)
-                            if s_ij:
-                                stdout_parts.append(s_ij)
+                            if compiled_2d is not None:
+                                v_ij = compiled_2d(ri_val, ci_val)
+                            else:
+                                sub_env = dict(env)
+                                sub_env[r_name] = ri_val
+                                sub_env[c_name] = ci_val
+                                v_ij, s_ij = execute_program_block(sub_reg, sub_env)
+                                if s_ij:
+                                    stdout_parts.append(s_ij)
                             mat[r_pos, c_pos] = v_ij
                     # Convert to numeric float array if all elements are plain real numbers
                     if all(isinstance(el, (int, float, np.number)) and not isinstance(el, (bool, complex)) for el in mat.ravel()):
@@ -4580,22 +4753,41 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     out_list: list[Any] = list(np.asarray(existing, dtype=object).ravel()) if isinstance(existing, np.ndarray) else []
                     stdout_parts: list[str] = []
                     last_val: Any = None
+                    code_tokens_1d = set(re.findall(r"[^\W\d_]\w*", region.program_code or ""))
+                    compiled_1d = None
+                    if region.program_lang == "mathcad" and arr_name not in code_tokens_1d:
+                        try:
+                            fn_reg_1d = region.model_copy(update={"program_target": f"om_idx_fn_tmp({idx_name})"})
+                            fn_cand_1d, s_def_1d = execute_program_block(fn_reg_1d, env)
+                            if callable(fn_cand_1d):
+                                compiled_1d = fn_cand_1d
+                                if s_def_1d:
+                                    stdout_parts.append(s_def_1d)
+                        except Exception:
+                            compiled_1d = None
                     sub_reg = region.model_copy(update={"program_target": ""})
                     cur_orig = int(env.get("ORIGIN", origin))
                     for raw_idx in seq:
                         pos = int(round(float(raw_idx.magnitude if isinstance(raw_idx, pint.Quantity) else raw_idx))) - cur_orig
                         if pos < 0:
                             continue
-                        sub_env = dict(env)
-                        sub_env[idx_name] = raw_idx.item() if isinstance(raw_idx, np.generic) else raw_idx
-                        v_i, s_i = execute_program_block(sub_reg, sub_env)
-                        if s_i:
-                            stdout_parts.append(s_i)
+                        idx_val = raw_idx.item() if isinstance(raw_idx, np.generic) else raw_idx
+                        if compiled_1d is not None:
+                            v_i = compiled_1d(idx_val)
+                        else:
+                            sub_env = dict(env)
+                            sub_env[idx_name] = idx_val
+                            v_i, s_i = execute_program_block(sub_reg, sub_env)
+                            if s_i:
+                                stdout_parts.append(s_i)
                         while len(out_list) <= pos:
                             out_list.append(0.0)
                         out_list[pos] = v_i
                         last_val = v_i
-                    env[arr_name] = np.array(out_list, dtype=object)
+                    if out_list and all(isinstance(el, (int, float, np.number)) and not isinstance(el, (bool, complex)) for el in out_list):
+                        env[arr_name] = np.array(out_list, dtype=float)
+                    else:
+                        env[arr_name] = np.array(out_list, dtype=object)
                     defined_vars.add(arr_name)
                     val, stdout_txt = env[arr_name], "\n".join(stdout_parts)
                 else:
