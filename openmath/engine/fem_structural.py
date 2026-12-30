@@ -25,6 +25,8 @@ from typing import Any
 import numpy as np
 import pint
 from scipy import linalg as sp_linalg
+from scipy import sparse as sp_sparse
+from scipy.sparse import linalg as sp_spla
 
 from openmath.units import get_ureg
 
@@ -102,7 +104,9 @@ def _make_truss_and_beam_builtins(origin: int = 0) -> dict[str, Any]:
         a_def_si = _as_si(A_default, "m**2") if A_default is not None else None
 
         n_dof = 2 * n_nodes
-        K = np.zeros((n_dof, n_dof), dtype=float)
+        rows_k = np.empty((n_elems, 16), dtype=np.int32)
+        cols_k = np.empty((n_elems, 16), dtype=np.int32)
+        vals_k = np.empty((n_elems, 16), dtype=float)
         elem_props: list[tuple[int, int, float, float, float, float, float]] = []
 
         for e_idx, row in enumerate(elem_rows):
@@ -136,11 +140,16 @@ def _make_truss_and_beam_builtins(origin: int = 0) -> dict[str, Any]:
                 ],
                 dtype=float,
             )
-            dofs = [2 * ni, 2 * ni + 1, 2 * nj, 2 * nj + 1]
-            for a_i, da in enumerate(dofs):
-                for b_i, db in enumerate(dofs):
-                    K[da, db] += ke[a_i, b_i]
+            dofs_arr = np.array([2 * ni, 2 * ni + 1, 2 * nj, 2 * nj + 1], dtype=np.int32)
+            rows_k[e_idx] = np.repeat(dofs_arr, 4)
+            cols_k[e_idx] = np.tile(dofs_arr, 4)
+            vals_k[e_idx] = ke.ravel()
             elem_props.append((ni, nj, E_si, A_si, L_e, c, s))
+
+        K_sparse = sp_sparse.coo_matrix(
+            (vals_k.ravel(), (rows_k.ravel(), cols_k.ravel())),
+            shape=(n_dof, n_dof),
+        ).tocsc()
 
         # Parse supports
         fixed_dofs_set: set[int] = set()
@@ -185,23 +194,25 @@ def _make_truss_and_beam_builtins(origin: int = 0) -> dict[str, Any]:
         if not free_dofs:
             u = np.zeros(n_dof, dtype=float)
         else:
-            K_ff = K[np.ix_(free_dofs, free_dofs)]
+            K_ff = K_sparse[free_dofs, :][:, free_dofs].tocsc()
             F_f = F[free_dofs]
-            # Check geometric stability / singularity via condition number
-            cond_num = float(np.linalg.cond(K_ff))
-            if not math.isfinite(cond_num) or cond_num > 1e12:
-                raise ValueError(
-                    f"Truss mechanism detected: reduced stiffness matrix is singular/ill-conditioned (cond={cond_num:.2e})."
-                )
+            if len(free_dofs) <= 120:
+                cond_num = float(np.linalg.cond(K_ff.toarray()))
+                if not math.isfinite(cond_num) or cond_num > 1e12:
+                    raise ValueError(
+                        f"Truss mechanism detected: reduced stiffness matrix is singular/ill-conditioned (cond={cond_num:.2e})."
+                    )
             try:
-                u_f = sp_linalg.solve(K_ff, F_f, assume_a="sym")
-            except sp_linalg.LinAlgError as exc:
+                u_f = sp_spla.spsolve(K_ff, F_f)
+            except Exception as exc:
                 raise ValueError(f"Truss stiffness matrix is singular: {exc}") from exc
+            if not np.all(np.isfinite(u_f)):
+                raise ValueError("Truss mechanism detected: reduced stiffness matrix is singular/ill-conditioned.")
             u = np.zeros(n_dof, dtype=float)
             u[free_dofs] = u_f
 
         # Reactions R = K*u - F (non-zero only at constrained DOFs)
-        R = K @ u - F
+        R = K_sparse @ u - F
         R[free_dofs] = 0.0
 
         # Axial forces & stresses

@@ -804,11 +804,13 @@ def run_verification_benchmarks() -> VerificationBookReport:
     from openmath.verification_extended_150 import get_extended_verification_specs_150
     from openmath.verification_extended_200 import get_extended_verification_specs_200
     from openmath.verification_extended_250 import get_extended_verification_specs_250
+    from openmath.verification_extended_500 import get_extended_verification_specs_500
 
     specs.extend(get_extended_verification_specs())
     specs.extend(get_extended_verification_specs_150())
     specs.extend(get_extended_verification_specs_200())
     specs.extend(get_extended_verification_specs_250())
+    specs.extend(get_extended_verification_specs_500())
 
     results: list[VerificationCaseResult] = []
     for cid, domain, title, ref, unit, expected, tol_pct, sheet, var_name in specs:

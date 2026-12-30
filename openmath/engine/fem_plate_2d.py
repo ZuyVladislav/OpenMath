@@ -1129,11 +1129,19 @@ def _make_fem_plate_builtins(origin: int = 0) -> dict[str, Any]:
             raise ValueError(f"Unknown elasticity mode {mode!r}.")
 
         n_dof = 2 * n_nodes
-        rows_k: list[int] = []
-        cols_k: list[int] = []
-        vals_k: list[float] = []
+        rows_k = np.empty((n_elems, 256), dtype=np.int32)
+        cols_k = np.empty((n_elems, 256), dtype=np.int32)
+        vals_k = np.empty((n_elems, 256), dtype=float)
         elem_conn: list[list[int]] = []
 
+        # Precompute Q8 3x3 Gauss shape-function natural derivatives once per call (9 points)
+        gp3_dN = [
+            (np.vstack([_q8_shape(xi, eta)[1], _q8_shape(xi, eta)[2]]), wx * wy * t_si)
+            for xi, wx in zip(_GP3_XI, _GP3_W)
+            for eta, wy in zip(_GP3_XI, _GP3_W)
+        ]
+
+        B = np.zeros((3, 16), dtype=float)
         for e_idx, row in enumerate(elem_rows):
             if len(row) != 8:
                 raise ValueError(f"Q8 element {e_idx} must have 8 node indices, got {len(row)}.")
@@ -1142,35 +1150,32 @@ def _make_fem_plate_builtins(origin: int = 0) -> dict[str, Any]:
                 raise ValueError(f"Q8 element {e_idx} node index out of range.")
             xe = coords[conn]  # (8, 2)
             ke = np.zeros((16, 16), dtype=float)
-            B = np.zeros((3, 16), dtype=float)
-            for xi, wx in zip(_GP3_XI, _GP3_W):
-                for eta, wy in zip(_GP3_XI, _GP3_W):
-                    _, dN_dxi, dN_deta = _q8_shape(xi, eta)
-                    dN_nat = np.vstack([dN_dxi, dN_deta])  # (2, 8)
-                    J = dN_nat @ xe  # (2, 2)
-                    detJ = float(J[0, 0] * J[1, 1] - J[0, 1] * J[1, 0])
-                    if detJ <= 1e-18:
-                        raise ValueError(f"Q8 element {e_idx} has non-positive Jacobian detJ={detJ:.3g}.")
-                    invJ = np.array([[J[1, 1], -J[0, 1]], [-J[1, 0], J[0, 0]]], dtype=float) / detJ
-                    dN_xy = invJ @ dN_nat  # (2, 8)
-                    B.fill(0.0)
-                    B[0, 0::2] = dN_xy[0]
-                    B[1, 1::2] = dN_xy[1]
-                    B[2, 0::2] = dN_xy[1]
-                    B[2, 1::2] = dN_xy[0]
-                    ke += (wx * wy * detJ * t_si) * (B.T @ D @ B)
+            for dN_nat, w_t in gp3_dN:
+                J = dN_nat @ xe  # (2, 2)
+                detJ = float(J[0, 0] * J[1, 1] - J[0, 1] * J[1, 0])
+                if detJ <= 1e-18:
+                    raise ValueError(f"Q8 element {e_idx} has non-positive Jacobian detJ={detJ:.3g}.")
+                inv_det = 1.0 / detJ
+                dN_dx = (J[1, 1] * dN_nat[0] - J[0, 1] * dN_nat[1]) * inv_det
+                dN_dy = (-J[1, 0] * dN_nat[0] + J[0, 0] * dN_nat[1]) * inv_det
+                B[0, 0::2] = dN_dx
+                B[1, 1::2] = dN_dy
+                B[2, 0::2] = dN_dy
+                B[2, 1::2] = dN_dx
+                ke += (w_t * detJ) * (B.T @ D @ B)
 
-            dofs = [d for ni in conn for d in (2 * ni, 2 * ni + 1)]
-            for a_i, da in enumerate(dofs):
-                for b_i, db in enumerate(dofs):
-                    val = float(ke[a_i, b_i])
-                    if val != 0.0:
-                        rows_k.append(da)
-                        cols_k.append(db)
-                        vals_k.append(val)
+            dofs_arr = np.empty(16, dtype=np.int32)
+            dofs_arr[0::2] = np.asarray(conn, dtype=np.int32) * 2
+            dofs_arr[1::2] = dofs_arr[0::2] + 1
+            rows_k[e_idx] = np.repeat(dofs_arr, 16)
+            cols_k[e_idx] = np.tile(dofs_arr, 16)
+            vals_k[e_idx] = ke.ravel()
             elem_conn.append(conn)
 
-        K_full = sp_sparse.coo_matrix((vals_k, (rows_k, cols_k)), shape=(n_dof, n_dof)).tocsc()
+        K_full = sp_sparse.coo_matrix(
+            (vals_k.ravel(), (rows_k.ravel(), cols_k.ravel())),
+            shape=(n_dof, n_dof),
+        ).tocsc()
 
         # Supports (edge presets or nodal indices)
         fixed_dofs: set[int] = set()
