@@ -13,8 +13,10 @@ licenses (MIT, BSD-3-Clause, Apache-2.0) compatible with Apache License 2.0.
 - **lxml** (BSD-3-Clause) — XML/OOXML processing for `.mcdx` and `.docx`.
 - **ReportLab** (BSD-3-Clause) — vector PDF generation.
 - **latex2mathml** (MIT) — LaTeX to Presentation MathML translation.
-- **FastAPI** (MIT) & **Uvicorn** (BSD-3-Clause) — REST API and web server.
+- **FastAPI** (MIT), **Uvicorn** (BSD-3-Clause), **websockets** (BSD-3-Clause), and **python-multipart** (Apache-2.0) — REST API, live WebSocket/SSE sessions, multipart file import, and web server.
 - **Pydantic** (MIT) — structured worksheet schema validation.
+- **cryptography** (Apache-2.0 OR BSD-3-Clause) — authenticated AES-256-GCM + PBKDF2-HMAC-SHA256 encryption for `Protect Area`.
+- **Pillow** (MIT-CMU) — raster PNG fallback rendering alongside native vector SVG charts in `.docx` exports.
 - **MathLive** (`arnog/mathlive`, MIT) — 2D WYSIWYG mathematical formula editor (`<math-field>`).
 - **KaTeX** (MIT) — fast mathematical typesetting in the browser.
 - **React** (MIT) & **Vite** (MIT) — web UI runtime and build tooling.

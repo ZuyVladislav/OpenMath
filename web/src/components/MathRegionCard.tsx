@@ -83,16 +83,16 @@ const SYMBOLIC_MODIFIERS: ReadonlyArray<{ id: string; label: string; snippet: st
   { id: "simplify", label: "simplify", snippet: "simplify", title: "Упростить символьное выражение (→ simplify). Shift+клик — добавить в цепочку" },
   { id: "expand", label: "expand", snippet: "expand", title: "Раскрыть скобки (→ expand). Shift+клик — добавить в цепочку" },
   { id: "factor", label: "factor", snippet: "factor", title: "Разложить на множители (→ factor). Shift+клик — добавить в цепочку" },
-  { id: "parfrac", label: "parfrac", snippet: "parfrac, s", title: "Разложить на простейшие дроби (→ parfrac, s). Shift+клик — добавить в цепочку" },
-  { id: "collect", label: "collect", snippet: "collect, x", title: "Сгруппировать по степеням переменной (→ collect, x)" },
-  { id: "assume", label: "assume", snippet: "assume, x>0", title: "Задать предположения о переменных (→ assume, x>0 | real | positive | integer)" },
-  { id: "rewrite", label: "rewrite", snippet: "rewrite, exp", title: "Переписать в другой форме (→ rewrite, exp | sin | cos | ln)" },
   { id: "substitute", label: "substitute", snippet: "substitute, x=2", title: "Подставить значения переменных (→ substitute, x=2)" },
   { id: "float", label: "float", snippet: "float, 4", title: "Десятичная аппроксимация (→ float, 4)" },
   { id: "solve", label: "solve", snippet: "solve, x", title: "Решить символьное уравнение (→ solve, x)" },
 ];
 
 const SYMBOLIC_CAS_EXTRAS: ReadonlyArray<{ id: string; label: string; snippet: string }> = [
+  { id: "parfrac", label: "parfrac, s — простейшие дроби", snippet: "parfrac, s" },
+  { id: "collect", label: "collect, x — сгруппировать по степеням", snippet: "collect, x" },
+  { id: "assume", label: "assume, x>0 — предположение о переменной", snippet: "assume, x>0" },
+  { id: "rewrite", label: "rewrite, exp — переписать через exp", snippet: "rewrite, exp" },
   { id: "coeffs", label: "coeffs, x — коэффициенты полинома", snippet: "coeffs, x" },
   { id: "laplace", label: "laplace, t, s — преобразование Лапласа", snippet: "laplace, t, s" },
   { id: "invlaplace", label: "invlaplace, s, t — обратное Лапласа", snippet: "invlaplace, s, t" },
@@ -834,6 +834,7 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
           <button
             type="button"
             className="om-mini-btn"
+            style={{ marginLeft: "auto" }}
             onClick={() => setRawMode((v) => !v)}
           >
             {rawMode ? "2D WYSIWYG" : "Код"}

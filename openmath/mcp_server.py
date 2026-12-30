@@ -955,7 +955,12 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         elif paths:
             rep = run_sheet_tests(paths)
         else:
-            default_suite = pathlib.Path(__file__).resolve().parent.parent / "examples" / "official_suite.omath.test.json"
+            base_root = (
+                pathlib.Path(getattr(sys, "_MEIPASS"))
+                if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
+                else pathlib.Path(__file__).resolve().parent.parent
+            )
+            default_suite = base_root / "examples" / "official_suite.omath.test.json"
             if not default_suite.is_file():
                 raise ValueError("Provide 'paths' or 'cases' for run_sheet_tests.")
             rep = run_sheet_tests([default_suite])

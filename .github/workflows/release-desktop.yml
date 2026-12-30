@@ -50,8 +50,19 @@ jobs:
           pip install -e . pyinstaller
           pyinstaller --noconfirm --onedir --name openmath-backend `
             --paths . `
+            --exclude-module pytest `
             --collect-submodules openmath `
+            --collect-submodules uvicorn `
+            --collect-submodules cryptography `
+            --hidden-import websockets `
+            --hidden-import _cffi_backend `
+            --hidden-import multipart `
+            --hidden-import python_multipart `
+            --hidden-import PIL.Image `
+            --hidden-import PIL.ImageDraw `
+            --hidden-import PIL.ImageFont `
             --add-data "examples;examples" `
+            --add-data "schemas;schemas" `
             --add-data "web/dist;web/dist" `
             --add-data "openmath/mcdx/xsd;openmath/mcdx/xsd" `
             --collect-all pint `

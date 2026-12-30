@@ -1,6 +1,6 @@
 # OpenMath CLI, REST API & MCP Reference
 
-Complete reference for the OpenMath command-line interface (`openmath`), HTTP REST API (`/api/*`, 58 endpoints), and Model Context Protocol server (`POST /mcp` / `openmath-mcp` stdio, 18 tools).
+Complete reference for the OpenMath command-line interface (`openmath`), HTTP REST API (`/api/*`, 89 paths / 92 operations + WebSocket/SSE live sessions), and Model Context Protocol server (`POST /mcp` / `openmath-mcp` stdio, 28 tools).
 
 See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATION.md), [VERIFICATION_BOOK.md](VERIFICATION_BOOK.md), [FUNCTION_REFERENCE.md](FUNCTION_REFERENCE.md), [MIGRATION_FROM_MATHCAD.md](MIGRATION_FROM_MATHCAD.md), [SDK_AND_PLUGINS.md](SDK_AND_PLUGINS.md).
 
@@ -34,8 +34,8 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `openmath checks <input> [--strict] [--json]` | Extract normative Design Checks (inequalities, utilization %, safety factors PASS/FAIL). |
 | `openmath audit <input> [--json]` | Run comprehensive engineering quality audit (0..100 score, grade A..D, lint + checks + documentation + GOST stamp). |
 | `openmath test [paths...] [--junit-xml report.xml] [--json]` | Run declarative `.omath.test.json` engineering regression test suites with Pint unit assertions, strict lint, Grade checks, and CI/CD JUnit XML output. |
-| `openmath verify-benchmarks [--write-doc docs/VERIFICATION_BOOK.md] [--json]` | Run the automated OpenMath Engineering Verification Book (45 analytical & GOST benchmarks). |
-| `openmath handbook [--write-doc docs/FUNCTION_REFERENCE.md] [--json]` | Generate or inspect the complete Markdown function reference across all 42+ engineering domains. |
+| `openmath verify-benchmarks [--write-doc docs/VERIFICATION_BOOK.md] [--json]` | Run the automated OpenMath Engineering Verification Book (500 analytical & GOST/SP benchmarks). |
+| `openmath handbook [--write-doc docs/FUNCTION_REFERENCE.md] [--json]` | Generate or inspect the complete Markdown function reference across all 45 engineering domains (235 canonical functions). |
 | `openmath ci-init --provider github\|gitlab [-o <path>] [--sheets-dir ...] [--suite ...] [--json]` | Generate ready-to-use GitHub Actions (`.github/workflows/openmath-check.yml`) or GitLab CI (`.gitlab-ci.yml`) verification pipelines (`lint --strict`, `test --junit-xml`, `audit`, `bundle`). |
 | `openmath diff <old> <new> [--json] [--html diff.html] [--md diff.md] [--pdf diff.pdf] [--changed-only]` | Semantic engineering revision diff with Pint-converted numeric deltas (`delta_abs`, `delta_pct`) and vector PDF protocol export. |
 | `openmath sign <input> --author "<name>" [--role "..."] [--comment "..."] [--sig-out ...] [--embed]` | Generate a canonical SHA-256 sign-off stamp (`.omath.sig.json` or embedded metadata). |
@@ -76,7 +76,7 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `openmath cad kompas-export <sheet> -o <out.csv\|out.xlsx> [--format csv\|xlsx] [--vars ...] [--role all] [--unit ...] [--unit-lang ru\|en]` | Export worksheet parameters as a KOMPAS-3D external variables table (`.csv` UTF-8 BOM or monochrome `.xlsx`) with units and comments. |
 | `openmath cad kompas-import <sheet> -s <vars.csv\|vars.xlsx> [-o <out.omath.json>] [--only-inputs] [--add-missing]` | Import a KOMPAS-3D external variables table (`.csv`/`.xlsx`) back into a worksheet, preserving units/comments, and recalculate. |
 
-## 2. REST API Endpoints (58 Endpoints)
+## 2. REST API Endpoints (89 Paths / 92 Operations + WebSocket)
 
 ### Core Worksheet, QA, Gallery & Publishing API
 
@@ -162,7 +162,7 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `POST /api/symbolic` | Evaluate symbolic CAS expressions with chained modifiers (`assume`, `parfrac`, `collect`, `coeffs`, `rewrite`, `laplace`/`fourier`/`ztrans`, symbolic matrices with units). |
 | `POST /mcp` | JSON-RPC 2.0 Model Context Protocol endpoint (28 engineering tools). |
 
-### CAD REST API (`/api/cad/*`, 12 Endpoints)
+### CAD REST API (`/api/cad/*`, 14 Endpoints)
 
 | Method & Path | Purpose |
 |---|---|

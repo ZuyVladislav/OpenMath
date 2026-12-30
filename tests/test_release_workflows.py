@@ -49,6 +49,11 @@ def test_release_desktop_workflow_contract() -> None:
     sha_idx = txt.index("Generate SHA256SUMS.txt")
     assert web_build_idx < pyi_idx < nsis_idx < sha_idx
     assert '--add-data "web/dist;web/dist"' in txt
+    assert '--add-data "schemas;schemas"' in txt
+    assert "--collect-submodules uvicorn" in txt
+    assert "--collect-submodules cryptography" in txt
+    assert "--hidden-import websockets" in txt
+    assert "--hidden-import PIL.Image" in txt
     assert "makensis" in txt
     assert "packaging/windows/openmath_installer.nsi" in txt
     assert "OpenMath-Setup-x64.exe" in txt

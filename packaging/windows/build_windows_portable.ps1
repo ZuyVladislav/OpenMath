@@ -61,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ($null -ne $match) {
         $Version = $match.Matches[0].Groups[1].Value
     } else {
-        $Version = "1.0.0"
+        $Version = "0.8.4"
     }
 }
 
@@ -121,8 +121,19 @@ if (-not $SkipBackend) {
         --workpath $pyiWork `
         --specpath $buildRoot `
         --paths $RepoRoot `
+        --exclude-module pytest `
         --collect-submodules openmath `
+        --collect-submodules uvicorn `
+        --collect-submodules cryptography `
+        --hidden-import websockets `
+        --hidden-import _cffi_backend `
+        --hidden-import multipart `
+        --hidden-import python_multipart `
+        --hidden-import PIL.Image `
+        --hidden-import PIL.ImageDraw `
+        --hidden-import PIL.ImageFont `
         --add-data "$(Join-Path $RepoRoot 'examples');examples" `
+        --add-data "$(Join-Path $RepoRoot 'schemas');schemas" `
         --add-data "$(Join-Path $RepoRoot 'web\dist');web/dist" `
         --add-data "$(Join-Path $RepoRoot 'openmath\mcdx\xsd');openmath/mcdx/xsd" `
         --collect-all pint `
@@ -136,6 +147,16 @@ if (-not $SkipBackend) {
 $backendExe = Join-Path $backendDir "openmath-backend.exe"
 if (-not (Test-Path $backendExe)) {
     throw "Standalone backend executable missing: $backendExe"
+}
+$assetRoot = $backendDir
+if (Test-Path (Join-Path $backendDir "_internal")) {
+    $assetRoot = Join-Path $backendDir "_internal"
+}
+foreach ($reqAsset in @("examples", "schemas\omath.schema.json", "web\dist\index.html", "openmath\mcdx\xsd")) {
+    $reqPath = Join-Path $assetRoot $reqAsset
+    if (-not (Test-Path $reqPath)) {
+        throw "Required bundled asset missing: $reqPath"
+    }
 }
 
 # 3. Build Tauri v2 desktop binary

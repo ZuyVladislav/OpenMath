@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
+import sys
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +45,13 @@ INDUSTRIAL_TEMPLATES: tuple[TemplateSpec, ...] = (
 
 
 def _examples_dir() -> pathlib.Path:
+    env_root = os.environ.get("OPENMATH_ROOT", "").strip()
+    if env_root and (pathlib.Path(env_root) / "examples").is_dir():
+        return pathlib.Path(env_root) / "examples"
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        cand = pathlib.Path(getattr(sys, "_MEIPASS")) / "examples"
+        if cand.is_dir():
+            return cand
     return pathlib.Path(__file__).resolve().parent.parent / "examples"
 
 

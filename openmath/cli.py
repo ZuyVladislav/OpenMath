@@ -952,7 +952,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res.ok else 1
 
     if args.command == "gallery":
-        src_dir = pathlib.Path(args.source_dir) if args.source_dir else (pathlib.Path(__file__).resolve().parent.parent / "examples")
+        if args.source_dir:
+            src_dir = pathlib.Path(args.source_dir)
+        elif getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            src_dir = pathlib.Path(getattr(sys, "_MEIPASS")) / "examples"
+        else:
+            src_dir = pathlib.Path(__file__).resolve().parent.parent / "examples"
         try:
             info = build_gallery_html(src_dir, args.output, title=args.title)
         except FileNotFoundError as exc:

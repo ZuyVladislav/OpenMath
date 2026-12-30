@@ -122,6 +122,13 @@ jobs:
           curl -fsS -X POST http://127.0.0.1:8791/api/evaluate \
             -H "Content-Type: application/json" \
             --data-binary @examples/shaft_machine_design.omath.json | grep -q '"d_std"'
+          curl -fsS -X POST http://127.0.0.1:8791/api/symbolic \
+            -H "Content-Type: application/json" \
+            -d '{"expression":"sqrt(x^2)","modifiers":["simplify","assume","x>0"]}' | grep -q '"result_text":"x"'
+          curl -fsS http://127.0.0.1:8791/api/efi/functions | grep -q '"ok":true'
+          curl -fsS -X POST http://127.0.0.1:8791/api/sessions \
+            -H "Content-Type: application/json" \
+            -d '{"session_id":"smoke_linux"}' | grep -q '"session_id":"smoke_linux"'
 
           kill "${SERVER_PID}" >/dev/null 2>&1 || true
           wait "${SERVER_PID}" 2>/dev/null || true
