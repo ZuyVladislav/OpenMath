@@ -75,13 +75,15 @@ def test_complex_safe_norms_cond_rank_and_min_max() -> None:
     assert int(ev.regions[4].result.value) == 2
 
 
-def test_boolean_comparisons_render_as_mathcad_1_and_0() -> None:
+def test_boolean_comparisons_work_in_arithmetic_and_preserve_bool_display() -> None:
     ws = Worksheet(
         regions=[
             Region(id="r1", kind="math", page=1, x=20, y=15, operator="eval", expression="2 < 3 and 3 < 4"),
             Region(id="r2", kind="math", page=1, x=20, y=30, operator="eval", expression="5 < 2"),
+            Region(id="r3", kind="math", page=1, x=20, y=45, operator="eval", expression="(2 < 3) + (3 < 4) + (5 < 2)"),
         ]
     )
     ev = evaluate_worksheet(ws)
-    assert ev.regions[0].result.value == 1 and ev.regions[0].result.display_value == "1"
-    assert ev.regions[1].result.value == 0 and ev.regions[1].result.display_value == "0"
+    assert ev.regions[0].result.value is True and ev.regions[0].result.display_value == "true"
+    assert ev.regions[1].result.value is False and ev.regions[1].result.display_value == "false"
+    assert math.isclose(float(ev.regions[2].result.value), 2.0, rel_tol=1e-9)

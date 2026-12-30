@@ -3643,9 +3643,8 @@ def _format_value(
         return clean_list, str(clean_list), target_unit if target_unit else "", str(clean_list)
 
     if isinstance(val, bool):
-        iv = 1 if val else 0
-        s = "1" if val else "0"
-        return iv, s, "", s
+        s = "true" if val else "false"
+        return val, s, "", rf"\mathrm{{{s}}}"
 
     if isinstance(val, (int, float, np.number)):
         fval = float(val)
