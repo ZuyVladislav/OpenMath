@@ -421,9 +421,9 @@ def test_standalone_packaging_scripts_and_meipass_resolvers(monkeypatch: pytest.
     for item in ("cryptography", "Pillow", "websockets", "python-multipart"):
         assert item in notices, f"Missing dependency notice in THIRD_PARTY_NOTICES.md: {item}"
 
-    # 3. Verify Dockerfile ARG matches current SemVer 0.8.4
+    # 3. Verify Dockerfile ARG matches current SemVer 0.9.0
     dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
-    assert "ARG OPENMATH_VERSION=0.8.4" in dockerfile
+    assert "ARG OPENMATH_VERSION=0.9.0" in dockerfile
 
     # 4. Verify Windows and Linux standalone packaging scripts keep PyInstaller flags synchronized
     win_ps1 = (repo_root / "packaging" / "windows" / "build_windows_portable.ps1").read_text(encoding="utf-8")

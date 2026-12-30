@@ -5,6 +5,15 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.0] - 2026-12-30
+
+### Pre-1.0 Release Candidate
+
+- **Release Candidate Milestone (`0.9.x` Pre-1.0 RC):**
+  - Promoted OpenMath Studio to the pre-1.0 Release Candidate series (`v0.9.0`) after full completion of the `0.8.x` engineering parity waves (`v0.8.0`–`v0.8.4`) and independent security, packaging, and UI readiness audit (`PR #254`, `PR #255`).
+  - Synchronized version manifests across Python (`pyproject.toml`, `openmath/__init__.py`), Web UI (`web/package.json`, `App.tsx`, `api.ts`, `DoctorModal.tsx`), Tauri Desktop (`Cargo.toml`, `Cargo.lock`, `tauri.conf.json`), Docker (`Dockerfile`), Windows NSIS/WiX & Linux `.deb`/`AppImage` packaging, OpenAPI (`docs/OPENAPI.json`), and documentation (`README.md`, `FUNCTION_REFERENCE.md`, `VERIFICATION_BOOK.md`, `PERFORMANCE.md`).
+  - Consolidated release-candidate quality baseline: **500/500** Verification Book (`max_rel_error = 0.0252% <= 0.05%`), **45** engineering domains / **235** canonical functions, **40** shipped examples, **28** MCP tools, hardened AST/WASM/XML/WebSocket sandboxes, lossless `.mcdx` `Protect Area` (AES-256-GCM) and chart vector SVG/DOCX exports, **64/64** Playwright E2E, verified sterile frozen PyInstaller backend, `0%` GPL/AGPL.
+
 ## [0.8.4] - 2026-12-30
 
 ### Added & Improved
