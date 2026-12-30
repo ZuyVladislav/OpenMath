@@ -1548,35 +1548,42 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.real(vec) if np.all(np.abs(np.imag(vec)) < 1e-10) else vec
 
     # --- Matrix norms, condition numbers, decompositions ---
+    def _as_num_mat(M: Any) -> np.ndarray:
+        raw = np.asarray(_mag(M))
+        if raw.dtype == object:
+            has_c = any(isinstance(el, (complex, np.complexfloating)) for el in raw.ravel())
+            return np.asarray(raw, dtype=complex if has_c else float)
+        return np.asarray(raw, dtype=complex if np.iscomplexobj(raw) else float)
+
     def norm_fn(M: Any) -> float:
-        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float)))
+        return float(np.linalg.norm(_as_num_mat(M)))
 
     def norm1_fn(M: Any) -> float:
-        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord=1))
+        return float(np.linalg.norm(_as_num_mat(M), ord=1))
 
     def norm2_fn(M: Any) -> float:
-        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord=2))
+        return float(np.linalg.norm(_as_num_mat(M), ord=2))
 
     def norme_fn(M: Any) -> float:
-        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord="fro"))
+        return float(np.linalg.norm(_as_num_mat(M), ord="fro"))
 
     def normi_fn(M: Any) -> float:
-        return float(np.linalg.norm(np.asarray(_mag(M), dtype=float), ord=np.inf))
+        return float(np.linalg.norm(_as_num_mat(M), ord=np.inf))
 
     def cond1_fn(M: Any) -> float:
-        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p=1))
+        return float(np.linalg.cond(_as_num_mat(M), p=1))
 
     def cond2_fn(M: Any) -> float:
-        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p=2))
+        return float(np.linalg.cond(_as_num_mat(M), p=2))
 
     def conde_fn(M: Any) -> float:
-        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p="fro"))
+        return float(np.linalg.cond(_as_num_mat(M), p="fro"))
 
     def condi_fn(M: Any) -> float:
-        return float(np.linalg.cond(np.asarray(_mag(M), dtype=float), p=np.inf))
+        return float(np.linalg.cond(_as_num_mat(M), p=np.inf))
 
     def rank_fn(M: Any) -> int:
-        return int(np.linalg.matrix_rank(np.asarray(_mag(M), dtype=float)))
+        return int(np.linalg.matrix_rank(_as_num_mat(M)))
 
     def cholesky_fn(M: Any, pivot: Any = None, upper: Any = None) -> np.ndarray:
         arr = np.asarray(_mag(M), dtype=float)
@@ -1607,7 +1614,24 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         v = float(raw)
         return 1.0 if v > 0 else (-1.0 if v < 0 else 0.0)
 
-    def stderr_fn(v: Any) -> Any:
+    def stderr_fn(v: Any, vy: Any = None) -> Any:
+        if vy is not None:
+            # Mathcad 2-arg stderr(vx, vy): standard error of linear regression y = a + b*x
+            ux = _unit_of(v)
+            uy = _unit_of(vy)
+            xa = np.asarray(_mag(v), dtype=float).ravel()
+            ya = np.asarray(_mag(vy), dtype=float).ravel()
+            n = min(xa.size, ya.size)
+            if n <= 2:
+                return ureg.Quantity(0.0, uy) if uy is not None else 0.0
+            xa, ya = xa[:n], ya[:n]
+            xm, ym = float(np.mean(xa)), float(np.mean(ya))
+            sxx = float(np.sum((xa - xm) ** 2))
+            b_sl = float(np.sum((xa - xm) * (ya - ym)) / sxx) if sxx > 0.0 else 0.0
+            a_ic = ym - b_sl * xm
+            resid = ya - (a_ic + b_sl * xa)
+            val = float(math.sqrt(float(np.sum(resid ** 2)) / (n - 2)))
+            return ureg.Quantity(val, uy) if uy is not None else val
         u = _unit_of(v)
         arr = np.asarray(_mag(v), dtype=float).ravel()
         if arr.size <= 1:

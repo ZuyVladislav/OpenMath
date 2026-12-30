@@ -414,10 +414,19 @@ def _reduce_extrema(args: tuple[Any, ...], *, is_max: bool) -> Any:
     op_scalar = max if is_max else min
     op_np = np.max if is_max else np.min
     op_elem = np.maximum if is_max else np.minimum
+
+    def _real_cmp_val(x: Any) -> Any:
+        if isinstance(x, (complex, np.complexfloating)):
+            return float(x.real)
+        if isinstance(x, np.ndarray) and np.iscomplexobj(x):
+            return np.real(x).astype(float)
+        return x
+
     if len(args) == 1:
         a = _pack_homogeneous_object_array(args[0]) if isinstance(args[0], np.ndarray) else args[0]
         if isinstance(a, pint.Quantity):
-            return get_ureg().Quantity(float(op_np(a.magnitude)), a.units)
+            mag_a = _real_cmp_val(a.magnitude)
+            return get_ureg().Quantity(float(op_np(mag_a)), a.units)
         arr = np.asarray(a) if not isinstance(a, (list, tuple)) else np.asarray(a, dtype=object)
         if arr.dtype == object:
             flat = _flatten_to_scalars(arr)
@@ -426,12 +435,14 @@ def _reduce_extrema(args: tuple[Any, ...], *, is_max: bool) -> Any:
             q_items = [x for x in flat if isinstance(x, pint.Quantity)]
             if q_items and all(isinstance(x, pint.Quantity) or _is_bare_zero(x) for x in flat):
                 u0 = q_items[0].units
-                vals = [float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat]
+                vals = [float(_real_cmp_val(x.to(u0).magnitude)) if isinstance(x, pint.Quantity) else 0.0 for x in flat]
                 return get_ureg().Quantity(op_scalar(vals), u0)
-            nums = [float(x.real if isinstance(x, complex) else x) for x in flat if isinstance(x, (int, float, np.number, complex))]
+            nums = [float(x.real if isinstance(x, (complex, np.complexfloating)) else x) for x in flat if isinstance(x, (int, float, np.number, complex))]
             if len(nums) == len(flat):
                 return op_scalar(nums)
             return op_scalar(flat)
+        if np.iscomplexobj(arr):
+            return float(op_np(np.real(arr).astype(float)))
         return float(op_np(np.asarray(a, dtype=float)))
     norm_args = _promote_zero_with_units(
         tuple(_pack_homogeneous_object_array(x) if isinstance(x, np.ndarray) else x for x in args)
@@ -440,17 +451,19 @@ def _reduce_extrema(args: tuple[Any, ...], *, is_max: bool) -> Any:
     if has_arr:
         if all(isinstance(x, pint.Quantity) for x in norm_args):
             u0 = norm_args[0].units
-            acc = norm_args[0].magnitude
+            acc = _real_cmp_val(norm_args[0].magnitude)
             for x in norm_args[1:]:
-                acc = op_elem(acc, x.to(u0).magnitude)
+                acc = op_elem(acc, _real_cmp_val(x.to(u0).magnitude))
             return get_ureg().Quantity(acc, u0)
-        acc = norm_args[0].magnitude if isinstance(norm_args[0], pint.Quantity) else norm_args[0]
+        acc = _real_cmp_val(norm_args[0].magnitude if isinstance(norm_args[0], pint.Quantity) else norm_args[0])
         for x in norm_args[1:]:
-            acc = op_elem(acc, x.magnitude if isinstance(x, pint.Quantity) else x)
+            acc = op_elem(acc, _real_cmp_val(x.magnitude if isinstance(x, pint.Quantity) else x))
         return acc
     if all(isinstance(x, pint.Quantity) for x in norm_args):
         u0 = norm_args[0].units
-        return get_ureg().Quantity(op_scalar(float(x.to(u0).magnitude) for x in norm_args), u0)
+        return get_ureg().Quantity(op_scalar(float(_real_cmp_val(x.to(u0).magnitude)) for x in norm_args), u0)
+    if any(isinstance(x, (complex, np.complexfloating)) for x in norm_args):
+        return op_scalar(_real_cmp_val(x) for x in norm_args)
     return op_scalar(norm_args)
 
 
@@ -2330,6 +2343,13 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             res = target[i0]
             return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "if_cond" and len(node.args) == 3:
+                cond_v = _visit(node.args[0])
+                cond_raw = cond_v.magnitude if isinstance(cond_v, pint.Quantity) else cond_v
+                if not isinstance(cond_raw, np.ndarray):
+                    # Lazy (short-circuit) Mathcad `if(cond, a, b)` avoids ZeroDivisionError in untaken branch
+                    return _visit(node.args[1]) if bool(cond_raw) else _visit(node.args[2])
+                return _if_cond_fn(cond_v, _visit(node.args[1]), _visit(node.args[2]))
             if isinstance(node.func, ast.Name) and node.func.id == "on_error" and len(node.args) >= 2:
                 try:
                     val = _visit(node.args[0])
