@@ -3,19 +3,19 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[Pre-release v0.8.3](CHANGELOG.md#083---2026-12-30)
+[Pre-release v0.8.4](CHANGELOG.md#084---2026-12-30)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** — открытая инженерная САПР-среда для живых 2D-расчетов (`Apache-2.0`), совместимая 1-в-1 с **PTC Mathcad Prime (`.mcdx`)** и **Mathcad 12–15 (`.xmcd`)**.
-Расчетные листы A4 с автоматическим контролем физических единиц (`Pint`, СИ / ГОСТ / USCS), символьной алгеброй (`SymPy`), Solve Blocks (`Find`/`Minimize`/`Maximize`/`Minerr`/`Odesolve`/`Pdesolve`), 2D/3D МКЭ, живыми таблицами `ExcelComponent`, интерактивными `Controls` (`Slider`/`Checkbox`/`ComboBox`/`Button`/`TextBox`), модулями `Image Processing`, `Wavelets/DSP` и `WASM UserEFI`, экспортом по **ГОСТ 2.104 PDF** и нативным **OMML DOCX** (`<m:oMath>`), криптозащитой областей (`AES-256-GCM`), Live Session API (`WS`/`SSE`) и **27 инструментами MCP** (`openmath-mcp`).
+Расчетные листы A4 с автоматическим контролем физических единиц (`Pint`, СИ / ГОСТ / USCS), полным символьным CAS (`SymPy`: `laplace`/`fourier`/`ztrans`, `assume`, `parfrac`, `collect`, `coeffs`, `rewrite`, символьные матрицы с единицами), Solve Blocks (`Find`/`Minimize`/`Maximize`/`Minerr`/`Odesolve`/`Pdesolve`), разреженным 2D/3D МКЭ, живыми таблицами `ExcelComponent`, интерактивными `Controls`, расширенным `Chart Component` (`XY`/Y2/Log-Log/`Polar`/`Quiver`/`Histogram`/`Boxplot`/кастомные стили кривых), модулями `Image Processing`, `Wavelets/DSP` и `WASM UserEFI`, экспортом по **ГОСТ 2.104 PDF** и нативным **OMML DOCX** (`<m:oMath>` + векторный SVG), криптозащитой областей (`AES-256-GCM`), Live Session API (`WS`/`SSE`) и **28 инструментами MCP** (`openmath-mcp`).
 
-> **English summary:** **OpenMath** is an open-source (`Apache-2.0`) engineering calculation notebook designed as a native `.mcdx`/`.xmcd`-compatible alternative to **PTC Mathcad Prime**, featuring live Pint physical units, SymPy symbolics, Solve Blocks, 2D/3D FEM, inline `ExcelComponent`, interactive `Controls`, Image/Wavelets/DSP, sandboxed WASM `UserEFI`, GOST 2.104 PDF & Word 365-audited OMML DOCX, AES-256-GCM Protect Area, Live Session API, and a 27-tool MCP server.
+> **English summary:** **OpenMath** is an open-source (`Apache-2.0`) engineering calculation notebook designed as a native `.mcdx`/`.xmcd`-compatible alternative to **PTC Mathcad Prime**, featuring live Pint physical units, full SymPy CAS (Laplace/Fourier/Z-transforms, `assume`, `parfrac`, `rewrite`, symbolic matrices with units), Solve Blocks, sparse 2D/3D FEM, inline `ExcelComponent`, interactive `Controls`, full `Chart Component` (Y2, Log-Log, Polar, Quiver, Histogram, Boxplot, custom styles), Image/Wavelets/DSP, sandboxed WASM `UserEFI`, GOST 2.104 PDF & Word 365-audited OMML DOCX with vector SVG charts, AES-256-GCM Protect Area, Live Session API, and a 28-tool MCP server.
 
 ---
 
-## Витрина интерфейса / Studio UI v6 (`v0.8.3`)
+## Витрина интерфейса / Studio UI v6 (`v0.8.4`)
 
-OpenMath Studio `0.8.3` (UI v6, Win11 Fluent / Mathcad Prime 10) сохраняет формулы, таблицы и графики на чистом белом листе A4 как в светлой, так и в графитовой теме `Dark Mica`.
+OpenMath Studio `0.8.4` (UI v6, Win11 Fluent / Mathcad Prime 10) сохраняет формулы, таблицы и графики на чистом белом листе A4 как в светлой, так и в графитовой теме `Dark Mica`.
 
 ### Встроенный `ExcelComponent` и интерактивные `Controls`
 
@@ -63,10 +63,10 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | **Real-World Corpus (`3 102` Cached `.mcdx` + `.xmcd`, `67 002` Formulas)** | **0 timeouts**, **3 101/3 102 readable**, **1 897 exact-100% files**, **96.00%** raw clean (`45 101/46 980`; **96.63%** `PRIOR_1923`, **97.39%** `NIGHT_NEW` computable, **98.18%** `xmcd_260`, **97.50%** `xmcd_853` & `BLIND_WEB_179`, **95.25%** `BLIND_105`) |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
-| **Analytical Verification Book (`openmath verify-benchmarks`)** | **250/250** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.0252%`**) |
+| **Analytical Verification Book (`openmath verify-benchmarks`)** | **500/500** classical & standards benchmarks PASS through the live Pint engine (**max relative error `0.0252%` <= `0.05%`**) |
 | **Official Engineering Suite (40 `.omath.json`)** | **40/40** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **824+ `pytest`** unit/integration/contract tests + **64+ Playwright E2E** live-browser scenarios |
-| **Stress & Scale (`tools/stress_benchmark.py`)** | **1000 Pint formulas in 1.38 s** (`5.47 MB` RAM), **50 concurrent `/api/evaluate` requests** `p50=115 ms` / `p95=221 ms` (**0 errors**), PDF `0.30 s`, OMML DOCX `0.08 s` |
+| **Automated Test Suites** | **905+ `pytest`** unit/integration/contract tests + **64+ Playwright E2E** live-browser scenarios |
+| **Stress & Scale (`tools/stress_benchmark.py` / `IncrementalEvaluator`)** | **2,000 Pint formulas / 67 A4 pages**: **`6.1 ms` incremental** (`384×` speedup); **50 concurrent `/api/evaluate`** `p50=115 ms` / `p95=221 ms` (**0 errors**); PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**, **0% GPL/AGPL/LGPL/SSPL** runtime dependencies (enforced by `tests/test_licenses_and_hygiene.py`) |
 
 ---
@@ -92,7 +92,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 
 - **[Architecture Overview](docs/ARCHITECTURE.md)** — core modules, data flow, Service API, and storage layout.
 - **[Function Reference Handbook](docs/FUNCTION_REFERENCE.md)** — auto-generated catalog of 42 engineering domains and 200 canonical functions.
-- **[Analytical Verification Book](docs/VERIFICATION_BOOK.md)** — 250 classical analytical benchmarks (`openmath verify-benchmarks`, max error `0.03%`).
+- **[Analytical Verification Book](docs/VERIFICATION_BOOK.md)** — 500 classical & standards analytical benchmarks (`openmath verify-benchmarks`, max error `0.0252%`).
 - **[Migration Guide from PTC Mathcad Prime](docs/MIGRATION_FROM_MATHCAD.md)** — practical transition guide from Mathcad Prime 4–11 / SMath / MATLAB / Excel to OpenMath.
 - **[Performance & Stress Report](docs/PERFORMANCE.md)** — 500/1000 Pint formula benchmarks & 50-client concurrency report.
 - **[Python SDK & Plugins Guide](docs/SDK_AND_PLUGINS.md)** — fluent typed `Sheet` API (`py.typed`), Jupyter notebooks, and `@plugin_function` / `entry_points` extensions.
@@ -103,7 +103,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
 - **[Roadmap](docs/ROADMAP.md)** — pre-1.0 development roadmap and engineering milestones.
-- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.x` -> `v0.8.0` -> `v0.8.1` -> `v0.8.2` -> `v0.8.3`).
+- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.x` -> `v0.8.0` -> `v0.8.1` -> `v0.8.2` -> `v0.8.3` -> `v0.8.4`).
 
 ---
 

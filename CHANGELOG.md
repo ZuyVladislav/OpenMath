@@ -5,6 +5,23 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.8.4] - 2026-12-30
+
+### Added & Improved
+
+- **Full Symbolic CAS Parity (`PR #250`):**
+  - Added symbolic angular-frequency Fourier (`fourier`/`invfourier`, `fourier_transform`/`inv_fourier_transform`) and unilateral Z-transforms (`ztrans`/`invztrans`, `z_transform`/`inv_z_transform`) alongside enhanced Laplace transforms (`laplace`/`invlaplace`) in `openmath/engine/symbolic_transforms.py`.
+  - Implemented genuine SymPy assumptions for `assume` (`x>0`, `x<0`, `real`, `positive`, `negative`, `integer`, `nonzero`), `parfrac`, `collect`, `coeffs`, `rewrite` (`exp`/`sin`/`cos`/`tan`/`ln`/`sinh`/`cosh`/`sincos`), full modifier chaining (e.g. `simplify, assume, x>0, float, 4`, `parfrac, s, invlaplace, s, t`), and symbolic matrices (`det`, `inv`, `eigenvals`, `transpose`, `trace`) preserving parameters and Pint physical units.
+  - Added `POST /api/symbolic`, the 28th MCP tool `math_symbolic`, and the compact `CAS ▾` selector + Shift-click modifier chaining in Studio UI v6 (`MathRegionCard.tsx`, `FunctionCatalogDropdown.tsx`).
+- **Chart Component & Lossless `.mcdx` Plots (`PR #251`):**
+  - Added Tukey `boxplot` (`Q1..Q3`, median, `1.5*IQR` whiskers, mean cross, outlier detection, Pint units) and per-series `plot_series_styles` (custom curve labels, hex colors, line dashes, widths, and `circle`/`square`/`triangle` markers) across 2D XY (Y1 + Y2), Log-Log decade grids, Polar, Quiver, Histogram, vector PDF, and Studio UI v6.
+  - Achieved full lossless `.mcdx` round-trip of all plot settings and native `<ws:traceStyle>` attributes while staying XSD-valid.
+  - Upgraded OMML DOCX export (`docx_exporter.py`) to embed native vector SVG charts (`word/media/plot_N.svg` + OOXML `<asvg:svgBlip>`) alongside PNG fallback with Word 365 compatibility and `shd=0`.
+- **Verification Book 500/500 + Sparse FEM & Large-Sheet Speedup (`PR #252`):**
+  - Doubled `openmath verify-benchmarks` from **250 to 500** analytical & standards benchmarks (**500/500 PASS**, `max_rel_error_pct = 0.0252% <= 0.05%`) covering SP 16.13330, SP 63.13330, SP 20.13330, GOST 21354, GOST 34233, Control Theory (Bode/Phase/Nyquist/Root Locus), and live IAPWS-IF97 thermodynamic cycles.
+  - Optimized `IncrementalEvaluator` (`incremental.py`) with O(N) pointer-reuse fast path: **2,000 Pint formulas across 67 A4 pages** recalculate incrementally in **`6.1 ms`** (`< 15 ms` target, `384×` speedup over full pass).
+  - Accelerated 2D/3D FEM assembly and sparse solves (`scipy.sparse` COO->CSC + `spsolve` in `fem_plate_2d.py` Q8, `fem_frame_modal.py`, `fem_structural.py`).
+
 ## [0.8.3] - 2026-12-30
 
 ### Added & Improved
