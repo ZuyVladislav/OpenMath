@@ -96,26 +96,26 @@ def _math_unary(fn, x):
             mag = x.to("rad").magnitude
             if isinstance(mag, np.ndarray):
                 return getattr(np, fn.__name__)(mag)
-            if isinstance(mag, complex):
+            if isinstance(mag, (complex, np.complexfloating)):
                 cfn = getattr(cmath, fn.__name__, None)
-                return cfn(mag) if cfn is not None else fn(mag.real)
+                return cfn(complex(mag)) if cfn is not None else fn(float(mag.real))
             return float(fn(float(mag)))
         if x.dimensionless:
             mag = x.to(get_ureg().dimensionless).magnitude
             if isinstance(mag, np.ndarray):
                 return getattr(np, fn.__name__)(mag)
-            if isinstance(mag, complex):
+            if isinstance(mag, (complex, np.complexfloating)):
                 cfn = getattr(cmath, fn.__name__, None)
-                return cfn(mag) if cfn is not None else fn(mag.real)
+                return cfn(complex(mag)) if cfn is not None else fn(float(mag.real))
             return float(fn(float(mag)))
         raise pint.DimensionalityError(x.units, "dimensionless")
     if isinstance(x, np.ndarray):
         return getattr(np, fn.__name__)(x)
-    if isinstance(x, complex):
+    if isinstance(x, (complex, np.complexfloating)):
         cfn = getattr(cmath, fn.__name__, None)
         if cfn is not None:
-            return cfn(x)
-        return fn(x.real)
+            return cfn(complex(x))
+        return fn(float(x.real))
     return float(fn(float(x)))
 
 
@@ -313,19 +313,22 @@ def _pack_homogeneous_object_array(arr: np.ndarray) -> Any:
     if arr.dtype != object or arr.size == 0:
         return arr
     flat = list(arr.ravel())
-    if all(isinstance(x, (int, float, np.number)) and not isinstance(x, bool) for x in flat):
-        return arr.astype(float)
+    if all(isinstance(x, (int, float, np.number, complex)) and not isinstance(x, bool) for x in flat):
+        has_c = any(isinstance(x, (complex, np.complexfloating)) for x in flat)
+        return arr.astype(complex if has_c else float)
     q_items = [x for x in flat if isinstance(x, pint.Quantity) and not isinstance(x.magnitude, np.ndarray)]
     if q_items and all(
         (isinstance(x, pint.Quantity) and not isinstance(x.magnitude, np.ndarray))
-        or (isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and float(x) == 0.0)
+        or (isinstance(x, (int, float, np.integer, np.floating)) and not isinstance(x, bool) and float(x) == 0.0)
         for x in flat
     ):
         u0 = q_items[0].units
         try:
+            conv_mags = [x.to(u0).magnitude if isinstance(x, pint.Quantity) else 0.0 for x in flat]
+            has_qc = any(isinstance(m, (complex, np.complexfloating)) for m in conv_mags)
             mags = np.array(
-                [float(x.to(u0).magnitude) if isinstance(x, pint.Quantity) else 0.0 for x in flat],
-                dtype=float,
+                [complex(m) if has_qc else float(m) for m in conv_mags],
+                dtype=complex if has_qc else float,
             ).reshape(arr.shape)
             return get_ureg().Quantity(mags, u0)
         except Exception:
@@ -655,8 +658,14 @@ def _matmul_any(left: Any, right: Any) -> Any:
                     b_el = ureg.Quantity(ra2[t, j], ru) if ru is not None else ra2[t, j]
                     a_mag = a_el.magnitude if isinstance(a_el, pint.Quantity) else a_el
                     b_mag = b_el.magnitude if isinstance(b_el, pint.Quantity) else b_el
-                    if (isinstance(a_mag, (int, float, np.number)) and float(a_mag) == 0.0) or (
-                        isinstance(b_mag, (int, float, np.number)) and float(b_mag) == 0.0
+                    if (
+                        isinstance(a_mag, (int, float, np.integer, np.floating))
+                        and not isinstance(a_mag, bool)
+                        and float(a_mag) == 0.0
+                    ) or (
+                        isinstance(b_mag, (int, float, np.integer, np.floating))
+                        and not isinstance(b_mag, bool)
+                        and float(b_mag) == 0.0
                     ):
                         continue
                     term = a_el * b_el
@@ -668,7 +677,8 @@ def _matmul_any(left: Any, right: Any) -> Any:
                 if isinstance(acc, pint.Quantity):
                     acc = acc.to_reduced_units()
                     if acc.dimensionless:
-                        acc = float(acc.magnitude)
+                        mag_acc = acc.magnitude
+                        acc = _snap_zero_imag(complex(mag_acc)) if isinstance(mag_acc, (complex, np.complexfloating)) else float(mag_acc)
                 out[i, j] = acc
         if p == 1 and ra.ndim == 1:
             return _pack_homogeneous_object_array(out.ravel())
@@ -1928,7 +1938,13 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         else:
                             raise pint.DimensionalityError(right.units, "dimensionless")
                     else:
-                        right = float(right.to(ureg.dimensionless).magnitude)
+                        mag_r = right.to(ureg.dimensionless).magnitude
+                        if isinstance(mag_r, np.ndarray):
+                            right = mag_r
+                        elif isinstance(mag_r, (complex, np.complexfloating)):
+                            right = complex(mag_r)
+                        else:
+                            right = float(mag_r)
                 if not (env.get("__vectorize_mode__") or _VECTORIZE_MODE.get()):
                     l_arr = left.magnitude if isinstance(left, pint.Quantity) else left
                     if (
@@ -2041,8 +2057,24 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             idx = _visit(node.slice)
             orig = int(env.get("ORIGIN", 0))
             if isinstance(idx, tuple):
-                idx = tuple(int(_strip_if_dimensionless(i)) - orig for i in idx)
-                res = target[idx]
+                norm_idx = []
+                for idx_el in idx:
+                    raw_i = _strip_if_dimensionless(idx_el)
+                    if isinstance(raw_i, np.ndarray) and raw_i.ndim >= 1 and raw_i.size > 1:
+                        norm_idx.append(np.rint(raw_i).astype(int) - orig)
+                    else:
+                        if isinstance(raw_i, np.ndarray) and raw_i.size == 1:
+                            raw_i = raw_i.item()
+                        if isinstance(raw_i, (complex, np.complexfloating)) and abs(float(raw_i.imag)) < 1e-9:
+                            raw_i = float(raw_i.real)
+                        norm_idx.append(int(round(float(raw_i))) - orig)
+                t_idx = tuple(norm_idx)
+                if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
+                    res_m = target.magnitude[t_idx]
+                    if isinstance(res_m, np.ndarray) and res_m.ndim == 0:
+                        return ureg.Quantity(res_m.item(), target.units)
+                    return ureg.Quantity(res_m, target.units)
+                res = target[t_idx]
                 return res.item() if isinstance(res, np.ndarray) and res.ndim == 0 else res
             raw_idx_s = _strip_if_dimensionless(idx)
             if isinstance(raw_idx_s, np.ndarray) and raw_idx_s.ndim == 1 and raw_idx_s.size > 1:

@@ -139,6 +139,13 @@ UNIT_ALIASES: dict[str, str] = {
     "newton": "N",
     "kph": "km / hour",
     "fps": "ft / s",
+    # Amount of substance & thermal (RU)
+    "моль": "mol",
+    "кмоль": "kmol",
+    "ммоль": "mmol",
+    "мкмоль": "umol",
+    "кал": "cal",
+    "ккал": "kcal",
     # Construction / Labor (ENiR)
     "чел_ч": "man_hour",
     "челч": "man_hour",
@@ -209,7 +216,7 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
     "uA", "mA", "A", "uV", "mV", "V", "kV",
     "pC", "nC", "uC", "mC", "C", "coulomb", "tesla", "siemens",
     "mohm", "ohm", "kohm", "Mohm", "pF", "nF", "uF", "mF", "F", "uH", "mH", "H",
-    "Wb", "mol", "kmol", "cd", "lm", "lx",
+    "Wb", "mol", "kmol", "mmol", "umol", "cd", "lm", "lx",
     "man_hour", "machine_hour", "shift", "RUB", "kRUB",
 } | set(UNIT_ALIASES.keys())
 
