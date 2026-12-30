@@ -479,6 +479,7 @@
             "quiver",
             "polar",
             "histogram",
+            "boxplot",
             "truss2d",
             "tornado",
             "mesh2d",
@@ -504,6 +505,14 @@
             "type": "string"
           },
           "title": "Plot Secondary Exprs",
+          "type": "array"
+        },
+        "plot_series_styles": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Plot Series Styles",
           "type": "array"
         },
         "plot_markers": {
@@ -871,6 +880,5 @@
     }
   },
   "title": "Worksheet",
-  "type": "object",
-  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "type": "object"
 }

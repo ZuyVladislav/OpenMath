@@ -8,6 +8,7 @@ import io
 import math
 import os
 import pathlib
+import re
 from typing import Any
 
 from reportlab.lib import colors
@@ -673,6 +674,114 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
             return
 
         # --- Histogram plot ---
+        # --- Boxplot (Tukey Q1..Q3, whiskers, median, mean, outliers) ---
+        if gtype == "boxplot":
+            groups = [gp for gp in (g.get("groups") or []) if gp.get("n", 0) > 0]
+            if not groups:
+                return
+            all_v: list[float] = []
+            for gp in groups:
+                for k in ("whisker_low", "q1", "median", "q3", "whisker_high", "mean"):
+                    v = gp.get(k)
+                    if isinstance(v, (int, float)) and math.isfinite(v):
+                        all_v.append(float(v))
+                for ov in gp.get("outliers") or []:
+                    if isinstance(ov, (int, float)) and math.isfinite(ov):
+                        all_v.append(float(ov))
+            if not all_v:
+                return
+            c.saveState()
+            y_bot = y_top - h
+            pad_l, pad_r, pad_t, pad_b = 16 * mm, 6 * mm, 9 * mm, 11 * mm
+            px0, py0 = x + pad_l, y_bot + pad_b
+            pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
+            ymin_b, ymax_b = min(all_v), max(all_v)
+            if abs(ymax_b - ymin_b) < 1e-12:
+                ymin_b -= 1.0
+                ymax_b += 1.0
+            else:
+                yp_b = (ymax_b - ymin_b) * 0.08
+                ymin_b -= yp_b
+                ymax_b += yp_b
+            yticks_b = _nice_ticks(ymin_b, ymax_b, 5)
+            ymin_d, ymax_d = min(ymin_b, yticks_b[0]), max(ymax_b, yticks_b[-1])
+
+            def sy_b(yv: float) -> float:
+                return py0 + (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * ph
+
+            c.setFont(_FONT_REGULAR, 7.2)
+            for yt in yticks_b:
+                yp = sy_b(yt)
+                if py0 - 0.5 <= yp <= py0 + ph + 0.5:
+                    c.setStrokeColor(colors.HexColor("#D4D4D4"))
+                    c.setLineWidth(0.45)
+                    c.line(px0, yp, px0 + pw, yp)
+                    c.setFillColor(colors.black)
+                    c.drawRightString(px0 - 2.0 * mm, yp - 1.0 * mm, _fmt_tick(yt))
+
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.8)
+            c.rect(px0, py0, pw, ph, stroke=1, fill=0)
+
+            bp_palette = [
+                colors.HexColor("#135D9C"),
+                colors.HexColor("#1E6B3A"),
+                colors.HexColor("#9A4E16"),
+                colors.HexColor("#6C3483"),
+                colors.HexColor("#B02A37"),
+            ]
+            slot_w = pw / max(len(groups), 1)
+            box_w = min(18 * mm, max(6 * mm, slot_w * 0.44))
+            for i_g, gp in enumerate(groups):
+                cx = px0 + (i_g + 0.5) * slot_w
+                col_hex = str(gp.get("color") or "").strip()
+                col_c = colors.HexColor(col_hex) if re.match(r"^#[0-9A-Fa-f]{6}$", col_hex) else bp_palette[i_g % len(bp_palette)]
+                y_q1, y_q3 = sy_b(float(gp["q1"])), sy_b(float(gp["q3"]))
+                y_med = sy_b(float(gp["median"]))
+                y_wlo, y_whi = sy_b(float(gp["whisker_low"])), sy_b(float(gp["whisker_high"]))
+                y_mean = sy_b(float(gp["mean"]))
+
+                c.setStrokeColor(col_c)
+                c.setLineWidth(0.9)
+                c.setDash([3, 2])
+                c.line(cx, y_wlo, cx, y_q1)
+                c.line(cx, y_q3, cx, y_whi)
+                c.setDash()
+                cap_r = box_w * 0.3
+                c.line(cx - cap_r, y_wlo, cx + cap_r, y_wlo)
+                c.line(cx - cap_r, y_whi, cx + cap_r, y_whi)
+                c.setFillColor(colors.HexColor("#EEF4FA"))
+                c.rect(cx - box_w / 2, min(y_q1, y_q3), box_w, max(1.5, abs(y_q3 - y_q1)), stroke=1, fill=1)
+                c.setStrokeColor(colors.HexColor("#B02A37"))
+                c.setLineWidth(1.5)
+                c.line(cx - box_w / 2, y_med, cx + box_w / 2, y_med)
+                c.setStrokeColor(colors.black)
+                c.setLineWidth(0.9)
+                c.line(cx - 2.0, y_mean - 2.0, cx + 2.0, y_mean + 2.0)
+                c.line(cx - 2.0, y_mean + 2.0, cx + 2.0, y_mean - 2.0)
+                for ov in (gp.get("outliers") or [])[:30]:
+                    yo = sy_b(float(ov))
+                    if py0 <= yo <= py0 + ph:
+                        c.setStrokeColor(colors.HexColor("#B02A37"))
+                        c.setFillColor(colors.white)
+                        c.circle(cx, yo, 1.8, stroke=1, fill=1)
+                c.setFillColor(colors.black)
+                c.setFont(_FONT_REGULAR, 7.2)
+                c.drawCentredString(cx, py0 - 4.0 * mm, str(gp.get("label") or f"G{i_g + 1}")[:18])
+
+            c.setFillColor(colors.black)
+            if region.plot_title:
+                c.setFont(_FONT_BOLD, 8.8)
+                c.drawCentredString(x + w / 2, y_top - 4.2 * mm, _truncate_pdf_text(c, region.plot_title, _FONT_BOLD, 8.8, w - 6 * mm))
+            c.saveState()
+            c.translate(x + 3.5 * mm, py0 + ph / 2)
+            c.rotate(90)
+            c.setFont(_FONT_REGULAR, 7.8)
+            c.drawCentredString(0, 0, str(g.get("y_label") or region.y_label or "Значение"))
+            c.restoreState()
+            c.restoreState()
+            return
+
         if gtype == "histogram":
             edges = g.get("edges") or []
             counts = g.get("counts") or []
@@ -1169,6 +1278,29 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
     clip.rect(px0, py0, pw, ph)
     c.clipPath(clip, stroke=0, fill=0)
 
+    def _pdf_curve_style(s_obj: dict[str, Any], idx_i: int, *, secondary: bool = False):
+        st = s_obj.get("style") if isinstance(s_obj.get("style"), dict) else {}
+        def_col = sec_palette[idx_i % len(sec_palette)] if secondary else palette[idx_i % len(palette)]
+        raw_c = str(st.get("color") or "").strip()
+        col_c = colors.HexColor(raw_c) if re.match(r"^#[0-9A-Fa-f]{6}$", raw_c) else def_col
+        raw_d = str(st.get("dash") or "").strip().lower()
+        if raw_d in ("solid", "none"):
+            d_pat: list[float] = []
+        elif raw_d in ("dashed", "6,3"):
+            d_pat = [4, 2]
+        elif raw_d in ("dotted", "2,2"):
+            d_pat = [1.5, 1.5]
+        elif raw_d in ("dashdot", "8,3,2,3"):
+            d_pat = [5, 2, 1.5, 2]
+        else:
+            d_pat = [4, 2] if secondary else dashes[idx_i % len(dashes)]
+        raw_w = st.get("width")
+        try:
+            lw_v = max(0.6, min(3.5, float(raw_w) * 0.65)) if raw_w is not None else (1.1 if secondary else 1.3)
+        except Exception:
+            lw_v = 1.1 if secondary else 1.3
+        return col_c, d_pat, lw_v
+
     for idx, s in enumerate(prim_series):
         pts = [
             (sx(_tx(xv)), sy(_ty(yv)))
@@ -1176,9 +1308,9 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
             if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0) and (not log_y or yv > 0)
         ]
         if len(pts) >= 2:
-            c.setStrokeColor(palette[idx % len(palette)])
-            c.setLineWidth(1.3)
-            dpat = dashes[idx % len(dashes)]
+            col_c, dpat, lw_v = _pdf_curve_style(s, idx, secondary=False)
+            c.setStrokeColor(col_c)
+            c.setLineWidth(lw_v)
             c.setDash(dpat) if dpat else c.setDash()
             path = c.beginPath()
             path.moveTo(pts[0][0], pts[0][1])
@@ -1193,9 +1325,10 @@ def _draw_vector_plot(c: canvas.Canvas, region: Region, x: float, y_top: float, 
             if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0)
         ]
         if len(pts) >= 2:
-            c.setStrokeColor(sec_palette[idx % len(sec_palette)])
-            c.setLineWidth(1.3)
-            c.setDash([4, 2])
+            col_c, dpat, lw_v = _pdf_curve_style(s, idx, secondary=True)
+            c.setStrokeColor(col_c)
+            c.setLineWidth(lw_v)
+            c.setDash(dpat) if dpat else c.setDash()
             path = c.beginPath()
             path.moveTo(pts[0][0], pts[0][1])
             for pt in pts[1:]:

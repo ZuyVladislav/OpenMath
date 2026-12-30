@@ -397,7 +397,7 @@ def _render_plot_png(region: Region) -> bytes | None:
         g = region.result.plot_grid
         gtype = g.get("type")
 
-        if gtype in ("mesh2d", "truss3d") and region.result.plot_svg:
+        if gtype in ("mesh2d", "truss3d", "boxplot") and region.result.plot_svg:
             return _rasterize_plot_svg_png(region.result.plot_svg)
 
         if gtype == "truss2d":
@@ -955,6 +955,7 @@ def _add_image_paragraph(
     height_cm: float = 7.8,
     *,
     page_break_before: bool = False,
+    svg_rel_id: str | None = None,
 ) -> None:
     cx = int(width_cm * 360000)
     cy = int(height_cm * 360000)
@@ -987,6 +988,12 @@ def _add_image_paragraph(
     blip_fill = etree.SubElement(pic, f"{_PIC}blipFill")
     blip = etree.SubElement(blip_fill, f"{_A}blip")
     blip.set(f"{_R}embed", rel_id)
+    if svg_rel_id:
+        _ASVG_NS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+        ext_lst = etree.SubElement(blip, f"{_A}extLst")
+        ext_el = etree.SubElement(ext_lst, f"{_A}ext", uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}")
+        svg_blip = etree.SubElement(ext_el, f"{{{_ASVG_NS}}}svgBlip", nsmap={"asvg": _ASVG_NS})
+        svg_blip.set(f"{_R}embed", svg_rel_id)
     stretch = etree.SubElement(blip_fill, f"{_A}stretch")
     etree.SubElement(stretch, f"{_A}fillRect")
     sp_pr = etree.SubElement(pic, f"{_PIC}spPr")
@@ -1658,12 +1665,24 @@ def export_docx(
                 doc_rels.append(
                     (rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", img_name)
                 )
+                svg_rid: str | None = None
+                if region.result and region.result.plot_svg and "<svg" in region.result.plot_svg:
+                    svg_rid = f"rId{next_rid}"
+                    next_rid += 1
+                    svg_name = f"media/plot_{fig_counter}.svg"
+                    svg_text = region.result.plot_svg.strip()
+                    if not svg_text.startswith("<?xml"):
+                        svg_text = '<?xml version="1.0" encoding="UTF-8"?>\n' + svg_text
+                    media_files[f"word/{svg_name}"] = svg_text.encode("utf-8")
+                    doc_rels.append(
+                        (svg_rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", svg_name)
+                    )
                 plot_need_mm = 90.0
                 need_pb = (ps_doc.gost_frame or bool(stamp_form)) and used_y_mm > 15.0 and (used_y_mm + plot_need_mm > _docx_page_usable_mm(cur_doc_page))
                 if need_pb:
                     cur_doc_page += 1
                     used_y_mm = 0.0
-                _add_image_paragraph(body, rid, fig_counter, page_break_before=need_pb)
+                _add_image_paragraph(body, rid, fig_counter, page_break_before=need_pb, svg_rel_id=svg_rid)
                 cap = _make_p(body, jc="center", space_before=40, space_after=80)
                 cap_txt = f"Рисунок {fig_counter} — {region.plot_title}" if region.plot_title else f"Рисунок {fig_counter}"
                 _add_run(cap, cap_txt, size_pt=11.0)
@@ -1705,11 +1724,14 @@ def export_docx(
 
     # Package parts
     ct_root = etree.Element(f"{{{CT_NS}}}Types", nsmap={None: CT_NS})
-    for ext, ctype in [
+    ct_defaults = [
         ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
         ("xml", "application/xml"),
         ("png", "image/png"),
-    ]:
+    ]
+    if any(k.endswith(".svg") for k in media_files):
+        ct_defaults.append(("svg", "image/svg+xml"))
+    for ext, ctype in ct_defaults:
         d = etree.SubElement(ct_root, f"{{{CT_NS}}}Default")
         d.set("Extension", ext)
         d.set("ContentType", ctype)

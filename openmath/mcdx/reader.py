@@ -1869,9 +1869,12 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 p_type_raw = str(p_meta.get("plot_type") or p_el.get("plot-type") or "xy").strip().lower()
                 p_type = (
                     p_type_raw
-                    if p_type_raw in ("xy", "contour", "surface3d", "quiver", "polar", "histogram", "truss2d", "tornado", "mesh2d", "truss3d")
+                    if p_type_raw in ("xy", "contour", "surface3d", "quiver", "polar", "histogram", "boxplot", "truss2d", "tornado", "mesh2d", "truss3d")
                     else "xy"
                 )
+                p_sec_exprs = [str(e) for e in (p_meta.get("plot_secondary_exprs") or []) if str(e).strip()]
+                p_markers = [str(e) for e in (p_meta.get("plot_markers") or []) if str(e).strip()]
+                p_styles = [dict(st) for st in (p_meta.get("plot_series_styles") or []) if isinstance(st, dict)]
                 regions.append(
                     Region(
                         id=f"r{rid_attr}",
@@ -1882,16 +1885,29 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         width=max(w_mm, 120.0),
                         plot_type=p_type,
                         plot_title=ptitle,
-                        plot_exprs=p_exprs[:4],
+                        plot_exprs=p_exprs[:8],
+                        plot_secondary_exprs=p_sec_exprs[:4],
+                        plot_markers=p_markers[:8],
+                        plot_series_styles=p_styles[:12],
                         plot_var=(str(p_meta.get("plot_var") or p_el.get("plot-var") or "x")).strip() or "x",
                         plot_var_y=(str(p_meta.get("plot_var_y") or p_el.get("plot-var-y") or "y")).strip() or "y",
                         x_min=(str(p_meta.get("x_min") if "x_min" in p_meta else (p_el.get("x-min") or "0"))).strip(),
                         x_max=(str(p_meta.get("x_max") if "x_max" in p_meta else (p_el.get("x-max") or "10"))).strip(),
                         y_min=(str(p_meta.get("y_min") if "y_min" in p_meta else (p_el.get("y-min") or "-3"))).strip(),
                         y_max=(str(p_meta.get("y_max") if "y_max" in p_meta else (p_el.get("y-max") or "3"))).strip(),
+                        x_label=(str(p_meta["x_label"]) if "x_label" in p_meta and p_meta["x_label"] else "x"),
+                        y_label=(str(p_meta["y_label"]) if "y_label" in p_meta and p_meta["y_label"] else "y"),
+                        y2_label=str(p_meta.get("y2_label") or ""),
+                        z_label=(str(p_meta["z_label"]) if "z_label" in p_meta and p_meta["z_label"] else "z"),
                         x_unit=(str(p_meta.get("x_unit") if "x_unit" in p_meta else (p_el.get("x-unit") or ""))).strip(),
                         y_unit=(str(p_meta.get("y_unit") if "y_unit" in p_meta else (p_el.get("y-unit") or ""))).strip(),
+                        y2_unit=str(p_meta.get("y2_unit") or "").strip(),
                         z_unit=(str(p_meta.get("z_unit") if "z_unit" in p_meta else (p_el.get("z-unit") or ""))).strip(),
+                        samples=int(p_meta["samples"]) if "samples" in p_meta and p_meta["samples"] is not None else 120,
+                        azimuth=float(p_meta["azimuth"]) if "azimuth" in p_meta and p_meta["azimuth"] is not None else 40.0,
+                        elevation=float(p_meta["elevation"]) if "elevation" in p_meta and p_meta["elevation"] is not None else 28.0,
+                        annotate_extrema=bool(p_meta.get("annotate_extrema", False)),
+                        project_contours=bool(p_meta.get("project_contours", False)),
                         log_x=bool(p_meta["log_x"]) if "log_x" in p_meta else ((p_el.get("log-x") or "").strip().lower() in ("true", "1")),
                         log_y=bool(p_meta["log_y"]) if "log_y" in p_meta else ((p_el.get("log-y") or "").strip().lower() in ("true", "1")),
                     )

@@ -100,11 +100,12 @@ class Region(BaseModel):
 
     # Plot region fields
     plot_type: Literal[
-        "xy", "contour", "surface3d", "quiver", "polar", "histogram", "truss2d", "tornado", "mesh2d", "truss3d"
+        "xy", "contour", "surface3d", "quiver", "polar", "histogram", "boxplot", "truss2d", "tornado", "mesh2d", "truss3d"
     ] = "xy"
     plot_title: str = ""
     plot_exprs: list[str] = Field(default_factory=list)
     plot_secondary_exprs: list[str] = Field(default_factory=list)
+    plot_series_styles: list[dict[str, Any]] = Field(default_factory=list)
     plot_markers: list[str] = Field(default_factory=list)
     annotate_extrema: bool = False
     project_contours: bool = False
