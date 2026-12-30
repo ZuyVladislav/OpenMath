@@ -272,13 +272,15 @@ def _matrix_fn(*args):
 def _snap_zero_imag(val: Any) -> Any:
     """Snap negligible complex imaginary noise from binary arithmetic (e.g. (a+bi)*(a-bi)) back to real float."""
     if isinstance(val, (complex, np.complexfloating)):
-        if math.isfinite(val.real) and math.isfinite(val.imag) and abs(val.imag) <= 1e-13 * max(1.0, abs(val.real)):
-            return float(val.real)
+        if math.isfinite(val.real) and math.isfinite(val.imag):
+            if val.imag == 0.0 or (val.real != 0.0 and abs(val.imag) <= 1e-13 * abs(val.real)):
+                return float(val.real)
         return complex(val)
     if isinstance(val, pint.Quantity) and isinstance(val.magnitude, (complex, np.complexfloating)):
         mag = val.magnitude
-        if math.isfinite(mag.real) and math.isfinite(mag.imag) and abs(mag.imag) <= 1e-13 * max(1.0, abs(mag.real)):
-            return get_ureg().Quantity(float(mag.real), val.units)
+        if math.isfinite(mag.real) and math.isfinite(mag.imag):
+            if mag.imag == 0.0 or (mag.real != 0.0 and abs(mag.imag) <= 1e-13 * abs(mag.real)):
+                return get_ureg().Quantity(float(mag.real), val.units)
     return val
 
 
@@ -1206,7 +1208,7 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     return s
 
 
-_CALCULUS_CALL_NAMES = frozenset(("integrate", "diff", "summation", "mproduct", "root"))
+_CALCULUS_CALL_NAMES = frozenset(("integrate", "diff", "summation", "mproduct", "root", "limit"))
 
 
 def _eval_calculus_calls(
@@ -1529,8 +1531,24 @@ def _eval_calculus_calls(
                 x_unit = at_val.units if isinstance(at_val, pint.Quantity) else None
                 at_mag = at_val.magnitude if isinstance(at_val, pint.Quantity) else at_val
                 is_vec_at = isinstance(at_mag, np.ndarray)
-                x0: Any = np.asarray(at_mag, dtype=float) if is_vec_at else float(at_mag)
+                if is_vec_at:
+                    x0: Any = np.asarray(at_mag, dtype=complex if np.iscomplexobj(at_mag) else float)
+                elif isinstance(at_mag, (complex, np.complexfloating)) and abs(float(at_mag.imag)) > 1e-13 * max(1e-30, abs(float(at_mag.real))):
+                    x0 = complex(at_mag)
+                else:
+                    x0 = float(at_mag.real if isinstance(at_mag, (complex, np.complexfloating)) else at_mag)
                 dv_d = defined_vars | {var_name}
+
+                def _coerce_diff_out(res_v: Any) -> Any:
+                    if isinstance(res_v, pint.Quantity):
+                        return simplify_quantity(_snap_zero_imag(res_v))
+                    if is_vec_at:
+                        arr_v = np.asarray(res_v)
+                        if np.iscomplexobj(arr_v) and np.all(np.abs(arr_v.imag) <= 1e-12 * np.maximum(1e-30, np.abs(arr_v.real))):
+                            return arr_v.real.astype(float)
+                        return arr_v
+                    snapped = _snap_zero_imag(res_v)
+                    return snapped if isinstance(snapped, complex) else float(snapped)
 
                 def _eval_d(x_arg: Any) -> Any:
                     le_k = dict(env)
@@ -1546,9 +1564,7 @@ def _eval_calculus_calls(
                     ym2 = _eval_d(x0 - 2 * h)
                     denom = ureg.Quantity(12.0 * h * h, x_unit ** 2) if x_unit is not None else (12.0 * h * h)
                     res = (-yp2 + 16.0 * yp1 - 30.0 * y0 + 16.0 * ym1 - ym2) / denom
-                    if is_vec_at:
-                        return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
-                    return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
+                    return _coerce_diff_out(res)
                 if order >= 3:
                     h = (np.maximum(1.0, np.abs(x0)) if is_vec_at else max(1.0, abs(x0))) * (2.22e-16 ** (1.0 / (order + 2)))
                     acc: Any = None
@@ -1560,9 +1576,7 @@ def _eval_calculus_calls(
                         acc = term if acc is None else (acc + term)
                     denom = ureg.Quantity(h ** order, x_unit ** order) if x_unit is not None else (h ** order)
                     res = acc / denom
-                    if is_vec_at:
-                        return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
-                    return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
+                    return _coerce_diff_out(res)
                 def _is_complex_num(v_chk: Any) -> bool:
                     raw_c = v_chk.magnitude if isinstance(v_chk, pint.Quantity) else v_chk
                     if isinstance(raw_c, np.ndarray):
@@ -1586,9 +1600,7 @@ def _eval_calculus_calls(
                 else:
                     denom = ureg.Quantity(12.0 * h, x_unit) if x_unit is not None else (12.0 * h)
                     res = (-yp2 + 8.0 * yp1 - 8.0 * ym1 + ym2) / denom
-                if is_vec_at:
-                    return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
-                return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
+                return _coerce_diff_out(res)
             else:
                 from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
 
@@ -1687,8 +1699,74 @@ def _eval_calculus_calls(
                     else:
                         acc = (acc * term) if is_prod else (acc + term)
                 return acc if acc is not None else (1.0 if is_prod else 0.0)
-            start = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)))))
-            end = int(round(float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars)))))
+            start_f = float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)))
+            end_f = float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars)))
+            if not math.isfinite(start_f) or not math.isfinite(end_f):
+                from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+                sym_k = sp.Symbol(var_name, integer=True)
+                sym_locals: dict[str, Any] = {
+                    var_name: sym_k,
+                    "pi": sp.pi,
+                    "π": sp.pi,
+                    "e": sp.E,
+                    "e_const": sp.E,
+                    "inf": sp.oo,
+                    "ln": sp.log,
+                    "log": lambda v: sp.log(v, 10),
+                    "sin": sp.sin,
+                    "cos": sp.cos,
+                    "tan": sp.tan,
+                    "exp": sp.exp,
+                    "sqrt": sp.sqrt,
+                    "abs": sp.Abs,
+                }
+                for ek, ev_val in env.items():
+                    if ek == var_name or ek.startswith("_") or ek in ("pi", "π", "e_const", "inf"):
+                        continue
+                    if isinstance(ev_val, (int, float, complex)) and not isinstance(ev_val, bool):
+                        sym_locals[ek] = sp.Float(ev_val) if isinstance(ev_val, float) else sp.sympify(ev_val)
+                lo_sp = sp.oo if start_f == float("inf") else (-sp.oo if start_f == float("-inf") else sp.Integer(int(round(start_f))))
+                hi_sp = sp.oo if end_f == float("inf") else (-sp.oo if end_f == float("-inf") else sp.Integer(int(round(end_f))))
+                try:
+                    body_sp = _safe_sympify(ast.unparse(body_node), locals_map=sym_locals)
+                    sym_out = sp.product(body_sp, (sym_k, lo_sp, hi_sp)) if is_prod else sp.summation(body_sp, (sym_k, lo_sp, hi_sp))
+                    if not isinstance(sym_out, (sp.Sum, sp.Product)):
+                        num_out = complex(sym_out.evalf(20))
+                        if math.isfinite(num_out.real) and math.isfinite(num_out.imag):
+                            return _snap_zero_imag(num_out)
+                except Exception:
+                    pass
+                # Convergent numerical tail fallback for finite lower bound -> +inf
+                if math.isfinite(start_f) and end_f == float("inf"):
+                    s0 = int(round(start_f))
+                    acc_inf: Any = None
+                    le_inf = dict(env)
+                    dv_inf = defined_vars | {var_name}
+                    t0_inf = time.monotonic()
+                    stable = 0
+                    for step_i in range(2500):
+                        if (step_i & 63) == 0 and (time.monotonic() - t0_inf) > 2.0:
+                            break
+                        le_inf[var_name] = s0 + step_i
+                        term = _eval_parsed_ast(body_tree, le_inf, dv_inf)
+                        prev_acc = acc_inf
+                        if acc_inf is None:
+                            acc_inf = term
+                        else:
+                            acc_inf = (acc_inf * term) if is_prod else (acc_inf + term)
+                        if prev_acc is not None and isinstance(acc_inf, (int, float, complex)) and isinstance(prev_acc, (int, float, complex)):
+                            if abs(acc_inf - prev_acc) <= 1e-13 * max(1.0, abs(acc_inf)):
+                                stable += 1
+                                if stable >= 8:
+                                    break
+                            else:
+                                stable = 0
+                    if acc_inf is not None:
+                        return _snap_zero_imag(acc_inf)
+                raise ValueError(f"{fname} with infinite bounds did not converge")
+            start = int(round(start_f))
+            end = int(round(end_f))
             if end - start > 25_000:
                 raise RuntimeError(f"{fname} range too large ({end - start + 1} iterations)")
             acc = None
@@ -1705,6 +1783,77 @@ def _eval_calculus_calls(
                 else:
                     acc = (acc * term) if is_prod else (acc + term)
             return acc if acc is not None else (1.0 if is_prod else 0.0)
+
+        if fname == "limit" and len(tree.body.args) in (3, 4):
+            from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+            body_node = tree.body.args[0]
+            var_name = ast.unparse(tree.body.args[1]).strip()
+            pt_val = _strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars))
+            pt_f = float(pt_val.real if isinstance(pt_val, (complex, np.complexfloating)) else pt_val)
+            dir_s = "+-"
+            if len(tree.body.args) == 4:
+                raw_dir = ast.unparse(tree.body.args[3]).strip().strip("\"'").lower()
+                if raw_dir in ("+", "right", "above", "plus", "1"):
+                    dir_s = "+"
+                elif raw_dir in ("-", "left", "below", "minus", "-1"):
+                    dir_s = "-"
+            sym_v = sp.Symbol(var_name, real=True)
+            sym_locals_lim: dict[str, Any] = {
+                var_name: sym_v,
+                "pi": sp.pi,
+                "π": sp.pi,
+                "e": sp.E,
+                "e_const": sp.E,
+                "inf": sp.oo,
+                "ln": sp.log,
+                "log": lambda v: sp.log(v, 10),
+                "sin": sp.sin,
+                "cos": sp.cos,
+                "tan": sp.tan,
+                "asin": sp.asin,
+                "acos": sp.acos,
+                "atan": sp.atan,
+                "sinh": sp.sinh,
+                "cosh": sp.cosh,
+                "tanh": sp.tanh,
+                "exp": sp.exp,
+                "sqrt": sp.sqrt,
+                "abs": sp.Abs,
+            }
+            for ek, ev_val in env.items():
+                if ek == var_name or ek.startswith("_") or ek in ("pi", "π", "e_const", "inf"):
+                    continue
+                if isinstance(ev_val, (int, float, complex)) and not isinstance(ev_val, bool):
+                    sym_locals_lim[ek] = sp.Float(ev_val) if isinstance(ev_val, float) else sp.sympify(ev_val)
+            pt_sp = sp.oo if pt_f == float("inf") else (-sp.oo if pt_f == float("-inf") else (sp.E if abs(pt_f - math.e) < 1e-12 else sp.nsimplify(pt_f, tolerance=1e-12, rational=False)))
+            try:
+                body_sp = _safe_sympify(ast.unparse(body_node), locals_map=sym_locals_lim)
+                lim_sp = sp.limit(body_sp, sym_v, pt_sp, dir=dir_s if dir_s in ("+", "-") else "+")
+                if dir_s == "+-" and math.isfinite(pt_f):
+                    try:
+                        lim_l = sp.limit(body_sp, sym_v, pt_sp, dir="-")
+                        if lim_l == lim_sp:
+                            lim_sp = lim_sp
+                    except Exception:
+                        pass
+                if lim_sp == sp.oo:
+                    return float("inf")
+                if lim_sp == -sp.oo:
+                    return float("-inf")
+                num_lim = complex(lim_sp.evalf(20))
+                if math.isfinite(num_lim.real) and math.isfinite(num_lim.imag):
+                    return _snap_zero_imag(num_lim)
+            except Exception:
+                pass
+            # Numerical probe fallback near limit point
+            body_tree_lim = ast.Expression(body=body_node)
+            ast.fix_missing_locations(body_tree_lim)
+            le_lim = dict(env)
+            dv_lim = defined_vars | {var_name}
+            probe_x = 1e6 if pt_f == float("inf") else (-1e6 if pt_f == float("-inf") else (pt_f - 1e-7 if dir_s == "-" else pt_f + 1e-7))
+            le_lim[var_name] = probe_x
+            return _snap_zero_imag(_eval_parsed_ast(body_tree_lim, le_lim, dv_lim))
 
     return None
 
@@ -1965,6 +2114,18 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     left = ureg.Quantity(1.0, "minute")
                 elif isinstance(node.left, ast.Name) and node.left.id == "sec" and callable(left):
                     left = ureg.Quantity(1.0, "s")
+                l_arr_d = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+                r_arr_d = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+                if not l_arr_d and r_arr_d and not (env.get("__vectorize_mode__") or _VECTORIZE_MODE.get()):
+                    ra_sq = right.magnitude if isinstance(right, pint.Quantity) else right
+                    if (
+                        isinstance(ra_sq, np.ndarray)
+                        and ra_sq.ndim == 2
+                        and ra_sq.shape[0] == ra_sq.shape[1]
+                        and ra_sq.shape[0] >= 2
+                    ):
+                        # Mathcad convention: scalar / SquareMatrix (non-vectorized) = scalar * inv(SquareMatrix)
+                        return _snap_zero_imag(left * _inv_fn(right))
                 if isinstance(left, np.ndarray) and left.dtype == object and not isinstance(right, np.ndarray):
                     return _object_array_scale(left, right, op="div", left_scalar=False)
                 if isinstance(right, np.ndarray) and right.dtype == object and not isinstance(left, np.ndarray):
@@ -1978,8 +2139,6 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 elif isinstance(right, np.ndarray) and right.dtype == bool and isinstance(left, pint.Quantity):
                     right = right.astype(float)
                 # Prevent NumPy outer-broadcast `(n,) / (n, 1) -> (n, n)`; preserve column vector `(n, 1)`
-                l_arr_d = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
-                r_arr_d = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
                 if l_arr_d and r_arr_d:
                     la_d = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
                     ra_d = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
