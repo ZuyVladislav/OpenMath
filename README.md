@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[Pre-1.0 Release Candidate v0.9.1](CHANGELOG.md#090---2026-12-30)
+[Pre-1.0 Release Candidate v0.9.2](CHANGELOG.md#092---2026-12-30)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** — открытая инженерная САПР-среда для живых 2D-расчетов (`Apache-2.0`), совместимая 1-в-1 с **PTC Mathcad Prime (`.mcdx`)** и **Mathcad 12–15 (`.xmcd`)**.
@@ -13,33 +13,33 @@
 
 ---
 
-## Витрина интерфейса / Studio UI v6 (`v0.9.1`)
+## Витрина интерфейса / Studio UI v6 (`v0.9.2`)
 
-OpenMath Studio `0.9.1` (Pre-1.0 Release Candidate, UI v6, Win11 Fluent / Mathcad Prime 10) сохраняет формулы, таблицы и графики на чистом белом листе A4 как в светлой, так и в графитовой теме `Dark Mica`.
+OpenMath Studio `0.9.2` (Pre-1.0 Release Candidate, UI v6, Win11 Fluent / Mathcad Prime 10) сохраняет формулы, таблицы и графики на чистом белом листе A4 как в светлой, так и в графитовой теме `Dark Mica`.
 
 ### Встроенный `ExcelComponent` и интерактивные `Controls`
 
 Живые ползунки (`Slider`) и списки (`ComboBox`) пересчитывают лист `< 16 мс` и передают переменные с физическими единицами внутрь встроенной формульной таблицы `ExcelComponent` (`SUM`/`AVERAGE`/`MAX`/`IF`/`VLOOKUP`), возвращая итоговый результат обратно в расчетные формулы.
 
-![OpenMath Studio v0.9.1 | Встроенный ExcelComponent и интерактивные Controls на листе A4](docs/images/openmath-excel-controls.png)
+![OpenMath Studio v0.9.2 | Встроенный ExcelComponent и интерактивные Controls на листе A4](docs/images/openmath-excel-controls.png)
 
 ### Модули `Wavelets / DSP` и `Image Processing`
 
 Встроенная цифровая обработка сигналов и изображений (`butter`, `cheby`, `fir`, `iir`, `psd`, `dwt`/`idwt` `db2`/`db4`, `sobel`, `canny`, `fft2d`/`ifft2d`) с наглядными 2D-графиками и точностью восстановления `~1e-15`.
 
-![OpenMath Studio v0.9.1 | Wavelets/DSP и Image Processing на листе A4](docs/images/openmath-dsp-image.png)
+![OpenMath Studio v0.9.2 | Wavelets/DSP и Image Processing на листе A4](docs/images/openmath-dsp-image.png)
 
 ### Графитовая тема `Dark Mica` и 3D-поверхность прогиба пластины `w(x, y)`
 
 Откройте [пример подбора двутавра и 3D-изгиба пластины](examples/gost_beam_and_3d_plate.omath.json) (стр. 2): вращение 3D-поверхности мышью, цветовая шкала Viridis, проекция изолиний и белый лист A4 в темной теме `Dark Mica`.
 
-![OpenMath Studio v0.9.1 | Темная тема Dark Mica, матрица жесткости и 3D-поверхность w(x, y)](docs/images/openmath-dark-shell.png)
+![OpenMath Studio v0.9.2 | Темная тема Dark Mica, матрица жесткости и 3D-поверхность w(x, y)](docs/images/openmath-dark-shell.png)
 
 ### Расчет ж/б балки (СП 63 / СП 20) и штамп ГОСТ 2.104 (Форма 2)
 
 Пример [расчета железобетонной балки](examples/rc_beam_sp63_design.omath.json) с автоматическим контролем полей и переносом блоков без наезда на рамку и основную надпись ГОСТ 2.104.
 
-![OpenMath Studio v0.9.1 | Расчет ж/б балки СП 63 и штамп ГОСТ 2.104](docs/images/openmath-beam-gost.png)
+![OpenMath Studio v0.9.2 | Расчет ж/б балки СП 63 и штамп ГОСТ 2.104](docs/images/openmath-beam-gost.png)
 
 ### Справочник ГОСТ, 3D-поверхность, области, граф зависимостей и галерея
 
@@ -59,13 +59,13 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 
 | Benchmark | Result |
 | --- | --- |
-| **Live PTC Mathcad Prime 10.0.0.0 Oracle (`600` Real Worksheets)** | **600/600 (100.00%)** opened, **568** verified `result.xml` archives, **4 407/4 425 (99.59%)** deterministic formulas match **`<= 1e-6`** (`EX40 40/40`, `VB250 250/250`) |
-| **Real-World Corpus (`3 102` Cached `.mcdx` + `.xmcd`, `67 002` Formulas)** | **0 timeouts**, **3 101/3 102 readable**, **1 897 exact-100% files**, **96.00%** raw clean (`45 101/46 980`; **96.63%** `PRIOR_1923`, **97.39%** `NIGHT_NEW` computable, **98.18%** `xmcd_260`, **97.50%** `xmcd_853` & `BLIND_WEB_179`, **95.25%** `BLIND_105`) |
+| **Live PTC Mathcad Prime 10.0.0.0 Oracle (`2 931` Real Worksheets)** | **2 931/2 931 (100.00%)** opened (`0` open fails), **2 827** verified `result.xml` archives, **21 861/21 944 (99.62%)** deterministic formulas match **`<= 1e-6`** (**99.66%** excl. `Seed()`/`time()`), **CAS 105/105 (100%)**, **Chart 15/15 (100%)** |
+| **Real-World Corpus (`3 102` Cached `.mcdx` + `.xmcd`, `67 006` Formulas)** | **0 timeouts**, **3 101/3 102 readable**, **1 919 exact-100% files** (`v0.9.1` clean baseline: **45 326/47 052 = 96.33%**, **~97.97%** computable deterministic; `v0.9.2` fixes indexed LHS programs, stateful `rnd()`, `mproduct` vector dot, tropical `yr`, `on_error` in programs & labeled solve constraints) |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
 | **Analytical Verification Book (`openmath verify-benchmarks`)** | **500/500** classical & standards benchmarks PASS through the live Pint engine (**max relative error `0.0252%` <= `0.05%`**) |
 | **Official Engineering Suite (40 `.omath.json`)** | **40/40** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **915+ `pytest`** unit/integration/security/contract tests + **64+ Playwright E2E** live-browser scenarios |
+| **Automated Test Suites** | **934 `pytest`** unit/integration/security/contract tests + **64 Playwright E2E** live-browser scenarios |
 | **Stress & Scale (`tools/stress_benchmark.py` / `IncrementalEvaluator`)** | **2,000 Pint formulas / 67 A4 pages**: **`6.1 ms` incremental** (`384×` speedup); **50 concurrent `/api/evaluate`** `p50=115 ms` / `p95=221 ms` (**0 errors**); PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**, **0% GPL/AGPL/LGPL/SSPL** runtime dependencies (enforced by `tests/test_licenses_and_hygiene.py`) |
 
@@ -80,7 +80,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | **Physical Units & Dimensions** | Powered by **Pint** with SI, USCS (`<currentUnitSystem name="us"/>`), exact rational fractional exponents (`m^(2/3)`), and engineering/GOST aliases (`mm`, `MPa`, `GPa`, `kN`, `kN·m`, `rpm`, `kW`, `man_hour`, `RUB`, Cyrillic `мм`, `МПа`, `кН`, `кВт`, `об/мин`), engineering `10^3k` notation, and dedicated CLI/REST/UI unit converter (`openmath units`, `/api/units/convert|catalog`). |
 | **Full Symbolic CAS, Sparse 2D/3D FEM, BVP/PDE, Control/DSP & DoE** | **SymPy + NumPy + SciPy (`scipy.sparse`)**: **Full Symbolic CAS** (`laplace`/`invlaplace`, `fourier`/`invfourier`, `ztrans`/`invztrans`, `assume`, `parfrac`, `collect`, `coeffs`, `rewrite`, modifier chains, and symbolic matrices `det`/`inv`/`eigenvals` with Pint units in an AST-hardened sandbox), **quadratic Q8 & CST 2D stress/thermal FEM (`fem_plane_stress_q8`, `fem_thermal_2d_q8`, NAFEMS/Timoshenko `< 0.3%`)**, **sparse 2D/3D trusses & 6-DOF frames (`fem_truss_2d`, `fem_frame_2d`, `fem_truss_3d`, `fem_frame_3d`)**, **2D modal, buckling & Newmark-beta dynamics**, **BVP shooting (`sbval`/`bvalfit`) & 1D/2D PDE solvers (`pdesolve_poisson_2d`, `pdesolve_heat_2d`)**, **3D stress tensors / Mohr circle / Lame cylinders / rotating disks / Ramberg-Osgood & Neuber plasticity / Hertz contact / Mode-I SIF**, **Control/LQR/Kalman/DSP**, **DoE/LHS/RSM/Sobol & Kriging**, HiGHS MILP/LP, and universal worksheet optimization (`openmath optimize`). |
 | **Solve Blocks & Programs** | Mathcad-style `Given / Constraints / Find / Minerr / Minimize / Maximize / Odesolve / Pdesolve` blocks (regular & parametric) preserving Pint units, plus AST-sandboxed **Mathcad** (`←`, `if/else if/else`, `for`, `while`, `break`, `continue`, `try / on error`, parallel destructuring, auto-growing 1D/2D arrays with `ORIGIN`) and **Python** script blocks with wall-clock timeout guards. |
-| **`.mcdx`, `.xmcd`, `.sm`, `.m`, `.xlsx`, `.csv` & Bidirectional `.ipynb`** | Clean-room OPC/XML **Mathcad Prime `.mcdx`** reader & writer (XSD-validated lossless round-trip across **40/40 official examples**, **600/600** live Prime 10.0.0.0 sheets at **`99.59% <= 1e-6`**, and **3 102** real-world `.mcdx`/`.xmcd` sheets with **`0` timeouts** and **`96.00%` raw clean / `97.58%+` computable parity**), native **Mathcad 12–15 `.xmcd`** importer & converter, plus zero-GPL importers for **SMath Studio `.sm`**, **MATLAB / GNU Octave `.m`**, **Excel `.xlsx`**, **`.csv`/`.tsv`**, **bidirectional `.ipynb`**, and parallel **`openmath convert-dir`**. |
+| **`.mcdx`, `.xmcd`, `.sm`, `.m`, `.xlsx`, `.csv` & Bidirectional `.ipynb`** | Clean-room OPC/XML **Mathcad Prime `.mcdx`** reader & writer (XSD-validated lossless round-trip across **40/40 official examples**, **2 931/2 931** live Prime 10.0.0.0 sheets at **`99.62% <= 1e-6`** / **`99.66%`** excl. `Seed()`/`time()`, **CAS 105/105**, **Chart 15/15**, and **3 102** real-world `.mcdx`/`.xmcd` sheets with **`0` timeouts** and **`96.33%` raw clean / `97.97%` computable parity**), native **Mathcad 12–15 `.xmcd`** importer & converter, plus zero-GPL importers for **SMath Studio `.sm`**, **MATLAB / GNU Octave `.m`**, **Excel `.xlsx`**, **`.csv`/`.tsv`**, **bidirectional `.ipynb`**, and parallel **`openmath convert-dir`**. |
 | **Parametric CAD Bridges, 3D STL/STEP & Layered 2D DXF** | Bidirectional parameter sync (`openmath/cad/`) for **KOMPAS-3D** (COM API 7/5 + `.a3d` & external variable tables), **FreeCAD** (`.FCStd`, `.FCMacro`, **STEP AP214** headless macro CLI & REST), **SolidWorks / Inventor / T-FLEX** parameter tables, pure-Python watertight **3D STL** (`shaft`, `flange`, `ibeam`, `plate`, **`spur_gear`**, **`pressure_vessel`**), layered **2D DXF R12** (`CONTOUR`/`AXIS`/`DIMENSIONS`/`TEXT`, including **`flange_drawing`** & **`beam_elevation`**), **OpenSCAD** (`.scad`), and Open Core Local Bridge SDK (`CSV/XLSX/JSON`). |
 | **Publication Exporters, CI/CD Testing, Governance & SDK** | GOST 2.104 **2D-math vector PDF** (Form 2 / Form 2a collision-free pagination, title page, auto-TOC, `/Outlines`, merged batch albums, monochrome **Diff PDF**), Word 365-audited native **OMML DOCX** (`<m:oMath>`, **native vector SVG `<asvg:svgBlip>` + PNG fallback**, `shd=0`, GOST Design Checks summary & `validate_docx_ooxml`), **bidirectional `.ipynb`**, **LaTeX (`.tex`)**, **Markdown (`.md`)**, **offline HTML & Gallery (`openmath gallery`)**, 3-tab **Excel (`.xlsx`)**, runnable **Python (`.py`)** & **MATLAB (`.m`)**, **GOST BOM (CSV/XLSX/DOCX)**, **Linter**, **Quality Audit**, **Verification Book (500/500)**, **Declarative CI Test Runner (`openmath test` JUnit XML + `openmath ci-init`)**, **System Doctor**, **Semantic Diff**, **SHA-256 Sign-off**, **Portfolio Bundler**, `openmath.toml`, typed **Python SDK (`py.typed`)**, and `@plugin_function` / WASM `UserEFI` plugins. |
 | **Parallel Batch, Desktop Installers, Linux RF & Docker** | Multithreaded `openmath batch --workers N --merge-pdf` & `openmath convert-dir --workers N`; zero-Python **Windows x64 NSIS Installer (`OpenMath-Setup-x64.exe`) & Portable ZIP** (Tauri v2 + PyInstaller with `.omath`/`.mcdx`/`.xmcd` file associations), standalone **Linux `.deb` & `.AppImage`** (Astra Linux / RED OS / Debian / Ubuntu), and non-root **Docker**. |
@@ -103,7 +103,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
 - **[Roadmap](docs/ROADMAP.md)** — pre-1.0 development roadmap and engineering milestones.
-- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.x` -> `v0.8.x` -> `v0.9.1` RC).
+- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.x` -> `v0.8.x` -> `v0.9.2` RC).
 
 ---
 

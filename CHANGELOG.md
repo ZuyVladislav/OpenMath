@@ -5,6 +5,22 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.2] - 2026-12-30
+
+### Systemic Mathcad Parity Fixes & Documentation Sync
+
+- **Systemic Engine, Parser & Units Fixes (`PR #264`):**
+  - Preserved indexed LHS expressions (`x[i + 1]`, `M[m, n]`, `M.a[i, j] -> M_dot_a[i, j]`) inside `<ml:id>` when sanitizing Mathcad variable identifiers (`openmath/mcdx/reader.py`).
+  - Applied Mathcad multiplication semantics (dot product for column vectors `(n, 1)` and matrix multiplication for compatible matrices) in `mproduct` while keeping 1D range-broadcast slices elementwise (`openmath/engine/evaluator.py`), closing remaining `mproduct` mismatches against Prime 10 (`rel_err <= 1.9e-13`).
+  - Made `rnd(x)` stateful and reproducible via `Seed(x)` (`openmath/engine/builtins_mathcad.py`) and bypassed the constant-folding vectorized range fast path whenever PRNG functions appear on the RHS (`openmath/engine/evaluator.py`).
+  - Aligned `yr` with the PTC Mathcad / NIST tropical year (`365.24219878125 * day = 31556925.9747 s`, `openmath/units.py`).
+  - Rewrote inline `on_error(expr, fallback)` calls (with arbitrary nested parentheses) inside programs into lazy `__om_try__` lambdas (`openmath/engine/program.py`).
+  - Stripped optional named constraint labels (`y1 := lhs = rhs`) inside solve blocks (`openmath/engine/solver.py`).
+- **Verification & Manifest Sync:**
+  - Added 7 targeted regression tests (`tests/test_veha47_systemic_parity.py`); **934** `pytest` checks (including **500/500** Verification Book and **40/40** examples) and **64/64** Playwright E2E green.
+  - Against the materialized Prime 10 reference archive (`2,931/2,931` opened, `2,827` `result.xml`), deterministic parity improved from `21,857 / 21,944 (99.60%)` to **`21,861 / 21,944 (99.62%)`** (**`99.66%`** excl. `Seed()`/`time()`), with **105/105** CAS and **15/15** Chart Component parity verified in `v0.9.1`.
+  - Synchronized version `0.9.1 -> 0.9.2` across all project manifests, UI, packaging, OpenAPI, docs, and README benchmarks.
+
 ## [0.9.1] - 2026-12-30
 
 ### Prime 10 Full-Corpus Parity & Engine Precision
