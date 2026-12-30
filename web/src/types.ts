@@ -50,7 +50,7 @@ export interface EvalResult {
     y_unit?: string;
   }> | null;
   plot_grid?: {
-    type: "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "tornado";
+    type: "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "boxplot" | "truss2d" | "tornado";
     x?: number[];
     y?: number[];
     z?: Array<Array<number | null>>;
@@ -127,10 +127,11 @@ export interface Region {
   excel_inputs?: Array<{ sheet?: string; cell?: string; expr?: string; unit?: string }>;
   excel_outputs?: Array<{ name?: string; sheet?: string; cell_range?: string; unit?: string }>;
 
-  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "truss2d" | "truss3d" | "tornado" | "mesh2d";
+  plot_type?: "xy" | "contour" | "surface3d" | "quiver" | "polar" | "histogram" | "boxplot" | "truss2d" | "truss3d" | "tornado" | "mesh2d";
   plot_title: string;
   plot_exprs: string[];
   plot_secondary_exprs?: string[];
+  plot_series_styles?: Array<{ label?: string; color?: string; dash?: string; width?: number; marker?: string }>;
   plot_markers?: string[];
   annotate_extrema?: boolean;
   project_contours?: boolean;

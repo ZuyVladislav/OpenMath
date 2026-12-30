@@ -4531,10 +4531,20 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="om-rbtn-sm"
-                      onClick={() => addRegion("math", "f(x) := sin(x) * exp(-0.15 * x)")}
+                      onClick={() =>
+                        addPlotRegion({
+                          plot_type: "boxplot",
+                          plot_title: "Ящик с усами (Boxplot)",
+                          plot_exprs: ["sin(x)", "0.7 * cos(2 * x) + 0.5"],
+                          x_min: "0",
+                          x_max: "12",
+                          y_label: "Значение",
+                          samples: 80,
+                        })
+                      }
                     >
-                      <ChartNoAxesCombined size={14} />
-                      <InsertLabel>{t("plot.addFunc")}</InsertLabel>
+                      <ChartColumn size={14} />
+                      <InsertLabel>Boxplot</InsertLabel>
                     </button>
                     <button
                       type="button"

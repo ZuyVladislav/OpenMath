@@ -320,18 +320,52 @@ def build_plot_svg(
     sec_colors = ["#B02A37", "#0D6EFD", "#9C27B0"]
     dash_patterns = ["", "6,3", "2,2", "8,3,2,3", "4,4"]
 
+    def _resolve_dash(raw_dash: Any, default_dash: str) -> str:
+        if raw_dash is None:
+            return default_dash
+        ds = str(raw_dash).strip().lower()
+        if ds in ("solid", "none"):
+            return ""
+        if ds == "dashed":
+            return "6,3"
+        if ds == "dotted":
+            return "2,2"
+        if ds == "dashdot":
+            return "8,3,2,3"
+        return str(raw_dash).strip()
+
+    def _resolve_style(s_obj: dict[str, Any], idx_i: int, *, secondary: bool = False) -> tuple[str, str, float, str]:
+        st = s_obj.get("style") if isinstance(s_obj.get("style"), dict) else {}
+        def_col = sec_colors[idx_i % len(sec_colors)] if secondary else colors[idx_i % len(colors)]
+        def_dash = "6,3" if secondary else dash_patterns[idx_i % len(dash_patterns)]
+        col_v = str(st.get("color") or s_obj.get("color") or def_col).strip() or def_col
+        dash_v = _resolve_dash(st.get("dash") if "dash" in st else s_obj.get("dash"), def_dash)
+        raw_w = st.get("width") if "width" in st else s_obj.get("width")
+        try:
+            w_v = max(0.8, min(5.0, float(raw_w))) if raw_w is not None else (1.8 if secondary else 2.1)
+        except Exception:
+            w_v = 1.8 if secondary else 2.1
+        mk_v = str(st.get("marker") or s_obj.get("marker") or "none").strip().lower()
+        return col_v, dash_v, w_v, mk_v
+
+    has_custom_label = any(
+        isinstance(s.get("style"), dict) and bool(str(s["style"].get("label") or "").strip())
+        for s in (series + sec)
+    )
     legend_items: list[tuple[str, str, str, str]] = []
-    if len(series) + len(sec) > 1:
+    if len(series) + len(sec) > 1 or has_custom_label:
         for idx, s in enumerate(series):
+            col_l, dash_l, _, _ = _resolve_style(s, idx, secondary=False)
             lbl = str(s.get("label", f"y{idx+1}"))
             if len(lbl) > 30:
                 lbl = lbl[:28] + "…"
-            legend_items.append((lbl, colors[idx % len(colors)], dash_patterns[idx % len(dash_patterns)], "#111111"))
+            legend_items.append((lbl, col_l, dash_l, "#111111"))
         for idx, s in enumerate(sec):
+            col_l, dash_l, _, _ = _resolve_style(s, idx, secondary=True)
             lbl = f"{s.get('label', f'y2_{idx+1}')!s} [Y2]"
             if len(lbl) > 34:
                 lbl = lbl[:28] + "… [Y2]"
-            legend_items.append((lbl, sec_colors[idx % len(sec_colors)], "6,3", "#B02A37"))
+            legend_items.append((lbl, col_l, dash_l, col_l))
 
     legend_rows: list[list[tuple[str, str, str, str, float]]] = []
     if legend_items:
@@ -529,18 +563,36 @@ def build_plot_svg(
     # Clipped curves group
     lines.append(f'<g clip-path="url(#{clip_id})">')
 
+    def _emit_markers(pts_xy: list[tuple[float, float]], col_m: str, mk_kind: str) -> None:
+        if mk_kind in ("", "none") or not pts_xy:
+            return
+        step = max(1, len(pts_xy) // 18)
+        for mx_p, my_p in pts_xy[::step]:
+            if mk_kind == "circle":
+                lines.append(
+                    f'<circle cx="{mx_p:.2f}" cy="{my_p:.2f}" r="3.0" fill="#FFFFFF" stroke="{col_m}" stroke-width="1.4" data-marker="circle"/>'
+                )
+            elif mk_kind == "square":
+                lines.append(
+                    f'<rect x="{mx_p - 2.7:.2f}" y="{my_p - 2.7:.2f}" width="5.4" height="5.4" fill="#FFFFFF" stroke="{col_m}" stroke-width="1.4" data-marker="square"/>'
+                )
+            elif mk_kind == "triangle":
+                lines.append(
+                    f'<polygon points="{mx_p:.2f},{my_p - 3.4:.2f} {mx_p - 3.1:.2f},{my_p + 2.6:.2f} {mx_p + 3.1:.2f},{my_p + 2.6:.2f}" fill="#FFFFFF" stroke="{col_m}" stroke-width="1.3" data-marker="triangle"/>'
+                )
+
     # Primary curves
     for idx, s in enumerate(series):
         xs = s.get("x", [])
         ys = s.get("y", [])
-        pts = [
-            f"{sx(_tx(xv)):.2f},{sy(_ty(yv)):.2f}"
+        pts_xy = [
+            (sx(_tx(xv)), sy(_ty(yv)))
             for xv, yv in zip(xs, ys)
             if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0) and (not log_y or yv > 0)
         ]
+        pts = [f"{px:.2f},{py:.2f}" for px, py in pts_xy]
         if len(pts) >= 2:
-            col = colors[idx % len(colors)]
-            dash = dash_patterns[idx % len(dash_patterns)]
+            col, dash, sw, mk_kind = _resolve_style(s, idx, secondary=False)
             dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
             if (len(series) == 1 and not has_y2 and not log_x and not log_y
                     and ymin_d <= 0 <= ymax_d and len(pts) == len(xs)
@@ -550,24 +602,28 @@ def build_plot_svg(
                     f'points="{sx(xs[0]):.2f},{sy(0):.2f} {" ".join(pts)} {sx(xs[-1]):.2f},{sy(0):.2f}"/>'
                 )
             lines.append(
-                f'<polyline fill="none" stroke="{col}" stroke-width="2.1" '
+                f'<polyline fill="none" stroke="{col}" stroke-width="{sw:.2f}" '
                 f'stroke-linejoin="round" stroke-linecap="round"{dash_attr} points="{" ".join(pts)}"/>'
             )
+            _emit_markers(pts_xy, col, mk_kind)
 
     # Secondary curves (right Y-axis)
     for idx, s in enumerate(sec):
         xs = s.get("x", [])
         ys = s.get("y", [])
-        pts = [
-            f"{sx(_tx(xv)):.2f},{sy2(yv):.2f}"
+        pts_xy = [
+            (sx(_tx(xv)), sy2(yv))
             for xv, yv in zip(xs, ys)
             if math.isfinite(xv) and math.isfinite(yv) and (not log_x or xv > 0)
         ]
+        pts = [f"{px:.2f},{py:.2f}" for px, py in pts_xy]
         if len(pts) >= 2:
-            col = sec_colors[idx % len(sec_colors)]
+            col, dash, sw, mk_kind = _resolve_style(s, idx, secondary=True)
+            dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
             lines.append(
-                f'<polyline fill="none" stroke="{col}" stroke-width="1.8" stroke-dasharray="6,3" points="{" ".join(pts)}"/>'
+                f'<polyline fill="none" stroke="{col}" stroke-width="{sw:.2f}"{dash_attr} points="{" ".join(pts)}"/>'
             )
+            _emit_markers(pts_xy, col, mk_kind)
 
     # Horizontal limit/tolerance markers with collision-free label placement and white halo box
     placed_right_ys: list[float] = []
@@ -1361,6 +1417,140 @@ def build_polar_svg(
             f'r_max = {html.escape(_fmt_tick(r_max))} ({html.escape(r_label)})</text>'
         )
 
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
+def build_boxplot_svg(
+    groups: list[dict[str, Any]],
+    title: str = "",
+    y_label: str = "Значение",
+    width: int = 560,
+    height: int = 310,
+) -> str:
+    """Render a crisp engineering Tukey Boxplot SVG (Q1..Q3 box, median, 1.5*IQR whiskers, mean, outliers)."""
+    valid_g = [g for g in groups if g.get("n", 0) > 0]
+    if not valid_g:
+        return build_plot_svg([], title=title, x_label="Группа", y_label=y_label, width=width, height=height)
+
+    all_vals: list[float] = []
+    for g in valid_g:
+        for k in ("whisker_low", "q1", "median", "q3", "whisker_high", "mean"):
+            v = g.get(k)
+            if isinstance(v, (int, float)) and math.isfinite(v):
+                all_vals.append(float(v))
+        for ov in g.get("outliers") or []:
+            if isinstance(ov, (int, float)) and math.isfinite(ov):
+                all_vals.append(float(ov))
+
+    ymin, ymax = min(all_vals), max(all_vals)
+    if abs(ymax - ymin) < 1e-12:
+        pad = abs(ymin) * 0.1 if ymin != 0 else 1.0
+        ymin -= pad
+        ymax += pad
+    else:
+        ypad = (ymax - ymin) * 0.08
+        ymin -= ypad
+        ymax += ypad
+    yticks = _nice_ticks(ymin, ymax, 5)
+    ymin_d, ymax_d = min(ymin, yticks[0]), max(ymax, yticks[-1])
+
+    max_y_chars = max((len(_fmt_tick(yt)) for yt in yticks), default=3)
+    pad_l = max(62, min(88, int(28 + max_y_chars * 5.8)))
+    pad_r = 22
+    title_lines, title_fs = _wrap_svg_title(title, width - 28)
+    title_h = (len(title_lines) * (title_fs + 3.5) + 8) if title_lines else 14
+    pad_t = round(title_h + 10)
+    pad_b = 46
+    eff_height = max(height, pad_t + pad_b + 175)
+    plot_w = width - pad_l - pad_r
+    plot_h = eff_height - pad_t - pad_b
+
+    def sy(yv: float) -> float:
+        return pad_t + plot_h - (yv - ymin_d) / max(ymax_d - ymin_d, 1e-12) * plot_h
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {eff_height}" width="{width}" height="{eff_height}" data-plot-type="boxplot">',
+        f'<rect x="0" y="0" width="{width}" height="{eff_height}" fill="#FFFFFF"/>',
+    ]
+    if title_lines:
+        for i_t, tl in enumerate(title_lines):
+            lines.append(
+                f'<text x="{width / 2:.1f}" y="{14 + i_t * (title_fs + 3.5):.1f}" text-anchor="middle" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="{title_fs}" font-weight="bold" fill="#111111">{html.escape(tl)}</text>'
+            )
+
+    for yt in yticks:
+        yp = sy(yt)
+        if pad_t - 0.5 <= yp <= pad_t + plot_h + 0.5:
+            lines.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#D8E0EA" stroke-width="0.8"/>')
+            lines.append(
+                f'<text x="{pad_l - 7}" y="{yp + 3.5:.1f}" text-anchor="end" '
+                f'font-family="Arial, DejaVu Sans, sans-serif" font-size="10.5" fill="#35485E">{html.escape(_fmt_tick(yt))}</text>'
+            )
+
+    lines.append(f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#50647C" stroke-width="1"/>')
+
+    box_colors = ["#135D9C", "#1E6B3A", "#9A4E16", "#6C3483", "#B02A37"]
+    n_g = len(valid_g)
+    slot_w = plot_w / max(n_g, 1)
+    box_w = min(56.0, max(18.0, slot_w * 0.44))
+
+    for i_g, g in enumerate(valid_g):
+        cx = pad_l + (i_g + 0.5) * slot_w
+        col = str(g.get("color") or box_colors[i_g % len(box_colors)])
+        y_q1 = sy(float(g["q1"]))
+        y_q3 = sy(float(g["q3"]))
+        y_med = sy(float(g["median"]))
+        y_wlo = sy(float(g["whisker_low"]))
+        y_whi = sy(float(g["whisker_high"]))
+        y_mean = sy(float(g["mean"]))
+
+        # Whiskers + caps
+        lines.append(f'<line x1="{cx:.2f}" y1="{y_whi:.2f}" x2="{cx:.2f}" y2="{y_q3:.2f}" stroke="{col}" stroke-width="1.3" stroke-dasharray="4,2"/>')
+        lines.append(f'<line x1="{cx:.2f}" y1="{y_q1:.2f}" x2="{cx:.2f}" y2="{y_wlo:.2f}" stroke="{col}" stroke-width="1.3" stroke-dasharray="4,2"/>')
+        cap_r = box_w * 0.30
+        lines.append(f'<line x1="{cx - cap_r:.2f}" y1="{y_whi:.2f}" x2="{cx + cap_r:.2f}" y2="{y_whi:.2f}" stroke="{col}" stroke-width="1.5"/>')
+        lines.append(f'<line x1="{cx - cap_r:.2f}" y1="{y_wlo:.2f}" x2="{cx + cap_r:.2f}" y2="{y_wlo:.2f}" stroke="{col}" stroke-width="1.5"/>')
+
+        # IQR Box
+        top_b = min(y_q1, y_q3)
+        h_b = max(2.0, abs(y_q1 - y_q3))
+        lines.append(
+            f'<rect x="{cx - box_w / 2:.2f}" y="{top_b:.2f}" width="{box_w:.2f}" height="{h_b:.2f}" '
+            f'fill="{col}" fill-opacity="0.16" stroke="{col}" stroke-width="1.6" data-boxplot-box="1"/>'
+        )
+        # Median line
+        lines.append(
+            f'<line x1="{cx - box_w / 2:.2f}" y1="{y_med:.2f}" x2="{cx + box_w / 2:.2f}" y2="{y_med:.2f}" '
+            f'stroke="#B02A37" stroke-width="2.1"/>'
+        )
+        # Mean cross marker
+        lines.append(
+            f'<line x1="{cx - 3.2:.2f}" y1="{y_mean - 3.2:.2f}" x2="{cx + 3.2:.2f}" y2="{y_mean + 3.2:.2f}" stroke="#111111" stroke-width="1.3"/>'
+        )
+        lines.append(
+            f'<line x1="{cx - 3.2:.2f}" y1="{y_mean + 3.2:.2f}" x2="{cx + 3.2:.2f}" y2="{y_mean - 3.2:.2f}" stroke="#111111" stroke-width="1.3"/>'
+        )
+        # Outliers
+        for ov in (g.get("outliers") or [])[:40]:
+            yo = sy(float(ov))
+            if pad_t <= yo <= pad_t + plot_h:
+                lines.append(f'<circle cx="{cx:.2f}" cy="{yo:.2f}" r="2.8" fill="#FFFFFF" stroke="#B02A37" stroke-width="1.3"/>')
+
+        lbl_g = str(g.get("label") or f"G{i_g + 1}")
+        if len(lbl_g) > 18:
+            lbl_g = lbl_g[:16] + "…"
+        lines.append(
+            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 16}" text-anchor="middle" '
+            f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11" fill="#1F2937">{html.escape(lbl_g)}</text>'
+        )
+
+    lines.append(
+        f'<text x="15" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 15 {pad_t + plot_h / 2:.1f})" '
+        f'font-family="Arial, DejaVu Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#223244">{html.escape(y_label)}</text>'
+    )
     lines.append("</svg>")
     return "\n".join(lines)
 
@@ -2854,6 +3044,89 @@ def evaluate_plot_region(
         }
         return [], svg, grid_payload
 
+    # --- Boxplot (Tukey Q1..Q3, whiskers, median, mean, outliers) ---
+    if ptype == "boxplot":
+        exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()] or ["x"]
+        y_unit_obj = parse_unit(region.y_unit) if region.y_unit else None
+        detected_u = y_unit_obj
+        styles_bp = list(region.plot_series_styles or [])
+        groups: list[dict[str, Any]] = []
+
+        for idx_g, expr in enumerate(exprs):
+            vals_g: list[float] = []
+            try:
+                direct_v = eval_expr(expr, env)
+                raw_arr = direct_v.magnitude if isinstance(direct_v, pint.Quantity) else direct_v
+                if isinstance(direct_v, pint.Quantity) and detected_u is None:
+                    detected_u = direct_v.units
+                if isinstance(raw_arr, (np.ndarray, list, tuple)):
+                    flat = np.asarray(raw_arr, dtype=object).ravel()
+                    for item in flat:
+                        if isinstance(item, pint.Quantity):
+                            if detected_u is None:
+                                detected_u = item.units
+                            fv = float(item.to(detected_u).magnitude)
+                        else:
+                            fv = float(item)
+                        if math.isfinite(fv):
+                            vals_g.append(fv)
+            except Exception:
+                pass
+
+            if not vals_g:
+                # Sample expression as f(x) over [x_min, x_max]
+                x0, x1, x_u_obj = _extract_range(region.x_min or "0", region.x_max or "10", region.x_unit, eval_expr, env)
+                n_s = max(20, min(int(region.samples or 80), 400))
+                for xv in np.linspace(x0, x1, n_s):
+                    loc_e = dict(env)
+                    loc_e[region.plot_var or "x"] = ureg.Quantity(float(xv), x_u_obj) if x_u_obj is not None else float(xv)
+                    try:
+                        yv = eval_expr(expr, loc_e)
+                        if isinstance(yv, pint.Quantity):
+                            if detected_u is None:
+                                detected_u = yv.units
+                            fv = float(yv.to(detected_u).magnitude)
+                        else:
+                            fv = float(yv)
+                        if math.isfinite(fv):
+                            vals_g.append(fv)
+                    except Exception:
+                        continue
+
+            if vals_g:
+                arr_g = np.asarray(vals_g, dtype=float)
+                q1, med, q3 = (float(v) for v in np.percentile(arr_g, [25, 50, 75]))
+                iqr = q3 - q1
+                lo_fence = q1 - 1.5 * iqr
+                hi_fence = q3 + 1.5 * iqr
+                inliers = arr_g[(arr_g >= lo_fence) & (arr_g <= hi_fence)]
+                w_lo = float(np.min(inliers)) if inliers.size else float(np.min(arr_g))
+                w_hi = float(np.max(inliers)) if inliers.size else float(np.max(arr_g))
+                outliers = [round(float(v), 6) for v in arr_g[(arr_g < lo_fence) | (arr_g > hi_fence)].tolist()]
+                st_g = styles_bp[idx_g] if idx_g < len(styles_bp) and isinstance(styles_bp[idx_g], dict) else {}
+                lbl_g = str(st_g.get("label") or "").strip() or expr
+                groups.append(
+                    {
+                        "label": lbl_g,
+                        "color": str(st_g.get("color") or "").strip(),
+                        "n": int(arr_g.size),
+                        "q1": round(q1, 6),
+                        "median": round(med, 6),
+                        "q3": round(q3, 6),
+                        "iqr": round(iqr, 6),
+                        "whisker_low": round(w_lo, 6),
+                        "whisker_high": round(w_hi, 6),
+                        "mean": round(float(np.mean(arr_g)), 6),
+                        "outliers": outliers,
+                    }
+                )
+
+        y_u_str = format_unit_short(detected_u) if detected_u is not None else ""
+        yl_base = region.y_label or "Значение"
+        yl = f"{yl_base} [{y_u_str}]" if y_u_str and "[" not in yl_base else yl_base
+        svg = build_boxplot_svg(groups, title=region.plot_title, y_label=yl)
+        return [], svg, {"type": "boxplot", "groups": groups, "y_unit": y_u_str, "y_label": yl}
+
     # --- Histogram plot ---
     if ptype == "histogram":
         expr = (region.plot_exprs[0] if region.plot_exprs else "").strip()
@@ -3228,12 +3501,25 @@ def evaluate_plot_region(
     y_u_str = format_unit_short(detected_y_unit) if detected_y_unit is not None else ""
     y2_u_str = format_unit_short(detected_y2_unit) if detected_y2_unit is not None else ""
 
-    for s_item in series:
+    styles_all = list(region.plot_series_styles or [])
+    for idx_s, s_item in enumerate(series):
         s_item["x_unit"] = x_u_str
         s_item["y_unit"] = y_u_str
-    for s_item in sec_series:
+        if idx_s < len(styles_all) and isinstance(styles_all[idx_s], dict):
+            st_i = dict(styles_all[idx_s])
+            s_item["style"] = st_i
+            if str(st_i.get("label") or "").strip():
+                s_item["label"] = str(st_i["label"]).strip()
+    base_sec = len(series)
+    for idx_s, s_item in enumerate(sec_series):
         s_item["x_unit"] = x_u_str
         s_item["y_unit"] = y2_u_str
+        st_idx = base_sec + idx_s
+        if st_idx < len(styles_all) and isinstance(styles_all[st_idx], dict):
+            st_i = dict(styles_all[st_idx])
+            s_item["style"] = st_i
+            if str(st_i.get("label") or "").strip():
+                s_item["label"] = str(st_i["label"]).strip()
 
     def _fmt_axis_label(lbl: str, u_str: str) -> str:
         if not u_str or not lbl:

@@ -6206,6 +6206,7 @@
               "quiver",
               "polar",
               "histogram",
+              "boxplot",
               "truss2d",
               "tornado",
               "mesh2d",
@@ -6232,6 +6233,14 @@
             },
             "type": "array",
             "title": "Plot Secondary Exprs"
+          },
+          "plot_series_styles": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Plot Series Styles"
           },
           "plot_markers": {
             "items": {

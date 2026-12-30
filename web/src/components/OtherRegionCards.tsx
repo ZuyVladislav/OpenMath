@@ -1336,6 +1336,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   | "xy"
                   | "polar"
                   | "histogram"
+                  | "boxplot"
                   | "truss2d"
                   | "truss3d"
                   | "mesh2d"
@@ -1369,6 +1370,13 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   updates.x_label = "x";
                   updates.y_label = "Частота";
                   updates.samples = 0;
+                } else if (nextType === "boxplot") {
+                  updates.plot_exprs = ["sin(x)", "0.6 * cos(2 * x) + 0.4"];
+                  updates.plot_title = region.plot_title || "Ящик с усами (Boxplot)";
+                  updates.x_min = "0";
+                  updates.x_max = "12";
+                  updates.y_label = "Значение";
+                  updates.samples = 80;
                 } else if (nextType === "quiver") {
                   if (region.plot_exprs.length < 2) {
                     updates.plot_exprs = ["-y", "x"];
@@ -1393,6 +1401,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               <option value="xy">2D XY</option>
               <option value="polar">Полярный r(θ)</option>
               <option value="histogram">Гистограмма</option>
+              <option value="boxplot">Ящик с усами (Boxplot)</option>
               <option value="truss2d">МКЭ Ферма 2D</option>
               <option value="truss3d">3D ферма (изометрия)</option>
               <option value="mesh2d">2D МКЭ сетка (напряжения Мизеса)</option>
@@ -1471,7 +1480,9 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   ? "r(θ) (;):"
                   : ptype === "histogram"
                     ? "Данные / f(x):"
-                    : ptype === "truss2d"
+                    : ptype === "boxplot"
+                      ? "Группы данных (;):"
+                      : ptype === "truss2d"
                       ? "МКЭ (res; nodes; elements):"
                       : ptype === "tornado"
                         ? "Матрица sensitivity_tornado:"
@@ -1545,6 +1556,58 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
                   }
                 />
               </label>
+              <label>
+                Подписи кривых (;):
+                <input
+                  className="om-mini-input om-w-120"
+                  placeholder="M(x); Q(x)"
+                  value={(region.plot_series_styles || []).map((st) => st.label || "").join("; ")}
+                  onChange={(e) => {
+                    const labels = e.target.value.split(";").map((s) => s.trim());
+                    const prev = region.plot_series_styles || [];
+                    const total = Math.max(labels.length, prev.length);
+                    const next = Array.from({ length: total }, (_, idx) => ({
+                      ...(prev[idx] || {}),
+                      label: labels[idx] || "",
+                    }));
+                    onChange({ ...region, plot_series_styles: next });
+                  }}
+                />
+              </label>
+              <label>
+                Стиль кривой 1:
+                <select
+                  className="om-mini-input"
+                  value={region.plot_series_styles?.[0]?.dash || "solid"}
+                  onChange={(e) => {
+                    const prev = [...(region.plot_series_styles || [])];
+                    prev[0] = { ...(prev[0] || {}), dash: e.target.value };
+                    onChange({ ...region, plot_series_styles: prev });
+                  }}
+                >
+                  <option value="solid">Сплошная</option>
+                  <option value="dashed">Штрих</option>
+                  <option value="dotted">Точки</option>
+                  <option value="dashdot">Штрих-пунктир</option>
+                </select>
+              </label>
+              <label>
+                Маркер:
+                <select
+                  className="om-mini-input"
+                  value={region.plot_series_styles?.[0]?.marker || "none"}
+                  onChange={(e) => {
+                    const prev = [...(region.plot_series_styles || [])];
+                    prev[0] = { ...(prev[0] || {}), marker: e.target.value };
+                    onChange({ ...region, plot_series_styles: prev });
+                  }}
+                >
+                  <option value="none">Нет</option>
+                  <option value="circle">Круг</option>
+                  <option value="square">Квадрат</option>
+                  <option value="triangle">Треугольник</option>
+                </select>
+              </label>
             </>
           )}
           <label>
@@ -1563,7 +1626,7 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
               onChange={(e) => onChange({ ...region, x_max: e.target.value })}
             />
           </label>
-          {ptype !== "xy" && ptype !== "polar" && ptype !== "histogram" && ptype !== "truss2d" && ptype !== "tornado" && (
+          {ptype !== "xy" && ptype !== "polar" && ptype !== "histogram" && ptype !== "boxplot" && ptype !== "truss2d" && ptype !== "tornado" && (
             <>
               <label>
                 Y от:

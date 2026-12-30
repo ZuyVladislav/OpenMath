@@ -1282,12 +1282,25 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     "x_max": str(region.x_max or ""),
                     "y_min": str(region.y_min or ""),
                     "y_max": str(region.y_max or ""),
+                    "x_label": str(region.x_label or ""),
+                    "y_label": str(region.y_label or ""),
+                    "y2_label": str(region.y2_label or ""),
+                    "z_label": str(region.z_label or ""),
                     "log_x": bool(region.log_x),
                     "log_y": bool(region.log_y),
                     "x_unit": str(region.x_unit or ""),
                     "y_unit": str(region.y_unit or ""),
+                    "y2_unit": str(region.y2_unit or ""),
                     "z_unit": str(region.z_unit or ""),
+                    "samples": int(region.samples or 120),
+                    "azimuth": float(region.azimuth if region.azimuth is not None else 40.0),
+                    "elevation": float(region.elevation if region.elevation is not None else 28.0),
+                    "annotate_extrema": bool(region.annotate_extrema),
+                    "project_contours": bool(region.project_contours),
                     "plot_exprs": list(region.plot_exprs or []),
+                    "plot_secondary_exprs": list(region.plot_secondary_exprs or []),
+                    "plot_markers": list(region.plot_markers or []),
+                    "plot_series_styles": list(region.plot_series_styles or []),
                 },
                 ensure_ascii=False,
             )
@@ -1299,17 +1312,36 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             traces_el = etree.SubElement(xy, f"{_WS}traces")
             valid_exprs = [e.strip() for e in (region.plot_exprs or []) if e and e.strip()] or ["x"]
             p_var = region.plot_var or "x"
-            for _ in valid_exprs[:4]:
+            _dash_to_mcad = {
+                "": "Solid",
+                "solid": "Solid",
+                "dashed": "Dash",
+                "6,3": "Dash",
+                "dotted": "Dot",
+                "2,2": "Dot",
+                "dashdot": "DashDot",
+                "8,3,2,3": "DashDot",
+            }
+            for tr_idx, _ in enumerate(valid_exprs[:4]):
                 tr_res_id = str(math_res_counter)
                 math_res_counter += 1
                 tr_el = etree.SubElement(traces_el, f"{_WS}trace")
-                tr_el.set("num-of-points", "200")
+                tr_el.set("num-of-points", str(max(20, min(int(region.samples or 200), 1000))))
                 tr_el.set("resultRef", tr_res_id)
+                st_d = region.plot_series_styles[tr_idx] if tr_idx < len(region.plot_series_styles or []) else {}
+                raw_col = str(st_d.get("color") or "").strip()
+                mcad_col = f"#FF{raw_col[1:].upper()}" if re.match(r"^#[0-9A-Fa-f]{6}$", raw_col) else "#FF00008B"
+                raw_dash = str(st_d.get("dash") or "").strip().lower()
+                mcad_dash = _dash_to_mcad.get(raw_dash, "Solid")
+                raw_w = st_d.get("width")
+                mcad_w = str(int(max(1, min(5, round(float(raw_w)))))) if isinstance(raw_w, (int, float)) else "1"
+                raw_mk = str(st_d.get("marker") or "none").strip().lower()
+                mcad_mk = raw_mk if raw_mk in ("none", "circle", "square", "triangle", "cross", "diamond") else "none"
                 ts_el = etree.SubElement(tr_el, f"{_WS}traceStyle")
-                ts_el.set("color", "#FF00008B")
-                ts_el.set("symbol", "none")
-                ts_el.set("line-weight", "1")
-                ts_el.set("line-style", "Solid")
+                ts_el.set("color", mcad_col)
+                ts_el.set("symbol", mcad_mk)
+                ts_el.set("line-weight", mcad_w)
+                ts_el.set("line-style", mcad_dash)
                 ts_el.text = "lines"
                 rd_tr = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
                 rd_tr.set("result-id", tr_res_id)
