@@ -3,48 +3,53 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[Pre-release v0.8.2](CHANGELOG.md#082---2026-12-30)
+[Pre-release v0.8.3](CHANGELOG.md#083---2026-12-30)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
-**OpenMath** is an open-source, Apache-2.0 engineering calculation notebook designed as a modern, 1-to-1 `.mcdx`-compatible alternative to **PTC Mathcad Prime**.
+**OpenMath** — открытая инженерная САПР-среда для живых 2D-расчетов (`Apache-2.0`), совместимая 1-в-1 с **PTC Mathcad Prime (`.mcdx`)** и **Mathcad 12–15 (`.xmcd`)**.
+Расчетные листы A4 с автоматическим контролем физических единиц (`Pint`, СИ / ГОСТ / USCS), символьной алгеброй (`SymPy`), Solve Blocks (`Find`/`Minimize`/`Maximize`/`Minerr`/`Odesolve`/`Pdesolve`), 2D/3D МКЭ, живыми таблицами `ExcelComponent`, интерактивными `Controls` (`Slider`/`Checkbox`/`ComboBox`/`Button`/`TextBox`), модулями `Image Processing`, `Wavelets/DSP` и `WASM UserEFI`, экспортом по **ГОСТ 2.104 PDF** и нативным **OMML DOCX** (`<m:oMath>`), криптозащитой областей (`AES-256-GCM`), Live Session API (`WS`/`SSE`) и **27 инструментами MCP** (`openmath-mcp`).
 
-Write live 2D mathematical formulas on multi-tab A4 calculation sheets with automatic physical unit checking, symbolic algebra & Laplace transforms, Solve Blocks (`Find`/`Minimize`/`Maximize`/`Odesolve`/`Pdesolve`), 2D/3D structural, modal, buckling, dynamic (Newmark-beta) & thermal FEM (`mesh2d`/`truss3d` SVG), control/LQR/Kalman/DSP, DoE/RSM/Sobol/Kriging, elastoplasticity/Hertz contact/1D transient PDEs, universal worksheet optimization (`openmath optimize`), 45 engineering standards & signal domains (235 canonical functions), live inline `ExcelComponent` (formula grid + `.xlsx`/`.mcdx`), interactive worksheet `Controls` (`Slider`/`Checkbox`/`ComboBox`/`Button`/`TextBox`), Image Processing & Wavelets/DSP, sandboxed WebAssembly `UserEFI` (C/Rust/WASM), Mathcad & Python program blocks, GOST 2.104 PDF (title page, TOC, `/Outlines`, merged batch albums, monochrome diff reports), Word 365-audited native OMML (`<m:oMath>`) DOCX, bidirectional Jupyter `.ipynb`, LaTeX/Markdown/HTML/Gallery/Excel/Python/MATLAB/BOM export, `.mcdx` / `.xmcd` (Mathcad 12–15) / `.sm` / `.m` / `.xlsx` / `.csv` / `.ipynb` import & parallel directory migration (`openmath convert-dir`), bidirectional CAD integration (KOMPAS-3D, FreeCAD + STEP AP214, watertight 3D STL including gears & vessels, layered 2D DXF R12 drawings, OpenSCAD, SolidWorks/Inventor/T-FLEX), automated Design Checks, Quality Audit (`openmath audit`), declarative CI test runner (`openmath test` + `openmath ci-init`), 250-case Analytical Verification Book (`openmath verify-benchmarks`), SHA-256 sign-off, AES-256-GCM Protect Area, Stateful Live Session API (WebSocket/SSE), Python SDK & plugins (`py.typed`), and a 27-tool Model Context Protocol (`openmath-mcp`) server.
+> **English summary:** **OpenMath** is an open-source (`Apache-2.0`) engineering calculation notebook designed as a native `.mcdx`/`.xmcd`-compatible alternative to **PTC Mathcad Prime**, featuring live Pint physical units, SymPy symbolics, Solve Blocks, 2D/3D FEM, inline `ExcelComponent`, interactive `Controls`, Image/Wavelets/DSP, sandboxed WASM `UserEFI`, GOST 2.104 PDF & Word 365-audited OMML DOCX, AES-256-GCM Protect Area, Live Session API, and a 27-tool MCP server.
 
 ---
 
-## Studio Interface
+## Витрина интерфейса / Studio UI v6 (`v0.8.3`)
 
-OpenMath Studio 0.8.2 (UI v6) keeps formulas, tables and charts on white A4 paper in both light and graphite workspaces. Select an operator in the math palette or hover over a Greek letter to see its keyboard shortcut.
+OpenMath Studio `0.8.3` (UI v6, Win11 Fluent / Mathcad Prime 10) сохраняет формулы, таблицы и графики на чистом белом листе A4 как в светлой, так и в графитовой теме `Dark Mica`.
 
-### Plate Deflection in the Graphite Workspace
+### Встроенный `ExcelComponent` и интерактивные `Controls`
 
-Open [the GOST beam and plate example](examples/gost_beam_and_3d_plate.omath.json) and go to page 2. Drag the surface to rotate it. Hover over a face to read the nearest sampled node. Select the chart to toggle the contour projection below the plate.
+Живые ползунки (`Slider`) и списки (`ComboBox`) пересчитывают лист `< 16 мс` и передают переменные с физическими единицами внутрь встроенной формульной таблицы `ExcelComponent` (`SUM`/`AVERAGE`/`MAX`/`IF`/`VLOOKUP`), возвращая итоговый результат обратно в расчетные формулы.
 
-![White A4 sheet in the dark workspace with a stiffness matrix, projected contours and a deflection scale in millimeters](docs/images/openmath-dark-shell.png)
+![OpenMath Studio v0.8.3 | Встроенный ExcelComponent и интерактивные Controls на листе A4](docs/images/openmath-excel-controls.png)
 
-### Beam Flexure, 2D Moment Diagram `M(x)` & GOST 2.104 Frame
+### Модули `Wavelets / DSP` и `Image Processing`
 
-The [reinforced concrete beam](examples/rc_beam_sp63_design.omath.json) shows the sampled maximum at midspan. Select the diagram to switch extrema labels on or off. The crosshair follows the plotted axis range, including any space beyond the data.
+Встроенная цифровая обработка сигналов и изображений (`butter`, `cheby`, `fir`, `iir`, `psd`, `dwt`/`idwt` `db2`/`db4`, `sobel`, `canny`, `fft2d`/`ifft2d`) с наглядными 2D-графиками и точностью восстановления `~1e-15`.
 
-![OpenMath Studio | Beam calculation with 2D bending moment diagram M(x) and GOST 2.104 stamp](docs/images/openmath-beam-gost.png)
+![OpenMath Studio v0.8.3 | Wavelets/DSP и Image Processing на листе A4](docs/images/openmath-dsp-image.png)
 
-### 2D Stiffness Matrix & 3D Plate Deflection Surface `w(x, y)`
+### Графитовая тема `Dark Mica` и 3D-поверхность прогиба пластины `w(x, y)`
 
-The surface uses a Viridis scale, directional shading and a fine mesh. The scale reports deflection in millimeters. Lighting affects the faces only.
+Откройте [пример подбора двутавра и 3D-изгиба пластины](examples/gost_beam_and_3d_plate.omath.json) (стр. 2): вращение 3D-поверхности мышью, цветовая шкала Viridis, проекция изолиний и белый лист A4 в темной теме `Dark Mica`.
 
-![OpenMath Studio | 2D cylindrical stiffness matrix and 3D plate deflection surface](docs/images/openmath-3d-surface-matrix.png)
+![OpenMath Studio v0.8.3 | Темная тема Dark Mica, матрица жесткости и 3D-поверхность w(x, y)](docs/images/openmath-dark-shell.png)
 
-### GOST Handbook, Calculation Areas and Symbolic Operators
+### Расчет ж/б балки (СП 63 / СП 20) и штамп ГОСТ 2.104 (Форма 2)
 
-Search for a section, fit, thread or material. Insert a single property or a set of formulas with units. Collapse an area to hide intermediate steps while keeping its results available. The print control is independent of the collapse state.
+Пример [расчета железобетонной балки](examples/rc_beam_sp63_design.omath.json) с автоматическим контролем полей и переносом блоков без наезда на рамку и основную надпись ГОСТ 2.104.
 
-![GOST handbook and collapsible steel properties](docs/images/openmath-gost-area-symbolic.png)
+![OpenMath Studio v0.8.3 | Расчет ж/б балки СП 63 и штамп ГОСТ 2.104](docs/images/openmath-beam-gost.png)
 
-### Formula Dependency Graph & Built-in Engineering Examples Gallery
+### Справочник ГОСТ, 3D-поверхность, области, граф зависимостей и галерея
 
-| Interactive Formula Dependency Graph | Built-in Engineering Templates Gallery |
+| 3D-поверхность и матрица жесткости | Справочник ГОСТ и сворачиваемые области |
 | --- | --- |
-| ![Formula Dependency Graph](docs/images/openmath-dependency-graph.png) | ![Engineering Examples Gallery](docs/images/openmath-examples-gallery.png) |
+| ![3D-поверхность и матрица](docs/images/openmath-3d-surface-matrix.png) | ![Справочник ГОСТ и области](docs/images/openmath-gost-area-symbolic.png) |
+
+| Интерактивный граф зависимостей | Галерея 40 встроенных примеров |
+| --- | --- |
+| ![Граф зависимостей](docs/images/openmath-dependency-graph.png) | ![Галерея примеров](docs/images/openmath-examples-gallery.png) |
 
 ---
 
@@ -54,13 +59,13 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 
 | Benchmark | Result |
 | --- | --- |
+| **Live PTC Mathcad Prime 10.0.0.0 Oracle (`600` Real Worksheets)** | **600/600 (100.00%)** opened, **568** verified `result.xml` archives, **4 407/4 425 (99.59%)** deterministic formulas match **`<= 1e-6`** (`EX40 40/40`, `VB250 250/250`) |
+| **Real-World Corpus (`3 102` Cached `.mcdx` + `.xmcd`, `67 002` Formulas)** | **0 timeouts**, **3 101/3 102 readable**, **1 897 exact-100% files**, **96.00%** raw clean (`45 101/46 980`; **96.63%** `PRIOR_1923`, **97.39%** `NIGHT_NEW` computable, **98.18%** `xmcd_260`, **97.50%** `xmcd_853` & `BLIND_WEB_179`, **95.25%** `BLIND_105`) |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
-| **External Corpus `MCDX-351` — Open Train (246 `.mcdx`)** | **93.86%** (`3254/3467`) self-contained excl. PRNG (**96.30%** excl. 27 `Pending`-cache templates; **117 exact 100%**, **0 timeouts**, **57 s**) |
-| **External Corpus `MCDX-351` — Blind Validation (105 `.mcdx`)** | **94.59%** self-contained excl. PRNG (**105/105 readable**, **58 exact 100%**, **0 timeouts**) |
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
-| **Analytical Verification Book (`openmath verify-benchmarks`)** | **250/250** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.03%`**) |
-| **Official Engineering Suite (38 `.omath.json`)** | **38/38** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **747+ `pytest`** unit/integration/contract tests + **48+ Playwright E2E** live-browser scenarios |
+| **Analytical Verification Book (`openmath verify-benchmarks`)** | **250/250** classical engineering benchmarks PASS through the live Pint engine (**max relative error `0.0252%`**) |
+| **Official Engineering Suite (40 `.omath.json`)** | **40/40** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
+| **Automated Test Suites** | **824+ `pytest`** unit/integration/contract tests + **64+ Playwright E2E** live-browser scenarios |
 | **Stress & Scale (`tools/stress_benchmark.py`)** | **1000 Pint formulas in 1.38 s** (`5.47 MB` RAM), **50 concurrent `/api/evaluate` requests** `p50=115 ms` / `p95=221 ms` (**0 errors**), PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**, **0% GPL/AGPL/LGPL/SSPL** runtime dependencies (enforced by `tests/test_licenses_and_hygiene.py`) |
 
@@ -98,7 +103,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 - **[Known Limits & Corpus Notes](docs/KNOWN_LIMITS.md)** — documented boundaries and `MCDX-351` parity history.
 - **[Official `.omath.json` JSON Schema](schemas/omath.schema.json)** — Draft 2020-12 schema generated from `Worksheet.model_json_schema()`.
 - **[Roadmap](docs/ROADMAP.md)** — pre-1.0 development roadmap and engineering milestones.
-- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.0` -> `v0.7.1` -> `v0.7.2`).
+- **[Changelog](CHANGELOG.md)** — pre-1.0 release history (`v0.6.0` -> `v0.7.x` -> `v0.8.0` -> `v0.8.1` -> `v0.8.2` -> `v0.8.3`).
 
 ---
 

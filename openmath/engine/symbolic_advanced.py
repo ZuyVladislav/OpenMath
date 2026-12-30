@@ -64,6 +64,7 @@ def _sym_parse(expr: Any, extra_locals: dict[str, Any] | None = None) -> sp.Expr
     loc: dict[str, Any] = {
         "pi": sp.pi,
         "e": sp.E,
+        "e_const": sp.E,
         "E": sp.E,
         "sin": sp.sin,
         "cos": sp.cos,

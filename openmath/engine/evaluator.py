@@ -2407,6 +2407,7 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
     local_ns = {
         "pi": sp.pi,
         "e": sp.E,
+        "e_const": sp.E,
         "inf": sp.oo,
         "oo": sp.oo,
         "Q": sp.Symbol("Q"),
