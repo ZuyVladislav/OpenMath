@@ -55,14 +55,15 @@ def _sort_regions(regions: list[Region]) -> list[Region]:
 
 
 def _region_signature(r: Region) -> tuple[Any, ...]:
+    expr = r.expression or ""
     return (
         r.id,
         r.kind,
         r.page,
-        round(r.x, 2),
-        round(r.y, 4),
-        r.expression or "",
-        r.latex or "",
+        r.x,
+        r.y,
+        expr,
+        "" if expr else (r.latex or ""),
         r.result_unit or "",
         r.operator or "",
         r.text or "",
@@ -114,11 +115,16 @@ class IncrementalEvaluator:
 
     def __init__(self) -> None:
         self._order_ids: list[str] = []
+        self._order_pos: dict[str, int] = {}
+        self._input_ids: list[str] = []
+        self._prev_input_regions: list[Region] = []
+        self._order_to_input_idx: list[int] = []
         self._signatures: dict[str, tuple[Any, ...]] = {}
         self._env_after: dict[str, dict[str, Any]] = {}
         self._env_base: dict[str, Any] = {}
         self._defined_vars: set[str] = set()
         self._results: dict[str, EvalResult] = {}
+        self._cached_regions: dict[str, Region] = {}
         self._region_defines: dict[str, set[str]] = {}
         self._region_refs: dict[str, set[str]] = {}
         self._region_simple: dict[str, bool] = {}
@@ -130,6 +136,7 @@ class IncrementalEvaluator:
 
     def _rebuild_graph(self, ordered: list[Region]) -> None:
         self._order_ids = [r.id for r in ordered]
+        self._order_pos = {rid: idx for idx, rid in enumerate(self._order_ids)}
         self._region_defines.clear()
         self._region_refs.clear()
         self._region_simple.clear()
@@ -157,33 +164,44 @@ class IncrementalEvaluator:
         can_cache_fast = all(r.kind in ("math", "text", "area") and (r.kind != "math" or self._region_simple[r.id]) for r in ordered)
 
         if can_cache_fast:
-            ws_out = copy.deepcopy(ws)
+            ws_out = copy.copy(ws)
+            ws_out.regions = [r.model_copy(deep=False) for r in ws.regions]
             ordered_out = _sort_regions(ws_out.regions)
             env = _make_base_env(origin=origin)
             defined_vars: set[str] = set()
             self._env_base = dict(env)
             self._region_values.clear()
             self._results.clear()
+            self._cached_regions.clear()
             self._signatures.clear()
 
             for region in ordered_out:
-                self._signatures[region.id] = _region_signature(region)
                 if region.kind == "text":
                     region.result = EvalResult(ok=True, display_value=region.text)
-                    self._results[region.id] = region.result.model_copy(deep=True)
+                    self._signatures[region.id] = _region_signature(region)
+                    self._results[region.id] = region.result
+                    self._cached_regions[region.id] = region
                     self._region_values[region.id] = {}
                     continue
                 if region.kind == "area":
                     region.result = EvalResult(ok=True, display_value=region.area_title or "Area")
-                    self._results[region.id] = region.result.model_copy(deep=True)
+                    self._signatures[region.id] = _region_signature(region)
+                    self._results[region.id] = region.result
+                    self._cached_regions[region.id] = region
                     self._region_values[region.id] = {}
                     continue
                 self._eval_simple_math(region, env, defined_vars, precision, si_base_default, unit_system)
-                self._results[region.id] = region.result.model_copy(deep=True) if region.result else EvalResult(ok=True)
+                self._signatures[region.id] = _region_signature(region)
+                self._results[region.id] = region.result if region.result else EvalResult(ok=True)
+                self._cached_regions[region.id] = region
                 self._region_values[region.id] = {k: env[k] for k in self._region_defines[region.id] if k in env}
 
             self._defined_vars = set(defined_vars)
             self._env_after = env
+            self._input_ids = [r.id for r in ws.regions]
+            self._prev_input_regions = list(ws.regions)
+            in_pos = {r.id: idx for idx, r in enumerate(ws.regions)}
+            self._order_to_input_idx = [in_pos[rid] for rid in self._order_ids]
             self._ws_meta_sig = (precision, origin, si_base_default, unit_system)
             self.last_stats = {
                 "mode": "full",
@@ -198,7 +216,8 @@ class IncrementalEvaluator:
         ws_out = evaluate_worksheet(ws)
         ordered_out = _sort_regions(ws_out.regions)
         self._signatures = {r.id: _region_signature(r) for r in ordered_out}
-        self._results = {r.id: (r.result.model_copy(deep=True) if r.result else EvalResult(ok=True)) for r in ordered_out}
+        self._results = {r.id: (r.result if r.result else EvalResult(ok=True)) for r in ordered_out}
+        self._cached_regions = {r.id: r for r in ordered_out}
         self._ws_meta_sig = None  # force full path next time
         self.last_stats = {
             "mode": "full_fallback",
@@ -268,60 +287,106 @@ class IncrementalEvaluator:
     def evaluate(self, ws: Worksheet) -> Worksheet:
         """Evaluate `ws`, using incremental dirty-subgraph recomputation when possible."""
         t0 = time.perf_counter()
-        ordered = _sort_regions(ws.regions)
+        ordered: list[Region] | None = None
         precision = ws.page_settings.precision or 4
         origin = int(ws.page_settings.origin or 0)
         si_base_default = (ws.metadata or {}).get("source_format") == "mcdx"
         unit_system = str((ws.metadata or {}).get("unit_system") or "si").lower()
         meta_sig = (precision, origin, si_base_default, unit_system)
 
-        new_order_ids = [r.id for r in ordered]
-        if self._ws_meta_sig != meta_sig or new_order_ids != self._order_ids:
-            self._rebuild_graph(ordered)
-            return self._full_evaluate(ws, ordered, t0)
+        # Fast-path: check if input list has identical layout & detect changed regions without O(N log N) re-sort
+        regs_in = ws.regions
+        n_in = len(regs_in)
+        fast_changed_ids: list[str] | None = None
+        region_by_id: dict[str, Region] = {}
+        if (
+            self._ws_meta_sig == meta_sig
+            and n_in == len(self._input_ids)
+            and n_in == len(self._prev_input_regions)
+        ):
+            changed_fast: list[str] = []
+            layout_ok = True
+            prev_regs = self._prev_input_regions
+            sigs_map = self._signatures
+            in_ids = self._input_ids
+            for idx_i in range(n_in):
+                r_cur = regs_in[idx_i]
+                if r_cur is prev_regs[idx_i]:
+                    continue
+                if r_cur.id != in_ids[idx_i]:
+                    layout_ok = False
+                    break
+                prev_sig = sigs_map.get(r_cur.id)
+                cur_sig = _region_signature(r_cur)
+                if prev_sig != cur_sig:
+                    if prev_sig is None or prev_sig[2:5] != cur_sig[2:5]:
+                        # page/x/y changed -> may affect Mathcad evaluation order
+                        layout_ok = False
+                        break
+                    changed_fast.append(r_cur.id)
+                    region_by_id[r_cur.id] = r_cur
+            if layout_ok:
+                fast_changed_ids = changed_fast
 
-        # Detect changed regions by signature
-        changed_ids: list[str] = []
-        region_by_id = {r.id: r for r in ordered}
-        for r in ordered:
-            sig = _region_signature(r)
-            if self._signatures.get(r.id) != sig:
-                changed_ids.append(r.id)
+        if fast_changed_ids is not None:
+            changed_ids = fast_changed_ids
+            if not changed_ids:
+                ws_out = copy.copy(ws)
+                cached_map = self._cached_regions
+                ws_out.regions = [cached_map[rid] for rid in self._input_ids]
+                self.last_stats = {
+                    "mode": "cache_hit",
+                    "evaluated_count": 0,
+                    "skipped_count": n_in,
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
+                    "dirty_ids": [],
+                }
+                return ws_out
+            ordered = None  # not needed unless fallback triggered
+        else:
+            ordered = _sort_regions(regs_in)
+            new_order_ids = [r.id for r in ordered]
+            if self._ws_meta_sig != meta_sig or new_order_ids != self._order_ids:
+                self._rebuild_graph(ordered)
+                return self._full_evaluate(ws, ordered, t0)
 
-        if not changed_ids:
-            # Zero changes — pure cache hit
-            ws_out = copy.copy(ws)
-            ws_out.regions = [
-                r.model_copy(update={"result": self._results[r.id].model_copy(deep=True)})
-                for r in ws.regions
-            ]
-            self.last_stats = {
-                "mode": "cache_hit",
-                "evaluated_count": 0,
-                "skipped_count": len(ordered),
-                "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
-                "dirty_ids": [],
-            }
-            return ws_out
+            changed_ids = []
+            region_by_id = {r.id: r for r in ordered}
+            for r in ordered:
+                sig = _region_signature(r)
+                if self._signatures.get(r.id) != sig:
+                    changed_ids.append(r.id)
+
+            if not changed_ids:
+                ws_out = copy.copy(ws)
+                cached_map = self._cached_regions
+                ws_out.regions = [cached_map[r.id] for r in regs_in]
+                self._prev_input_regions = list(regs_in)
+                self.last_stats = {
+                    "mode": "cache_hit",
+                    "evaluated_count": 0,
+                    "skipped_count": len(ordered),
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
+                    "dirty_ids": [],
+                }
+                return ws_out
 
         # Ensure changed regions are still simple scalar math/text/area; otherwise rebuild
         for cid in changed_ids:
             r = region_by_id[cid]
             if r.kind not in ("math", "text", "area"):
+                ordered = ordered if ordered is not None else _sort_regions(regs_in)
                 self._rebuild_graph(ordered)
                 return self._full_evaluate(ws, ordered, t0)
             if r.kind == "math":
                 new_defs, new_refs, new_simple = _analyze_math_region(r)
-                if not new_simple or new_defs != self._region_defines.get(cid):
-                    self._rebuild_graph(ordered)
-                    return self._full_evaluate(ws, ordered, t0)
-                if new_refs != self._region_refs.get(cid):
-                    # Dependencies changed; rebuild graph & run full once
+                if not new_simple or new_defs != self._region_defines.get(cid) or new_refs != self._region_refs.get(cid):
+                    ordered = ordered if ordered is not None else _sort_regions(regs_in)
                     self._rebuild_graph(ordered)
                     return self._full_evaluate(ws, ordered, t0)
 
         # Compute transitive closure of downstream dirty regions in document order
-        order_pos = {rid: idx for idx, rid in enumerate(self._order_ids)}
+        order_pos = self._order_pos
         dirty_set: set[str] = set(changed_ids)
         queue: deque[str] = deque(changed_ids)
         while queue:
@@ -335,14 +400,15 @@ class IncrementalEvaluator:
 
         dirty_ordered = sorted(dirty_set, key=lambda rid: order_pos[rid])
 
-        # Re-evaluate only dirty regions on top of cached environment snapshot
-        env = dict(self._env_after)
-        defined_vars = set(self._defined_vars)
+        # Re-evaluate only dirty regions directly on cached environment snapshot
+        env = self._env_after
+        defined_vars = self._defined_vars
         updated_regions: dict[str, Region] = {}
+        cached_map = self._cached_regions
 
         for rid in dirty_ordered:
-            r_copy = region_by_id[rid].model_copy(deep=True)
-            self._signatures[rid] = _region_signature(r_copy)
+            src_reg = region_by_id.get(rid) or cached_map[rid]
+            r_copy = src_reg.model_copy(deep=False)
             if r_copy.kind == "text":
                 r_copy.result = EvalResult(ok=True, display_value=r_copy.text)
             elif r_copy.kind == "area":
@@ -350,23 +416,21 @@ class IncrementalEvaluator:
             else:
                 self._eval_simple_math(r_copy, env, defined_vars, precision, si_base_default, unit_system)
                 self._region_values[rid] = {k: env[k] for k in self._region_defines[rid] if k in env}
-            self._results[rid] = r_copy.result.model_copy(deep=True) if r_copy.result else EvalResult(ok=True)
+            self._signatures[rid] = _region_signature(r_copy)
+            self._results[rid] = r_copy.result if r_copy.result else EvalResult(ok=True)
+            cached_map[rid] = r_copy
             updated_regions[rid] = r_copy
 
-        self._env_after = env
-        self._defined_vars = defined_vars
-
+        self._prev_input_regions = list(regs_in)
         ws_out = copy.copy(ws)
         ws_out.regions = [
-            updated_regions[r.id]
-            if r.id in updated_regions
-            else r.model_copy(update={"result": self._results[r.id].model_copy(deep=True)})
-            for r in ws.regions
+            updated_regions[rid] if rid in updated_regions else cached_map[rid]
+            for rid in self._input_ids
         ]
         self.last_stats = {
             "mode": "incremental",
             "evaluated_count": len(dirty_ordered),
-            "skipped_count": len(ordered) - len(dirty_ordered),
+            "skipped_count": n_in - len(dirty_ordered),
             "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
             "dirty_ids": dirty_ordered,
         }

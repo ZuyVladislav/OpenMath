@@ -26,6 +26,8 @@ from typing import Any
 import numpy as np
 import pint
 from scipy import linalg as sp_linalg
+from scipy import sparse as sp_sparse
+from scipy.sparse import linalg as sp_spla
 
 from openmath.engine.fem_structural import _as_int, _as_si, _extract_rows
 from openmath.units import get_ureg
@@ -161,7 +163,9 @@ def _make_frame_modal_builtins(origin: int = 0) -> dict[str, Any]:
         i_def_si = _as_si(I_default, "m**4") if I_default is not None else None
 
         n_dof = 3 * n_nodes
-        K = np.zeros((n_dof, n_dof), dtype=float)
+        rows_k = np.empty((n_elems, 36), dtype=np.int32)
+        cols_k = np.empty((n_elems, 36), dtype=np.int32)
+        vals_k = np.empty((n_elems, 36), dtype=float)
         elem_data: list[tuple[int, int, np.ndarray, np.ndarray]] = []
 
         for e_idx, row in enumerate(elem_rows):
@@ -217,11 +221,16 @@ def _make_frame_modal_builtins(origin: int = 0) -> dict[str, Any]:
                 dtype=float,
             )
             k_glob = T.T @ k_loc @ T
-            dofs = [3 * ni, 3 * ni + 1, 3 * ni + 2, 3 * nj, 3 * nj + 1, 3 * nj + 2]
-            for a_i, da in enumerate(dofs):
-                for b_i, db in enumerate(dofs):
-                    K[da, db] += k_glob[a_i, b_i]
+            dofs_arr = np.array([3 * ni, 3 * ni + 1, 3 * ni + 2, 3 * nj, 3 * nj + 1, 3 * nj + 2], dtype=np.int32)
+            rows_k[e_idx] = np.repeat(dofs_arr, 6)
+            cols_k[e_idx] = np.tile(dofs_arr, 6)
+            vals_k[e_idx] = k_glob.ravel()
             elem_data.append((ni, nj, k_loc, T))
+
+        K_sparse = sp_sparse.coo_matrix(
+            (vals_k.ravel(), (rows_k.ravel(), cols_k.ravel())),
+            shape=(n_dof, n_dof),
+        ).tocsc()
 
         # Parse supports
         fixed_dofs_set: set[int] = set()
@@ -276,21 +285,24 @@ def _make_frame_modal_builtins(origin: int = 0) -> dict[str, Any]:
         if not free_dofs:
             u = np.zeros(n_dof, dtype=float)
         else:
-            K_ff = K[np.ix_(free_dofs, free_dofs)]
-            cond_num = float(np.linalg.cond(K_ff))
-            if not math.isfinite(cond_num) or cond_num > 1e14:
-                raise ValueError(
-                    f"Frame mechanism detected: reduced stiffness matrix is singular/unstable (cond={cond_num:.2e})."
-                )
+            K_ff = K_sparse[free_dofs, :][:, free_dofs].tocsc()
+            if len(free_dofs) <= 120:
+                cond_num = float(np.linalg.cond(K_ff.toarray()))
+                if not math.isfinite(cond_num) or cond_num > 1e14:
+                    raise ValueError(
+                        f"Frame mechanism detected: reduced stiffness matrix is singular/unstable (cond={cond_num:.2e})."
+                    )
             try:
-                u_f = sp_linalg.solve(K_ff, F[free_dofs], assume_a="sym")
-            except sp_linalg.LinAlgError as exc:
+                u_f = sp_spla.spsolve(K_ff, F[free_dofs])
+            except Exception as exc:
                 raise ValueError(f"Frame stiffness matrix is singular: {exc}") from exc
+            if not np.all(np.isfinite(u_f)):
+                raise ValueError("Frame mechanism detected: reduced stiffness matrix is singular/unstable.")
             u = np.zeros(n_dof, dtype=float)
             u[free_dofs] = u_f
 
         # Reactions R = K*u - F (non-zero only at constrained DOFs)
-        R = K @ u - F
+        R = K_sparse @ u - F
         R[free_dofs] = 0.0
 
         # Member internal forces [N (tension > 0), Q_i, M_i, Q_j, M_j] in SI (N, N*m)
