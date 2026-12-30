@@ -336,7 +336,13 @@ export const CalculatorFormModal: React.FC<CalculatorFormModalProps> = ({
                 </div>
                 <div
                   className="om-calc-svg-box"
-                  dangerouslySetInnerHTML={{ __html: firstPlot.result.plot_svg }}
+                  dangerouslySetInnerHTML={{
+                    __html: firstPlot.result.plot_svg
+                      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+                      .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
+                      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+                      .replace(/javascript\s*:/gi, ""),
+                  }}
                 />
               </div>
             )}

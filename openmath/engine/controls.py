@@ -17,6 +17,8 @@ from openmath.models import Region
 from openmath.units import format_unit_short, make_quantity
 
 _MAX_AST_NODES = 256
+_MAX_SEQ_LEN = 4096
+_MAX_INT_BITS = 4096
 _IDENT_RE = re.compile(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$")
 
 _SAFE_FUNCS: dict[str, Any] = {
@@ -52,6 +54,35 @@ class ControlSandboxError(ValueError):
     """Raised when a control script violates sandbox safety constraints."""
 
 
+def _safe_add(lv: Any, rv: Any) -> Any:
+    if isinstance(lv, (str, list, tuple)) and isinstance(rv, (str, list, tuple)):
+        if len(lv) + len(rv) > _MAX_SEQ_LEN:
+            raise ControlSandboxError(f"Sequence/string length limit exceeded (<= {_MAX_SEQ_LEN}).")
+    return lv + rv
+
+
+def _safe_mul(lv: Any, rv: Any) -> Any:
+    if isinstance(lv, (str, list, tuple)) and isinstance(rv, int) and not isinstance(rv, bool):
+        if rv > 0 and len(lv) * rv > _MAX_SEQ_LEN:
+            raise ControlSandboxError(f"Sequence/string repetition limit exceeded (<= {_MAX_SEQ_LEN}).")
+    elif isinstance(rv, (str, list, tuple)) and isinstance(lv, int) and not isinstance(lv, bool):
+        if lv > 0 and len(rv) * lv > _MAX_SEQ_LEN:
+            raise ControlSandboxError(f"Sequence/string repetition limit exceeded (<= {_MAX_SEQ_LEN}).")
+    elif isinstance(lv, int) and isinstance(rv, int) and not isinstance(lv, bool) and not isinstance(rv, bool):
+        if lv.bit_length() + rv.bit_length() > _MAX_INT_BITS:
+            raise ControlSandboxError("Integer magnitude limit exceeded in control sandbox.")
+    return lv * rv
+
+
+def _safe_pow(lv: Any, rv: Any) -> Any:
+    if isinstance(rv, (int, float)) and abs(rv) > 1000:
+        raise ControlSandboxError("Exponent magnitude limit exceeded (|p| <= 1000).")
+    if isinstance(lv, int) and isinstance(rv, int) and not isinstance(lv, bool) and not isinstance(rv, bool) and rv > 0:
+        if max(1, lv.bit_length()) * rv > _MAX_INT_BITS:
+            raise ControlSandboxError("Integer power result size limit exceeded in control sandbox.")
+    return lv ** rv
+
+
 def _eval_expr_node(node: ast.AST, ns: dict[str, Any]) -> Any:
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float, str, bool)) or node.value is None:
@@ -78,11 +109,11 @@ def _eval_expr_node(node: ast.AST, ns: dict[str, Any]) -> Any:
         lv = _eval_expr_node(node.left, ns)
         rv = _eval_expr_node(node.right, ns)
         if isinstance(node.op, ast.Add):
-            return lv + rv
+            return _safe_add(lv, rv)
         if isinstance(node.op, ast.Sub):
             return lv - rv
         if isinstance(node.op, ast.Mult):
-            return lv * rv
+            return _safe_mul(lv, rv)
         if isinstance(node.op, ast.Div):
             return lv / rv
         if isinstance(node.op, ast.FloorDiv):
@@ -90,9 +121,7 @@ def _eval_expr_node(node: ast.AST, ns: dict[str, Any]) -> Any:
         if isinstance(node.op, ast.Mod):
             return lv % rv
         if isinstance(node.op, ast.Pow):
-            if isinstance(rv, (int, float)) and abs(rv) > 1000:
-                raise ControlSandboxError("Exponent magnitude limit exceeded (|p| <= 1000).")
-            return lv ** rv
+            return _safe_pow(lv, rv)
         raise ControlSandboxError(f"Unsupported binary operator: {type(node.op).__name__}")
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
@@ -177,11 +206,11 @@ def _exec_stmt_list(stmts: list[ast.stmt], ns: dict[str, Any]) -> None:
             cur = ns[tname]
             rhs = _eval_expr_node(stmt.value, ns)
             if isinstance(stmt.op, ast.Add):
-                ns[tname] = cur + rhs
+                ns[tname] = _safe_add(cur, rhs)
             elif isinstance(stmt.op, ast.Sub):
                 ns[tname] = cur - rhs
             elif isinstance(stmt.op, ast.Mult):
-                ns[tname] = cur * rhs
+                ns[tname] = _safe_mul(cur, rhs)
             elif isinstance(stmt.op, ast.Div):
                 ns[tname] = cur / rhs
             elif isinstance(stmt.op, ast.Mod):
@@ -319,8 +348,9 @@ def trigger_control(
 def resolve_control_binding(region: Region) -> tuple[str, Any, str, str]:
     """Return `(var_name, bound_value, display_value, display_unit)` for evaluating a control region."""
     var_name = (region.control_var or "").strip()
-    if var_name and not _IDENT_RE.match(var_name):
-        raise ValueError(f"Invalid control variable name '{var_name}'.")
+    if var_name:
+        if var_name.startswith("_") or not _IDENT_RE.match(var_name):
+            raise ControlSandboxError(f"Invalid or private control variable name '{var_name}'.")
 
     ctype = region.control_type or "slider"
     raw = region.control_value

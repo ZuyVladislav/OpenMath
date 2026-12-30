@@ -9,6 +9,7 @@ import itertools
 import logging
 import math
 import pathlib
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -21,6 +22,26 @@ from openmath.units import format_unit_short, get_ureg, parse_unit
 _logger = logging.getLogger(__name__)
 
 _SUPERSCRIPT_MAP = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+_SAFE_SVG_COLOR_RE = re.compile(
+    r"^(?:#[0-9A-Fa-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|[A-Za-z]{2,24})$"
+)
+_SAFE_SVG_DASH_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?(?:\s*,\s*[0-9]+(?:\.[0-9]+)?)*$")
+
+
+def _sanitize_svg_color(raw: Any, default: str) -> str:
+    s = str(raw or "").strip()
+    if s and _SAFE_SVG_COLOR_RE.match(s):
+        return s
+    return default
+
+
+def _sanitize_svg_dash(raw: Any, default: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if _SAFE_SVG_DASH_RE.match(s):
+        return s
+    return default
 
 
 def _fmt_decade_unicode(exp: int) -> str:
@@ -324,7 +345,7 @@ def build_plot_svg(
         if raw_dash is None:
             return default_dash
         ds = str(raw_dash).strip().lower()
-        if ds in ("solid", "none"):
+        if ds in ("solid", "none", ""):
             return ""
         if ds == "dashed":
             return "6,3"
@@ -332,13 +353,13 @@ def build_plot_svg(
             return "2,2"
         if ds == "dashdot":
             return "8,3,2,3"
-        return str(raw_dash).strip()
+        return _sanitize_svg_dash(raw_dash, default_dash)
 
     def _resolve_style(s_obj: dict[str, Any], idx_i: int, *, secondary: bool = False) -> tuple[str, str, float, str]:
         st = s_obj.get("style") if isinstance(s_obj.get("style"), dict) else {}
         def_col = sec_colors[idx_i % len(sec_colors)] if secondary else colors[idx_i % len(colors)]
         def_dash = "6,3" if secondary else dash_patterns[idx_i % len(dash_patterns)]
-        col_v = str(st.get("color") or s_obj.get("color") or def_col).strip() or def_col
+        col_v = _sanitize_svg_color(st.get("color") or s_obj.get("color"), def_col)
         dash_v = _resolve_dash(st.get("dash") if "dash" in st else s_obj.get("dash"), def_dash)
         raw_w = st.get("width") if "width" in st else s_obj.get("width")
         try:
@@ -1498,7 +1519,7 @@ def build_boxplot_svg(
 
     for i_g, g in enumerate(valid_g):
         cx = pad_l + (i_g + 0.5) * slot_w
-        col = str(g.get("color") or box_colors[i_g % len(box_colors)])
+        col = _sanitize_svg_color(g.get("color"), box_colors[i_g % len(box_colors)])
         y_q1 = sy(float(g["q1"]))
         y_q3 = sy(float(g["q3"]))
         y_med = sy(float(g["median"]))

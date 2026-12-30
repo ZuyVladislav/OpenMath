@@ -23,6 +23,7 @@ from scipy import signal as sp_signal
 from openmath.engine.excel_io import resolve_sandboxed_io_path
 
 ALLOWED_IMAGE_EXTENSIONS = frozenset({".bmp", ".png", ".ppm", ".pgm"})
+_MAX_IMAGE_PIXELS = 16_777_216  # 4096 x 4096 safety cap against decompression bombs
 
 
 def _as_2d_float(img: Any, name: str = "img") -> np.ndarray:
@@ -143,17 +144,21 @@ def _decode_bmp(data: bytes) -> tuple[np.ndarray, bool]:
         raise ValueError(f"Invalid BMP dimensions: {w}x{raw_h}")
     top_down = raw_h < 0
     h = abs(raw_h)
+    if w > 16384 or h > 16384 or w * h > _MAX_IMAGE_PIXELS:
+        raise ValueError(f"BMP dimensions {w}x{h} exceed safety cap ({_MAX_IMAGE_PIXELS} pixels)")
 
     if bpp == 8:
         palette_offset = 14 + dib_size
         palette_count = max(0, (pixel_offset - palette_offset) // 4)
         palette_rgb = None
-        if palette_count >= 256:
+        if palette_count >= 256 and palette_offset + 256 * 4 <= len(data):
             pal = np.frombuffer(data, dtype=np.uint8, count=256 * 4, offset=palette_offset).reshape(256, 4)
             # Check if palette is grayscale (B == G == R)
             if not (np.array_equal(pal[:, 0], pal[:, 1]) and np.array_equal(pal[:, 1], pal[:, 2])):
                 palette_rgb = pal[:, [2, 1, 0]]
         row_stride = (w + 3) & ~3
+        if pixel_offset + (h - 1) * row_stride + w > len(data):
+            raise ValueError("Truncated 8-bit BMP pixel buffer")
         rows = np.empty((h, w), dtype=np.uint8)
         for r in range(h):
             src_pos = pixel_offset + r * row_stride
@@ -166,6 +171,8 @@ def _decode_bmp(data: bytes) -> tuple[np.ndarray, bool]:
     if bpp in (24, 32):
         ch = bpp // 8
         row_stride = (w * ch + 3) & ~3
+        if pixel_offset + (h - 1) * row_stride + w * ch > len(data):
+            raise ValueError("Truncated 24/32-bit BMP pixel buffer")
         rgb = np.empty((h, w, 3), dtype=np.uint8)
         for r in range(h):
             src_pos = pixel_offset + r * row_stride
@@ -240,9 +247,17 @@ def _decode_png(data: bytes) -> tuple[np.ndarray, bool]:
     bpp_map = {0: 1, 2: 3, 6: 4}
     if color_type not in bpp_map:
         raise ValueError(f"Unsupported PNG color type: {color_type}")
+    if width <= 0 or height <= 0 or width > 16384 or height > 16384 or width * height > _MAX_IMAGE_PIXELS:
+        raise ValueError(f"Invalid or excessive PNG dimensions: {width}x{height}")
     bpp = bpp_map[color_type]
-    raw = zlib.decompress(b"".join(idat_parts))
     stride = width * bpp
+    expected_raw = height * (stride + 1)
+    dobj = zlib.decompressobj()
+    raw = dobj.decompress(b"".join(idat_parts), max_length=expected_raw + 64)
+    if dobj.unconsumed_tail:
+        raise ValueError("PNG compressed stream exceeds declared image dimensions")
+    if len(raw) < expected_raw:
+        raise ValueError("Truncated PNG image stream")
     recon = np.zeros((height, stride), dtype=np.uint8)
     idx = 0
     for r in range(height):
@@ -305,14 +320,20 @@ def _decode_pnm(data: bytes) -> tuple[np.ndarray, bool]:
         raise ValueError("Invalid PNM header")
     magic, w_b, h_b, maxval_b = tokens
     w, h, maxval = int(w_b), int(h_b), int(maxval_b)
+    if w <= 0 or h <= 0 or w > 16384 or h > 16384 or w * h > _MAX_IMAGE_PIXELS:
+        raise ValueError(f"Invalid or excessive PNM dimensions: {w}x{h}")
     if maxval != 255:
         raise ValueError(f"Unsupported PNM maxval: {maxval}")
     # Skip single whitespace byte after maxval
     idx += 1
     if magic == b"P5":
+        if idx + h * w > len(data):
+            raise ValueError("Truncated PGM pixel buffer")
         arr = np.frombuffer(data, dtype=np.uint8, count=h * w, offset=idx).reshape(h, w).copy()
         return arr, False
     if magic == b"P6":
+        if idx + h * w * 3 > len(data):
+            raise ValueError("Truncated PPM pixel buffer")
         arr = np.frombuffer(data, dtype=np.uint8, count=h * w * 3, offset=idx).reshape(h, w, 3).copy()
         return arr, True
     raise ValueError(f"Unsupported PNM magic: {magic!r}")

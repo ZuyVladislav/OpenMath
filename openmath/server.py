@@ -221,16 +221,18 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
+    def _effective_sandbox_root() -> pathlib.Path:
+        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+        return (data_root or (pathlib.Path(env_root) if env_root else pathlib.Path.cwd())).resolve()
+
     @app.middleware("http")
     async def _excel_io_sandbox_middleware(request: Request, call_next: Any) -> Response:
-        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
-        effective_root = data_root or (pathlib.Path(env_root) if env_root else pathlib.Path.cwd())
-        with excel_sandbox_context(effective_root):
+        with excel_sandbox_context(_effective_sandbox_root()):
             return await call_next(request)
 
     @app.get("/api/health")
@@ -839,11 +841,28 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
 
     @app.post("/api/test/run", response_model=SheetTestSuiteReport)
     def api_test_run(req: SheetTestRunRequest) -> SheetTestSuiteReport:
+        allowed_roots = [EXAMPLES_DIR.resolve(), _effective_sandbox_root()]
+
+        def _ensure_within_roots(raw_p: str, base_dir: pathlib.Path) -> pathlib.Path:
+            norm = raw_p.replace("\\", "/")
+            if ".." in pathlib.PurePosixPath(norm).parts:
+                raise HTTPException(status_code=403, detail=f"Access denied: path traversal in '{raw_p}'")
+            cand = pathlib.Path(norm)
+            resolved = cand.resolve() if cand.is_absolute() else (base_dir / cand).resolve()
+            if not any(resolved.is_relative_to(r) for r in allowed_roots):
+                raise HTTPException(status_code=403, detail=f"Access denied: path '{raw_p}' outside allowed roots")
+            return resolved
+
         if req.cases:
+            for c_item in req.cases:
+                sh_ref = str(c_item.get("sheet") or "").strip()
+                if sh_ref and c_item.get("worksheet") is None:
+                    _ensure_within_roots(sh_ref, EXAMPLES_DIR.resolve())
             return run_inline_sheet_tests(req.cases, base_dir=EXAMPLES_DIR)
         if req.paths:
+            safe_paths = [str(_ensure_within_roots(p, _effective_sandbox_root())) for p in req.paths]
             try:
-                return run_sheet_tests(req.paths)
+                return run_sheet_tests(safe_paths)
             except (FileNotFoundError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         default_suite = EXAMPLES_DIR / "official_suite.omath.test.json"
@@ -946,12 +965,15 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
 
     @app.post("/api/sessions", response_model=SessionSnapshot)
     def api_session_create(req: SessionCreateRequest) -> SessionSnapshot:
-        return DEFAULT_SESSION_MANAGER.create_session(
-            worksheet=req.worksheet,
-            title=req.title,
-            session_id=req.session_id,
-            evaluate=req.evaluate,
-        )
+        try:
+            return DEFAULT_SESSION_MANAGER.create_session(
+                worksheet=req.worksheet,
+                title=req.title,
+                session_id=req.session_id,
+                evaluate=req.evaluate,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/sessions", response_model=list[SessionSummary])
     def api_session_list() -> list[SessionSummary]:
@@ -1148,45 +1170,46 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             while True:
                 msg = await websocket.receive_json()
                 action = str(msg.get("action") or "").strip().lower()
-                if action == "ping":
-                    await websocket.send_json({"type": "pong", "session_id": session_id})
-                elif action == "sync":
-                    cur = DEFAULT_SESSION_MANAGER.get_session(session_id)
-                    await websocket.send_json(
-                        {
-                            "type": "snapshot",
-                            "session_id": cur.session_id,
-                            "version": cur.version,
-                            "updated_at": cur.updated_at,
-                            "worksheet": cur.worksheet.model_dump(mode="json"),
-                        }
-                    )
-                elif action == "replace_worksheet" and msg.get("worksheet"):
-                    ws_obj = Worksheet.model_validate(msg["worksheet"])
-                    DEFAULT_SESSION_MANAGER.replace_worksheet(
-                        session_id, ws_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
-                    )
-                elif action == "upsert_region" and msg.get("region"):
-                    reg_obj = Region.model_validate(msg["region"])
-                    DEFAULT_SESSION_MANAGER.upsert_region(
-                        session_id, reg_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
-                    )
-                elif action == "delete_region" and msg.get("region_id"):
-                    DEFAULT_SESSION_MANAGER.delete_region(
-                        session_id, str(msg["region_id"]), evaluate=True, source="ws"
-                    )
-                elif action == "evaluate":
-                    DEFAULT_SESSION_MANAGER.evaluate_session(
-                        session_id, inputs=msg.get("inputs"), source="ws"
-                    )
-                elif action == "trigger_control" and msg.get("region_id"):
-                    DEFAULT_SESSION_MANAGER.trigger_control(
-                        session_id,
-                        str(msg["region_id"]),
-                        action=str(msg.get("control_action") or "change"),
-                        value=msg.get("value"),
-                        source="ws",
-                    )
+                with excel_sandbox_context(_effective_sandbox_root()):
+                    if action == "ping":
+                        await websocket.send_json({"type": "pong", "session_id": session_id})
+                    elif action == "sync":
+                        cur = DEFAULT_SESSION_MANAGER.get_session(session_id)
+                        await websocket.send_json(
+                            {
+                                "type": "snapshot",
+                                "session_id": cur.session_id,
+                                "version": cur.version,
+                                "updated_at": cur.updated_at,
+                                "worksheet": cur.worksheet.model_dump(mode="json"),
+                            }
+                        )
+                    elif action == "replace_worksheet" and msg.get("worksheet"):
+                        ws_obj = Worksheet.model_validate(msg["worksheet"])
+                        DEFAULT_SESSION_MANAGER.replace_worksheet(
+                            session_id, ws_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
+                        )
+                    elif action == "upsert_region" and msg.get("region"):
+                        reg_obj = Region.model_validate(msg["region"])
+                        DEFAULT_SESSION_MANAGER.upsert_region(
+                            session_id, reg_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
+                        )
+                    elif action == "delete_region" and msg.get("region_id"):
+                        DEFAULT_SESSION_MANAGER.delete_region(
+                            session_id, str(msg["region_id"]), evaluate=True, source="ws"
+                        )
+                    elif action == "evaluate":
+                        DEFAULT_SESSION_MANAGER.evaluate_session(
+                            session_id, inputs=msg.get("inputs"), source="ws"
+                        )
+                    elif action == "trigger_control" and msg.get("region_id"):
+                        DEFAULT_SESSION_MANAGER.trigger_control(
+                            session_id,
+                            str(msg["region_id"]),
+                            action=str(msg.get("control_action") or "change"),
+                            value=msg.get("value"),
+                            source="ws",
+                        )
         except (WebSocketDisconnect, Exception):
             pass
         finally:
@@ -1282,9 +1305,12 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa(full_path: str):
-            candidate = WEB_DIST_DIR / full_path
-            if full_path and candidate.is_file():
-                return FileResponse(str(candidate))
+            norm_rel = full_path.replace("\\", "/").lstrip("/")
+            if norm_rel and ".." not in pathlib.PurePosixPath(norm_rel).parts:
+                web_root = WEB_DIST_DIR.resolve()
+                candidate = (web_root / norm_rel).resolve()
+                if candidate.is_relative_to(web_root) and candidate.is_file():
+                    return FileResponse(str(candidate))
             return FileResponse(str(WEB_DIST_DIR / "index.html"))
 
     return app

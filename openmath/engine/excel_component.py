@@ -29,8 +29,11 @@ import pint
 from lxml import etree
 
 from openmath.engine.excel_io import (
+    _MAX_EXCEL_RANGE_CELLS,
+    _MAX_XLSX_UNCOMPRESSED_BYTES,
     _R_NS,
     _REL_NS,
+    _SAFE_XML_PARSER,
     _SS_NS,
     _col_to_index,
     _index_to_col,
@@ -141,6 +144,8 @@ class _ExcelFormulaEvaluator:
     def get_range(self, sheet: str, r0: int, c0: int, r1: int, c1: int) -> list[list[Any]]:
         ra, rb = min(r0, r1), max(r0, r1)
         ca, cb = min(c0, c1), max(c0, c1)
+        if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
+            raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
         return [[self.get_cell(sheet, r, c) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
 
     def eval_formula(self, formula: str, current_sheet: str) -> Any:
@@ -616,16 +621,20 @@ def _load_workbook_state(
     formulas: dict[str, dict[tuple[int, int], str]] = {}
 
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+        total_uncomp = sum(info.file_size for info in zf.infolist())
+        if total_uncomp > _MAX_XLSX_UNCOMPRESSED_BYTES:
+            raise ValueError(f"Uncompressed ExcelComponent size ({total_uncomp} bytes) exceeds 64 MiB safety limit")
+
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            sst = etree.fromstring(zf.read("xl/sharedStrings.xml"))
+            sst = etree.fromstring(zf.read("xl/sharedStrings.xml"), parser=_SAFE_XML_PARSER)
             for si in sst.findall(f"{{{_SS_NS}}}si"):
                 shared_strings.append("".join(t.text or "" for t in si.iter(f"{{{_SS_NS}}}t")))
 
-        wb = etree.fromstring(zf.read("xl/workbook.xml"))
+        wb = etree.fromstring(zf.read("xl/workbook.xml"), parser=_SAFE_XML_PARSER)
         rels_map: dict[str, str] = {}
         if "xl/_rels/workbook.xml.rels" in zf.namelist():
-            rels = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            rels = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"), parser=_SAFE_XML_PARSER)
             for rel in rels.findall(f"{{{_REL_NS}}}Relationship"):
                 rels_map[rel.get("Id", "")] = rel.get("Target", "")
 
@@ -643,7 +652,7 @@ def _load_workbook_state(
             grid: dict[tuple[int, int], Any] = {}
             f_map: dict[tuple[int, int], str] = {}
             if tgt in zf.namelist():
-                ws_xml = etree.fromstring(zf.read(tgt))
+                ws_xml = etree.fromstring(zf.read(tgt), parser=_SAFE_XML_PARSER)
                 for c_el in ws_xml.iter(f"{{{_SS_NS}}}c"):
                     ref = c_el.get("r", "")
                     if not ref:
@@ -694,7 +703,7 @@ def _write_back_workbook_values(
             if sh_name is not None:
                 targets = {(r, c) for (sn, r, c) in updated_cells if sn == sh_name}
                 if targets:
-                    root = etree.fromstring(raw)
+                    root = etree.fromstring(raw, parser=_SAFE_XML_PARSER)
                     sd = root.find(f"{{{_SS_NS}}}sheetData")
                     if sd is None:
                         sd = etree.SubElement(root, f"{{{_SS_NS}}}sheetData")
@@ -1139,18 +1148,18 @@ def evaluate_grid_excel_component(
         _sh, rng_spec = _split_sheet_and_ref(cell_spec, sheet_name, [sheet_name])
         try:
             r0, c0, r1, c1 = _parse_range(rng_spec)
-        except ValueError as exc:
+            if r0 == r1 and c0 == c1:
+                out_values[out_name] = evaluator.get_cell(sheet_name, r0, c0)
+            else:
+                mat = evaluator.get_range(sheet_name, r0, c0, r1, c1)
+                try:
+                    num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
+                    out_values[out_name] = num_mat.ravel() if (num_mat.shape[0] == 1 or num_mat.shape[1] == 1) else num_mat
+                except (ValueError, TypeError):
+                    out_values[out_name] = mat
+        except Exception as exc:
             errors.append(f"output {out_name}: {exc}")
             continue
-        if r0 == r1 and c0 == c1:
-            out_values[out_name] = evaluator.get_cell(sheet_name, r0, c0)
-        else:
-            mat = evaluator.get_range(sheet_name, r0, c0, r1, c1)
-            try:
-                num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
-                out_values[out_name] = num_mat.ravel() if (num_mat.shape[0] == 1 or num_mat.shape[1] == 1) else num_mat
-            except (ValueError, TypeError):
-                out_values[out_name] = mat
 
     # 4. Build computed 2D preview grid
     computed_rows: list[list[Any]] = []

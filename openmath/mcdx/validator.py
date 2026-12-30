@@ -14,6 +14,7 @@ XSD_DIR = (
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
     else pathlib.Path(__file__).resolve().parent / "xsd"
 )
+_SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
 
 
 def validate_mcdx_archive(path: str | pathlib.Path) -> dict[str, Any]:
@@ -44,7 +45,7 @@ def validate_mcdx_archive(path: str | pathlib.Path) -> dict[str, Any]:
         for entry in sorted(names):
             if entry.endswith(".xml") or entry.endswith(".rels"):
                 try:
-                    etree.fromstring(zf.read(entry))
+                    etree.fromstring(zf.read(entry), parser=_SAFE_XML_PARSER)
                     checked_parts.append(entry)
                 except etree.XMLSyntaxError as exc:
                     errors.append(f"XML syntax error in {entry}: {exc}")
@@ -58,9 +59,9 @@ def validate_mcdx_archive(path: str | pathlib.Path) -> dict[str, Any]:
         for entry, xsd_path in schema_pairs:
             if entry in names and xsd_path.exists():
                 try:
-                    schema_doc = etree.parse(str(xsd_path))
+                    schema_doc = etree.parse(str(xsd_path), parser=_SAFE_XML_PARSER)
                     schema = etree.XMLSchema(schema_doc)
-                    doc = etree.fromstring(zf.read(entry))
+                    doc = etree.fromstring(zf.read(entry), parser=_SAFE_XML_PARSER)
                     if not schema.validate(doc):
                         for log_item in schema.error_log:
                             errors.append(f"XSD ({entry}:{log_item.line}): {log_item.message}")

@@ -1590,8 +1590,10 @@ def _eval_calculus_calls(
                     return simplify_quantity(res) if isinstance(res, pint.Quantity) else np.asarray(res, dtype=float)
                 return simplify_quantity(res) if isinstance(res, pint.Quantity) else float(res)
             else:
+                from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
                 sym_x = sp.Symbol(var_name)
-                sym_expr = sp.sympify(body_src)
+                sym_expr = _safe_sympify(body_src)
                 return sp.diff(sym_expr, sym_x)
 
         if fname == "root" and len(tree.body.args) in (2, 4):
@@ -2544,10 +2546,12 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
                         local_ns[_ek] = _sym_matrix(_env_to_sym_mat(_ev).tolist())
                     except Exception:
                         pass
+    from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
     if "==" in s:
         l_part, r_part = s.split("==", 1)
-        return sp.Eq(sp.sympify(l_part.strip(), locals=local_ns), sp.sympify(r_part.strip(), locals=local_ns))
-    return sp.sympify(s, locals=local_ns)
+        return sp.Eq(_safe_sympify(l_part.strip(), locals=local_ns), _safe_sympify(r_part.strip(), locals=local_ns))
+    return _safe_sympify(s, locals=local_ns)
 
 
 def _eval_symbolic_full(
@@ -2858,7 +2862,9 @@ def _eval_symbolic_full(
                     if m_ineq:
                         v_n, op_i, rhs_i = m_ineq.group(1), m_ineq.group(2), m_ineq.group(3).strip()
                         try:
-                            bnd_v = float(sp.sympify(rhs_i).evalf())
+                            from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+                            bnd_v = float(_safe_sympify(rhs_i).evalf())
                         except Exception:
                             bnd_v = None
                         if bnd_v is not None:
@@ -2970,9 +2976,11 @@ def _eval_symbolic_full(
                     rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", cond, re.IGNORECASE)
                     if rr_m:
                         try:
+                            from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
                             rr_bounds = (
-                                float(sp.sympify(rr_m.group(1)).evalf()),
-                                float(sp.sympify(rr_m.group(2)).evalf()),
+                                float(_safe_sympify(rr_m.group(1)).evalf()),
+                                float(_safe_sympify(rr_m.group(2)).evalf()),
                             )
                             break
                         except Exception:
@@ -3196,8 +3204,10 @@ def _eval_symbolic_full(
                 rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", c_str, re.IGNORECASE)
                 if rr_m:
                     try:
-                        lo_rr = float(sp.sympify(rr_m.group(1)).evalf())
-                        hi_rr = float(sp.sympify(rr_m.group(2)).evalf())
+                        from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+                        lo_rr = float(_safe_sympify(rr_m.group(1)).evalf())
+                        hi_rr = float(_safe_sympify(rr_m.group(2)).evalf())
                         filtered = [v for v in filtered if lo_rr <= v <= hi_rr]
                     except Exception:
                         pass
@@ -3206,7 +3216,9 @@ def _eval_symbolic_full(
                     if m_cmp:
                         op_c, rhs_c = m_cmp.group(1), m_cmp.group(2)
                         try:
-                            bnd = float(sp.sympify(rhs_c).evalf())
+                            from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+                            bnd = float(_safe_sympify(rhs_c).evalf())
                             if op_c == ">":
                                 filtered = [v for v in filtered if v > bnd]
                             elif op_c == ">=":

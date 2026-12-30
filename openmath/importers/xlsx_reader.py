@@ -62,10 +62,13 @@ def _sanitize_ident(raw: str, fallback: str) -> str:
     return cleaned
 
 
+_SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+
+
 def _parse_shared_strings(zf: zipfile.ZipFile) -> list[str]:
     if "xl/sharedStrings.xml" not in zf.namelist():
         return []
-    root = etree.fromstring(zf.read("xl/sharedStrings.xml"))
+    root = etree.fromstring(zf.read("xl/sharedStrings.xml"), parser=_SAFE_XML_PARSER)
     out: list[str] = []
     for si in root.findall(f"{{{_SS_NS}}}si"):
         parts = [t.text or "" for t in si.iter(f"{{{_SS_NS}}}t")]
@@ -80,7 +83,7 @@ def _list_sheets(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
 
     rel_map: dict[str, str] = {}
     if "xl/_rels/workbook.xml.rels" in zf.namelist():
-        rels_root = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rels_root = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"), parser=_SAFE_XML_PARSER)
         for rel in rels_root.findall(f"{{{_REL_NS}}}Relationship"):
             rid = rel.get("Id") or ""
             target = (rel.get("Target") or "").lstrip("/")
@@ -88,7 +91,7 @@ def _list_sheets(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
                 target = f"xl/{target}"
             rel_map[rid] = target
 
-    wb_root = etree.fromstring(zf.read("xl/workbook.xml"))
+    wb_root = etree.fromstring(zf.read("xl/workbook.xml"), parser=_SAFE_XML_PARSER)
     sheets: list[tuple[str, str]] = []
     for idx, sh in enumerate(wb_root.findall(f".//{{{_SS_NS}}}sheet"), start=1):
         name = sh.get("name") or f"Sheet{idx}"
@@ -101,7 +104,7 @@ def _list_sheets(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
 
 def _parse_sheet_grid(xml_bytes: bytes, shared_strings: list[str]) -> dict[int, dict[int, dict[str, Any]]]:
     """Parse a worksheet XML into `{row_1idx: {col_0idx: {ref, value, formula, is_num}}}`."""
-    root = etree.fromstring(xml_bytes)
+    root = etree.fromstring(xml_bytes, parser=_SAFE_XML_PARSER)
     grid: dict[int, dict[int, dict[str, Any]]] = {}
 
     for row_el in root.findall(f".//{{{_SS_NS}}}sheetData/{{{_SS_NS}}}row"):

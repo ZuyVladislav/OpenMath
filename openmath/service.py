@@ -299,21 +299,25 @@ def symbolic_eval_service(
 
     env = _make_base_env()
     if variables:
-        # Evaluate variable bindings (supports Pint units, numbers, and matrices) through the core engine
-        regions_v = [
-            Region(id=f"v{i}", kind="math", operator="define", expression=f"{k} := {v}", page=1, x=20, y=20 + i * 12)
-            if isinstance(v, str)
-            else Region(
-                id=f"v{i}",
-                kind="math",
-                operator="define",
-                expression=f"{k} := matrix({v})" if isinstance(v, list) else f"{k} := {v}",
-                page=1,
-                x=20,
-                y=20 + i * 12,
+        import re as _re
+
+        _var_ident_re = _re.compile(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$")
+        regions_v = []
+        for i, (k, v) in enumerate(variables.items(), 1):
+            k_clean = str(k).strip()
+            if not _var_ident_re.match(k_clean) or k_clean.startswith("_"):
+                raise ValueError(f"Invalid variable name '{k}' in symbolic context.")
+            if isinstance(v, str):
+                if "\n" in v or "\r" in v or ":=" in v:
+                    raise ValueError(f"Invalid variable value expression for '{k_clean}'.")
+                expr_v = f"{k_clean} := {v}"
+            elif isinstance(v, list):
+                expr_v = f"{k_clean} := matrix({v})"
+            else:
+                expr_v = f"{k_clean} := {v}"
+            regions_v.append(
+                Region(id=f"v{i}", kind="math", operator="define", expression=expr_v, page=1, x=20, y=20 + i * 12)
             )
-            for i, (k, v) in enumerate(variables.items(), 1)
-        ]
         ws_v = evaluate_worksheet(Worksheet(title="symbolic_ctx", regions=regions_v))
         # Also evaluate directly into env so symbolic matrices/units are available
         from openmath.engine.evaluator import _eval_ast_expr, preprocess_expression

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import datetime as _dt
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -22,6 +23,8 @@ from openmath.engine.evaluator import evaluate_worksheet
 from openmath.models import Region, Worksheet
 
 _MAX_HISTORY = 50
+_MAX_SESSIONS = 256
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _utc_now_iso() -> str:
@@ -148,11 +151,26 @@ class SessionManager:
         session_id: str | None = None,
         evaluate: bool = True,
     ) -> SessionSnapshot:
-        sid = (session_id or "").strip() or f"s_{uuid.uuid4().hex[:12]}"
+        raw_sid = (session_id or "").strip()
+        if raw_sid:
+            if not _SESSION_ID_RE.match(raw_sid):
+                raise ValueError(
+                    "Invalid session_id: must be 1..64 characters of [A-Za-z0-9_-] with no path separators."
+                )
+            sid = raw_sid
+        else:
+            sid = f"s_{uuid.uuid4().hex[:12]}"
         ws = copy.deepcopy(worksheet) if worksheet is not None else Worksheet(title=title)
         if evaluate and ws.regions:
             ws = evaluate_worksheet(ws)
         with self._lock:
+            if sid not in self._sessions and len(self._sessions) >= _MAX_SESSIONS:
+                # Evict oldest idle session without active WS/SSE subscribers
+                evict_id = next(
+                    (k for k, e in self._sessions.items() if not e.subscribers),
+                    next(iter(self._sessions)),
+                )
+                self._sessions.pop(evict_id, None)
             now = _utc_now_iso()
             entry = _SessionEntry(session_id=sid, worksheet=ws, version=1, created_at=now, updated_at=now)
             self._sessions[sid] = entry
