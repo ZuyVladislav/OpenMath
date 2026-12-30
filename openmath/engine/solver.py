@@ -192,6 +192,7 @@ def execute_solve_block(
             best_x = x0_arr
             best_norm = float("inf")
             sol_msg = "time budget exceeded"
+            tol_accept = 1e-2
             try:
                 r0_vec = _res_vec(x0_arr)
                 init_norm = float(np.linalg.norm(r0_vec)) if np.all(np.isfinite(r0_vec)) else 1.0
@@ -268,7 +269,7 @@ def execute_solve_block(
                             if n_ls2 < best_norm:
                                 best_x, best_norm = sol_ls2.x, n_ls2
             except _SolveBudgetExceeded:
-                tol_accept = max(1e-2, 1e-4 * float(np.linalg.norm(_res_vec(x0_arr)))) if np.all(np.isfinite(x0_arr)) else 1e-2
+                pass
             if best_norm > tol_accept:
                 raise RuntimeError(f"Solve block did not converge (residual={best_norm:.3g}): {sol_msg}")
             sol_x = best_x
@@ -303,8 +304,19 @@ def execute_solve_block(
             raise ValueError("Solve block in 'minerr' mode requires at least one constraint.")
         scale_vec = np.where(np.abs(x0_arr) > 1e-12, np.abs(x0_arr), 1.0)
         u0 = x0_arr / scale_vec
+        t_start_me = time.monotonic()
+        me_budget_sec = 4.0
+
+        class _MinerrBudgetExceeded(Exception):
+            pass
+
+        best_u_live = u0.copy()
+        best_cost_live = float("inf")
 
         def _minerr_vec(u_vec: np.ndarray) -> np.ndarray:
+            nonlocal best_u_live, best_cost_live
+            if (time.monotonic() - t_start_me) > me_budget_sec:
+                raise _MinerrBudgetExceeded()
             le = _build_env(u_vec * scale_vec)
             res_list: list[float] = []
             for c_str in expanded_constraints:
@@ -314,34 +326,46 @@ def execute_solve_block(
                 else:
                     # Inequality residual r >= 0 is satisfied; penalize only violation (-r > 0)
                     res_list.append(min(0.0, r))
-            return np.asarray(res_list, dtype=float)
+            arr_r = np.asarray(res_list, dtype=float)
+            c_now = float(np.dot(arr_r, arr_r))
+            if np.isfinite(c_now) and c_now < best_cost_live:
+                best_cost_live = c_now
+                best_u_live = np.asarray(u_vec, dtype=float).copy()
+            return arr_r
 
-        sol_trf = optimize.least_squares(
-            _minerr_vec,
-            u0,
-            method="trf",
-            xtol=1e-10,
-            ftol=1e-10,
-            gtol=1e-10,
-            x_scale="jac",
-            max_nfev=400,
-        )
-        best_u = sol_trf.x if np.all(np.isfinite(sol_trf.x)) else u0
-        best_cost = float(np.dot(_minerr_vec(best_u), _minerr_vec(best_u)))
-        if best_cost > 1e-10:
-            try:
-                res_pw = optimize.minimize(
-                    lambda uv: float(np.dot(_minerr_vec(uv), _minerr_vec(uv))),
-                    best_u,
-                    method="Powell",
-                    options={"maxiter": 200, "xtol": 1e-8, "ftol": 1e-10},
-                )
-                if np.all(np.isfinite(res_pw.x)):
-                    c_pw = float(np.dot(_minerr_vec(res_pw.x), _minerr_vec(res_pw.x)))
-                    if c_pw < best_cost:
-                        best_u, best_cost = res_pw.x, c_pw
-            except Exception:
-                pass
+        best_u = u0
+        best_cost = float("inf")
+        try:
+            sol_trf = optimize.least_squares(
+                _minerr_vec,
+                u0,
+                method="trf",
+                xtol=1e-10,
+                ftol=1e-10,
+                gtol=1e-10,
+                x_scale="jac",
+                max_nfev=400,
+            )
+            best_u = sol_trf.x if np.all(np.isfinite(sol_trf.x)) else best_u_live
+            best_cost = float(np.dot(_minerr_vec(best_u), _minerr_vec(best_u)))
+            if best_cost > 1e-10 and (time.monotonic() - t_start_me) < me_budget_sec:
+                try:
+                    res_pw = optimize.minimize(
+                        lambda uv: float(np.dot(_minerr_vec(uv), _minerr_vec(uv))),
+                        best_u,
+                        method="Powell",
+                        options={"maxiter": 200, "xtol": 1e-8, "ftol": 1e-10},
+                    )
+                    if np.all(np.isfinite(res_pw.x)):
+                        c_pw = float(np.dot(_minerr_vec(res_pw.x), _minerr_vec(res_pw.x)))
+                        if c_pw < best_cost:
+                            best_u, best_cost = res_pw.x, c_pw
+                except _MinerrBudgetExceeded:
+                    best_u = best_u_live
+                except Exception:
+                    pass
+        except _MinerrBudgetExceeded:
+            best_u = best_u_live
         sol_x = best_u * scale_vec
     else:
         sign = 1.0 if mode == "minimize" else -1.0
