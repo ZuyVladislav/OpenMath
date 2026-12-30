@@ -273,3 +273,75 @@ def batch_variants_service(
         "summary_json": str(out_root / "summary.json"),
         "variants": summary,
     }
+
+
+def symbolic_eval_service(
+    expression: str,
+    *,
+    modifiers: list[str] | str | None = None,
+    variables: dict[str, Any] | None = None,
+    precision: int = 6,
+) -> dict[str, Any]:
+    """Evaluate a symbolic CAS expression with optional modifier chain and variable context (including units/matrices)."""
+    import numpy as _np
+    from openmath.engine.evaluator import _eval_symbolic_full, _make_base_env, evaluate_worksheet
+
+    expr_clean = str(expression or "").strip()
+    if not expr_clean:
+        raise ValueError("Expression must not be empty.")
+    if modifiers:
+        mod_chain = ", ".join(str(m).strip() for m in modifiers if str(m).strip()) if isinstance(modifiers, list) else str(modifiers).strip()
+        if mod_chain:
+            if "->" in expr_clean:
+                expr_clean = f"{expr_clean}, {mod_chain}"
+            else:
+                expr_clean = f"{expr_clean} -> {mod_chain}"
+
+    env = _make_base_env()
+    if variables:
+        # Evaluate variable bindings (supports Pint units, numbers, and matrices) through the core engine
+        regions_v = [
+            Region(id=f"v{i}", kind="math", operator="define", expression=f"{k} := {v}", page=1, x=20, y=20 + i * 12)
+            if isinstance(v, str)
+            else Region(
+                id=f"v{i}",
+                kind="math",
+                operator="define",
+                expression=f"{k} := matrix({v})" if isinstance(v, list) else f"{k} := {v}",
+                page=1,
+                x=20,
+                y=20 + i * 12,
+            )
+            for i, (k, v) in enumerate(variables.items(), 1)
+        ]
+        ws_v = evaluate_worksheet(Worksheet(title="symbolic_ctx", regions=regions_v))
+        # Also evaluate directly into env so symbolic matrices/units are available
+        from openmath.engine.evaluator import _eval_ast_expr, preprocess_expression
+
+        defined_v: set[str] = set()
+        for r_v in ws_v.regions:
+            lhs_v, rhs_v = r_v.expression.split(":=", 1)
+            vname = lhs_v.strip()
+            try:
+                env[vname] = _eval_ast_expr(preprocess_expression(rhs_v.strip(), defined_v), env, defined_v)
+                defined_v.add(vname)
+            except Exception:
+                pass
+
+    disp_str, latex_str, num_val, _raw_sym = _eval_symbolic_full(expr_clean, env)
+    num_json: Any = None
+    if isinstance(num_val, _np.ndarray):
+        num_json = num_val.tolist()
+    elif isinstance(num_val, complex):
+        num_json = {"re": float(num_val.real), "im": float(num_val.imag)}
+    elif num_val is not None:
+        num_json = num_val
+
+    return {
+        "ok": True,
+        "expression": expr_clean,
+        "result_text": disp_str,
+        "result_latex": latex_str,
+        "numeric_value": num_json,
+        "precision": int(precision),
+    }

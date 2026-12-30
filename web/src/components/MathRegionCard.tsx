@@ -80,19 +80,40 @@ interface MathRegionCardProps {
 }
 
 const SYMBOLIC_MODIFIERS: ReadonlyArray<{ id: string; label: string; snippet: string; title: string }> = [
-  { id: "simplify", label: "simplify", snippet: "simplify", title: "Упростить символьное выражение (→ simplify)" },
-  { id: "expand", label: "expand", snippet: "expand", title: "Раскрыть скобки (→ expand)" },
-  { id: "factor", label: "factor", snippet: "factor", title: "Разложить на множители (→ factor)" },
+  { id: "simplify", label: "simplify", snippet: "simplify", title: "Упростить символьное выражение (→ simplify). Shift+клик — добавить в цепочку" },
+  { id: "expand", label: "expand", snippet: "expand", title: "Раскрыть скобки (→ expand). Shift+клик — добавить в цепочку" },
+  { id: "factor", label: "factor", snippet: "factor", title: "Разложить на множители (→ factor). Shift+клик — добавить в цепочку" },
+  { id: "parfrac", label: "parfrac", snippet: "parfrac, s", title: "Разложить на простейшие дроби (→ parfrac, s). Shift+клик — добавить в цепочку" },
+  { id: "collect", label: "collect", snippet: "collect, x", title: "Сгруппировать по степеням переменной (→ collect, x)" },
+  { id: "assume", label: "assume", snippet: "assume, x>0", title: "Задать предположения о переменных (→ assume, x>0 | real | positive | integer)" },
+  { id: "rewrite", label: "rewrite", snippet: "rewrite, exp", title: "Переписать в другой форме (→ rewrite, exp | sin | cos | ln)" },
   { id: "substitute", label: "substitute", snippet: "substitute, x=2", title: "Подставить значения переменных (→ substitute, x=2)" },
   { id: "float", label: "float", snippet: "float, 4", title: "Десятичная аппроксимация (→ float, 4)" },
   { id: "solve", label: "solve", snippet: "solve, x", title: "Решить символьное уравнение (→ solve, x)" },
+];
+
+const SYMBOLIC_CAS_EXTRAS: ReadonlyArray<{ id: string; label: string; snippet: string }> = [
+  { id: "coeffs", label: "coeffs, x — коэффициенты полинома", snippet: "coeffs, x" },
+  { id: "laplace", label: "laplace, t, s — преобразование Лапласа", snippet: "laplace, t, s" },
+  { id: "invlaplace", label: "invlaplace, s, t — обратное Лапласа", snippet: "invlaplace, s, t" },
+  { id: "fourier", label: "fourier, t, w — преобразование Фурье", snippet: "fourier, t, w" },
+  { id: "invfourier", label: "invfourier, w, t — обратное Фурье", snippet: "invfourier, w, t" },
+  { id: "ztrans", label: "ztrans, n, z — Z-преобразование", snippet: "ztrans, n, z" },
+  { id: "invztrans", label: "invztrans, z, n — обратное Z-преобразование", snippet: "invztrans, z, n" },
+  { id: "rewrite_sin", label: "rewrite, sin — переписать через sin", snippet: "rewrite, sin" },
+  { id: "rewrite_cos", label: "rewrite, cos — переписать через cos", snippet: "rewrite, cos" },
+  { id: "rewrite_ln", label: "rewrite, ln — переписать через ln", snippet: "rewrite, ln" },
+  { id: "assume_chain", label: "simplify, assume, x>0, float, 4 — цепочка", snippet: "simplify, assume, x>0, float, 4" },
+  { id: "det", label: "det — символьный определитель матрицы", snippet: "det" },
+  { id: "inv", label: "inv — символьная обратная матрица", snippet: "inv" },
+  { id: "eigenvals", label: "eigenvals — символьные собственные значения", snippet: "eigenvals" },
 ];
 
 function extractSymbolicModifierLabel(expression: string): string {
   const idx = (expression || "").indexOf("->");
   if (idx < 0) return "";
   const mod = expression.slice(idx + 2).trim();
-  if (!mod || mod.length > 28) return "";
+  if (!mod || mod.length > 56) return "";
   return mod.replace(/\\/g, "").replace(/[{}]/g, "");
 }
 
@@ -266,8 +287,18 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
     }
   }, [region.id, region.latex, region.expression]);
 
-  const applySymbolicModifier = (snippet: string) => {
+  const applySymbolicModifier = (snippet: string, appendToChain = false) => {
     const rawSource = (region.expression || mfRef.current?.value || "").trim();
+    if (appendToChain && rawSource.includes("->")) {
+      const nextExpr = `${rawSource}, ${snippet}`;
+      onChange({
+        ...region,
+        operator: "symbolic",
+        expression: nextExpr,
+        latex: "",
+      });
+      return;
+    }
     const base = rawSource.includes("->")
       ? rawSource.split("->", 1)[0].trim()
       : rawSource.includes("\\rightarrow")
@@ -814,15 +845,33 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
                 key={m.id}
                 type="button"
                 className={`om-mini-btn ${
-                  activeSymbolicMod.toLowerCase().startsWith(m.id) ? "om-mini-btn-active" : ""
+                  activeSymbolicMod.toLowerCase().includes(m.id) ? "om-mini-btn-active" : ""
                 }`}
-                aria-pressed={activeSymbolicMod.toLowerCase().startsWith(m.id)}
+                aria-pressed={activeSymbolicMod.toLowerCase().includes(m.id)}
                 title={m.title}
-                onClick={() => applySymbolicModifier(m.snippet)}
+                onClick={(ev) => applySymbolicModifier(m.snippet, ev.shiftKey)}
               >
                 {m.label}
               </button>
             ))}
+            <select
+              className="om-mini-btn"
+              data-testid="symbolic-cas-extras-select"
+              aria-label="Преобразования и CAS"
+              title="Лаплас, Фурье, Z-преобразования, rewrite, символьные матрицы (Shift — цепочка)"
+              value=""
+              onChange={(ev) => {
+                const sn = ev.target.value;
+                if (sn) applySymbolicModifier(sn, false);
+              }}
+            >
+              <option value="">CAS ▾</option>
+              {SYMBOLIC_CAS_EXTRAS.map((ex) => (
+                <option key={ex.id} value={ex.snippet}>
+                  {ex.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       )}

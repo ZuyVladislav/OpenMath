@@ -2361,8 +2361,33 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
         if isinstance(m, sp.MatrixBase):
             if m.cols == 1 or m.rows == 1:
                 return sp.sqrt(sum(e * e for e in m))
-            return m.det()
+            return sp.simplify(m.det())
         return sp.Abs(m)
+
+    def _sym_inv(m: Any) -> Any:
+        if isinstance(m, sp.MatrixBase):
+            if m.rows != m.cols:
+                raise ValueError(f"inv requires a square matrix, got {m.rows}x{m.cols}.")
+            return _sym_matrix(m.inv().applyfunc(sp.simplify).tolist())
+        return sp.Integer(1) / m
+
+    def _sym_eigenvals(m: Any) -> Any:
+        if isinstance(m, sp.MatrixBase):
+            if m.rows != m.cols:
+                raise ValueError(f"eigenvals requires a square matrix, got {m.rows}x{m.cols}.")
+            ev_dict = m.eigenvals()
+            vals: list[list[Any]] = []
+            for ev, mult in ev_dict.items():
+                ev_s = sp.simplify(ev)
+                for _ in range(int(mult)):
+                    vals.append([ev_s])
+            return _sym_matrix(vals)
+        return m
+
+    def _sym_trace(m: Any) -> Any:
+        if isinstance(m, sp.MatrixBase):
+            return sp.simplify(m.trace())
+        return m
 
     def _sym_resolve_bound(bound_s: Any) -> int | None:
         if isinstance(bound_s, sp.Integer):
@@ -2426,6 +2451,9 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
         "matrix": _sym_matrix,
         "transpose": _sym_transpose,
         "det": _sym_det,
+        "inv": _sym_inv,
+        "eigenvals": _sym_eigenvals,
+        "trace": _sym_trace,
         "__om_sym_idx__": sp.Function("__om_sym_idx__"),
         "sin": sp.sin,
         "cos": sp.cos,
@@ -2433,6 +2461,12 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
         "asin": sp.asin,
         "acos": sp.acos,
         "atan": sp.atan,
+        "sinh": sp.sinh,
+        "cosh": sp.cosh,
+        "tanh": sp.tanh,
+        "asinh": sp.asinh,
+        "acosh": sp.acosh,
+        "atanh": sp.atanh,
         "sqrt": sp.sqrt,
         "ln": sp.log,
         "log": lambda x, b=10: sp.log(x, b),
@@ -2440,6 +2474,9 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
         "abs": sp.Abs,
         "Φ": sp.Heaviside,
         "Heaviside": sp.Heaviside,
+        "DiracDelta": sp.DiracDelta,
+        "KroneckerDelta": sp.KroneckerDelta,
+        "delta": sp.DiracDelta,
         "Γ": sp.gamma,
         "Leg": sp.legendre,
         "Her": sp.hermite,
@@ -2467,18 +2504,35 @@ def _sympy_parse_piece(expr_s: str, env: dict[str, Any] | None = None) -> sp.Bas
         ),
     }
     if env is not None:
+        from openmath.engine.symbolic_transforms import _to_sympy_matrix as _env_to_sym_mat
+
         _reserved_sym_fns = frozenset({
-            "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "ln", "log", "exp", "abs",
-            "matrix", "transpose", "det", "identity", "factorial", "diff", "integrate",
-            "summation", "mproduct", "Heaviside", "Φ", "Γ", "Leg", "Her", "Lag", "Tcheb", "Ucheb", "Jac",
+            "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+            "asinh", "acosh", "atanh", "sqrt", "ln", "log", "exp", "abs",
+            "matrix", "transpose", "det", "inv", "eigenvals", "trace", "identity",
+            "factorial", "diff", "integrate", "summation", "mproduct",
+            "Heaviside", "DiracDelta", "KroneckerDelta", "delta", "Φ", "Γ",
+            "Leg", "Her", "Lag", "Tcheb", "Ucheb", "Jac",
         })
         for _ek, _ev in env.items():
-            if (
-                _ek not in _reserved_sym_fns
-                and callable(_ev)
-                and (getattr(_ev, "_om_fn_meta", None) is not None or getattr(_ev, "_om_sym_expr", None) is not None)
-            ):
+            if _ek in _reserved_sym_fns or _ek in local_ns:
+                continue
+            if callable(_ev) and (getattr(_ev, "_om_fn_meta", None) is not None or getattr(_ev, "_om_sym_expr", None) is not None):
                 local_ns[_ek] = sp.Function(_ek)
+            elif isinstance(_ev, sp.MatrixBase) and _ev.rows * _ev.cols <= 64:
+                local_ns[_ek] = _sym_matrix(_ev.tolist())
+            elif isinstance(_ev, pint.Quantity) and isinstance(_ev.magnitude, np.ndarray) and 0 < _ev.magnitude.size <= 64:
+                if re.search(rf"\b{re.escape(_ek)}\b", s):
+                    try:
+                        local_ns[_ek] = _sym_matrix(_env_to_sym_mat(_ev).tolist())
+                    except Exception:
+                        pass
+            elif isinstance(_ev, np.ndarray) and 0 < _ev.size <= 64 and _ev.ndim == 2:
+                if re.search(rf"\b{re.escape(_ek)}\b", s) and not re.search(rf"\b{re.escape(_ek)}\s*\[", s):
+                    try:
+                        local_ns[_ek] = _sym_matrix(_env_to_sym_mat(_ev).tolist())
+                    except Exception:
+                        pass
     if "==" in s:
         l_part, r_part = s.split("==", 1)
         return sp.Eq(sp.sympify(l_part.strip(), locals=local_ns), sp.sympify(r_part.strip(), locals=local_ns))
@@ -2528,18 +2582,27 @@ def _eval_symbolic_full(
         cmd_raw = rhs.strip() or "simplify"
         tokens = _split_top_level_commas(cmd_raw)
 
-    # Parse chained modifiers: e.g. ['solve', 'c1θ', 'substitute', 'α1 == 10 * deg']
+    # Parse chained modifiers: e.g. ['simplify', 'assume', 'x>0', 'float', '4'] or `rewrite(exp)`
     _KEYWORDS = {
         "simplify", "expand", "factor", "solve", "diff", "integrate",
-        "series", "substitute", "float", "laplace", "invlaplace", "collect",
-        "explicit", "coeffs", "assume",
+        "series", "substitute", "float", "laplace", "invlaplace",
+        "fourier", "invfourier", "ztrans", "invztrans",
+        "parfrac", "collect", "explicit", "coeffs", "assume", "rewrite",
+        "det", "inv", "eigenvals", "transpose", "trace",
     }
     ops: list[tuple[str, list[str]]] = []
     cur_op = ""
     cur_args: list[str] = []
     for tok in tokens:
         low = tok.lower()
-        if low in _KEYWORDS:
+        # Support call-style modifiers such as `rewrite(exp)`, `assume(x>0)`, `parfrac(s)`, `float(4)`
+        m_call = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$", tok)
+        if m_call and m_call.group(1).lower() in _KEYWORDS:
+            if cur_op:
+                ops.append((cur_op, cur_args))
+            cur_op = m_call.group(1).lower()
+            cur_args = _split_top_level_commas(m_call.group(2).strip())
+        elif low in _KEYWORDS:
             if cur_op:
                 ops.append((cur_op, cur_args))
             cur_op = low
@@ -2750,6 +2813,71 @@ def _eval_symbolic_full(
         else:
             sym_obj = sym_obj.subs(subs_map)
 
+    # Apply SymPy symbolic assumptions from `assume` (e.g. `assume, x>0`, `assume, x=real`, `assume, n=integer`, `assume, positive`)
+    assume_sym_map: dict[sp.Symbol, sp.Symbol] = {}
+    if assume_conds:
+        _ASSUME_TAGS = {
+            "real": {"real": True},
+            "positive": {"real": True, "positive": True},
+            "nonnegative": {"real": True, "nonnegative": True},
+            "negative": {"real": True, "negative": True},
+            "nonpositive": {"real": True, "nonpositive": True},
+            "integer": {"integer": True, "real": True},
+            "nonzero": {"real": True, "nonzero": True},
+            "even": {"integer": True, "even": True},
+            "odd": {"integer": True, "odd": True},
+        }
+        var_flags: dict[str, dict[str, bool]] = {}
+        global_flags: dict[str, bool] = {}
+        idx_c = 0
+        while idx_c < len(assume_conds):
+            raw_c = assume_conds[idx_c].strip()
+            low_c = raw_c.lower()
+            if low_c in _ASSUME_TAGS:
+                global_flags.update(_ASSUME_TAGS[low_c])
+            elif re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*$", raw_c) and (idx_c + 1) < len(assume_conds) and assume_conds[idx_c + 1].strip().lower() in _ASSUME_TAGS:
+                var_flags.setdefault(raw_c, {}).update(_ASSUME_TAGS[assume_conds[idx_c + 1].strip().lower()])
+                idx_c += 1
+            else:
+                m_eq_tag = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*={1,2}\s*([A-Za-z]+)$", raw_c)
+                if m_eq_tag and m_eq_tag.group(2).lower() in _ASSUME_TAGS:
+                    var_flags.setdefault(m_eq_tag.group(1), {}).update(_ASSUME_TAGS[m_eq_tag.group(2).lower()])
+                else:
+                    m_ineq = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*(>=|<=|>|<)\s*(.+)$", raw_c)
+                    if m_ineq:
+                        v_n, op_i, rhs_i = m_ineq.group(1), m_ineq.group(2), m_ineq.group(3).strip()
+                        try:
+                            bnd_v = float(sp.sympify(rhs_i).evalf())
+                        except Exception:
+                            bnd_v = None
+                        if bnd_v is not None:
+                            if op_i == ">" and bnd_v >= 0:
+                                var_flags.setdefault(v_n, {}).update({"real": True, "positive": True})
+                            elif op_i == ">=" and bnd_v >= 0:
+                                var_flags.setdefault(v_n, {}).update({"real": True, "nonnegative": True})
+                            elif op_i == "<" and bnd_v <= 0:
+                                var_flags.setdefault(v_n, {}).update({"real": True, "negative": True})
+                            elif op_i == "<=" and bnd_v <= 0:
+                                var_flags.setdefault(v_n, {}).update({"real": True, "nonpositive": True})
+                            else:
+                                var_flags.setdefault(v_n, {}).update({"real": True})
+            idx_c += 1
+
+        all_free_pre = (
+            set().union(*(e.free_symbols for e in sym_obj)) if is_system else set(sym_obj.free_symbols)
+        )
+        for fs in all_free_pre:
+            merged_f = dict(global_flags)
+            if str(fs) in var_flags:
+                merged_f.update(var_flags[str(fs)])
+            if merged_f:
+                assume_sym_map[fs] = sp.Symbol(str(fs), **merged_f)
+        if assume_sym_map:
+            if is_system:
+                sym_obj = [eq.subs(assume_sym_map) for eq in sym_obj]
+            else:
+                sym_obj = sym_obj.subs(assume_sym_map)
+
     # Identify target solve variables (never substitute numeric env values for them!)
     solve_vars: set[str] = set(skip_vars or ())
     for op_name, op_args in other_ops:
@@ -2874,15 +3002,38 @@ def _eval_symbolic_full(
             # Mathcad `coeffs` returns column vector from lowest degree (a0) to highest (an) for `polyroots`
             res = list(reversed(poly_c.all_coeffs()))
         elif op_name == "simplify":
-            cand = res.subs(env_subs) if env_subs and not is_system else res
-            res = sp.simplify(cand) if (not isinstance(cand, sp.Basic) or sp.count_ops(cand) <= 120) else cand
+            cand = res.subs(env_subs) if env_subs and not is_system and isinstance(res, sp.Basic) else res
+            if isinstance(cand, sp.MatrixBase):
+                res = cand.applyfunc(lambda el: sp.simplify(sp.powdenest(el, force=False)))
+            else:
+                res = sp.simplify(cand) if (not isinstance(cand, sp.Basic) or sp.count_ops(cand) <= 120) else cand
         elif op_name == "expand":
-            res = sp.expand(res)
+            res = res.applyfunc(sp.expand) if isinstance(res, sp.MatrixBase) else sp.expand(res)
         elif op_name == "factor":
-            res = sp.factor(res)
+            res = res.applyfunc(sp.factor) if isinstance(res, sp.MatrixBase) else sp.factor(res)
+        elif op_name == "parfrac":
+            from openmath.engine.symbolic_transforms import partial_fractions
+
+            var_pf = op_args[0].strip() if op_args else (
+                "s" if sp.Symbol("s") in getattr(res, "free_symbols", set())
+                else (str(sorted(res.free_symbols, key=str)[0]) if getattr(res, "free_symbols", None) else "x")
+            )
+            res = partial_fractions(res, var_pf)
+        elif op_name == "rewrite":
+            from openmath.engine.symbolic_transforms import rewrite_symbolic
+
+            tgt_rw = op_args[0].strip() if op_args else "exp"
+            res = rewrite_symbolic(res, tgt_rw)
         elif op_name == "collect":
-            var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
-            res = sp.collect(res, var)
+            if op_args:
+                vars_col = [sp.Symbol(a.strip()) for a in op_args if a.strip()]
+                # Match assumed symbol instances if present in res.free_symbols
+                free_by_name = {str(fs): fs for fs in getattr(res, "free_symbols", set())}
+                vars_col = [free_by_name.get(str(v), v) for v in vars_col]
+                res = sp.collect(sp.expand(res), vars_col if len(vars_col) > 1 else vars_col[0])
+            else:
+                var = sorted(res.free_symbols, key=str)[0]
+                res = sp.collect(sp.expand(res), var)
         elif op_name == "diff":
             var = sp.Symbol(op_args[0]) if op_args else sorted(res.free_symbols, key=str)[0]
             order = int(op_args[1]) if len(op_args) > 1 else 1
@@ -2895,13 +3046,57 @@ def _eval_symbolic_full(
             order = int(op_args[1]) if len(op_args) > 1 else 6
             res = sp.series(res, var, 0, order).removeO()
         elif op_name == "laplace":
-            t_sym = sp.Symbol(op_args[0]) if op_args else sp.Symbol("t")
-            s_sym = sp.Symbol(op_args[1]) if len(op_args) > 1 else sp.Symbol("s")
-            res = sp.laplace_transform(res, t_sym, s_sym, noconds=True)
+            from openmath.engine.symbolic_transforms import laplace_transform
+
+            t_n = op_args[0].strip() if op_args else "t"
+            s_n = op_args[1].strip() if len(op_args) > 1 else "s"
+            res = laplace_transform(res, t_n, s_n)
         elif op_name == "invlaplace":
-            s_sym = sp.Symbol(op_args[0]) if op_args else sp.Symbol("s")
-            t_sym = sp.Symbol(op_args[1]) if len(op_args) > 1 else sp.Symbol("t")
-            res = sp.inverse_laplace_transform(res, s_sym, t_sym)
+            from openmath.engine.symbolic_transforms import inv_laplace_transform
+
+            s_n = op_args[0].strip() if op_args else "s"
+            t_n = op_args[1].strip() if len(op_args) > 1 else "t"
+            res = inv_laplace_transform(res, s_n, t_n)
+        elif op_name == "fourier":
+            from openmath.engine.symbolic_transforms import fourier_transform
+
+            t_n = op_args[0].strip() if op_args else "t"
+            w_n = op_args[1].strip() if len(op_args) > 1 else "w"
+            res = fourier_transform(res, t_n, w_n)
+        elif op_name == "invfourier":
+            from openmath.engine.symbolic_transforms import inv_fourier_transform
+
+            w_n = op_args[0].strip() if op_args else "w"
+            t_n = op_args[1].strip() if len(op_args) > 1 else "t"
+            res = inv_fourier_transform(res, w_n, t_n)
+        elif op_name == "ztrans":
+            from openmath.engine.symbolic_transforms import z_transform
+
+            n_n = op_args[0].strip() if op_args else "n"
+            z_n = op_args[1].strip() if len(op_args) > 1 else "z"
+            res = z_transform(res, n_n, z_n)
+        elif op_name == "invztrans":
+            from openmath.engine.symbolic_transforms import inv_z_transform
+
+            z_n = op_args[0].strip() if op_args else "z"
+            n_n = op_args[1].strip() if len(op_args) > 1 else "n"
+            res = inv_z_transform(res, z_n, n_n)
+        elif op_name == "det":
+            from openmath.engine.symbolic_transforms import sym_det
+
+            res = sym_det(res)
+        elif op_name == "inv":
+            from openmath.engine.symbolic_transforms import sym_inv
+
+            res = sym_inv(res)
+        elif op_name == "eigenvals":
+            from openmath.engine.symbolic_transforms import sym_eigenvals
+
+            res = sym_eigenvals(res)
+        elif op_name == "transpose":
+            res = res.T if isinstance(res, sp.MatrixBase) else res
+        elif op_name == "trace":
+            res = sp.simplify(res.trace()) if isinstance(res, sp.MatrixBase) else res
         else:
             res = sp.simplify(res)
 
@@ -2910,7 +3105,25 @@ def _eval_symbolic_full(
 
     # Extract clean numeric value when symbolic result collapses to number(s)
     num_val: Any = None
-    if isinstance(res, sp.Basic) and not res.free_symbols:
+    if isinstance(res, sp.MatrixBase) and not res.free_symbols:
+        try:
+            mat_eval = res.evalf(float_prec or 15)
+            mat_rows_n: list[list[Any]] = []
+            has_c_m = False
+            for r_i in range(mat_eval.rows):
+                r_n: list[Any] = []
+                for c_i in range(mat_eval.cols):
+                    cv = complex(mat_eval[r_i, c_i])
+                    if abs(cv.imag) < 1e-10:
+                        r_n.append(float(cv.real))
+                    else:
+                        has_c_m = True
+                        r_n.append(cv)
+                mat_rows_n.append(r_n)
+            num_val = np.array(mat_rows_n, dtype=complex if has_c_m else float)
+        except Exception:
+            pass
+    elif isinstance(res, sp.Basic) and not res.free_symbols:
         try:
             c = complex(res.evalf(float_prec or 15))
             num_val = float(c.real) if abs(c.imag) < 1e-10 else c

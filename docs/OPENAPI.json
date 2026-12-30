@@ -3523,6 +3523,42 @@
         }
       }
     },
+    "/api/symbolic": {
+      "post": {
+        "summary": "Api Symbolic Eval",
+        "operationId": "api_symbolic_eval_api_symbolic_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SymbolicEvalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/mcp": {
       "post": {
         "summary": "Mcp Streamable Http",
@@ -6931,6 +6967,53 @@
           "worksheet"
         ],
         "title": "SignRequest"
+      },
+      "SymbolicEvalRequest": {
+        "properties": {
+          "expression": {
+            "type": "string",
+            "title": "Expression"
+          },
+          "modifiers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modifiers"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variables"
+          },
+          "precision": {
+            "type": "integer",
+            "title": "Precision",
+            "default": 6
+          }
+        },
+        "type": "object",
+        "required": [
+          "expression"
+        ],
+        "title": "SymbolicEvalRequest"
       },
       "UnitConvertRequest": {
         "properties": {
