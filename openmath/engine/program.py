@@ -1068,7 +1068,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 ast.Assign(
                     targets=[ast.Name(id=sname, ctx=ast.Store())],
                     value=ast.Call(
-                        func=ast.Name(id="__om_init_arr__", ctx=ast.Load()),
+                        func=ast.Name(id="__om_init_local__", ctx=ast.Load()),
                         args=[ast.Constant(value=sname)],
                         keywords=[],
                     ),
@@ -1622,8 +1622,9 @@ def execute_program_block(
         if not k.startswith("_") or k == "__om_unit__":
             ns[k] = v
 
-    # Helper to preserve outer variable if array exists in outer env, else None
+    # Helpers to preserve outer variable if present in outer env, else None (arrays) or 0 (Mathcad scalar locals)
     ns["__om_init_arr__"] = lambda name: ns.get(name, None) if name in env else None
+    ns["__om_init_local__"] = lambda name: ns.get(name, 0) if name in env else 0
 
     stdout_buf = io.StringIO()
     compiled = compile(tree, filename=f"<program:{region.id}>", mode="exec")
