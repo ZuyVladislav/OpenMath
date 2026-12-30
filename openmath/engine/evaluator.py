@@ -46,6 +46,7 @@ _GL16_X, _GL16_W = np.polynomial.legendre.leggauss(16)
 _GL32_X, _GL32_W = np.polynomial.legendre.leggauss(32)
 _GL64_X, _GL64_W = np.polynomial.legendre.leggauss(64)
 _VECTORIZE_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar("openmath_vectorize_mode", default=False)
+_IN_ROOT_OR_LOOP: contextvars.ContextVar[bool] = contextvars.ContextVar("openmath_in_root_or_loop", default=False)
 
 
 @contextlib.contextmanager
@@ -1365,8 +1366,17 @@ def _eval_calculus_calls(
                 raise RuntimeError("Numerical integral exceeded worksheet time budget")
             le_int = dict(env)
 
+            from openmath.engine.program import _ACTIVE_DEADLINE as _OM_PROG_DL_CHK
+
+            _in_heavy_int = (
+                bool(env.get("_om_quad_loop_vars"))
+                or (_OM_PROG_DL_CHK.get() is not None)
+                or _IN_ROOT_OR_LOOP.get()
+                or bool(env.get("_om_in_root"))
+            )
             # Fast vectorized 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for finite smooth integrals
             val: float | complex | None = None
+            gl32_fallback: float | complex | None = None
             if use_fast_int and math.isfinite(a_num) and math.isfinite(b_num) and abs(b_num - a_num) < 1e12:
                 try:
                     if abs(b_num - a_num) < 1e-15:
@@ -1405,8 +1415,11 @@ def _eval_calculus_calls(
                                         is_complex_int = True
                                 i32 = complex(half_ab * np.dot(_GL32_W, y32_arr)) if is_complex_int else float(half_ab * np.dot(_GL32_W, y32_arr))
                                 ok32 = (math.isfinite(i32.real) and math.isfinite(i32.imag)) if isinstance(i32, complex) else math.isfinite(i32)
-                                if ok32 and abs(i32 - i16) <= 1e-7 * max(1e-12, abs(i32)):
-                                    val = _snap_zero_imag(i32)
+                                gl_tol_vec = 1e-5 if _in_heavy_int else 1e-7
+                                if ok32:
+                                    gl32_fallback = _snap_zero_imag(i32)
+                                    if abs(i32 - i16) <= gl_tol_vec * max(1e-12, abs(i32)):
+                                        val = gl32_fallback
                 except Exception:
                     val = None
 
@@ -1459,26 +1472,31 @@ def _eval_calculus_calls(
                             if np.all(np.isfinite(y32_s)):
                                 i32_s = complex(half_ab * np.dot(_GL32_W, y32_s)) if has_c32 else float(half_ab * np.dot(_GL32_W, y32_s))
                                 ok32s = (math.isfinite(i32_s.real) and math.isfinite(i32_s.imag)) if isinstance(i32_s, complex) else math.isfinite(i32_s)
-                                if ok32s and abs(i32_s - i16_s) <= 1e-7 * max(1e-12, abs(i32_s)):
-                                    val = _snap_zero_imag(i32_s)
+                                gl_tol_sc = 2e-4 if _in_heavy_int else 1e-7
+                                if ok32s:
+                                    gl32_fallback = _snap_zero_imag(i32_s)
+                                    if abs(i32_s - i16_s) <= gl_tol_sc * max(1e-12, abs(i32_s)):
+                                        val = gl32_fallback
                 except TimeoutError:
                     pass
                 except Exception:
                     val = None
 
             if val is None:
+                _q_limit = 30 if _in_heavy_int else 40
+                _q_epsrel = 1e-5 if _in_heavy_int else 1e-7
                 try:
                     import warnings as _warnings
                     with _warnings.catch_warnings():
                         _warnings.simplefilter("ignore")
                         if is_complex_int:
-                            val_re, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).real), a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
-                            val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
+                            val_re, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).real), a_num, b_num, limit=_q_limit, epsrel=_q_epsrel)
+                            val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=_q_limit, epsrel=_q_epsrel)
                             val = _snap_zero_imag(complex(val_re, val_im))
                         else:
-                            val_r, _err = sp_integrate.quad(_f, a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
+                            val_r, _err = sp_integrate.quad(_f, a_num, b_num, limit=_q_limit, epsrel=_q_epsrel)
                             if is_complex_int:
-                                val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
+                                val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=_q_limit, epsrel=_q_epsrel)
                                 val = _snap_zero_imag(complex(val_r, val_im))
                             else:
                                 val = float(val_r)
@@ -1488,32 +1506,38 @@ def _eval_calculus_calls(
                     prog_dl = _OM_PROG_DL.get()
                     now_to = time.monotonic()
                     if (prog_dl is not None and now_to > prog_dl) or (int_deadline is not None and now_to > int_deadline):
-                        raise RuntimeError("Program/integral execution exceeded time budget")
-                    # Fast bounded composite Simpson fallback for strongly oscillatory integrands
-                    n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
-                    xs = np.linspace(a_num, b_num, n_pts)
-                    ys = np.zeros(xs.shape, dtype=complex if is_complex_int else float)
-                    t0_simp = time.monotonic()
-                    for idx_i, xv in enumerate(xs):
-                        if (time.monotonic() - t0_simp) > 0.4 or (int_deadline is not None and idx_i >= 11 and time.monotonic() > int_deadline):
-                            xs = xs[: max(idx_i, 3)]
-                            ys = ys[: max(idx_i, 3)]
-                            break
-                        le_int[var_name] = ureg.Quantity(float(xv), x_unit) if x_unit is not None else float(xv)
-                        try:
-                            yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
-                            ym = yv.to(y_unit).magnitude if y_unit is not None and isinstance(yv, pint.Quantity) else yv
-                            if isinstance(ym, (complex, np.complexfloating)):
-                                if not np.iscomplexobj(ys):
-                                    ys = ys.astype(complex)
-                                ys[idx_i] = complex(ym) if (math.isfinite(ym.real) and math.isfinite(ym.imag)) else 0.0
-                            else:
-                                mf = float(ym)
-                                ys[idx_i] = mf if math.isfinite(mf) else 0.0
-                        except (ZeroDivisionError, ValueError, OverflowError):
-                            ys[idx_i] = 0.0
-                    val_s = sp_integrate.simpson(ys, x=xs)
-                    val = _snap_zero_imag(complex(val_s) if np.iscomplexobj(ys) else float(val_s))
+                        if gl32_fallback is not None:
+                            val = gl32_fallback
+                        else:
+                            raise RuntimeError("Program/integral execution exceeded time budget")
+                    elif gl32_fallback is not None:
+                        val = gl32_fallback
+                    if val is None:
+                        # Fast bounded composite Simpson fallback for strongly oscillatory integrands
+                        n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
+                        xs = np.linspace(a_num, b_num, n_pts)
+                        ys = np.zeros(xs.shape, dtype=complex if is_complex_int else float)
+                        t0_simp = time.monotonic()
+                        for idx_i, xv in enumerate(xs):
+                            if (time.monotonic() - t0_simp) > 0.4 or (int_deadline is not None and idx_i >= 11 and time.monotonic() > int_deadline):
+                                xs = xs[: max(idx_i, 3)]
+                                ys = ys[: max(idx_i, 3)]
+                                break
+                            le_int[var_name] = ureg.Quantity(float(xv), x_unit) if x_unit is not None else float(xv)
+                            try:
+                                yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
+                                ym = yv.to(y_unit).magnitude if y_unit is not None and isinstance(yv, pint.Quantity) else yv
+                                if isinstance(ym, (complex, np.complexfloating)):
+                                    if not np.iscomplexobj(ys):
+                                        ys = ys.astype(complex)
+                                    ys[idx_i] = complex(ym) if (math.isfinite(ym.real) and math.isfinite(ym.imag)) else 0.0
+                                else:
+                                    mf = float(ym)
+                                    ys[idx_i] = mf if math.isfinite(mf) else 0.0
+                            except (ZeroDivisionError, ValueError, OverflowError):
+                                ys[idx_i] = 0.0
+                        val_s = sp_integrate.simpson(ys, x=xs)
+                        val = _snap_zero_imag(complex(val_s) if np.iscomplexobj(ys) else float(val_s))
             if isinstance(cum_cache, dict) and cum_key is not None and val is not None and not isinstance(val, complex) and math.isfinite(float(val)):
                 f_end: float | None = None
                 try:
@@ -1639,6 +1663,7 @@ def _eval_calculus_calls(
                 a_num = float(a_val.to(x_unit).magnitude) if (x_unit is not None and isinstance(a_val, pint.Quantity)) else float(a_val)
                 b_num = float(b_val.to(x_unit).magnitude) if (x_unit is not None and isinstance(b_val, pint.Quantity)) else float(b_val)
                 le_r = dict(env)
+                le_r["_om_in_root"] = True
                 root_dl = get_active_deadline()
 
                 def _f_root(xv: float) -> float:
@@ -1652,16 +1677,20 @@ def _eval_calculus_calls(
                         yv = yv.real
                     return float(yv)
 
-                fa, fb = _f_root(a_num), _f_root(b_num)
-                if abs(fa) < 1e-12:
-                    r_sol = a_num
-                elif abs(fb) < 1e-12:
-                    r_sol = b_num
-                elif fa * fb < 0.0:
-                    r_sol = float(sp_opt.brentq(_f_root, a_num, b_num, xtol=1e-10, maxiter=200))
-                else:
-                    res_opt = sp_opt.minimize_scalar(lambda xv: abs(_f_root(xv)), bounds=(min(a_num, b_num), max(a_num, b_num)), method="bounded")
-                    r_sol = float(res_opt.x)
+                tok_rl = _IN_ROOT_OR_LOOP.set(True)
+                try:
+                    fa, fb = _f_root(a_num), _f_root(b_num)
+                    if abs(fa) < 1e-12:
+                        r_sol = a_num
+                    elif abs(fb) < 1e-12:
+                        r_sol = b_num
+                    elif fa * fb < 0.0:
+                        r_sol = float(sp_opt.brentq(_f_root, a_num, b_num, xtol=1e-10, maxiter=200))
+                    else:
+                        res_opt = sp_opt.minimize_scalar(lambda xv: abs(_f_root(xv)), bounds=(min(a_num, b_num), max(a_num, b_num)), method="bounded")
+                        r_sol = float(res_opt.x)
+                finally:
+                    _IN_ROOT_OR_LOOP.reset(tok_rl)
                 return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
 
             # 2-argument Mathcad root(expr, var) using current env[var] as initial guess
@@ -1671,6 +1700,7 @@ def _eval_calculus_calls(
             x_unit = x0_raw.units if isinstance(x0_raw, pint.Quantity) else None
             x0_num = float(x0_raw.magnitude) if isinstance(x0_raw, pint.Quantity) else float(x0_raw)
             le_r = dict(env)
+            le_r["_om_in_root"] = True
 
             def _f_root2(xv: Any) -> float:
                 xv_s = float(np.asarray(xv, dtype=float).ravel()[0])
@@ -1682,7 +1712,11 @@ def _eval_calculus_calls(
                     yv = yv.real
                 return float(yv)
 
-            r_arr = sp_opt.fsolve(_f_root2, x0_num, full_output=False)
+            tok_rl2 = _IN_ROOT_OR_LOOP.set(True)
+            try:
+                r_arr = sp_opt.fsolve(_f_root2, x0_num, full_output=False)
+            finally:
+                _IN_ROOT_OR_LOOP.reset(tok_rl2)
             r_sol = float(np.asarray(r_arr, dtype=float).ravel()[0])
             return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
 
