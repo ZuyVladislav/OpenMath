@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from typing import Any, Callable
 
@@ -69,6 +70,10 @@ def _eval_constraint_residual(
 ) -> tuple[str, float]:
     """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', 'lhs >= rhs', 'lhs < rhs', or 'lhs > rhs'."""
     s = _strip_outer_parens(constraint)
+    # Strip optional Mathcad named constraint label (`y1 := lhs = rhs`)
+    m_lbl = re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*\s*:=\s*(.+)$", s)
+    if m_lbl and any(op in m_lbl.group(1) for op in ("<=", ">=", "==", "=", "<", ">")):
+        s = _strip_outer_parens(m_lbl.group(1))
     for op in ("<=", ">=", "==", "<", ">"):
         if op in s:
             lhs_s, rhs_s = s.split(op, 1)

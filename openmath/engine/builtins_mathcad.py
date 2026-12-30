@@ -1119,11 +1119,13 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return float(sp_stats.norm.ppf(float(_mag(p)), loc=float(_mag(mu)), scale=float(_mag(sigma))))
 
     _seed_state = [1]
+    _rng_state = [np.random.default_rng(_seed_state[0])]
 
     def seed_fn(x: Any = 1) -> int:
         prev = _seed_state[0]
         try:
             _seed_state[0] = int(round(float(_strip_dimless(x))))
+            _rng_state[0] = np.random.default_rng(abs(_seed_state[0]))
         except Exception:
             pass
         return prev
@@ -1137,7 +1139,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         """Mathcad rnd(x): uniform random number in [0, x], preserving Pint units."""
         u = _unit_of(x)
         mag = float(_mag(x))
-        val = float(np.random.default_rng(42).uniform(0.0, mag))
+        val = float(_rng_state[0].uniform(0.0, mag))
         return ureg.Quantity(val, u) if u is not None else val
 
     def rnorm(m: Any, mu: Any = 0.0, sigma: Any = 1.0) -> np.ndarray:

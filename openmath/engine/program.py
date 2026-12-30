@@ -1556,6 +1556,8 @@ def _transpile_mathcad_program(
                 line = stripped.replace("←", "=").replace(":=", "=")
         else:
             line = stripped.replace("←", "=").replace(":=", "=")
+        if "on_error(" in line:
+            line = _rewrite_on_error_calls(line)
         # Mathcad range literals inside `for v in a..b` or `for v in a, step..b`
         for_step = re.match(
             r"^for\s+([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s+(?:in|∈)\s+([^,=]+?),\s*(.+?)\.\.([^:]+?):?$",
@@ -1589,6 +1591,47 @@ def _transpile_mathcad_program(
     if invoke:
         out_lines.append(f"__result__ = {func_name}()")
     return "\n".join(out_lines) + "\n"
+
+
+def _rewrite_on_error_calls(line: str) -> str:
+    """Rewrite inline `on_error(expr, fallback)` calls into lazy `__om_try__` lambdas."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    token = "on_error("
+    while i < n:
+        pos = line.find(token, i)
+        if pos == -1:
+            out.append(line[i:])
+            break
+        if pos > 0 and (line[pos - 1].isalnum() or line[pos - 1] == "_"):
+            out.append(line[i : pos + len(token)])
+            i = pos + len(token)
+            continue
+        out.append(line[i:pos])
+        j = pos + len(token)
+        depth = 1
+        comma_pos = -1
+        while j < n and depth > 0:
+            ch = line[j]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif ch == "," and depth == 1 and comma_pos == -1:
+                comma_pos = j
+            j += 1
+        if depth == 0 and comma_pos != -1:
+            primary = _rewrite_on_error_calls(line[pos + len(token) : comma_pos].strip())
+            fallback = _rewrite_on_error_calls(line[comma_pos + 1 : j].strip())
+            out.append(f"__om_try__(lambda: {primary}, lambda: {fallback})")
+            i = j + 1
+        else:
+            out.append(line[pos : pos + len(token)])
+            i = pos + len(token)
+    return "".join(out)
 
 
 def _om_prog_try(fn: Any, fallback_fn: Any) -> Any:
