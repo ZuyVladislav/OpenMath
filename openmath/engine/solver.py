@@ -62,6 +62,50 @@ def _strip_outer_parens(expr_s: str) -> str:
     return s
 
 
+def _has_top_level_comparison(expr: str) -> bool:
+    """Return True if `expr` contains a top-level relational/equality operator outside parens/brackets/quotes."""
+    depth = 0
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch in ('"', "'"):
+            q = ch
+            i += 1
+            while i < n:
+                if expr[i] == "\\":
+                    i += 2
+                    continue
+                if expr[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch in ("(", "[", "{"):
+            depth += 1
+        elif ch in (")", "]", "}"):
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if expr.startswith((":=", "!="), i):
+                i += 2
+                continue
+            if expr.startswith(("<=", ">=", "=="), i):
+                return True
+            if ch in ("<", ">", "="):
+                return True
+        i += 1
+    return False
+
+
+def _strip_constraint_label(constraint: str) -> str:
+    """Strip optional Mathcad named constraint label (`y1 := lhs = rhs`) when RHS is a top-level constraint."""
+    s = _strip_outer_parens(constraint)
+    m_lbl = re.match(r"^[^\W\d_]\w*\s*:=\s*(.+)$", s)
+    if m_lbl and _has_top_level_comparison(m_lbl.group(1)):
+        return _strip_outer_parens(m_lbl.group(1))
+    return s
+
+
 def _eval_constraint_residual(
     constraint: str,
     eval_expr: Callable[[str, dict[str, Any]], Any],
@@ -69,11 +113,7 @@ def _eval_constraint_residual(
     fixed_scale: float | None = None,
 ) -> tuple[str, float]:
     """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', 'lhs >= rhs', 'lhs < rhs', or 'lhs > rhs'."""
-    s = _strip_outer_parens(constraint)
-    # Strip optional Mathcad named constraint label (`y1 := lhs = rhs`)
-    m_lbl = re.match(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*\s*:=\s*(.+)$", s)
-    if m_lbl and any(op in m_lbl.group(1) for op in ("<=", ">=", "==", "=", "<", ">")):
-        s = _strip_outer_parens(m_lbl.group(1))
+    s = _strip_constraint_label(constraint)
     for op in ("<=", ">=", "==", "<", ">"):
         if op in s:
             lhs_s, rhs_s = s.split(op, 1)
@@ -112,7 +152,7 @@ def _probe_constraint_scales(
     """
     scales: list[float] = []
     for raw in constraints:
-        s = _strip_outer_parens(raw)
+        s = _strip_constraint_label(raw)
         sc = 1.0
         for op in ("<=", ">=", "==", "<", ">", "="):
             if op in s and (op != "=" or ":=" not in s):
@@ -137,7 +177,7 @@ def _expand_chained_constraints(constraints: list[str]) -> list[str]:
     out: list[str] = []
     cmp_re = _re.compile(r"\s*(<=|>=|<|>)\s*")
     for raw in constraints:
-        s = (raw or "").strip()
+        s = _strip_constraint_label(raw)
         if not s:
             continue
         parts = cmp_re.split(s)

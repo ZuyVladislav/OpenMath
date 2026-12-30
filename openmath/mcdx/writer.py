@@ -1156,7 +1156,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             _g_raw = (_g_reg.expression or "").strip()
             if ":=" in _g_raw:
                 _g_lhs = _g_raw.split(":=", 1)[0].strip()
-                _g_fn = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(", _g_lhs)
+                _g_fn = re.match(r"^([^\W\d_]\w*)\s*\(", _g_lhs)
                 if _g_fn:
                     defined_vars.add(_g_fn.group(1))
                 elif "[" in _g_lhs:
@@ -1198,16 +1198,19 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 if rhs.endswith("=") and not rhs.endswith("=="):
                     rhs = rhs[:-1].strip()
                 # Check function definition lhs
-                fn_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs)
+                fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs)
                 def_tag = f"{_ML}globalDefine" if region.operator == "global_define" else f"{_ML}define"
                 def_el = etree.SubElement(math_el, def_tag)
+                rhs_defined = defined_vars
                 if fn_m:
                     fn_el = etree.SubElement(def_el, f"{_ML}function")
                     fn_el.append(_ml_id(fn_m.group(1), label="FUNCTION"))
                     bvars = etree.SubElement(fn_el, f"{_ML}boundVars")
-                    for arg in [a.strip() for a in fn_m.group(2).split(",") if a.strip()]:
+                    fn_args = [a.strip() for a in fn_m.group(2).split(",") if a.strip()]
+                    for arg in fn_args:
                         bvars.append(_ml_id(arg, label="VARIABLE"))
                     defined_vars.add(fn_m.group(1))
+                    rhs_defined = defined_vars | set(fn_args)
                 elif "[" in lhs:
                     arr_nm = lhs.split("[", 1)[0].strip().lstrip("(").rstrip(")")
                     if arr_nm:
@@ -1222,7 +1225,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     def_el.append(_ml_id(lhs, label=_sys_lbl, contextual=(_sys_lbl == "SYSTEM")))
                     defined_vars.add(lhs)
 
-                rhs_ml = _expr_to_ml(rhs, defined_vars)
+                rhs_ml = _expr_to_ml(rhs, rhs_defined)
                 if region.operator == "define_eval" or region.result_unit:
                     ev_el = etree.SubElement(def_el, f"{_ML}eval")
                     ev_el.append(rhs_ml)
