@@ -3946,19 +3946,72 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 sum_call = rhs_tree_i.body
                                                 assert isinstance(sum_call, ast.Call) and isinstance(sum_call.args[1], ast.Name)
                                                 sum_idx_nm = sum_call.args[1].id
-                                                sum_lo = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[2]), env, dv_i)))))
-                                                sum_hi = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[3]), env, dv_i)))))
-                                                if 0 <= (sum_hi - sum_lo) <= 512:
-                                                    sum_body_expr = ast.Expression(sum_call.args[0])
-                                                    dv_sum = dv_i | {sum_idx_nm}
-                                                    acc_vec: Any = None
-                                                    for k_sum in range(sum_lo, sum_hi + 1):
-                                                        le_vec[sum_idx_nm] = k_sum
-                                                        term_v = _eval_parsed_ast(sum_body_expr, le_vec, dv_sum)
-                                                        acc_vec = term_v if acc_vec is None else (acc_vec + term_v)
-                                                    vec_val = acc_vec if acc_vec is not None else np.zeros(rng_arr.size, dtype=float)
+                                                body_names = {n.id for n in ast.walk(sum_call.args[0]) if isinstance(n, ast.Name)}
+                                                lo_names = {n.id for n in ast.walk(sum_call.args[2]) if isinstance(n, ast.Name)}
+                                                if (
+                                                    isinstance(sum_call.args[3], ast.Name)
+                                                    and sum_call.args[3].id == ivar
+                                                    and ivar not in body_names
+                                                    and ivar not in lo_names
+                                                ):
+                                                    # O(n) prefix-sum fast path for `T[i] := summation(f(j), j, lo, i)`
+                                                    sum_lo = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[2]), env, dv_i)))))
+                                                    max_hi = int(np.max(rng_int))
+                                                    min_hi = int(np.min(rng_int))
+                                                    if min_hi >= sum_lo and 0 <= (max_hi - sum_lo) <= 50_000:
+                                                        sum_body_expr = ast.Expression(sum_call.args[0])
+                                                        dv_sum = dv_i | {sum_idx_nm}
+                                                        k_span = np.arange(sum_lo, max_hi + 1, dtype=int)
+                                                        le_pref = dict(env)
+                                                        le_pref[sum_idx_nm] = k_span
+                                                        le_pref["__vectorize_mode__"] = True
+                                                        terms_raw = None
+                                                        try:
+                                                            tv = _eval_parsed_ast(sum_body_expr, le_pref, dv_sum)
+                                                            tv_u = tv.units if isinstance(tv, pint.Quantity) else None
+                                                            tv_m = tv.magnitude if isinstance(tv, pint.Quantity) else tv
+                                                            if isinstance(tv_m, np.ndarray) and tv_m.size == k_span.size and tv_m.dtype != object:
+                                                                csum = np.cumsum(tv_m.ravel())
+                                                                picked = csum[rng_int - sum_lo]
+                                                                terms_raw = get_ureg().Quantity(picked, tv_u) if tv_u is not None else picked
+                                                        except Exception:
+                                                            terms_raw = None
+                                                        if terms_raw is None:
+                                                            le_lin = dict(env)
+                                                            acc_lin: Any = None
+                                                            pref_list: list[Any] = []
+                                                            for k_val in range(sum_lo, max_hi + 1):
+                                                                le_lin[sum_idx_nm] = k_val
+                                                                t_k = _eval_parsed_ast(sum_body_expr, le_lin, dv_sum)
+                                                                acc_lin = t_k if acc_lin is None else (acc_lin + t_k)
+                                                                pref_list.append(acc_lin)
+                                                            picked_items = [pref_list[int(hi_v) - sum_lo] for hi_v in rng_int]
+                                                            if picked_items and isinstance(picked_items[0], pint.Quantity):
+                                                                u_p = picked_items[0].units
+                                                                terms_raw = get_ureg().Quantity(
+                                                                    np.array([float(el.to(u_p).magnitude) for el in picked_items], dtype=float),
+                                                                    u_p,
+                                                                )
+                                                            else:
+                                                                has_pc = any(isinstance(el, (complex, np.complexfloating)) for el in picked_items)
+                                                                terms_raw = np.array(picked_items, dtype=complex if has_pc else float)
+                                                        vec_val = terms_raw
+                                                    else:
+                                                        raise RuntimeError("Prefix summation range out of fast-path bounds")
                                                 else:
-                                                    raise RuntimeError("Summation range too large for vectorized fast path")
+                                                    sum_lo = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[2]), env, dv_i)))))
+                                                    sum_hi = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(ast.Expression(sum_call.args[3]), env, dv_i)))))
+                                                    if 0 <= (sum_hi - sum_lo) <= 512:
+                                                        sum_body_expr = ast.Expression(sum_call.args[0])
+                                                        dv_sum = dv_i | {sum_idx_nm}
+                                                        acc_vec: Any = None
+                                                        for k_sum in range(sum_lo, sum_hi + 1):
+                                                            le_vec[sum_idx_nm] = k_sum
+                                                            term_v = _eval_parsed_ast(sum_body_expr, le_vec, dv_sum)
+                                                            acc_vec = term_v if acc_vec is None else (acc_vec + term_v)
+                                                        vec_val = acc_vec if acc_vec is not None else np.zeros(rng_arr.size, dtype=float)
+                                                    else:
+                                                        raise RuntimeError("Summation range too large for vectorized fast path")
                                             else:
                                                 vec_val = _eval_parsed_ast(rhs_tree_i, le_vec, dv_i)
                                             vec_u = vec_val.units if isinstance(vec_val, pint.Quantity) else None
@@ -4565,18 +4618,41 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             used_rvar = rv
                             break
                 if used_rvar is not None and isinstance(env.get(used_rvar), (np.ndarray, list, tuple)):
-                    rvals = []
-                    for iv in env[used_rvar]:
-                        le = dict(env)
-                        le[used_rvar] = int(round(float(iv))) if float(iv).is_integer() else float(iv)
-                        rvals.append(_eval_ast_expr(pre, le, defined_vars))
-                    if rvals and all(isinstance(v, pint.Quantity) for v in rvals):
-                        cu = rvals[0].units
-                        val = get_ureg().Quantity(np.array([float(v.to(cu).magnitude) for v in rvals], dtype=float), cu)
-                    elif rvals and all(isinstance(v, (int, float, np.number)) for v in rvals):
-                        val = np.array([float(v) for v in rvals], dtype=float)
-                    else:
-                        val = np.array(rvals, dtype=object)
+                    rng_eval = np.asarray(env[used_rvar])
+                    val_vec_ok = False
+                    if rng_eval.ndim == 1 and rng_eval.size >= 32 and np.issubdtype(rng_eval.dtype, np.number):
+                        try:
+                            le_vec_e = dict(env)
+                            le_vec_e[used_rvar] = (
+                                np.rint(rng_eval).astype(int)
+                                if np.all(np.isclose(rng_eval, np.rint(rng_eval)))
+                                else rng_eval.astype(float)
+                            )
+                            le_vec_e["__vectorize_mode__"] = True
+                            cand_v = _eval_ast_expr(pre, le_vec_e, defined_vars)
+                            cand_m = cand_v.magnitude if isinstance(cand_v, pint.Quantity) else cand_v
+                            if isinstance(cand_m, np.ndarray) and cand_m.size == rng_eval.size and cand_m.dtype != object:
+                                val = cand_v
+                                val_vec_ok = True
+                        except Exception:
+                            val_vec_ok = False
+                    if not val_vec_ok:
+                        rvals = []
+                        eval_tree_r = _parse_ast_cached(pre)
+                        eval_dl = get_active_deadline()
+                        for k_rv, iv in enumerate(env[used_rvar]):
+                            if eval_dl is not None and (k_rv & 63) == 63 and time.monotonic() > eval_dl:
+                                raise RuntimeError("Range evaluation exceeded worksheet time budget")
+                            le = dict(env)
+                            le[used_rvar] = int(round(float(iv))) if float(iv).is_integer() else float(iv)
+                            rvals.append(_eval_parsed_ast(eval_tree_r, le, defined_vars))
+                        if rvals and all(isinstance(v, pint.Quantity) for v in rvals):
+                            cu = rvals[0].units
+                            val = get_ureg().Quantity(np.array([float(v.to(cu).magnitude) for v in rvals], dtype=float), cu)
+                        elif rvals and all(isinstance(v, (int, float, np.number)) for v in rvals):
+                            val = np.array([float(v) for v in rvals], dtype=float)
+                        else:
+                            val = np.array(rvals, dtype=object)
                 else:
                     val = _eval_ast_expr(pre, env, defined_vars)
                 jval, disp, u_short, res_tex = _format_value(
@@ -4867,11 +4943,14 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
 
         if region.kind == "plot":
             try:
-                if plot_time_used > 5.0:
+                active_plot_dl = get_active_deadline()
+                now_plot = time.monotonic()
+                if plot_time_used > 5.0 or (active_plot_dl is not None and now_plot > active_plot_dl):
                     region.result = EvalResult(ok=False, error="Worksheet plot rendering exceeded 5.0s cumulative budget")
                     continue
-                t0_plot = time.monotonic()
-                per_plot_limit = min(2.5, max(0.4, 5.0 - plot_time_used))
+                t0_plot = now_plot
+                rem_ws = (active_plot_dl - now_plot) if active_plot_dl is not None else 5.0
+                per_plot_limit = min(2.5, max(0.3, min(5.0 - plot_time_used, rem_ws)))
 
                 def _plot_eval_helper(raw_expr: str, custom_env: dict[str, Any]) -> Any:
                     if (time.monotonic() - t0_plot) > per_plot_limit:
