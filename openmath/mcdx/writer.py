@@ -325,7 +325,9 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             "e": "e",
             "e_const": "e",
             "inf": "∞",
+            "g": "g",
             "g_0": "g",
+            "g_n": "g",
             "c_0": "c",
         }
         if node.id not in defined_vars and node.id in _CONST_MAP:
@@ -413,7 +415,11 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         # Detect number * unit -> <ml:apply><ml:scale/>...
         if isinstance(op, ast.Mult) and isinstance(node.right, ast.Name):
             if node.right.id in KNOWN_UNIT_SYMBOLS and node.right.id not in defined_vars:
-                if node.right.id == "rpm":
+                # Bare `var * g` (e.g. `mass * g`) means gravitational acceleration constant, not gram;
+                # only numeric literal `120 * g` scales by gram (`gm`).
+                if node.right.id == "g" and not isinstance(node.left, ast.Constant):
+                    pass
+                elif node.right.id == "rpm":
                     app = etree.Element(f"{_ML}apply")
                     etree.SubElement(app, f"{_ML}div")
                     lhs_el = _ast_to_ml(node.left, defined_vars)
@@ -422,16 +428,17 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
                     app.append(lhs_el)
                     app.append(_ml_id("min", label="UNIT", contextual=True))
                     return app
-                app = etree.Element(f"{_ML}apply")
-                etree.SubElement(app, f"{_ML}scale")
-                lhs_el = _ast_to_ml(node.left, defined_vars)
-                if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub, ast.Mult)):
-                    lhs_el = _wrap_parens(lhs_el)
-                app.append(lhs_el)
-                _MC_SCALE_TOK = {"h": "hr", "g": "gm"}
-                u_tok = _MC_SCALE_TOK.get(node.right.id, node.right.id)
-                app.append(_ml_id(u_tok, label="UNIT", contextual=True))
-                return app
+                else:
+                    app = etree.Element(f"{_ML}apply")
+                    etree.SubElement(app, f"{_ML}scale")
+                    lhs_el = _ast_to_ml(node.left, defined_vars)
+                    if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, (ast.Add, ast.Sub, ast.Mult)):
+                        lhs_el = _wrap_parens(lhs_el)
+                    app.append(lhs_el)
+                    _MC_SCALE_TOK = {"h": "hr", "g": "gm"}
+                    u_tok = _MC_SCALE_TOK.get(node.right.id, node.right.id)
+                    app.append(_ml_id(u_tok, label="UNIT", contextual=True))
+                    return app
 
         tag_map = {
             ast.Add: "plus",
@@ -466,6 +473,16 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
 
     if isinstance(node, ast.Call):
         fn_name = ast.unparse(node.func)
+        if (
+            fn_name == "__om_unit__"
+            and len(node.args) == 1
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            raw_u = node.args[0].value.strip()
+            _MC_EXPLICIT_UNIT = {"h": "hr", "g": "gm", "inch": "in"}
+            u_tok = _MC_EXPLICIT_UNIT.get(raw_u, raw_u)
+            return _ml_id(u_tok, label="UNIT", contextual=False)
         if fn_name == "matrix" and len(node.args) == 1 and isinstance(node.args[0], ast.List):
             return _list_ast_to_ml_matrix(node.args[0], defined_vars)
         if fn_name == "sqrt" and len(node.args) == 1:
@@ -543,7 +560,13 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             ub.append(_ast_to_ml(node.args[3], defined_vars))
             return app
 
-        mc_fn_name = {"log10": "log", "arccos": "acos", "arcsin": "asin", "arctan": "atan"}.get(fn_name, fn_name)
+        mc_fn_name = {
+            "log10": "log",
+            "arccos": "acos",
+            "arcsin": "asin",
+            "arctan": "atan",
+            "if_cond": "if",
+        }.get(fn_name, fn_name)
         app = etree.Element(f"{_ML}apply")
         app.append(_ml_id(mc_fn_name, label="FUNCTION", contextual=True))
         if len(node.args) == 1:
@@ -1127,11 +1150,30 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
 
     xaml_files: dict[str, bytes] = {}
     defined_vars: set[str] = set()
+    # Pre-scan global definitions (`≡` / `operator == "global_define"`) so earlier regions treat them as VARIABLE
+    for _g_reg in worksheet.sorted_regions():
+        if _g_reg.kind == "math" and _g_reg.operator == "global_define":
+            _g_raw = (_g_reg.expression or "").strip()
+            if ":=" in _g_raw:
+                _g_lhs = _g_raw.split(":=", 1)[0].strip()
+                _g_fn = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(", _g_lhs)
+                if _g_fn:
+                    defined_vars.add(_g_fn.group(1))
+                elif "[" in _g_lhs:
+                    _g_arr = _g_lhs.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+                    if _g_arr:
+                        defined_vars.add(_g_arr)
+                elif _g_lhs:
+                    defined_vars.add(_g_lhs)
     math_res_counter = 0
     sub_reg_counter = 10000
+    prev_top_px = -1.0
 
     for idx, region in enumerate(worksheet.sorted_regions()):
         top_px = (region.page - 1) * A4_HEIGHT_PX + region.y * PX_PER_MM
+        if prev_top_px >= 0.0 and top_px < prev_top_px and (prev_top_px - top_px) < 1.0:
+            top_px = prev_top_px
+        prev_top_px = top_px
         left_px = region.x * PX_PER_MM
         width_px = max(60.0, region.width * PX_PER_MM)
 
@@ -1157,7 +1199,8 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     rhs = rhs[:-1].strip()
                 # Check function definition lhs
                 fn_m = re.match(r"^([A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs)
-                def_el = etree.SubElement(math_el, f"{_ML}define")
+                def_tag = f"{_ML}globalDefine" if region.operator == "global_define" else f"{_ML}define"
+                def_el = etree.SubElement(math_el, def_tag)
                 if fn_m:
                     fn_el = etree.SubElement(def_el, f"{_ML}function")
                     fn_el.append(_ml_id(fn_m.group(1), label="FUNCTION"))
@@ -1176,7 +1219,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                         if lhs in {"ORIGIN", "TOL", "CTOL", "PRNPRECISION", "PRNCOLWIDTH"}
                         else "VARIABLE"
                     )
-                    def_el.append(_ml_id(lhs, label=_sys_lbl))
+                    def_el.append(_ml_id(lhs, label=_sys_lbl, contextual=(_sys_lbl == "SYSTEM")))
                     defined_vars.add(lhs)
 
                 rhs_ml = _expr_to_ml(rhs, defined_vars)

@@ -132,6 +132,12 @@ UNIT_ALIASES: dict[str, str] = {
     "µPa": "uPa",
     "μg": "ug",
     "µg": "ug",
+    "μT": "uT",
+    "µT": "uT",
+    "μS": "uS",
+    "µS": "uS",
+    "μC": "uC",
+    "µC": "uC",
     "tonnef": "tf",
     "tonf": "tf",
     "gm": "g",
@@ -188,6 +194,9 @@ PRETTY_UNIT_MAP: dict[str, str] = {
     "revolutions_per_minute": "rpm",
     "liter": "L",
     "kelvin": "K",
+    "tesla": "T",
+    "siemens": "S",
+    "standard_gravity": "g_0",
     "man_hour": "man·h",
     "machine_hour": "mach·h",
     "shift": "shift",
@@ -200,7 +209,7 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
     # ASCII SI & engineering units
     "mm", "cm", "dm", "m", "km", "um", "nm", "Angstrom", "angstrom", "in", "inch", "ft", "yd", "mi", "mile",
     "mg", "g", "gm", "kg", "ton", "short_ton", "tonne", "metric_ton", "lb", "lbm", "slug",
-    "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr",
+    "ns", "us", "ms", "s", "min", "hr", "hour", "day", "yr", "year",
     "cN", "daN", "N", "newton", "kN", "MN", "GN", "lbf", "kip", "kgf", "tf", "tonnef", "tonf",
     "mph", "kph", "fps",
     "uPa", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "mbar", "atm", "torr", "mmHg", "inHg", "in_Hg",
@@ -215,7 +224,8 @@ KNOWN_UNIT_SYMBOLS: set[str] = {
     "K", "degC", "degF", "delta_degC", "delta_degF", "degR",
     "uA", "mA", "A", "uV", "mV", "V", "kV",
     "pC", "nC", "uC", "mC", "C", "coulomb", "tesla", "siemens",
-    "mohm", "ohm", "kohm", "Mohm", "pF", "nF", "uF", "mF", "F", "uH", "mH", "H",
+    "T", "mT", "uT", "nT", "S", "mS", "uS", "mWb", "Bq", "Gy", "Sv",
+    "mohm", "ohm", "kohm", "Mohm", "pF", "nF", "uF", "mF", "F", "nH", "uH", "mH", "H",
     "Wb", "mol", "kmol", "mmol", "umol", "cd", "lm", "lx",
     "man_hour", "machine_hour", "shift", "RUB", "kRUB",
 } | set(UNIT_ALIASES.keys())
@@ -489,7 +499,7 @@ def simplify_quantity(
         if tu == "g":
             try:
                 if q.dimensionality == (ureg.m / ureg.s ** 2).dimensionality:
-                    return ureg.Quantity(q.to("m / s**2").magnitude / 9.80665, ureg.dimensionless)
+                    return q.to("standard_gravity")
             except Exception:
                 pass
         try:

@@ -1405,7 +1405,7 @@ def _eval_calculus_calls(
                                         is_complex_int = True
                                 i32 = complex(half_ab * np.dot(_GL32_W, y32_arr)) if is_complex_int else float(half_ab * np.dot(_GL32_W, y32_arr))
                                 ok32 = (math.isfinite(i32.real) and math.isfinite(i32.imag)) if isinstance(i32, complex) else math.isfinite(i32)
-                                if ok32 and abs(i32 - i16) <= 1e-5 * max(1e-12, abs(i32)):
+                                if ok32 and abs(i32 - i16) <= 1e-7 * max(1e-12, abs(i32)):
                                     val = _snap_zero_imag(i32)
                 except Exception:
                     val = None
@@ -1459,7 +1459,7 @@ def _eval_calculus_calls(
                             if np.all(np.isfinite(y32_s)):
                                 i32_s = complex(half_ab * np.dot(_GL32_W, y32_s)) if has_c32 else float(half_ab * np.dot(_GL32_W, y32_s))
                                 ok32s = (math.isfinite(i32_s.real) and math.isfinite(i32_s.imag)) if isinstance(i32_s, complex) else math.isfinite(i32_s)
-                                if ok32s and abs(i32_s - i16_s) <= 2e-4 * max(1e-12, abs(i32_s)):
+                                if ok32s and abs(i32_s - i16_s) <= 1e-7 * max(1e-12, abs(i32_s)):
                                     val = _snap_zero_imag(i32_s)
                 except TimeoutError:
                     pass
@@ -1472,13 +1472,13 @@ def _eval_calculus_calls(
                     with _warnings.catch_warnings():
                         _warnings.simplefilter("ignore")
                         if is_complex_int:
-                            val_re, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).real), a_num, b_num, limit=30, epsrel=1e-5)
-                            val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=30, epsrel=1e-5)
+                            val_re, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).real), a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
+                            val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
                             val = _snap_zero_imag(complex(val_re, val_im))
                         else:
-                            val_r, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
+                            val_r, _err = sp_integrate.quad(_f, a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
                             if is_complex_int:
-                                val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=30, epsrel=1e-5)
+                                val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=50, epsrel=1e-8, epsabs=1e-10)
                                 val = _snap_zero_imag(complex(val_r, val_im))
                             else:
                                 val = float(val_r)
