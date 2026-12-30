@@ -5,6 +5,21 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.8.3] - 2026-12-30
+
+### Added & Improved
+
+- **Solve Block & Mathcad Engine Parity Wave (`PR #246`, `PR #247`, `PR #248`):**
+  - Native 1st- and 2nd-order ODE Solve Block solver (`_execute_odesolve_block` with `RK45`/`Radau` fallback, Pint unit propagation, and dense callable solutions) plus `<solveblock>` parsing for `odesolve`/`pdesolve`/`minerr` (`PR #246`).
+  - 2D tensor-product bicubic splines (`cspline`/`lspline`/`pspline` + `interp` with 2-element `[x, y]` query vectors via `RectBivariateSpline`) and full 3-parameter Mathcad regression family (`lgsfit`, `sinfit`, optional guess vector `vg` for `pwrfit` and `logfit`) (`PR #247`).
+  - Complex-safe `pint.Quantity` arrays/matrices across 1D/2D range assignments, `_matrix_fn`, `_vectorize_apply`, `_stack_or_augment`, and text/LaTeX formatters; complex-valued definite numerical integration (`integrate` over `Re`/`Im` + complex Gauss-Legendre 16/32) (`PR #247`).
+  - Parallel `<ml:matrix><ml:localDefine>` assignments inside `<ml:program>` (including simultaneous swaps), trailing `for`/`while` + `if/assign/break` return propagation, inline `.xmcd` `<ml:program>` with `<ml:ifThen>`/`<ml:otherwise>`, constant `e_const` isolation, complex-safe `acos`/`asin`, bare degree symbol (`°` -> `deg`), and leading-zero `<ml:real>` normalization (`PR #246`, `PR #247`).
+  - Fixed per-constraint normalization scales (`_probe_constraint_scales`) and balanced outer-parenthesis stripping `(lhs = rhs)` in `solver.py`, parenthesized LHS indexed assignment `(arr)[i] := ...`, stateful `Seed(n)`, and live `time(0)` (`PR #247`, `PR #248`).
+- **Live PTC Mathcad Prime 10.0.0.0 Exporter Parity (`PR #248`):**
+  - Native `labels="SYSTEM"` for built-in Mathcad system variables (`ORIGIN`, `TOL`, `CTOL`, `PRNPRECISION`, `PRNCOLWIDTH`), explicit non-contextual `labels="VARIABLE"` for user variables shadowing constants/units (`e`, `N`, `α`, `g`, `m`), `<ml:placeholder/>` for 0-argument template calls (`tan()`), and `<ml:apply><ml:indexer/>` on LHS for `X[i] := ...`.
+- **Fresh Studio UI v6 Showcase & Bilingual Overview (`PR #249`):**
+  - Updated `1440x900` UI v6 screenshots in `docs/images/` showcasing `ExcelComponent` + interactive `Controls`, `Wavelets/DSP` + `Image Processing`, `Dark Mica` 3D plate deflection, and `GOST 2.104` RC beam layout (`v0.8.3`).
+
 ## [0.8.2] - 2026-12-30
 
 ### Fixed & Improved

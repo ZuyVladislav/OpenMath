@@ -1,4 +1,4 @@
-"""Проверка упаковки OpenMath v0.8.2 (Windows NSIS/WiX + Linux РФ .deb/AppImage)."""
+"""Проверка упаковки OpenMath v0.8.3 (Windows NSIS/WiX + Linux РФ .deb/AppImage)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def test_version_synchronized_across_all_manifests() -> None:
-    expected = "0.8.2"
+    expected = "0.8.3"
     assert openmath.__version__ == expected
 
     pyproj = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -36,7 +36,7 @@ def test_windows_nsis_and_wix_installers_valid_with_file_associations() -> None:
     assert "OpenMath Desktop.exe" in nsi_txt
     assert "openmath-backend" in nsi_txt
     assert "OpenMath-Setup-x64.exe" in nsi_txt
-    assert 'APP_VERSION "0.8.2"' in nsi_txt
+    assert 'APP_VERSION "0.8.3"' in nsi_txt
     assert "WriteUninstaller" in nsi_txt
     assert 'DeleteRegKey HKCU "Software\\Classes\\.mcdx"' in nsi_txt
     assert 'DeleteRegKey HKCU "Software\\Classes\\.xmcd"' in nsi_txt
@@ -47,7 +47,7 @@ def test_windows_nsis_and_wix_installers_valid_with_file_associations() -> None:
     wxs_root = etree.parse(str(wxs_path)).getroot()
     assert wxs_root.tag.endswith("}Wix")
     wxs_txt = wxs_path.read_text(encoding="utf-8")
-    assert 'Version="0.8.2"' in wxs_txt
+    assert 'Version="0.8.3"' in wxs_txt
     assert 'Id="omath"' in wxs_txt and 'Id="mcdx"' in wxs_txt and 'Id="xmcd"' in wxs_txt
 
 
@@ -57,11 +57,11 @@ def test_linux_rf_deb_and_appimage_configs_valid() -> None:
     assert "*.mcdx" in globs and "*.omath" in globs and "*.omath.json" in globs
 
     ctrl_txt = (REPO_ROOT / "packaging" / "linux" / "astra_redos_control.template").read_text(encoding="utf-8")
-    assert "Version: 0.8.2" in ctrl_txt
+    assert "Version: 0.8.3" in ctrl_txt
     assert "Astra Linux" in ctrl_txt and "RED OS" in ctrl_txt
 
     app_yml = (REPO_ROOT / "packaging" / "linux" / "appimage-builder.yml").read_text(encoding="utf-8")
-    assert "version: 0.8.2" in app_yml and "OpenMath-0.8.2-x86_64.AppImage" in app_yml
+    assert "version: 0.8.3" in app_yml and "OpenMath-0.8.3-x86_64.AppImage" in app_yml
     assert "Astra Linux" in app_yml and "RED OS" in app_yml
 
 
@@ -74,6 +74,8 @@ def test_ui_v3_matrix_latex_and_readme_showcase_images() -> None:
 
     readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     for img_name in (
+        "openmath-excel-controls.png",
+        "openmath-dsp-image.png",
         "openmath-beam-gost.png",
         "openmath-gost-area-symbolic.png",
         "openmath-dark-shell.png",

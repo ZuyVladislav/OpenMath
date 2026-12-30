@@ -314,6 +314,7 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         _CONST_MAP = {
             "pi": "π",
             "e": "e",
+            "e_const": "e",
             "inf": "∞",
             "g_0": "g",
             "c_0": "c",

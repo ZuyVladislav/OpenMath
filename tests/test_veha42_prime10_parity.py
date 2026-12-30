@@ -137,3 +137,18 @@ def test_mcdx_writer_prime10_labels_system_placeholder_and_indexer(tmp_path: Pat
     exprs_rt = [r.expression for r in ws_rt.regions]
     assert any("ORIGIN := 1" in e for e in exprs_rt)
     assert any("V[k] :=" in e for e in exprs_rt)
+
+
+def test_symbolic_solve_with_e_const_fast() -> None:
+    """Isolated Euler constant `e_const` resolves to sympy.E in symbolic solve without stalling."""
+    ws = Worksheet(
+        regions=[
+            Region(id="r0", kind="math", x=10, y=10, expression="(e_const)**(2 * x) - 5 * (e_const)**(x) + 6 == 0 -> solve, x"),
+        ]
+    )
+    t0 = time.monotonic()
+    res = evaluate_worksheet(ws)
+    assert (time.monotonic() - t0) < 5.0
+    assert res.regions[0].result and res.regions[0].result.ok
+    assert math.isclose(float(res.regions[0].result.value), math.log(2.0), rel_tol=1e-4)
+
