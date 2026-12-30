@@ -5,6 +5,17 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.8.2] - 2026-12-30
+
+### Fixed & Improved
+
+- **Mathcad Engine & Corpus Parity Wave (`PR #240`, `PR #241`, `PR #242`, `PR #243`, `PR #244`):**
+  - Inline `<ml:tryCatch>` / `on error` parsing in `.xmcd`/`.mcdx` readers with lazy `on_error` evaluation, extended SI electromagnetic and thermal/molar units (`C`/`mC`/`uC`/`nC`/`pC`/`Кл`/`Тл`/`См`/`keV`/`MeV`/`GeV`/`моль`/`кмоль`/`ммоль`/`мкмоль`/`кал`/`ккал`), `mrange` expansion to 200k points, and complex range buffer preservation (`PR #240`).
+  - Loop-variable tracking in cumulative quadrature cache (`_om_quad_loop_vars`), native Prime 10-compatible `.mcdx` export for interactive `control` regions (preserving lossless round-trip), and elementwise vector fallback for 1-arg user functions containing `root`/`integrate`/`summation` (`PR #241`).
+  - Complex-safe `log`, `ln`, hyperbolic and inverse trigonometric functions (including out-of-domain real inputs and `ndarray`s), negligible imaginary-part snapping on binary arithmetic, Mathcad `rows(scalar) == 0` / `cols(scalar) == 0` semantics, variadic `mean`/`stdev`/`Stdev`, parenthesized symbolic evaluation `(expr -> mod)`, `Minimize`/`Maximize` trailing-argument handling, default `0` initialization for Mathcad program scalar locals, vectorized 1D range `summation`, and single-compile range program targets (`PR #242`).
+  - Complex phasor exponents with dimensionless angle units (`e**(1j * 259 * deg)`), complex imaginary-part preservation in object-array packing and matrix multiplication, and 1D range-vector indices in 2D matrix subscripting (`M[k, col]`) (`PR #243`).
+  - `O(n)` prefix-sum fast path for `T[i] := summation(f(j), j, lo, i)`, vectorized range-variable evaluation tables (up to 105x speedup), 4.0 s iteration budget in `Minerr` solve blocks, and worksheet deadline enforcement in plot rendering (`PR #244`).
+
 ## [0.8.1] - 2026-12-30
 
 ### Added
