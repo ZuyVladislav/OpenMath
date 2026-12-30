@@ -237,11 +237,18 @@ def _matrix_fn(*args):
         ):
             u0 = qty_els[0].units
             try:
-                mags = [
-                    [float(el.to(u0).magnitude) if isinstance(el, pint.Quantity) else 0.0 for el in row]
+                conv_rows = [
+                    [el.to(u0).magnitude if isinstance(el, pint.Quantity) else 0.0 for el in row]
                     for row in data
                 ]
-                return ureg.Quantity(np.array(mags, dtype=float), u0)
+                has_c = any(
+                    isinstance(m, (complex, np.complexfloating))
+                    for row in conv_rows
+                    for m in row
+                )
+                cast_fn = complex if has_c else float
+                mags = [[cast_fn(m) for m in row] for row in conv_rows]
+                return ureg.Quantity(np.array(mags, dtype=complex if has_c else float), u0)
             except Exception:
                 pass
         # Case 2: all elements are plain numbers -> float ndarray
@@ -752,10 +759,15 @@ def _vectorize_apply(fn: Any, args: list[Any], kwargs: dict[str, Any]) -> Any:
 
     if results and all(isinstance(r, pint.Quantity) for r in results):
         u0 = results[0].units
-        mags = np.array([float(r.to(u0).magnitude) for r in results], dtype=float).reshape(target_shape)
+        conv_mags = [r.to(u0).magnitude for r in results]
+        has_c = any(isinstance(m, (complex, np.complexfloating)) for m in conv_mags)
+        cast_fn = complex if has_c else float
+        mags = np.array([cast_fn(m) for m in conv_mags], dtype=complex if has_c else float).reshape(target_shape)
         return ureg.Quantity(mags, u0)
-    if results and all(isinstance(r, (int, float, np.number, bool)) for r in results):
-        return np.array([float(r) for r in results], dtype=float).reshape(target_shape)
+    if results and all(isinstance(r, (int, float, complex, np.number, bool)) for r in results):
+        has_c = any(isinstance(r, (complex, np.complexfloating)) for r in results)
+        cast_fn = complex if has_c else float
+        return np.array([cast_fn(r) for r in results], dtype=complex if has_c else float).reshape(target_shape)
     out = np.empty(n_elems, dtype=object)
     for idx, r in enumerate(results):
         out[idx] = r
@@ -841,7 +853,8 @@ def _stack_or_augment(args: tuple[Any, ...], axis: int) -> Any:
         for a in args:
             if isinstance(a, pint.Quantity):
                 try:
-                    v = np.asarray(a.to(u0).magnitude, dtype=float)
+                    raw_m = np.asarray(a.to(u0).magnitude)
+                    v = np.asarray(raw_m, dtype=complex if np.iscomplexobj(raw_m) else float)
                 except Exception:
                     all_compat = False
                     break
@@ -1295,22 +1308,29 @@ def _eval_calculus_calls(
                 probe_pts = [a_num + d for d in (1.0, 2.0, 0.5, 5.0, 10.0)]
             else:
                 probe_pts = [0.0, 1.0, -1.0, 2.0, -2.0]
+            is_complex_int = False
             for pt in probe_pts:
                 probe_env = dict(env)
                 probe_env[var_name] = ureg.Quantity(pt, x_unit) if x_unit is not None else pt
-                # Guard real-domain integrand probes against tiny complex residuals
-                def _real_if_close(val_c: Any) -> float:
+
+                def _num_val(val_c: Any) -> float | complex:
                     if isinstance(val_c, pint.Quantity):
                         val_c = val_c.magnitude
                     if isinstance(val_c, (complex, np.complexfloating)):
                         if abs(float(val_c.imag)) < 1e-8 * max(1.0, abs(float(val_c.real))):
                             return float(val_c.real)
+                        return complex(val_c)
                     return float(val_c)
 
                 try:
                     cand_y = _eval_parsed_ast(integrand_tree, probe_env, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, probe_env, dv_int)
-                    cand_mag = _real_if_close(cand_y)
-                    if math.isfinite(cand_mag):
+                    cand_mag = _num_val(cand_y)
+                    if isinstance(cand_mag, complex):
+                        if math.isfinite(cand_mag.real) and math.isfinite(cand_mag.imag):
+                            probe_y = cand_y
+                            is_complex_int = True
+                            break
+                    elif math.isfinite(cand_mag):
                         probe_y = cand_y
                         break
                 except (ZeroDivisionError, ValueError, OverflowError) as exc:
@@ -1331,7 +1351,7 @@ def _eval_calculus_calls(
             le_int = dict(env)
 
             # Fast vectorized 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for finite smooth integrals
-            val: float | None = None
+            val: float | complex | None = None
             if use_fast_int and math.isfinite(a_num) and math.isfinite(b_num) and abs(b_num - a_num) < 1e12:
                 try:
                     if abs(b_num - a_num) < 1e-15:
@@ -1353,9 +1373,8 @@ def _eval_calculus_calls(
                                 if np.max(np.abs(y16_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y16_arr.real)))):
                                     y16_arr = y16_arr.real
                                 else:
-                                    y16_arr = np.array([])
-                        if y16_arr.shape == (16,):
-                            i16 = float(half_ab * np.dot(_GL16_W, y16_arr))
+                                    is_complex_int = True
+                            i16 = complex(half_ab * np.dot(_GL16_W, y16_arr)) if is_complex_int else float(half_ab * np.dot(_GL16_W, y16_arr))
                             x32 = mid_ab + half_ab * _GL32_X
                             le_vec[var_name] = ureg.Quantity(x32, x_unit) if x_unit is not None else x32
                             y32_raw = _eval_parsed_ast(integrand_tree, le_vec, dv_int)
@@ -1368,15 +1387,15 @@ def _eval_calculus_calls(
                                     if np.max(np.abs(y32_arr.imag)) < 1e-8 * max(1.0, float(np.max(np.abs(y32_arr.real)))):
                                         y32_arr = y32_arr.real
                                     else:
-                                        y32_arr = np.array([])
-                            if y32_arr.shape == (32,):
-                                i32 = float(half_ab * np.dot(_GL32_W, y32_arr))
-                                if math.isfinite(i32) and abs(i32 - i16) <= 1e-5 * max(1e-12, abs(i32)):
-                                    val = i32
+                                        is_complex_int = True
+                                i32 = complex(half_ab * np.dot(_GL32_W, y32_arr)) if is_complex_int else float(half_ab * np.dot(_GL32_W, y32_arr))
+                                ok32 = (math.isfinite(i32.real) and math.isfinite(i32.imag)) if isinstance(i32, complex) else math.isfinite(i32)
+                                if ok32 and abs(i32 - i16) <= 1e-5 * max(1e-12, abs(i32)):
+                                    val = _snap_zero_imag(i32)
                 except Exception:
                     val = None
 
-            def _f(xv: float) -> float:
+            def _f_raw(xv: float) -> float | complex:
                 now_t = time.monotonic()
                 if (now_t - t0_quad) > 0.9 or (int_deadline is not None and now_t > int_deadline):
                     raise TimeoutError("Numerical integral exceeded time budget")
@@ -1387,9 +1406,19 @@ def _eval_calculus_calls(
                     return 0.0
                 if y_unit is not None and isinstance(yv, pint.Quantity):
                     yv = yv.to(y_unit).magnitude
-                if isinstance(yv, (complex, np.complexfloating)) and abs(float(yv.imag)) < 1e-8 * max(1.0, abs(float(yv.real))):
-                    return float(yv.real)
+                if isinstance(yv, (complex, np.complexfloating)):
+                    if abs(float(yv.imag)) < 1e-8 * max(1.0, abs(float(yv.real))):
+                        return float(yv.real)
+                    return complex(yv)
                 return float(yv)
+
+            def _f(xv: float) -> float:
+                r_raw = _f_raw(xv)
+                if isinstance(r_raw, complex):
+                    nonlocal is_complex_int
+                    is_complex_int = True
+                    return float(r_raw.real)
+                return float(r_raw)
 
             if val is None and math.isfinite(a_num) and math.isfinite(b_num) and abs(b_num - a_num) < 1e12:
                 # Fast scalar 2-level Gauss-Legendre (16 vs 32 nodes) when integrand is non-vectorizable
@@ -1400,14 +1429,23 @@ def _eval_calculus_calls(
                     else:
                         half_ab = 0.5 * (b_num - a_num)
                         mid_ab = 0.5 * (a_num + b_num)
-                        y16_s = np.array([_f(float(mid_ab + half_ab * xk)) for xk in _GL16_X], dtype=float)
+                        raw16 = [_f_raw(float(mid_ab + half_ab * xk)) for xk in _GL16_X]
+                        has_c16 = is_complex_int or any(isinstance(v, complex) for v in raw16)
+                        if has_c16:
+                            is_complex_int = True
+                        y16_s = np.array(raw16, dtype=complex if has_c16 else float)
                         if np.all(np.isfinite(y16_s)):
-                            i16_s = float(half_ab * np.dot(_GL16_W, y16_s))
-                            y32_s = np.array([_f(float(mid_ab + half_ab * xk)) for xk in _GL32_X], dtype=float)
+                            i16_s = complex(half_ab * np.dot(_GL16_W, y16_s)) if has_c16 else float(half_ab * np.dot(_GL16_W, y16_s))
+                            raw32 = [_f_raw(float(mid_ab + half_ab * xk)) for xk in _GL32_X]
+                            has_c32 = has_c16 or any(isinstance(v, complex) for v in raw32)
+                            if has_c32:
+                                is_complex_int = True
+                            y32_s = np.array(raw32, dtype=complex if has_c32 else float)
                             if np.all(np.isfinite(y32_s)):
-                                i32_s = float(half_ab * np.dot(_GL32_W, y32_s))
-                                if math.isfinite(i32_s) and abs(i32_s - i16_s) <= 2e-4 * max(1e-12, abs(i32_s)):
-                                    val = i32_s
+                                i32_s = complex(half_ab * np.dot(_GL32_W, y32_s)) if has_c32 else float(half_ab * np.dot(_GL32_W, y32_s))
+                                ok32s = (math.isfinite(i32_s.real) and math.isfinite(i32_s.imag)) if isinstance(i32_s, complex) else math.isfinite(i32_s)
+                                if ok32s and abs(i32_s - i16_s) <= 2e-4 * max(1e-12, abs(i32_s)):
+                                    val = _snap_zero_imag(i32_s)
                 except TimeoutError:
                     pass
                 except Exception:
@@ -1418,7 +1456,17 @@ def _eval_calculus_calls(
                     import warnings as _warnings
                     with _warnings.catch_warnings():
                         _warnings.simplefilter("ignore")
-                        val, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
+                        if is_complex_int:
+                            val_re, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).real), a_num, b_num, limit=30, epsrel=1e-5)
+                            val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=30, epsrel=1e-5)
+                            val = _snap_zero_imag(complex(val_re, val_im))
+                        else:
+                            val_r, _err = sp_integrate.quad(_f, a_num, b_num, limit=30, epsrel=1e-5)
+                            if is_complex_int:
+                                val_im, _ = sp_integrate.quad(lambda xv: float(complex(_f_raw(xv)).imag), a_num, b_num, limit=30, epsrel=1e-5)
+                                val = _snap_zero_imag(complex(val_r, val_im))
+                            else:
+                                val = float(val_r)
                 except TimeoutError:
                     from openmath.engine.program import _ACTIVE_DEADLINE as _OM_PROG_DL
 
@@ -1429,7 +1477,7 @@ def _eval_calculus_calls(
                     # Fast bounded composite Simpson fallback for strongly oscillatory integrands
                     n_pts = 41 if (int_deadline is not None and time.monotonic() > int_deadline) else 401
                     xs = np.linspace(a_num, b_num, n_pts)
-                    ys = np.zeros_like(xs)
+                    ys = np.zeros(xs.shape, dtype=complex if is_complex_int else float)
                     t0_simp = time.monotonic()
                     for idx_i, xv in enumerate(xs):
                         if (time.monotonic() - t0_simp) > 0.4 or (int_deadline is not None and idx_i >= 11 and time.monotonic() > int_deadline):
@@ -1439,12 +1487,19 @@ def _eval_calculus_calls(
                         le_int[var_name] = ureg.Quantity(float(xv), x_unit) if x_unit is not None else float(xv)
                         try:
                             yv = _eval_parsed_ast(integrand_tree, le_int, dv_int) if use_fast_int else _eval_ast_expr(integrand_src, le_int, dv_int)
-                            ym = float(yv.to(y_unit).magnitude) if y_unit is not None and isinstance(yv, pint.Quantity) else float(yv)
-                            ys[idx_i] = ym if math.isfinite(ym) else 0.0
+                            ym = yv.to(y_unit).magnitude if y_unit is not None and isinstance(yv, pint.Quantity) else yv
+                            if isinstance(ym, (complex, np.complexfloating)):
+                                if not np.iscomplexobj(ys):
+                                    ys = ys.astype(complex)
+                                ys[idx_i] = complex(ym) if (math.isfinite(ym.real) and math.isfinite(ym.imag)) else 0.0
+                            else:
+                                mf = float(ym)
+                                ys[idx_i] = mf if math.isfinite(mf) else 0.0
                         except (ZeroDivisionError, ValueError, OverflowError):
                             ys[idx_i] = 0.0
-                    val = float(sp_integrate.simpson(ys, x=xs))
-            if isinstance(cum_cache, dict) and cum_key is not None and val is not None and math.isfinite(float(val)):
+                    val_s = sp_integrate.simpson(ys, x=xs)
+                    val = _snap_zero_imag(complex(val_s) if np.iscomplexobj(ys) else float(val_s))
+            if isinstance(cum_cache, dict) and cum_key is not None and val is not None and not isinstance(val, complex) and math.isfinite(float(val)):
                 f_end: float | None = None
                 try:
                     f_end = _f(b_num)
@@ -1453,13 +1508,14 @@ def _eval_calculus_calls(
                 except Exception:
                     f_end = None
                 cum_cache[cum_key] = (b_num, float(val), y_unit, f_end)
+            val = _snap_zero_imag(val)
             if y_unit is not None and x_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, y_unit * x_unit))
             if y_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, y_unit))
             if x_unit is not None:
                 return simplify_quantity(ureg.Quantity(val, x_unit))
-            return float(val)
+            return val if isinstance(val, complex) else float(val)
 
         if fname == "diff" and len(tree.body.args) in (2, 3, 4):
             body_node = tree.body.args[0]
@@ -3051,6 +3107,24 @@ def _format_value(
         u_tex = unit_to_latex(q.units)
         mag = q.magnitude
         if isinstance(mag, np.ndarray):
+            if np.iscomplexobj(mag):
+                if np.all(np.isfinite(mag)) and np.all(np.abs(np.imag(mag)) < 1e-10):
+                    mag = np.real(mag).astype(float)
+                else:
+                    arr_list = [
+                        {"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)}
+                        for z in mag.ravel()
+                    ]
+                    disp = (
+                        "["
+                        + ", ".join(
+                            f"{z['real']:g}{'+' if z['imag'] >= 0 else ''}{z['imag']:g}i"
+                            for z in arr_list[:8]
+                        )
+                        + ("]" if len(arr_list) <= 8 else ", ...]")
+                    )
+                    full_tex = f"{disp}\\,{u_tex}" if u_tex else disp
+                    return arr_list, disp, u_short, full_tex
             arr_list = np.round(mag, precision).tolist() if np.issubdtype(mag.dtype, np.number) else mag.tolist()
             disp = _matrix_to_text(arr_list, precision)
             m_tex = _matrix_to_latex(arr_list, precision)
@@ -3188,21 +3262,39 @@ def _scalar_to_latex(v: float, precision: int) -> str:
     return s
 
 
+def _format_cell_text(x: Any, precision: int) -> str:
+    if isinstance(x, (complex, np.complexfloating)):
+        re_s = _format_scalar(float(x.real), precision)
+        im_s = _format_scalar(abs(float(x.imag)), precision)
+        sign = "+" if float(x.imag) >= 0 else "-"
+        return f"{re_s} {sign} {im_s}i"
+    return _format_scalar(float(x), precision)
+
+
+def _format_cell_latex(x: Any, precision: int) -> str:
+    if isinstance(x, (complex, np.complexfloating)):
+        re_s = _scalar_to_latex(float(x.real), precision)
+        im_s = _scalar_to_latex(abs(float(x.imag)), precision)
+        sign = "+" if float(x.imag) >= 0 else "-"
+        return f"{re_s} {sign} {im_s}i"
+    return _scalar_to_latex(float(x), precision)
+
+
 def _matrix_to_text(rows: Any, precision: int) -> str:
     if not isinstance(rows, list):
-        return _format_scalar(float(rows), precision)
+        return _format_cell_text(rows, precision)
     if rows and not isinstance(rows[0], list):
-        return "[" + ", ".join(_format_scalar(float(x), precision) for x in rows) + "]"
-    return "[" + "; ".join(", ".join(_format_scalar(float(x), precision) for x in r) for r in rows) + "]"
+        return "[" + ", ".join(_format_cell_text(x, precision) for x in rows) + "]"
+    return "[" + "; ".join(", ".join(_format_cell_text(x, precision) for x in r) for r in rows) + "]"
 
 
 def _matrix_to_latex(rows: Any, precision: int) -> str:
     if not isinstance(rows, list):
-        return _scalar_to_latex(float(rows), precision)
+        return _format_cell_latex(rows, precision)
     if rows and not isinstance(rows[0], list):
-        inner = r" \\ ".join(_scalar_to_latex(float(x), precision) for x in rows)
+        inner = r" \\ ".join(_format_cell_latex(x, precision) for x in rows)
         return rf"\begin{{bmatrix}} {inner} \end{{bmatrix}}"
-    row_strs = [" & ".join(_scalar_to_latex(float(x), precision) for x in r) for r in rows]
+    row_strs = [" & ".join(_format_cell_latex(x, precision) for x in r) for r in rows]
     return r"\begin{bmatrix} " + r" \\ ".join(row_strs) + r" \end{bmatrix}"
 
 
@@ -3906,7 +3998,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 buf: dict[int, Any] = {}
                                 if isinstance(existing, pint.Quantity) and isinstance(existing.magnitude, np.ndarray):
                                     for k_i, v_i in enumerate(existing.magnitude.ravel()):
-                                        buf[k_i] = get_ureg().Quantity(float(v_i), existing.units)
+                                        v_s = v_i.item() if isinstance(v_i, np.generic) else v_i
+                                        buf[k_i] = get_ureg().Quantity(v_s, existing.units)
                                 elif isinstance(existing, np.ndarray):
                                     for k_i, v_i in enumerate(existing.ravel()):
                                         buf[k_i] = v_i
@@ -4121,8 +4214,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     for bv in buf.values()
                                 )
                                 mixed_real_complex = buf_has_complex and not has_complex
-                                num_cast = complex if has_complex else float
-                                np_dtype = complex if has_complex else float
+                                use_complex = has_complex or (buf_has_complex and common_u is not None)
+                                num_cast = complex if use_complex else float
+                                np_dtype = complex if use_complex else float
                                 if has_nested or has_str:
                                     out_arr: Any = np.empty(max_pos + 1, dtype=object)
                                     for k in range(max_pos + 1):
@@ -4192,7 +4286,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     for er in range(existing_arr.shape[0]):
                                         for ec in range(existing_arr.shape[1]):
                                             val_e = existing_arr[er, ec]
-                                            grid_buf[(er, ec)] = get_ureg().Quantity(float(val_e), common_u) if common_u is not None else val_e
+                                            val_s = val_e.item() if isinstance(val_e, np.generic) else val_e
+                                            grid_buf[(er, ec)] = get_ureg().Quantity(val_s, common_u) if common_u is not None else val_s
                                     max_r = existing_arr.shape[0] - 1
                                     max_c = existing_arr.shape[1] - 1
 
@@ -4224,9 +4319,17 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     if p2 > max_c:
                                         max_c = p2
 
-                                live_mat = np.zeros((max(1, max_r + 1), max(1, max_c + 1)), dtype=float)
+                                grid_has_complex = any(
+                                    isinstance(
+                                        ev_val.magnitude if isinstance(ev_val, pint.Quantity) else ev_val,
+                                        (complex, np.complexfloating),
+                                    )
+                                    for ev_val in grid_buf.values()
+                                )
+                                live_mat = np.zeros((max(1, max_r + 1), max(1, max_c + 1)), dtype=complex if grid_has_complex else float)
+                                g_cast = complex if grid_has_complex else float
                                 for (er, ec), ev_val in grid_buf.items():
-                                    live_mat[er, ec] = float(ev_val.to(common_u).magnitude) if (common_u is not None and isinstance(ev_val, pint.Quantity)) else float(ev_val)
+                                    live_mat[er, ec] = g_cast(ev_val.to(common_u).magnitude) if (common_u is not None and isinstance(ev_val, pint.Quantity)) else g_cast(ev_val)
 
                                 le2 = dict(env)
                                 arr2_was_callable = callable(existing)
@@ -4656,9 +4759,14 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             rvals.append(_eval_parsed_ast(eval_tree_r, le, defined_vars))
                         if rvals and all(isinstance(v, pint.Quantity) for v in rvals):
                             cu = rvals[0].units
-                            val = get_ureg().Quantity(np.array([float(v.to(cu).magnitude) for v in rvals], dtype=float), cu)
-                        elif rvals and all(isinstance(v, (int, float, np.number)) for v in rvals):
-                            val = np.array([float(v) for v in rvals], dtype=float)
+                            conv_rv = [v.to(cu).magnitude for v in rvals]
+                            rv_c = any(isinstance(m, (complex, np.complexfloating)) for m in conv_rv)
+                            rv_cast = complex if rv_c else float
+                            val = get_ureg().Quantity(np.array([rv_cast(m) for m in conv_rv], dtype=complex if rv_c else float), cu)
+                        elif rvals and all(isinstance(v, (int, float, complex, np.number)) for v in rvals):
+                            rv_c = any(isinstance(v, (complex, np.complexfloating)) for v in rvals)
+                            rv_cast = complex if rv_c else float
+                            val = np.array([rv_cast(v) for v in rvals], dtype=complex if rv_c else float)
                         else:
                             val = np.array(rvals, dtype=object)
                 else:

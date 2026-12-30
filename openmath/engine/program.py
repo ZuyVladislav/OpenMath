@@ -923,16 +923,54 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
             return self._has_tail_expr(last.body) or self._has_tail_expr(last.orelse)
         return False
 
-    def _rewrite_body_last_expr(self, stmts: list[ast.stmt], var_name: str) -> list[ast.stmt]:
+    def _has_tail_value(self, stmts: list[ast.stmt]) -> bool:
+        """True if `stmts` ends in a value-producing expression, plain assignment, or assign-before-break."""
+        if not stmts:
+            return False
+        last = stmts[-1]
+        if isinstance(last, ast.Expr):
+            return True
+        if isinstance(last, ast.Assign) and len(last.targets) == 1 and isinstance(last.targets[0], ast.Name):
+            return True
+        if isinstance(last, ast.Break) and len(stmts) >= 2:
+            prev = stmts[-2]
+            if isinstance(prev, ast.Assign) and len(prev.targets) == 1 and isinstance(prev.targets[0], ast.Name):
+                return True
+            if isinstance(prev, ast.Expr):
+                return True
+        if isinstance(last, (ast.If, ast.For, ast.While)):
+            return self._has_tail_value(last.body) or self._has_tail_value(last.orelse)
+        return False
+
+    def _rewrite_body_last_expr(self, stmts: list[ast.stmt], var_name: str, *, include_assign: bool = False) -> list[ast.stmt]:
         if not stmts:
             return stmts
         last = stmts[-1]
         if isinstance(last, ast.Expr):
             stmts[-1] = ast.Assign(targets=[ast.Name(id=var_name, ctx=ast.Store())], value=last.value)
+        elif include_assign and isinstance(last, ast.Assign) and len(last.targets) == 1 and isinstance(last.targets[0], ast.Name):
+            stmts.append(
+                ast.Assign(
+                    targets=[ast.Name(id=var_name, ctx=ast.Store())],
+                    value=ast.Name(id=last.targets[0].id, ctx=ast.Load()),
+                )
+            )
+        elif include_assign and isinstance(last, ast.Break) and len(stmts) >= 2:
+            prev = stmts[-2]
+            if isinstance(prev, ast.Assign) and len(prev.targets) == 1 and isinstance(prev.targets[0], ast.Name):
+                stmts.insert(
+                    -1,
+                    ast.Assign(
+                        targets=[ast.Name(id=var_name, ctx=ast.Store())],
+                        value=ast.Name(id=prev.targets[0].id, ctx=ast.Load()),
+                    ),
+                )
+            elif isinstance(prev, ast.Expr):
+                stmts[-2] = ast.Assign(targets=[ast.Name(id=var_name, ctx=ast.Store())], value=prev.value)
         elif isinstance(last, (ast.If, ast.For, ast.While)):
-            last.body = self._rewrite_body_last_expr(last.body, var_name)
+            last.body = self._rewrite_body_last_expr(last.body, var_name, include_assign=include_assign)
             if last.orelse:
-                last.orelse = self._rewrite_body_last_expr(last.orelse, var_name)
+                last.orelse = self._rewrite_body_last_expr(last.orelse, var_name, include_assign=include_assign)
         return stmts
 
     def _rewrite_body_return(self, stmts: list[ast.stmt]) -> list[ast.stmt]:
@@ -1001,6 +1039,14 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 stmts.append(ast.Return(value=ast.Name(id=tmp_var, ctx=ast.Load())))
             elif last.body and isinstance(last.body[-1], ast.Assign) and len(last.body[-1].targets) == 1 and isinstance(last.body[-1].targets[0], ast.Name):
                 stmts.append(ast.Return(value=ast.Name(id=last.body[-1].targets[0].id, ctx=ast.Load())))
+            elif self._has_tail_value(last.body) or self._has_tail_value(last.orelse):
+                tmp_var = "__om_last_loop__"
+                last.body = self._rewrite_body_last_expr(last.body, tmp_var, include_assign=True)
+                if last.orelse:
+                    last.orelse = self._rewrite_body_last_expr(last.orelse, tmp_var, include_assign=True)
+                stmts[-1] = ast.Assign(targets=[ast.Name(id=tmp_var, ctx=ast.Store())], value=ast.Constant(value=None))
+                stmts.append(last)
+                stmts.append(ast.Return(value=ast.Name(id=tmp_var, ctx=ast.Load())))
         return stmts
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:

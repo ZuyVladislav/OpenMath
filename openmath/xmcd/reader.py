@@ -314,6 +314,8 @@ def _extract_id_xmcd(el: etree._Element, colliding_subs: set[str] | None = None)
         return _CONSTANT_LABEL_MAP[full_name]
     if full_name == "∞":
         return "inf"
+    if full_name == "°":
+        return "deg"
     if full_name == "%":
         return "%"
     sanitized = _sanitize_xmcd_id(full_name)
@@ -534,7 +536,10 @@ def _parse_xmcd_ml_node(
         return _parse_xmcd_ml_node(inner, colliding_subs) if inner is not None else ""
 
     if tag == "real":
-        return (el.text or "0").strip()
+        raw_r = (el.text or "0").strip()
+        if re.fullmatch(r"0+\d+", raw_r):
+            return str(int(raw_r))
+        return raw_r
     if tag == "imag":
         return f"{(el.text or '1').strip()}j"
     if tag == "str":

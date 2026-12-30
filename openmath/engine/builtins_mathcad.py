@@ -602,19 +602,69 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         res = sp_opt.least_squares(lambda p: p[0] * np.exp(p[1] * xs) + p[2] - ys, p0)
         return np.asarray(res.x, dtype=float)
 
-    def logfit_fn(vx: Any, vy: Any) -> np.ndarray:
-        """Fit y = a * ln(x) + b -> returns [a, b]."""
+    def logfit_fn(vx: Any, vy: Any, vg: Any = None) -> np.ndarray:
+        """Mathcad logfit(vx, vy, [vg]):
+        - 3-arg Mathcad form (with guess vg): y = a * ln(x + b) + c -> returns [a, b, c]
+        - 2-arg simplified form: y = a * ln(x) + b -> returns [a, b]
+        """
         xs = np.asarray(_mag(vx), dtype=float).ravel()
         ys = np.asarray(_mag(vy), dtype=float).ravel()
+        if vg is not None:
+            p0 = np.asarray(_mag(vg), dtype=float).ravel()[:3]
+            if len(p0) < 3:
+                p0 = np.pad(p0, (0, 3 - len(p0)), constant_values=0.0)
+            min_x = float(np.min(xs))
+            lb = [-np.inf, -min_x + 1e-9, -np.inf]
+            ub = [np.inf, np.inf, np.inf]
+            if p0[1] <= lb[1]:
+                p0 = p0.copy()
+                p0[1] = lb[1] + 0.1
+            res = sp_opt.least_squares(lambda p: p[0] * np.log(xs + p[1]) + p[2] - ys, p0, bounds=(lb, ub))
+            return np.asarray(res.x, dtype=float)
         a, b = np.polyfit(np.log(xs), ys, 1)
         return np.array([float(a), float(b)], dtype=float)
 
-    def pwrfit_fn(vx: Any, vy: Any) -> np.ndarray:
-        """Fit y = a * x^b -> returns [a, b]."""
+    def pwrfit_fn(vx: Any, vy: Any, vg: Any = None) -> np.ndarray:
+        """Mathcad pwrfit(vx, vy, [vg]):
+        - 3-arg Mathcad form (with guess vg): y = a * x^b + c -> returns [a, b, c]
+        - 2-arg simplified form: y = a * x^b -> returns [a, b]
+        """
         xs = np.asarray(_mag(vx), dtype=float).ravel()
         ys = np.asarray(_mag(vy), dtype=float).ravel()
+        if vg is not None:
+            p0 = np.asarray(_mag(vg), dtype=float).ravel()[:3]
+            if len(p0) < 3:
+                p0 = np.pad(p0, (0, 3 - len(p0)), constant_values=1.0)
+            res = sp_opt.least_squares(lambda p: p[0] * np.power(xs, p[1]) + p[2] - ys, p0)
+            return np.asarray(res.x, dtype=float)
         b, ln_a = np.polyfit(np.log(xs), np.log(ys), 1)
         return np.array([float(math.exp(ln_a)), float(b)], dtype=float)
+
+    def lgsfit_fn(vx: Any, vy: Any, vg: Any = None) -> np.ndarray:
+        """Mathcad lgsfit(vx, vy, [vg]): logistic fit y = a / (1 + b * exp(-c * x)) -> [a, b, c]."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        if vg is not None:
+            p0 = np.asarray(_mag(vg), dtype=float).ravel()[:3]
+            if len(p0) < 3:
+                p0 = np.pad(p0, (0, 3 - len(p0)), constant_values=1.0)
+        else:
+            p0 = np.array([float(np.max(ys)) if np.max(np.abs(ys)) > 0 else 1.0, 1.0, 1.0], dtype=float)
+        res = sp_opt.least_squares(lambda p: p[0] / (1.0 + p[1] * np.exp(-p[2] * xs)) - ys, p0)
+        return np.asarray(res.x, dtype=float)
+
+    def sinfit_fn(vx: Any, vy: Any, vg: Any = None) -> np.ndarray:
+        """Mathcad sinfit(vx, vy, [vg]): sinusoidal fit y = a * sin(x + b) + c -> [a, b, c]."""
+        xs = np.asarray(_mag(vx), dtype=float).ravel()
+        ys = np.asarray(_mag(vy), dtype=float).ravel()
+        if vg is not None:
+            p0 = np.asarray(_mag(vg), dtype=float).ravel()[:3]
+            if len(p0) < 3:
+                p0 = np.pad(p0, (0, 3 - len(p0)), constant_values=0.0)
+        else:
+            p0 = np.array([0.5 * float(np.ptp(ys)) or 1.0, 0.0, float(np.mean(ys))], dtype=float)
+        res = sp_opt.least_squares(lambda p: p[0] * np.sin(xs + p[1]) + p[2] - ys, p0)
+        return np.asarray(res.x, dtype=float)
 
     # --- Matrix, Vector & Lookup (ORIGIN-aware) ---
     def submatrix(M: Any, r1: Any, r2: Any, c1: Any, c2: Any) -> Any:
@@ -894,10 +944,27 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         c0 = y_arr[:-1]
         return sp_interp.PPoly(np.vstack([c3, c2, c1, c0]), x_arr)
 
-    def _spline_vector(xs: Any, ys: Any, mode_code: int) -> np.ndarray:
-        """Return Mathcad-compatible cubic spline vector `[type_code, 3, 1, S''(x_0), ..., S''(x_{n-1})]`."""
-        x_arr = np.asarray(_mag(xs), dtype=float).ravel()
-        y_arr = np.asarray(_mag(ys), dtype=float).ravel()
+    def _spline_vector(xs: Any, ys: Any, mode_code: int) -> Any:
+        """Return Mathcad-compatible cubic spline vector `[type_code, 3, 1, S''(x_0), ..., S''(x_{n-1})]`
+        or a 2D bivariate tensor-product cubic spline descriptor when `ys` is a 2D grid matrix and `xs` has 2 columns.
+        """
+        x_raw = np.asarray(_mag(xs), dtype=float)
+        y_raw = np.asarray(_mag(ys), dtype=float)
+        if y_raw.ndim == 2 and y_raw.shape[0] > 1 and y_raw.shape[1] > 1 and x_raw.ndim == 2 and x_raw.shape[1] == 2:
+            x_grid = x_raw[: y_raw.shape[0], 0].astype(float)
+            y_grid = x_raw[: y_raw.shape[1], 1].astype(float)
+            kx = min(3, len(x_grid) - 1)
+            ky = min(3, len(y_grid) - 1)
+            rbs = sp_interp.RectBivariateSpline(x_grid, y_grid, y_raw, kx=kx, ky=ky)
+            return {
+                "kind": "spline2d",
+                "mode": mode_code,
+                "spline2d": rbs,
+                "x_unit": _unit_of(xs),
+                "y_unit": _unit_of(ys),
+            }
+        x_arr = x_raw.ravel()
+        y_arr = y_raw.ravel()
         n = len(x_arr)
         if mode_code == 2 and n >= 4:
             # Parabolic boundary conditions: S''(x_0) = S''(x_1) and S''(x_{n-1}) = S''(x_{n-2})
@@ -959,6 +1026,15 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             W = w[:, None]
             beta, *_ = np.linalg.lstsq(X * np.sqrt(W), yk * np.sqrt(w), rcond=None)
             return float(sum(beta[p] * (xv ** p) for p in range(deg + 1)))
+        if isinstance(vs, dict) and vs.get("kind") == "spline2d":
+            rbs = vs["spline2d"]
+            xu, yu = vs.get("x_unit"), vs.get("y_unit")
+            pt_raw = xq.to(xu).magnitude if (xu is not None and isinstance(xq, pint.Quantity)) else _mag(xq)
+            pt = np.asarray(pt_raw, dtype=float).ravel()
+            if pt.size < 2:
+                raise ValueError("2D spline interp requires a 2-element query vector [x, y]")
+            val2 = float(rbs.ev(float(pt[0]), float(pt[1])))
+            return ureg.Quantity(val2, yu) if yu is not None else val2
         if isinstance(vs, dict) and "spline" in vs:
             cs = vs["spline"]
             xu, yu = vs["x_unit"], vs["y_unit"]
@@ -2097,6 +2173,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "expfit": expfit_fn,
         "logfit": logfit_fn,
         "pwrfit": pwrfit_fn,
+        "lgsfit": lgsfit_fn,
+        "sinfit": sinfit_fn,
         "submatrix": submatrix,
         "identity": identity,
         "eigenvals": eigenvals,
