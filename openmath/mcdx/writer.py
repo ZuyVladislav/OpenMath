@@ -535,10 +535,10 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             etree.SubElement(app, f"{_ML}{'summation' if fn_name == 'summation' else 'product'}")
             lam = etree.SubElement(app, f"{_ML}lambda")
             bv = etree.SubElement(lam, f"{_ML}boundVars")
-            d_lo = etree.SubElement(bv, f"{_ML}define")
-            d_lo.append(_ml_id(var_s, label="VARIABLE"))
-            d_lo.append(_ast_to_ml(node.args[2], defined_vars))
+            bv.append(_ml_id(var_s, label="VARIABLE"))
             lam.append(_ast_to_ml(node.args[0], defined_vars | {var_s}))
+            lb = etree.SubElement(app, f"{_ML}lowerBound")
+            lb.append(_ast_to_ml(node.args[2], defined_vars))
             ub = etree.SubElement(app, f"{_ML}upperBound")
             ub.append(_ast_to_ml(node.args[3], defined_vars))
             return app
@@ -1344,7 +1344,25 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 raw_w = st_d.get("width")
                 mcad_w = str(int(max(1, min(5, round(float(raw_w)))))) if isinstance(raw_w, (int, float)) else "1"
                 raw_mk = str(st_d.get("marker") or "none").strip().lower()
-                mcad_mk = raw_mk if raw_mk in ("none", "circle", "square", "triangle", "cross", "diamond") else "none"
+                _mk_to_mcad = {
+                    "none": "none",
+                    "circle": "circle",
+                    "square": "rectangle",
+                    "rectangle": "rectangle",
+                    "filledrectangle": "filledRectangle",
+                    "triangle": "filledTriangle",
+                    "filledtriangle": "filledTriangle",
+                    "diamond": "rhombus",
+                    "rhombus": "rhombus",
+                    "filledrhombus": "filledRhombus",
+                    "star": "filledStar",
+                    "filledstar": "filledStar",
+                    "cross": "x",
+                    "x": "x",
+                    "plus": "plus",
+                    "point": "point",
+                }
+                mcad_mk = _mk_to_mcad.get(raw_mk, "none")
                 ts_el = etree.SubElement(tr_el, f"{_WS}traceStyle")
                 ts_el.set("color", mcad_col)
                 ts_el.set("symbol", mcad_mk)
