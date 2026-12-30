@@ -48,7 +48,7 @@ done
 
 if [ -z "${VERSION}" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${REPO_ROOT}/pyproject.toml" | head -n 1)"
-  VERSION="${VERSION:-0.8.4}"
+  VERSION="${VERSION:-0.9.0}"
 fi
 
 UNAME_ARCH="$(uname -m)"
