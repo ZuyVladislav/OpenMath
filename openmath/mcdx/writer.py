@@ -308,6 +308,9 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
         return el
 
     if isinstance(node, ast.Name):
+        _SYS_VARS = {"ORIGIN", "TOL", "CTOL", "PRNPRECISION", "PRNCOLWIDTH"}
+        if node.id in _SYS_VARS:
+            return _ml_id(node.id, label="SYSTEM", contextual=True)
         _CONST_MAP = {
             "pi": "π",
             "e": "e",
@@ -328,7 +331,10 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             return app_rpm
         _MC_UNIT_TOK = {"h": "hr", "g": "gm"}
         u_tok = _MC_UNIT_TOK.get(node.id, node.id) if is_unit else node.id
-        return _ml_id(u_tok, label="UNIT" if is_unit else "VARIABLE", contextual=True)
+        # For any user-defined variable (including Greek symbols like α/γ or unit-like names e/N/g/m),
+        # omit `label-is-contextual="true"` so Prime 10 respects explicit `labels="VARIABLE"`.
+        is_user_var = (not is_unit) and (node.id in defined_vars)
+        return _ml_id(u_tok, label="UNIT" if is_unit else "VARIABLE", contextual=not is_user_var)
 
     # Translate Pint `.to('mm').magnitude` into native Mathcad unit division `expr / mm`
     if (
@@ -536,6 +542,8 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
             seq = etree.SubElement(app, f"{_ML}sequence")
             for a in node.args:
                 seq.append(_ast_to_ml(a, defined_vars))
+        else:
+            etree.SubElement(app, f"{_ML}placeholder")
         return app
 
     if isinstance(node, ast.Subscript):
@@ -1147,8 +1155,18 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     for arg in [a.strip() for a in fn_m.group(2).split(",") if a.strip()]:
                         bvars.append(_ml_id(arg, label="VARIABLE"))
                     defined_vars.add(fn_m.group(1))
+                elif "[" in lhs:
+                    arr_nm = lhs.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+                    if arr_nm:
+                        defined_vars.add(arr_nm)
+                    def_el.append(_expr_to_ml(lhs, defined_vars))
                 else:
-                    def_el.append(_ml_id(lhs, label="VARIABLE"))
+                    _sys_lbl = (
+                        "SYSTEM"
+                        if lhs in {"ORIGIN", "TOL", "CTOL", "PRNPRECISION", "PRNCOLWIDTH"}
+                        else "VARIABLE"
+                    )
+                    def_el.append(_ml_id(lhs, label=_sys_lbl))
                     defined_vars.add(lhs)
 
                 rhs_ml = _expr_to_ml(rhs, defined_vars)

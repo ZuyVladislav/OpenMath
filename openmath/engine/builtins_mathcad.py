@@ -1118,6 +1118,21 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def qnorm(p: Any, mu: Any = 0.0, sigma: Any = 1.0) -> float:
         return float(sp_stats.norm.ppf(float(_mag(p)), loc=float(_mag(mu)), scale=float(_mag(sigma))))
 
+    _seed_state = [1]
+
+    def seed_fn(x: Any = 1) -> int:
+        prev = _seed_state[0]
+        try:
+            _seed_state[0] = int(round(float(_strip_dimless(x))))
+        except Exception:
+            pass
+        return prev
+
+    def time_fn(x: Any = 0) -> float:
+        import time as _tmod
+
+        return float(_tmod.time())
+
     def rnd_fn(x: Any) -> Any:
         """Mathcad rnd(x): uniform random number in [0, x], preserving Pint units."""
         u = _unit_of(x)
@@ -2100,10 +2115,10 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "conj": conj,
         "conjugate": conj,
         "hist": hist_fn,
-        "time": lambda x=0: 0.0,
+        "time": time_fn,
         "rnd": rnd_fn,
-        "Seed": lambda x=1: 0,
-        "seed": lambda x=1: 0,
+        "Seed": seed_fn,
+        "seed": seed_fn,
         "Grubbs": grubbs_fn,
         "ThreeSigma": three_sigma_fn,
         "dbeta": dbeta_fn,
