@@ -1898,8 +1898,16 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         if lw_attr.isdigit():
                             st_rec["width"] = float(max(1, min(5, int(lw_attr))))
                         sym_attr = (ts_node.get("symbol") or "").strip().lower()
-                        if sym_attr in ("circle", "square", "triangle"):
-                            st_rec["marker"] = sym_attr
+                        _mcad_sym_map = {
+                            "circle": "circle",
+                            "rectangle": "square",
+                            "filledrectangle": "square",
+                            "square": "square",
+                            "filledtriangle": "triangle",
+                            "triangle": "triangle",
+                        }
+                        if sym_attr in _mcad_sym_map:
+                            st_rec["marker"] = _mcad_sym_map[sym_attr]
                         if st_rec:
                             p_styles.append(st_rec)
                 regions.append(
