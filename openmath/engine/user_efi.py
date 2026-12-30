@@ -27,6 +27,9 @@ from openmath.units import get_ureg
 _VALID_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _WASM_MAGIC = b"\x00asm"
 _WASM_VERSION = 1
+_MAX_WASM_BYTES = 2 * 1024 * 1024  # 2 MiB binary cap
+_MAX_SECTION_ITEMS = 4096
+_MAX_LOCALS_PER_FUNC = 4096
 _MAX_MEMORY_PAGES = 16  # 16 * 64 KiB = 1 MiB hard cap
 _MAX_CALL_DEPTH = 64
 _DEFAULT_MAX_FUEL = 100_000
@@ -43,6 +46,13 @@ _VALTYPE_REV = {v: k for k, v in _VALTYPE_MAP.items()}
 
 class WasmSandboxError(RuntimeError):
     """Raised when a UserEFI WebAssembly module violates sandbox or decode constraints."""
+
+
+def _decode_valtype(byte_val: int) -> str:
+    vt = _VALTYPE_MAP.get(byte_val)
+    if vt is None:
+        raise WasmSandboxError(f"Unsupported WASM value type byte: 0x{byte_val:02x}")
+    return vt
 
 
 class _WasmReader:
@@ -166,6 +176,8 @@ class WasmModule:
     """Minimal, deterministic WebAssembly 1.0 module loader & sandboxed interpreter."""
 
     def __init__(self, wasm_bytes: bytes) -> None:
+        if len(wasm_bytes) > _MAX_WASM_BYTES:
+            raise WasmSandboxError(f"WASM binary size {len(wasm_bytes)} exceeds {_MAX_WASM_BYTES} bytes cap")
         if len(wasm_bytes) < 8 or wasm_bytes[:4] != _WASM_MAGIC:
             raise WasmSandboxError("Invalid WebAssembly magic header (expected \\x00asm)")
         ver = struct.unpack_from("<I", wasm_bytes, 4)[0]
@@ -188,14 +200,20 @@ class WasmModule:
             sr = _WasmReader(sec_data)
             if sec_id == 1:  # Type
                 cnt = sr.read_u32()
+                if cnt > _MAX_SECTION_ITEMS:
+                    raise WasmSandboxError("WASM Type section count exceeds sandbox cap")
                 for _ in range(cnt):
                     form = sr.read_u8()
                     if form != 0x60:
                         raise WasmSandboxError(f"Unsupported WASM type form: 0x{form:02x}")
                     p_cnt = sr.read_u32()
-                    params = [_VALTYPE_MAP[sr.read_u8()] for _ in range(p_cnt)]
+                    if p_cnt > 256:
+                        raise WasmSandboxError("WASM function parameter count exceeds 256")
+                    params = [_decode_valtype(sr.read_u8()) for _ in range(p_cnt)]
                     r_cnt = sr.read_u32()
-                    results = [_VALTYPE_MAP[sr.read_u8()] for _ in range(r_cnt)]
+                    if r_cnt > 16:
+                        raise WasmSandboxError("WASM function result count exceeds 16")
+                    results = [_decode_valtype(sr.read_u8()) for _ in range(r_cnt)]
                     self.types.append(_FuncType(params=params, results=results))
             elif sec_id == 2:  # Import
                 cnt = sr.read_u32()
@@ -203,6 +221,8 @@ class WasmModule:
                     raise WasmSandboxError("Sandbox forbids host imports in UserEFI WASM modules")
             elif sec_id == 3:  # Function
                 cnt = sr.read_u32()
+                if cnt > _MAX_SECTION_ITEMS:
+                    raise WasmSandboxError("WASM Function section count exceeds sandbox cap")
                 for _ in range(cnt):
                     self.func_type_indices.append(sr.read_u32())
             elif sec_id == 5:  # Memory
@@ -219,8 +239,10 @@ class WasmModule:
                     self.memory_init_pages = init_p
             elif sec_id == 6:  # Global
                 cnt = sr.read_u32()
+                if cnt > _MAX_SECTION_ITEMS:
+                    raise WasmSandboxError("WASM Global section count exceeds sandbox cap")
                 for _ in range(cnt):
-                    vtype = _VALTYPE_MAP[sr.read_u8()]
+                    vtype = _decode_valtype(sr.read_u8())
                     mut = bool(sr.read_u8())
                     op = sr.read_u8()
                     if op == 0x41:
@@ -239,6 +261,8 @@ class WasmModule:
                     self.globals_init.append((vtype, mut, val))
             elif sec_id == 7:  # Export
                 cnt = sr.read_u32()
+                if cnt > _MAX_SECTION_ITEMS:
+                    raise WasmSandboxError("WASM Export section count exceeds sandbox cap")
                 for _ in range(cnt):
                     name = sr.read_name()
                     kind = sr.read_u8()
@@ -246,20 +270,30 @@ class WasmModule:
                     self.exports[name] = (kind, idx)
             elif sec_id == 10:  # Code
                 cnt = sr.read_u32()
+                if cnt > _MAX_SECTION_ITEMS:
+                    raise WasmSandboxError("WASM Code section count exceeds sandbox cap")
                 for _ in range(cnt):
                     body_len = sr.read_u32()
                     body_bytes = sr.read_bytes(body_len)
                     br = _WasmReader(body_bytes)
                     decl_cnt = br.read_u32()
+                    if decl_cnt > _MAX_LOCALS_PER_FUNC:
+                        raise WasmSandboxError("WASM local declaration groups exceed sandbox cap")
                     local_types: list[str] = []
                     for _ in range(decl_cnt):
                         l_cnt = br.read_u32()
-                        l_type = _VALTYPE_MAP[br.read_u8()]
+                        l_type = _decode_valtype(br.read_u8())
+                        if len(local_types) + l_cnt > _MAX_LOCALS_PER_FUNC:
+                            raise WasmSandboxError(
+                                f"WASM function local variable count exceeds sandbox cap ({_MAX_LOCALS_PER_FUNC})"
+                            )
                         local_types.extend([l_type] * l_cnt)
                     code = br.read_bytes(br.remaining())
                     self.bodies.append(_WasmFuncBody(locals_types=local_types, code=code))
             elif sec_id == 11:  # Data
                 cnt = sr.read_u32()
+                if cnt > _MAX_SECTION_ITEMS:
+                    raise WasmSandboxError("WASM Data section count exceeds sandbox cap")
                 for _ in range(cnt):
                     mode = sr.read_u32()
                     if mode != 0:
@@ -277,6 +311,9 @@ class WasmModule:
 
         if len(self.func_type_indices) != len(self.bodies):
             raise WasmSandboxError("WASM function count mismatch between Function and Code sections")
+        for tidx in self.func_type_indices:
+            if not (0 <= tidx < len(self.types)):
+                raise WasmSandboxError(f"WASM function references invalid type index {tidx}")
 
     def exported_functions(self) -> dict[str, _FuncType]:
         out: dict[str, _FuncType] = {}

@@ -254,11 +254,14 @@ def _extract_text_region(text_el: etree._Element) -> str:
     return "".join(text_el.itertext()).strip()
 
 
+_SAFE_SMATH_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+
+
 def parse_smath_xml(xml_bytes: bytes | str, *, title: str = "") -> Worksheet:
     """Parse SMath Studio `.sm` XML bytes/string into an OpenMath ``Worksheet``."""
     raw = xml_bytes.encode("utf-8") if isinstance(xml_bytes, str) else xml_bytes
     try:
-        root = etree.fromstring(raw)
+        root = etree.fromstring(raw, parser=_SAFE_SMATH_PARSER)
     except etree.XMLSyntaxError as exc:
         raise ValueError(f"Invalid SMath Studio XML: {exc}") from exc
 

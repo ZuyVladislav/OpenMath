@@ -24,7 +24,7 @@ import numpy as np
 import pint
 import sympy as sp
 
-from openmath.engine.symbolic_advanced import _sym_parse
+from openmath.engine.symbolic_advanced import _sym_parse, safe_sympify
 
 
 def _make_sym_locals(names: tuple[str, ...]) -> dict[str, Any]:
@@ -82,7 +82,7 @@ def _extract_unit_symbol(unit_obj: Any) -> sp.Expr:
     tokens = sorted(set(re.findall(r"[A-Za-z_Α-Ωα-ωµμ][A-Za-z0-9_Α-Ωα-ωµμ]*", s)), key=len, reverse=True)
     loc = {tok: sp.Symbol(tok, positive=True) for tok in tokens}
     try:
-        return sp.sympify(s, locals=loc)
+        return safe_sympify(s, locals=loc)
     except Exception:
         return sp.Symbol(raw, positive=True)
 
@@ -99,7 +99,7 @@ def _to_sympy_matrix(mat: Any) -> sp.Matrix:
         elif isinstance(raw, (list, tuple)):
             arr = np.asarray(raw, dtype=object)
         else:
-            return sp.Matrix([[sp.sympify(raw) * u_sym]])
+            return sp.Matrix([[_to_sym_scalar(raw) * u_sym]])
         if arr.ndim == 1:
             arr = arr.reshape(-1, 1)
         rows = []

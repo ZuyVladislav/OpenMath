@@ -38,6 +38,52 @@ _FORBIDDEN_AST_NODES = (
     ast.AsyncWith,
     ast.With,
     ast.ClassDef,
+    ast.GeneratorExp,
+    ast.Yield,
+    ast.YieldFrom,
+    ast.Await,
+)
+
+_FORBIDDEN_ATTRS = frozenset(
+    {
+        "gi_frame",
+        "gi_code",
+        "gi_yieldfrom",
+        "cr_frame",
+        "cr_code",
+        "cr_await",
+        "ag_frame",
+        "ag_code",
+        "ag_await",
+        "f_globals",
+        "f_locals",
+        "f_builtins",
+        "f_back",
+        "f_code",
+        "tb_frame",
+        "tb_next",
+        "func_globals",
+        "func_code",
+        "func_closure",
+        "im_func",
+        "im_class",
+        "im_self",
+        "load",
+        "loads",
+        "save",
+        "savez",
+        "savez_compressed",
+        "loadtxt",
+        "savetxt",
+        "genfromtxt",
+        "fromregex",
+        "fromfile",
+        "tofile",
+        "memmap",
+        "ctypeslib",
+        "ctypes",
+        "DataSource",
+    }
 )
 
 _FORBIDDEN_NAMES = {
@@ -155,9 +201,43 @@ def _validate_python_ast(code: str) -> ast.Module:
             raise SecurityError(f"Disallowed statement in program block: {type(node).__name__}")
         if isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
             raise SecurityError(f"Disallowed identifier in program block: {node.id}")
-        if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
-            raise SecurityError(f"Disallowed dunder attribute access: {node.attr}")
+        if isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in _FORBIDDEN_ATTRS):
+            raise SecurityError(f"Disallowed attribute access in program block: {node.attr}")
     return tree
+
+
+class _SafeNumpyProxy:
+    """Read-only proxy exposing numerical NumPy APIs while blocking file I/O, pickle, and ctypes."""
+
+    _BLOCKED = frozenset(
+        {
+            "load",
+            "loads",
+            "save",
+            "savez",
+            "savez_compressed",
+            "loadtxt",
+            "savetxt",
+            "genfromtxt",
+            "fromregex",
+            "fromfile",
+            "tofile",
+            "memmap",
+            "ctypeslib",
+            "DataSource",
+            "testing",
+            "f2py",
+            "distutils",
+        }
+    )
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_") or name in self._BLOCKED:
+            raise SecurityError(f"NumPy attribute '{name}' is blocked in program sandbox.")
+        return getattr(np, name)
+
+
+_SAFE_NP_PROXY = _SafeNumpyProxy()
 
 
 def _strip_dimless_int(val: Any) -> int:
@@ -1622,7 +1702,7 @@ def execute_program_block(
     ns: dict[str, Any] = {
         "__builtins__": dict(_SAFE_BUILTINS),
         "math": math,
-        "np": np,
+        "np": _SAFE_NP_PROXY,
         "pi": math.pi,
         "e": math.e,
         "sqrt": _om_prog_sqrt,

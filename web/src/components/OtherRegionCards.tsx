@@ -1304,7 +1304,13 @@ export const PlotRegionCard: React.FC<CardProps> = ({ region, selected, onChange
         >
           <div
             className="om-plot-svg"
-            dangerouslySetInnerHTML={{ __html: region.result.plot_svg }}
+            dangerouslySetInnerHTML={{
+              __html: region.result.plot_svg
+                .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+                .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
+                .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+                .replace(/javascript\s*:/gi, ""),
+            }}
           />
           {hoverInfo && (
             <>

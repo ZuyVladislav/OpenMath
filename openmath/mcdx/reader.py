@@ -23,6 +23,8 @@ from openmath.engine.latex_parser import expr_to_latex
 from openmath.mcdx.namespaces import A4_HEIGHT_PX, PX_PER_MM, localname
 from openmath.models import EvalResult, PageSettings, Region, Worksheet
 
+_SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+
 
 def _parse_scriptable_control_rl(rl_b64: str) -> str:
     """Decode Mathcad Prime 10+ ScriptableControl `RL` base64 S-expression into an expression.
@@ -734,7 +736,7 @@ def _read_xaml_package(zf: zipfile.ZipFile, target_path: str) -> str:
         with zipfile.ZipFile(io.BytesIO(raw), "r") as nzf:
             for name in nzf.namelist():
                 if name.lower().endswith(".xaml"):
-                    doc = etree.fromstring(nzf.read(name))
+                    doc = etree.fromstring(nzf.read(name), parser=_SAFE_XML_PARSER)
                     paras: list[str] = []
                     for p in doc.xpath(".//*[local-name()='Paragraph']"):
                         txt = "".join(p.itertext()).strip()
@@ -751,7 +753,7 @@ def _read_xaml_package(zf: zipfile.ZipFile, target_path: str) -> str:
 def _parse_rels(zf: zipfile.ZipFile, rels_path: str) -> dict[str, str]:
     if rels_path not in zf.namelist():
         return {}
-    root = etree.fromstring(zf.read(rels_path))
+    root = etree.fromstring(zf.read(rels_path), parser=_SAFE_XML_PARSER)
     mapping: dict[str, str] = {}
     for rel in root.xpath(".//*[local-name()='Relationship']"):
         rid = rel.get("Id")
@@ -765,7 +767,7 @@ def _parse_integration(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
     """Parse mathcad/integration.xml -> {region_id: (alias, 'input'|'output')}."""
     if "mathcad/integration.xml" not in zf.namelist():
         return {}
-    root = etree.fromstring(zf.read("mathcad/integration.xml"))
+    root = etree.fromstring(zf.read("mathcad/integration.xml"), parser=_SAFE_XML_PARSER)
     aliases: dict[str, tuple[str, str]] = {}
     for reg in root.xpath(".//*[local-name()='region']"):
         rid = reg.get("region-id")
@@ -781,7 +783,7 @@ def _parse_cached_results(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
     """Parse mathcad/result.xml -> {result_id: (value_str, unit_str)}."""
     if "mathcad/result.xml" not in zf.namelist():
         return {}
-    root = etree.fromstring(zf.read("mathcad/result.xml"))
+    root = etree.fromstring(zf.read("mathcad/result.xml"), parser=_SAFE_XML_PARSER)
     out: dict[str, tuple[str, str]] = {}
     for rd in root.iter("{*}resultData"):
         rid = rd.get("result-id")
@@ -1131,7 +1133,7 @@ def _extract_cached_include_regions(
     """Extract definitions from an embedded Mathcad Prime `<cachedWorksheet>` include part."""
     out: list[Region] = []
     try:
-        inc_root = etree.fromstring(zf.read(part_path))
+        inc_root = etree.fromstring(zf.read(part_path), parser=_SAFE_XML_PARSER)
     except Exception:
         return out
     regs_containers = inc_root.xpath("./*[local-name()='regions']")
@@ -1203,7 +1205,7 @@ def _read_header_footer_text(zf: zipfile.ZipFile, part_name: str, rels_name: str
     if part_name not in zf.namelist():
         return ""
     rels = _parse_rels(zf, rels_name)
-    root = etree.fromstring(zf.read(part_name))
+    root = etree.fromstring(zf.read(part_name), parser=_SAFE_XML_PARSER)
     parts: list[str] = []
     for t_el in root.xpath(".//*[local-name()='text']"):
         if t_el.xpath("ancestor::*[local-name()='fieldText' and .//*[local-name()='pageNumber']]"):
@@ -1240,7 +1242,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
         # Page settings from presentation.xml
         page_settings = PageSettings()
         if "mathcad/settings/presentation.xml" in zf.namelist():
-            pres = etree.fromstring(zf.read("mathcad/settings/presentation.xml"))
+            pres = etree.fromstring(zf.read("mathcad/settings/presentation.xml"), parser=_SAFE_XML_PARSER)
             pm = pres.xpath(".//*[local-name()='pageModel']")
             if pm:
                 paper = pm[0].get("paper-code", "A4")
@@ -1256,7 +1258,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
 
         unit_system = "si"
         if "mathcad/settings/calculation.xml" in zf.namelist():
-            calc = etree.fromstring(zf.read("mathcad/settings/calculation.xml"))
+            calc = etree.fromstring(zf.read("mathcad/settings/calculation.xml"), parser=_SAFE_XML_PARSER)
             biv = calc.xpath(".//*[local-name()='builtInVariables']")
             if biv and biv[0].get("array-origin"):
                 try:
@@ -1274,7 +1276,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
         author = ""
         title = p.stem
         if "docProps/core.xml" in zf.namelist():
-            core = etree.fromstring(zf.read("docProps/core.xml"))
+            core = etree.fromstring(zf.read("docProps/core.xml"), parser=_SAFE_XML_PARSER)
             cr = core.xpath(".//*[local-name()='creator']")
             if cr and cr[0].text:
                 author = cr[0].text.strip()
@@ -1283,7 +1285,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 title = tl[0].text.strip()
 
         regions: list[Region] = []
-        ws_root = etree.fromstring(zf.read("mathcad/worksheet.xml"))
+        ws_root = etree.fromstring(zf.read("mathcad/worksheet.xml"), parser=_SAFE_XML_PARSER)
         # Detect Mathcad identifier collisions where both plain `M0` and subscripted `M<Subscript>0`
         # appear in the same worksheet (distinct variables in Mathcad Prime).
         plain_ids: set[str] = set()
@@ -1796,6 +1798,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 a_salt = ""
                 a_iters = 200_000
                 a_pcount = 0
+                a_orig_id = ""
                 for c_node in a_el:
                     if isinstance(c_node, etree._Comment):
                         ct = (c_node.text or "").strip()
@@ -1803,6 +1806,8 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             try:
                                 meta = _json.loads(ct.split("openmath-area:", 1)[1].strip())
                                 if isinstance(meta, dict):
+                                    if meta.get("id"):
+                                        a_orig_id = str(meta["id"]).strip()
                                     if meta.get("title"):
                                         a_title = str(meta["title"])
                                     if "hide_on_export" in meta:
@@ -1820,9 +1825,11 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             except Exception:
                                 pass
                 a_coll_raw = a_el.get("IsCollapsed") if a_el.get("IsCollapsed") is not None else a_el.get("is-collapsed")
+                existing_rids = {r.id for r in regions}
+                resolved_area_id = a_orig_id if (a_orig_id and a_orig_id not in existing_rids) else f"r{rid_attr}"
                 regions.append(
                     Region(
-                        id=f"r{rid_attr}",
+                        id=resolved_area_id,
                         kind="area",
                         page=page_num,
                         x=x_mm,
@@ -1875,6 +1882,26 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 p_sec_exprs = [str(e) for e in (p_meta.get("plot_secondary_exprs") or []) if str(e).strip()]
                 p_markers = [str(e) for e in (p_meta.get("plot_markers") or []) if str(e).strip()]
                 p_styles = [dict(st) for st in (p_meta.get("plot_series_styles") or []) if isinstance(st, dict)]
+                if not p_styles:
+                    _mcad_dash_map = {"solid": "solid", "dash": "dashed", "dot": "dotted", "dashdot": "dashdot"}
+                    for ts_node in p_el.xpath(".//*[local-name()='traces']/*[local-name()='trace']/*[local-name()='traceStyle']"):
+                        st_rec: dict[str, Any] = {}
+                        c_attr = (ts_node.get("color") or "").strip()
+                        if re.match(r"^#[0-9A-Fa-f]{8}$", c_attr):
+                            st_rec["color"] = f"#{c_attr[3:].upper()}"
+                        elif re.match(r"^#[0-9A-Fa-f]{6}$", c_attr):
+                            st_rec["color"] = c_attr.upper()
+                        ls_attr = (ts_node.get("line-style") or "").strip().lower()
+                        if ls_attr in _mcad_dash_map:
+                            st_rec["dash"] = _mcad_dash_map[ls_attr]
+                        lw_attr = (ts_node.get("line-weight") or "").strip()
+                        if lw_attr.isdigit():
+                            st_rec["width"] = float(max(1, min(5, int(lw_attr))))
+                        sym_attr = (ts_node.get("symbol") or "").strip().lower()
+                        if sym_attr in ("circle", "square", "triangle"):
+                            st_rec["marker"] = sym_attr
+                        if st_rec:
+                            p_styles.append(st_rec)
                 regions.append(
                     Region(
                         id=f"r{rid_attr}",

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import math
 import pathlib
 import re
@@ -23,6 +24,14 @@ import zipfile
 from typing import Any
 
 from lxml import etree
+
+
+def _safe_xml_comment(tag: str, payload: dict[str, Any]) -> etree._Comment:
+    """Serialize metadata JSON into an XML comment escaping `--` per XML 1.0 grammar."""
+    encoded = json.dumps(payload, ensure_ascii=False).replace("--", "-\\u002d")
+    if encoded.endswith("-"):
+        encoded = encoded[:-1] + "\\u002d"
+    return etree.Comment(f" {tag}: {encoded} ")
 
 from openmath.engine.evaluator import preprocess_expression
 from openmath.mcdx.namespaces import (
@@ -1247,6 +1256,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             area_el = etree.SubElement(reg_el, f"{_WS}Area")
             area_el.set("IsCollapsed", "true" if region.area_collapsed else "false")
             meta_obj: dict[str, Any] = {
+                "id": region.id,
                 "title": region.area_title or "Area",
                 "hide_on_export": bool(region.area_hide_on_export),
             }
@@ -1256,13 +1266,10 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 meta_obj["kdf_salt"] = region.area_kdf_salt or ""
                 meta_obj["kdf_iterations"] = int(region.area_kdf_iterations or 200_000)
                 meta_obj["protected_count"] = int(region.area_protected_count or 0)
-            meta_payload = _json.dumps(meta_obj, ensure_ascii=False)
-            area_el.append(etree.Comment(f" openmath-area: {meta_payload} "))
+            area_el.append(_safe_xml_comment("openmath-area", meta_obj))
             etree.SubElement(area_el, f"{_WS}regions")
 
         elif region.kind == "plot":
-            import json as _json
-
             p_w = max(width_px, 320.0)
             p_h = 240.0
             reg_el.set("width", f"{p_w:.2f}")
@@ -1272,39 +1279,40 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
 
             plot_el = etree.SubElement(reg_el, f"{_WS}plot")
             plot_el.set("origin-positioning", "true")
-            plot_meta = _json.dumps(
-                {
-                    "plot_type": region.plot_type or "xy",
-                    "plot_title": region.plot_title or "Plot",
-                    "plot_var": region.plot_var or "x",
-                    "plot_var_y": region.plot_var_y or "",
-                    "x_min": str(region.x_min or ""),
-                    "x_max": str(region.x_max or ""),
-                    "y_min": str(region.y_min or ""),
-                    "y_max": str(region.y_max or ""),
-                    "x_label": str(region.x_label or ""),
-                    "y_label": str(region.y_label or ""),
-                    "y2_label": str(region.y2_label or ""),
-                    "z_label": str(region.z_label or ""),
-                    "log_x": bool(region.log_x),
-                    "log_y": bool(region.log_y),
-                    "x_unit": str(region.x_unit or ""),
-                    "y_unit": str(region.y_unit or ""),
-                    "y2_unit": str(region.y2_unit or ""),
-                    "z_unit": str(region.z_unit or ""),
-                    "samples": int(region.samples or 120),
-                    "azimuth": float(region.azimuth if region.azimuth is not None else 40.0),
-                    "elevation": float(region.elevation if region.elevation is not None else 28.0),
-                    "annotate_extrema": bool(region.annotate_extrema),
-                    "project_contours": bool(region.project_contours),
-                    "plot_exprs": list(region.plot_exprs or []),
-                    "plot_secondary_exprs": list(region.plot_secondary_exprs or []),
-                    "plot_markers": list(region.plot_markers or []),
-                    "plot_series_styles": list(region.plot_series_styles or []),
-                },
-                ensure_ascii=False,
+            plot_el.append(
+                _safe_xml_comment(
+                    "openmath-plot",
+                    {
+                        "plot_type": region.plot_type or "xy",
+                        "plot_title": region.plot_title or "Plot",
+                        "plot_var": region.plot_var or "x",
+                        "plot_var_y": region.plot_var_y or "",
+                        "x_min": str(region.x_min or ""),
+                        "x_max": str(region.x_max or ""),
+                        "y_min": str(region.y_min or ""),
+                        "y_max": str(region.y_max or ""),
+                        "x_label": str(region.x_label or ""),
+                        "y_label": str(region.y_label or ""),
+                        "y2_label": str(region.y2_label or ""),
+                        "z_label": str(region.z_label or ""),
+                        "log_x": bool(region.log_x),
+                        "log_y": bool(region.log_y),
+                        "x_unit": str(region.x_unit or ""),
+                        "y_unit": str(region.y_unit or ""),
+                        "y2_unit": str(region.y2_unit or ""),
+                        "z_unit": str(region.z_unit or ""),
+                        "samples": int(region.samples or 120),
+                        "azimuth": float(region.azimuth if region.azimuth is not None else 40.0),
+                        "elevation": float(region.elevation if region.elevation is not None else 28.0),
+                        "annotate_extrema": bool(region.annotate_extrema),
+                        "project_contours": bool(region.project_contours),
+                        "plot_exprs": list(region.plot_exprs or []),
+                        "plot_secondary_exprs": list(region.plot_secondary_exprs or []),
+                        "plot_markers": list(region.plot_markers or []),
+                        "plot_series_styles": list(region.plot_series_styles or []),
+                    },
+                )
             )
-            plot_el.append(etree.Comment(f" openmath-plot: {plot_meta} "))
 
             xy = etree.SubElement(plot_el, f"{_WS}xyPlot")
             etree.SubElement(xy, f"{_WS}title")
@@ -1407,24 +1415,20 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             etree.SubElement(y_ev, f"{_ML}placeholder")
 
         elif region.kind == "control":
-            import json as _json
             from openmath.engine.controls import resolve_control_binding
 
-            ctrl_meta = _json.dumps(
-                {
-                    "control_type": region.control_type or "slider",
-                    "control_var": region.control_var or "x_ctrl",
-                    "control_label": region.control_label or "",
-                    "control_value": region.control_value,
-                    "control_unit": region.control_unit or "",
-                    "control_min": float(region.control_min),
-                    "control_max": float(region.control_max),
-                    "control_step": float(region.control_step),
-                    "control_options": list(region.control_options or []),
-                    "control_script": region.control_script or "",
-                },
-                ensure_ascii=False,
-            )
+            ctrl_meta_dict = {
+                "control_type": region.control_type or "slider",
+                "control_var": region.control_var or "x_ctrl",
+                "control_label": region.control_label or "",
+                "control_value": region.control_value,
+                "control_unit": region.control_unit or "",
+                "control_min": float(region.control_min),
+                "control_max": float(region.control_max),
+                "control_step": float(region.control_step),
+                "control_options": list(region.control_options or []),
+                "control_script": region.control_script or "",
+            }
             c_var, c_val, _c_disp, _c_u = resolve_control_binding(region)
             if not c_var:
                 c_var = "x_ctrl"
@@ -1447,7 +1451,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             def_el.append(_ml_id(c_var, label="VARIABLE", contextual=False))
             def_el.append(_expr_to_ml(rhs_expr_c, defined_vars))
             defined_vars.add(c_var)
-            math_el.append(etree.Comment(f" openmath-control: {ctrl_meta} "))
+            math_el.append(_safe_xml_comment("openmath-control", ctrl_meta_dict))
 
             rd = etree.SubElement(res_root, f"{{{RES_NS}}}resultData")
             rd.set("result-id", res_id)
@@ -1469,40 +1473,20 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             t_el = etree.SubElement(reg_el, f"{_WS}text")
             t_el.set("item-idref", rel_id)
             if region.kind == "table":
-                import json as _json
-
-                tbl_meta = _json.dumps(
-                    {
-                        "table_name": region.table_name or "",
-                        "headers": list(region.headers or []),
-                        "column_units": list(region.column_units or []),
-                        "rows": [list(r) for r in (region.rows or [])],
-                        "excel_inputs": list(region.excel_inputs or []),
-                        "excel_outputs": list(region.excel_outputs or []),
-                        "excel_xlsx_b64": region.excel_xlsx_b64 or "",
-                    },
-                    ensure_ascii=False,
+                t_el.append(
+                    _safe_xml_comment(
+                        "openmath-table",
+                        {
+                            "table_name": region.table_name or "",
+                            "headers": list(region.headers or []),
+                            "column_units": list(region.column_units or []),
+                            "rows": [list(r) for r in (region.rows or [])],
+                            "excel_inputs": list(region.excel_inputs or []),
+                            "excel_outputs": list(region.excel_outputs or []),
+                            "excel_xlsx_b64": region.excel_xlsx_b64 or "",
+                        },
+                    )
                 )
-                t_el.append(etree.Comment(f" openmath-table: {tbl_meta} "))
-            elif region.kind == "control":
-                import json as _json
-
-                ctrl_meta = _json.dumps(
-                    {
-                        "control_type": region.control_type or "slider",
-                        "control_var": region.control_var or "x_ctrl",
-                        "control_label": region.control_label or "",
-                        "control_value": region.control_value,
-                        "control_unit": region.control_unit or "",
-                        "control_min": float(region.control_min),
-                        "control_max": float(region.control_max),
-                        "control_step": float(region.control_step),
-                        "control_options": list(region.control_options or []),
-                        "control_script": region.control_script or "",
-                    },
-                    ensure_ascii=False,
-                )
-                t_el.append(etree.Comment(f" openmath-control: {ctrl_meta} "))
             fd = etree.SubElement(t_el, f"{{{XAML_NS}}}FlowDocument", nsmap={None: XAML_NS})
             fd.set("FontFamily", "Tahoma")
             fd.set("FontStyle", "Normal")

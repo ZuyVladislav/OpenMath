@@ -17,6 +17,8 @@ Functions:
 
 from __future__ import annotations
 
+import ast
+import builtins
 import math
 import re
 from typing import Any, Callable
@@ -56,9 +58,120 @@ def _to_flat_list(val: Any) -> list[Any]:
     return [val]
 
 
+_MAX_SYM_EXPR_CHARS = 16_384
+_MAX_SYM_AST_NODES = 1_024
+_MAX_SYM_CONST_EXP = 10_000
+_ALLOWED_SYM_BUILTINS = frozenset(
+    {"True", "False", "None", "abs", "min", "max", "round", "sum", "int", "float", "complex"}
+)
+_ALLOWED_SYM_AST_TYPES = (
+    ast.Expression,
+    ast.Load,
+    ast.Constant,
+    ast.Name,
+    ast.BinOp,
+    ast.UnaryOp,
+    ast.Compare,
+    ast.List,
+    ast.Tuple,
+    ast.Subscript,
+    ast.Slice,
+    ast.Call,
+    ast.keyword,
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Div,
+    ast.FloorDiv,
+    ast.Mod,
+    ast.Pow,
+    ast.MatMult,
+    ast.UAdd,
+    ast.USub,
+    ast.Eq,
+    ast.NotEq,
+    ast.Lt,
+    ast.LtE,
+    ast.Gt,
+    ast.GtE,
+)
+
+
+def _validate_symbolic_ast(src: str, locals_map: dict[str, Any] | None = None) -> None:
+    """Validate a symbolic expression AST before passing it to SymPy (blocks eval/RCE/DoS)."""
+    if len(src) > _MAX_SYM_EXPR_CHARS:
+        raise ValueError(f"Symbolic expression exceeds {_MAX_SYM_EXPR_CHARS} characters limit.")
+    try:
+        tree = ast.parse(src, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"Invalid symbolic expression syntax: {exc.msg}") from exc
+
+    nodes = list(ast.walk(tree))
+    if len(nodes) > _MAX_SYM_AST_NODES:
+        raise ValueError(f"Symbolic expression too complex ({len(nodes)} > {_MAX_SYM_AST_NODES} AST nodes).")
+
+    builtin_names = builtins.__dict__
+    loc = locals_map or {}
+
+    for node in nodes:
+        # Python 3.8 compatibility should ast.Index appear (no-op on 3.11+)
+        if not isinstance(node, _ALLOWED_SYM_AST_TYPES):
+            raise ValueError(f"Disallowed construct '{type(node).__name__}' in symbolic CAS sandbox.")
+        if isinstance(node, ast.Constant):
+            val = node.value
+            if isinstance(val, bool) or val is None:
+                continue
+            if isinstance(val, (int, float, complex)):
+                continue
+            if isinstance(val, str) and len(val) <= 64 and "__" not in val:
+                continue
+            raise ValueError(f"Disallowed literal in symbolic CAS sandbox: {type(val).__name__}")
+        elif isinstance(node, ast.Name):
+            ident = node.id
+            if ident.startswith("_") and ident != "__om_sym_idx__":
+                raise ValueError(f"Disallowed private identifier '{ident}' in symbolic CAS sandbox.")
+            if ident in builtin_names and ident not in _ALLOWED_SYM_BUILTINS and ident not in loc:
+                raise ValueError(f"Disallowed builtin identifier '{ident}' in symbolic CAS sandbox.")
+        elif isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name):
+                raise ValueError("Only direct mathematical function calls are allowed in symbolic CAS sandbox.")
+            for kw in node.keywords:
+                if kw.arg is None or kw.arg.startswith("_"):
+                    raise ValueError("Disallowed keyword argument in symbolic CAS sandbox.")
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            rhs = node.right
+            exp_num: float | None = None
+            if isinstance(rhs, ast.Constant) and isinstance(rhs.value, (int, float)) and not isinstance(rhs.value, bool):
+                exp_num = abs(float(rhs.value))
+            elif (
+                isinstance(rhs, ast.UnaryOp)
+                and isinstance(rhs.op, (ast.USub, ast.UAdd))
+                and isinstance(rhs.operand, ast.Constant)
+                and isinstance(rhs.operand.value, (int, float))
+                and not isinstance(rhs.operand.value, bool)
+            ):
+                exp_num = abs(float(rhs.operand.value))
+            if exp_num is not None and exp_num > _MAX_SYM_CONST_EXP:
+                raise ValueError(f"Symbolic exponent magnitude exceeds sandbox limit ({_MAX_SYM_CONST_EXP}).")
+
+
+def safe_sympify(expr: Any, locals: dict[str, Any] | None = None) -> Any:
+    """Safely parse an expression into SymPy after strict AST whitelist validation."""
+    if isinstance(expr, sp.Basic):
+        return expr
+    if isinstance(expr, (int, float, complex, np.number)) and not isinstance(expr, bool):
+        return sp.sympify(expr)
+    s = str(expr).strip()
+    if not s:
+        raise ValueError("Symbolic expression must not be empty.")
+    s_norm = s.replace("^", "**").replace("π", "pi").replace("·", "*").replace("−", "-")
+    _validate_symbolic_ast(s_norm, locals)
+    return sp.sympify(s_norm, locals=locals)
+
+
 def _sym_parse(expr: Any, extra_locals: dict[str, Any] | None = None) -> sp.Expr:
     if isinstance(expr, sp.Basic):
-        return sp.sympify(expr)
+        return expr
     s = str(expr).strip()
     s = s.replace("^", "**").replace("π", "pi").replace("·", "*").replace("−", "-")
     loc: dict[str, Any] = {
@@ -83,7 +196,7 @@ def _sym_parse(expr: Any, extra_locals: dict[str, Any] | None = None) -> sp.Expr
     }
     if extra_locals:
         loc.update(extra_locals)
-    return sp.sympify(s, locals=loc)
+    return safe_sympify(s, locals=loc)
 
 
 def _substitute_point(mat: sp.Matrix, syms: list[sp.Symbol], point: Any) -> np.ndarray:

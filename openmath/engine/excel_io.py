@@ -27,6 +27,10 @@ _R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 
+_SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+_MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+_MAX_EXCEL_RANGE_CELLS = 250_000
+
 _CELL_REF_RE = re.compile(r"^([A-Za-z]+)([0-9]+)$")
 _RANGE_ONLY_RE = re.compile(r"^\$?[A-Za-z]+\$?[0-9]+(?::\$?[A-Za-z]+\$?[0-9]+)?$")
 _WIN_DEVICE_NAMES = frozenset(
@@ -96,7 +100,8 @@ def resolve_sandboxed_io_path(
         raise PermissionError(f"Access denied: path '{raw}' uses '..' traversal and escapes allowed data sandbox")
 
     candidate = pathlib.Path(norm_raw)
-    if candidate.stem.upper() in _WIN_DEVICE_NAMES:
+    base_dev = candidate.name.split(".", 1)[0].upper()
+    if candidate.stem.upper() in _WIN_DEVICE_NAMES or base_dev in _WIN_DEVICE_NAMES:
         raise PermissionError(f"Access denied: reserved device name in path: '{raw}'")
 
     root = pathlib.Path(sandbox_root).resolve() if sandbox_root is not None else get_excel_sandbox_root()
@@ -268,16 +273,20 @@ def _read_xlsx_rows_impl(
 ) -> list[list[Any]]:
     zf_arg: Any = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else pathlib.Path(source)
     with zipfile.ZipFile(zf_arg, "r") as zf:
+        total_uncomp = sum(info.file_size for info in zf.infolist())
+        if total_uncomp > _MAX_XLSX_UNCOMPRESSED_BYTES:
+            raise ValueError(f"Uncompressed .xlsx size ({total_uncomp} bytes) exceeds 64 MiB safety limit")
+
         # 1. Shared strings table (optional)
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            sst = etree.fromstring(zf.read("xl/sharedStrings.xml"))
+            sst = etree.fromstring(zf.read("xl/sharedStrings.xml"), parser=_SAFE_XML_PARSER)
             for si in sst.findall(f"{{{_SS_NS}}}si"):
                 parts = [t.text or "" for t in si.iter(f"{{{_SS_NS}}}t")]
                 shared_strings.append("".join(parts))
 
         # 2. Locate target worksheet XML path
-        wb = etree.fromstring(zf.read("xl/workbook.xml"))
+        wb = etree.fromstring(zf.read("xl/workbook.xml"), parser=_SAFE_XML_PARSER)
         sheets_el = wb.find(f"{{{_SS_NS}}}sheets")
         sheet_defs: list[tuple[str, str]] = []
         if sheets_el is not None:
@@ -288,7 +297,7 @@ def _read_xlsx_rows_impl(
 
         rels_map: dict[str, str] = {}
         if "xl/_rels/workbook.xml.rels" in zf.namelist():
-            rels = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            rels = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"), parser=_SAFE_XML_PARSER)
             for rel in rels.findall(f"{{{_REL_NS}}}Relationship"):
                 rels_map[rel.get("Id", "")] = rel.get("Target", "")
 
@@ -311,7 +320,7 @@ def _read_xlsx_rows_impl(
         if not target_path.startswith("xl/"):
             target_path = f"xl/{target_path}"
 
-        ws_xml = etree.fromstring(zf.read(target_path))
+        ws_xml = etree.fromstring(zf.read(target_path), parser=_SAFE_XML_PARSER)
         grid: dict[tuple[int, int], Any] = {}
         max_r, max_c = -1, -1
 
@@ -352,6 +361,9 @@ def _read_xlsx_rows_impl(
         r0, c0, r1, c1 = _parse_range(cell_range)
     else:
         r0, c0, r1, c1 = 0, 0, max_r, max_c
+
+    if (r1 - r0 + 1) * (c1 - c0 + 1) > _MAX_EXCEL_RANGE_CELLS:
+        raise ValueError(f"Excel cell range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
 
     rows: list[list[Any]] = []
     for r in range(r0, r1 + 1):
