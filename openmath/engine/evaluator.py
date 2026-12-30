@@ -663,6 +663,40 @@ def _inv_fn(m):
     return inv_a
 
 
+def _mc_product_step(left: Any, right: Any, vectorize_mode: bool = False) -> Any:
+    """Multiply two factors using Mathcad semantics (vector dot / matrix product when not vectorized)."""
+    if not vectorize_mode:
+        l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
+        r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+        if l_is_arr and r_is_arr:
+            lu = left.units if isinstance(left, pint.Quantity) else None
+            ru = right.units if isinstance(right, pint.Quantity) else None
+            la = np.asarray(left.magnitude if isinstance(left, pint.Quantity) else left)
+            ra = np.asarray(right.magnitude if isinstance(right, pint.Quantity) else right)
+            l_col = la.ndim == 2 and la.shape[1] == 1
+            r_col = ra.ndim == 2 and ra.shape[1] == 1
+            # Dot-product only for genuine column vectors (n, 1); keep 1D range-broadcast slices elementwise.
+            if l_col and r_col and la.shape[0] == ra.shape[0] and la.shape[0] > 1:
+                dot_val = np.vdot(la.ravel(), ra.ravel())
+                if isinstance(dot_val, np.generic):
+                    dot_val = dot_val.item()
+                ureg = get_ureg()
+                if lu is not None and ru is not None:
+                    return ureg.Quantity(dot_val, lu * ru)
+                if lu is not None:
+                    return ureg.Quantity(dot_val, lu)
+                if ru is not None:
+                    return ureg.Quantity(dot_val, ru)
+                return dot_val
+            if (
+                (la.ndim == 2 and ra.ndim == 2 and la.shape[1] == ra.shape[0])
+                or (la.ndim == 2 and ra.ndim == 1 and la.shape[1] == ra.shape[0])
+                or (la.ndim == 1 and ra.ndim == 2 and la.shape[0] == ra.shape[0])
+            ):
+                return _matmul_any(left, right)
+    return left * right
+
+
 def _matmul_any(left: Any, right: Any) -> Any:
     """Matrix multiplication supporting plain ndarrays, Pint Quantities, and object-dtype Quantity matrices."""
     ureg = get_ureg()
@@ -1744,7 +1778,7 @@ def _eval_calculus_calls(
                     if acc is None:
                         acc = term
                     else:
-                        acc = (acc * term) if is_prod else (acc + term)
+                        acc = _mc_product_step(acc, term, bool(env.get("__vectorize_mode__") or _VECTORIZE_MODE.get())) if is_prod else (acc + term)
                 return acc if acc is not None else (1.0 if is_prod else 0.0)
             start_f = float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[2]), env, defined_vars)))
             end_f = float(_strip_if_dimensionless(_eval_ast_expr(ast.unparse(tree.body.args[3]), env, defined_vars)))
@@ -1801,7 +1835,7 @@ def _eval_calculus_calls(
                         if acc_inf is None:
                             acc_inf = term
                         else:
-                            acc_inf = (acc_inf * term) if is_prod else (acc_inf + term)
+                            acc_inf = _mc_product_step(acc_inf, term, bool(env.get("__vectorize_mode__") or _VECTORIZE_MODE.get())) if is_prod else (acc_inf + term)
                         if prev_acc is not None and isinstance(acc_inf, (int, float, complex)) and isinstance(prev_acc, (int, float, complex)):
                             if abs(acc_inf - prev_acc) <= 1e-13 * max(1.0, abs(acc_inf)):
                                 stable += 1
@@ -1828,7 +1862,7 @@ def _eval_calculus_calls(
                 if acc is None:
                     acc = term
                 else:
-                    acc = (acc * term) if is_prod else (acc + term)
+                    acc = _mc_product_step(acc, term, bool(env.get("__vectorize_mode__") or _VECTORIZE_MODE.get())) if is_prod else (acc + term)
             return acc if acc is not None else (1.0 if is_prod else 0.0)
 
         if fname == "limit" and len(tree.body.args) in (3, 4):
@@ -4486,7 +4520,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 pre_rhs_i = preprocess_expression(rhs, defined_vars | {ivar})
                                 idx_tree = ast.parse(pre_idx, mode="eval")
                                 rhs_tree_i = ast.parse(pre_rhs_i, mode="eval")
-                                use_fast_rhs = not any(k in pre_rhs_i for k in ("summation(", "mproduct(", "integrate(", "diff("))
+                                use_fast_rhs = not any(
+                                    k in pre_rhs_i
+                                    for k in (
+                                        "summation(", "mproduct(", "integrate(", "diff(",
+                                        "rnd(", "runif(", "rnorm(", "rbeta(", "rbinom(",
+                                        "rgamma(", "rpois(", "rchisq(", "rF(", "rgeom(",
+                                        "rlnorm(", "rlogis(", "rnbinom(", "rhyper(",
+                                    )
+                                )
                                 dv_i = defined_vars | {ivar, arr_name}
 
                                 # Vectorized NumPy fast path for large non-recurrent 1D range assignments (e.g. N=15000)

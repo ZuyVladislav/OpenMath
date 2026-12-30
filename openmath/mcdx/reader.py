@@ -113,6 +113,14 @@ def _sanitize_var_name(name: str) -> str:
     """Translate Mathcad identifier punctuation (., ', ;, ,) into valid Python identifier tokens."""
     if not name or name in ("%", "∞"):
         return name
+    # Preserve indexed LHS expressions such as `x[i + 1]` or `M[m, n]` inside `<ml:id>`
+    # by sanitizing only the base identifier while keeping index operators intact.
+    if "[" in name and name.endswith("]"):
+        b_idx = name.find("[")
+        base_part = name[:b_idx].strip()
+        idx_part = name[b_idx + 1 : -1].strip()
+        if base_part and idx_part and "[" not in base_part:
+            return f"{_sanitize_var_name(base_part)}[{idx_part}]"
     out = name
     out = out.replace("″", "_pp").replace("′", "_p").replace("'", "_p")
     out = out.replace("`", "_bt")

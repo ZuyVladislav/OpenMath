@@ -259,6 +259,8 @@ def get_ureg() -> pint.UnitRegistry:
     ureg.define("RUB = [currency]")
     ureg.define("kRUB = 1000 * RUB")
     ureg.define("rpm = 1 / minute")
+    # Match PTC Mathcad / NIST tropical year definition for `yr` (365.24219878125 days = 31556925.9747 s)
+    ureg.define("yr = 365.24219878125 * day")
     return ureg
 
 
