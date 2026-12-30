@@ -290,6 +290,67 @@ def _strip_dimless_int(val: Any) -> int:
     return int(round(float(val)))
 
 
+_OWNED_ARRS: contextvars.ContextVar[set[int] | None] = contextvars.ContextVar("_OWNED_ARRS", default=None)
+_Q_MUL_UNIT_CACHE: dict[tuple[Any, Any], Any] = {}
+_Q_DIV_UNIT_CACHE: dict[tuple[Any, Any], Any] = {}
+_Q_NON_OFFSET_CACHE: dict[Any, bool] = {}
+_UNIT_CACHE_MAX = 4096
+
+
+def _is_non_offset_unit(u: Any, ureg: Any) -> bool:
+    cached = _Q_NON_OFFSET_CACHE.get(u)
+    if cached is not None:
+        return cached
+    try:
+        ok = ureg.is_compatible_with(ureg.Quantity(1.0, u), ureg.Quantity(1.0, u)) and not any(
+            getattr(ureg._units.get(name), "converter", None) is not None
+            and not getattr(ureg._units[name].converter, "is_multiplicative", True)
+            for name in u
+        )
+    except Exception:
+        ok = False
+    if len(_Q_NON_OFFSET_CACHE) < _UNIT_CACHE_MAX:
+        _Q_NON_OFFSET_CACHE[u] = ok
+    return ok
+
+
+def _make_q_fast(ureg: Any, mag: Any, units: Any) -> pint.Quantity:
+    q = object.__new__(ureg.Quantity)
+    q._magnitude = mag
+    q._units = units
+    return q
+
+
+def _detach_owned(val: Any) -> Any:
+    owned = _OWNED_ARRS.get()
+    if owned is not None:
+        if isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray):
+            owned.discard(id(val.magnitude))
+        elif isinstance(val, np.ndarray):
+            owned.discard(id(val))
+    return val
+
+
+def _mark_owned(arr: np.ndarray) -> None:
+    owned = _OWNED_ARRS.get()
+    if owned is not None:
+        owned.add(id(arr))
+
+
+def _is_owned(arr: np.ndarray) -> bool:
+    owned = _OWNED_ARRS.get()
+    return owned is not None and id(arr) in owned
+
+
+@contextlib.contextmanager
+def _owned_arrays_context():
+    tok = _OWNED_ARRS.set(set())
+    try:
+        yield
+    finally:
+        _OWNED_ARRS.reset(tok)
+
+
 def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     """Mathcad-compatible auto-growing 1D/2D array assignment preserving Pint units."""
     ureg = get_ureg()
@@ -314,28 +375,35 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         if raw_arr is None or callable(raw_arr):
             init_dt = object if isinstance(val, (str, np.ndarray, list)) else (complex if val_is_complex else float)
             mat = np.zeros((r + 1, c + 1), dtype=init_dt)
+            _mark_owned(mat)
             u_out = val_u
         else:
             mat = np.asarray(raw_arr)
             if mat.ndim == 0:
                 mat = np.zeros((r + 1, c + 1), dtype=complex if val_is_complex else float)
+                _mark_owned(mat)
             elif mat.ndim == 1:
                 mat = mat.reshape(-1, 1)
             if val_is_complex and mat.dtype != object and not np.iscomplexobj(mat):
                 mat = mat.astype(complex)
+                _mark_owned(mat)
             elif np.issubdtype(mat.dtype, np.integer) and isinstance(
                 val_mag_raw, (float, np.floating)
             ):
                 mat = mat.astype(float)
+                _mark_owned(mat)
             u_out = arr_u
             if mat.shape[0] <= r or mat.shape[1] <= c:
                 nr = max(mat.shape[0], r + 1)
                 nc = max(mat.shape[1], c + 1)
                 new_mat = np.zeros((nr, nc), dtype=mat.dtype)
                 new_mat[: mat.shape[0], : mat.shape[1]] = mat
+                _detach_owned(mat)
                 mat = new_mat
-            else:
+                _mark_owned(mat)
+            elif not _is_owned(mat):
                 mat = mat.copy()
+                _mark_owned(mat)
         if u_out is not None and val_u is not None:
             try:
                 v_num = float(val.to(u_out).magnitude)
@@ -382,21 +450,25 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         )
         init_dt_1d = object if val_is_nested_arr else (complex if val_is_complex_1d else float)
         vec = np.zeros(i + 1, dtype=init_dt_1d)
+        _mark_owned(vec)
         if val_u is not None and not val_is_nested_arr:
             vec[i] = complex(val.magnitude) if val_is_complex_1d else float(val.magnitude)
             return ureg.Quantity(vec, val_u)
+        if val_is_nested_arr:
+            _detach_owned(val)
         vec[i] = val
         return vec
 
     if isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1:
-        vec = raw_arr if len(raw_arr) <= i else raw_arr.copy()
+        vec = raw_arr if (len(raw_arr) <= i or _is_owned(raw_arr)) else raw_arr.copy()
     else:
         flat_raw = np.asarray(raw_arr).ravel()
-        vec = flat_raw if len(flat_raw) <= i else flat_raw.copy()
+        vec = flat_raw if (len(flat_raw) <= i or _is_owned(flat_raw)) else flat_raw.copy()
     val_is_nested_arr = isinstance(val, (str, np.ndarray, list, dict)) or (
         isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size > 1
     )
     if val_is_nested_arr:
+        _detach_owned(val)
         if vec.dtype != object:
             if arr_u is not None:
                 vec = np.array([ureg.Quantity(float(x), arr_u) if x != 0 else 0.0 for x in vec], dtype=object)
@@ -405,19 +477,25 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         if len(vec) <= i:
             new_vec = np.zeros(i + 1, dtype=object)
             new_vec[: len(vec)] = vec
+            _detach_owned(vec)
             vec = new_vec
+        _mark_owned(vec)
         vec[i] = val
         return vec
     if val_is_complex_1d and vec.dtype != object and not np.iscomplexobj(vec):
+        _detach_owned(vec)
         vec = vec.astype(complex)
     elif np.issubdtype(vec.dtype, np.integer) and isinstance(
         val_mag_1d, (float, np.floating)
     ):
+        _detach_owned(vec)
         vec = vec.astype(float)
     if len(vec) <= i:
         new_vec = np.zeros(i + 1, dtype=vec.dtype)
         new_vec[: len(vec)] = vec
+        _detach_owned(vec)
         vec = new_vec
+    _mark_owned(vec)
     if arr_u is not None and val_u is not None:
         try:
             vec[i] = float(val.to(arr_u).magnitude)
@@ -496,8 +574,40 @@ _IN_VEC_SUM = False
 
 def _om_prog_mul(left: Any, right: Any) -> Any:
     """Mathcad-compatible `*` inside program blocks: matrix multiply for 2D arrays, dot for vectors, elementwise in vectorized sums."""
-    l_is_arr = isinstance(left, np.ndarray) or (isinstance(left, pint.Quantity) and isinstance(left.magnitude, np.ndarray))
-    r_is_arr = isinstance(right, np.ndarray) or (isinstance(right, pint.Quantity) and isinstance(right.magnitude, np.ndarray))
+    tl = type(left)
+    tr = type(right)
+    if (tl is float or tl is int) and (tr is float or tr is int):
+        return left * right
+    l_is_q = isinstance(left, pint.Quantity)
+    r_is_q = isinstance(right, pint.Quantity)
+    if l_is_q and r_is_q:
+        lm = left._magnitude
+        rm = right._magnitude
+        if isinstance(lm, (int, float)) and isinstance(rm, (int, float)) and not isinstance(lm, bool) and not isinstance(rm, bool):
+            ureg = get_ureg()
+            lu, ru = left._units, right._units
+            key = (lu, ru)
+            pu = _Q_MUL_UNIT_CACHE.get(key)
+            if pu is None and _is_non_offset_unit(lu, ureg) and _is_non_offset_unit(ru, ureg):
+                pu = lu * ru
+                if len(_Q_MUL_UNIT_CACHE) < _UNIT_CACHE_MAX:
+                    _Q_MUL_UNIT_CACHE[key] = pu
+            if pu is not None:
+                return _make_q_fast(ureg, lm * rm, pu)
+    elif l_is_q and isinstance(right, (int, float)) and not isinstance(right, bool):
+        lm = left._magnitude
+        if isinstance(lm, (int, float)) and not isinstance(lm, bool):
+            ureg = get_ureg()
+            if _is_non_offset_unit(left._units, ureg):
+                return _make_q_fast(ureg, lm * right, left._units)
+    elif r_is_q and isinstance(left, (int, float)) and not isinstance(left, bool):
+        rm = right._magnitude
+        if isinstance(rm, (int, float)) and not isinstance(rm, bool):
+            ureg = get_ureg()
+            if _is_non_offset_unit(right._units, ureg):
+                return _make_q_fast(ureg, left * rm, right._units)
+    l_is_arr = isinstance(left, np.ndarray) or (l_is_q and isinstance(left.magnitude, np.ndarray))
+    r_is_arr = isinstance(right, np.ndarray) or (r_is_q and isinstance(right.magnitude, np.ndarray))
     if l_is_arr and r_is_arr and not _IN_VEC_SUM:
         lu = left.units if isinstance(left, pint.Quantity) else None
         ru = right.units if isinstance(right, pint.Quantity) else None
@@ -614,8 +724,75 @@ def _om_prog_pow(left: Any, right: Any) -> Any:
     return left**right
 
 
+def _om_prog_sub(left: Any, right: Any) -> Any:
+    """Fast Pint-aware `-` inside Mathcad program blocks."""
+    tl = type(left)
+    tr = type(right)
+    if (tl is float or tl is int) and (tr is float or tr is int):
+        return left - right
+    if isinstance(left, pint.Quantity) and isinstance(right, pint.Quantity):
+        lm, rm = left._magnitude, right._magnitude
+        if (
+            left._units == right._units
+            and isinstance(lm, (int, float))
+            and isinstance(rm, (int, float))
+            and not isinstance(lm, bool)
+            and not isinstance(rm, bool)
+        ):
+            ureg = get_ureg()
+            if _is_non_offset_unit(left._units, ureg):
+                return _make_q_fast(ureg, lm - rm, left._units)
+    return left - right
+
+
+def _om_prog_div(left: Any, right: Any) -> Any:
+    """Fast Pint-aware `/` inside Mathcad program blocks."""
+    tl = type(left)
+    tr = type(right)
+    if (tl is float or tl is int) and (tr is float or tr is int):
+        return left / right
+    l_is_q = isinstance(left, pint.Quantity)
+    r_is_q = isinstance(right, pint.Quantity)
+    if l_is_q and r_is_q:
+        lm, rm = left._magnitude, right._magnitude
+        if isinstance(lm, (int, float)) and isinstance(rm, (int, float)) and not isinstance(lm, bool) and not isinstance(rm, bool):
+            ureg = get_ureg()
+            lu, ru = left._units, right._units
+            key = (lu, ru)
+            du = _Q_DIV_UNIT_CACHE.get(key)
+            if du is None and _is_non_offset_unit(lu, ureg) and _is_non_offset_unit(ru, ureg):
+                du = lu / ru
+                if len(_Q_DIV_UNIT_CACHE) < _UNIT_CACHE_MAX:
+                    _Q_DIV_UNIT_CACHE[key] = du
+            if du is not None:
+                return _make_q_fast(ureg, lm / rm, du)
+    elif l_is_q and isinstance(right, (int, float)) and not isinstance(right, bool):
+        lm = left._magnitude
+        if isinstance(lm, (int, float)) and not isinstance(lm, bool):
+            ureg = get_ureg()
+            if _is_non_offset_unit(left._units, ureg):
+                return _make_q_fast(ureg, lm / right, left._units)
+    return left / right
+
+
 def _om_prog_add(left: Any, right: Any) -> Any:
     """Mathcad-compatible `+` inside program blocks supporting zero-initialized arrays + Quantity matrices."""
+    tl = type(left)
+    tr = type(right)
+    if (tl is float or tl is int) and (tr is float or tr is int):
+        return left + right
+    if isinstance(left, pint.Quantity) and isinstance(right, pint.Quantity):
+        lm, rm = left._magnitude, right._magnitude
+        if (
+            left._units == right._units
+            and isinstance(lm, (int, float))
+            and isinstance(rm, (int, float))
+            and not isinstance(lm, bool)
+            and not isinstance(rm, bool)
+        ):
+            ureg = get_ureg()
+            if _is_non_offset_unit(left._units, ureg):
+                return _make_q_fast(ureg, lm + rm, left._units)
     if isinstance(left, (int, float, np.integer, np.floating)) and not isinstance(left, bool) and float(left) == 0.0:
         return right
     if isinstance(right, (int, float, np.integer, np.floating)) and not isinstance(right, bool) and float(right) == 0.0:
@@ -713,7 +890,7 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
             return float(val.to(f_unit).magnitude)
         return float(val)
 
-    # Staged Gauss-Legendre quadrature (8 -> 16 -> 32 nodes) for speed inside nested loops
+    # Staged Gauss-Legendre quadrature (8 -> 16 -> 32 -> 4-panel GL16) for speed inside nested loops
     i8 = half * float(sum(_GL8_W[k] * _f_scalar(mid + half * float(_GL8_X[k])) for k in range(8)))
     i16 = half * float(sum(_GL16_W[k] * _f_scalar(mid + half * float(_GL16_X[k])) for k in range(16)))
     if abs(i16 - i8) / max(1e-12, abs(i16)) <= 2e-3:
@@ -723,7 +900,18 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
         if abs(i32 - i16) / max(1e-12, abs(i32)) <= 3e-3:
             res_val = i32
         else:
-            res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=6, epsabs=1e-3, epsrel=1e-3)
+            # Adaptive 2-level bisection with GL16 (avoids expensive quadpack overhead on piecewise beam integrands)
+            def _gl16_seg(lo: float, hi: float) -> float:
+                h = 0.5 * (hi - lo)
+                m = 0.5 * (hi + lo)
+                return h * float(sum(_GL16_W[k] * _f_scalar(m + h * float(_GL16_X[k])) for k in range(16)))
+
+            sub_dl = get_active_deadline()
+            if sub_dl is not None and (sub_dl - time.monotonic()) < 1.5:
+                res_val = i32
+            else:
+                edges = np.linspace(a_val, b_val, 5)
+                res_val = sum(_gl16_seg(float(edges[s_i]), float(edges[s_i + 1])) for s_i in range(4))
 
     if f_unit is not None and x_unit is not None:
         return ureg.Quantity(float(res_val), f_unit * x_unit)
@@ -1307,6 +1495,17 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                         keywords=[],
                     ),
                 )
+        if (
+            len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Name)
+            and node.targets[0].id != node.value.id
+        ):
+            node.value = ast.Call(
+                func=ast.Name(id="__om_detach__", ctx=ast.Load()),
+                args=[node.value],
+                keywords=[],
+            )
         return node
 
     def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
@@ -1327,6 +1526,18 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
         if isinstance(node.op, ast.Add):
             return ast.Call(
                 func=ast.Name(id="__om_add__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
+        if isinstance(node.op, ast.Sub):
+            return ast.Call(
+                func=ast.Name(id="__om_sub__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
+        if isinstance(node.op, ast.Div):
+            return ast.Call(
+                func=ast.Name(id="__om_div__", ctx=ast.Load()),
                 args=[node.left, node.right],
                 keywords=[],
             )
@@ -1936,6 +2147,7 @@ def execute_program_block(
         "NaN": float("nan"),
         "nan": float("nan"),
         "__om_setitem__": _om_prog_setitem,
+        "__om_detach__": _detach_owned,
         "__om_setcol__": lambda a, idx, v: _om_prog_setcol(a, idx, v, origin),
         "__om_setrow__": lambda a, idx, v: _om_prog_setrow(a, idx, v, origin),
         "__om_unpack_row__": _om_unpack_row,
@@ -1949,6 +2161,8 @@ def execute_program_block(
         "__om_mul__": _om_prog_mul,
         "__om_emul__": lambda a, b: a * b,
         "__om_add__": _om_prog_add,
+        "__om_sub__": _om_prog_sub,
+        "__om_div__": _om_prog_div,
         "__om_pow__": _om_prog_pow,
         "__om_integrate__": _om_prog_integrate,
         "__om_diff__": _om_prog_diff,
@@ -1983,7 +2197,7 @@ def execute_program_block(
 
     stdout_buf = io.StringIO()
     compiled = compile(tree, filename=f"<program:{region.id}>", mode="exec")
-    with redirect_stdout(stdout_buf), program_deadline_context(_MAX_PROGRAM_SECONDS):
+    with redirect_stdout(stdout_buf), program_deadline_context(_MAX_PROGRAM_SECONDS), _owned_arrays_context():
         exec(compiled, ns, ns)
 
     if is_func_def and fn_name in ns and callable(ns[fn_name]):
@@ -1994,11 +2208,12 @@ def execute_program_block(
             global _PROGRAM_CALL_SEQ
             _PROGRAM_CALL_SEQ += 1
             _py_steps[0] = 0
-            _py_t0[0] = time.monotonic()
+            if (_PROGRAM_CALL_SEQ & 63) == 0:
+                _py_t0[0] = time.monotonic()
             if _ACTIVE_DEADLINE.get() is not None:
                 out = raw_fn(*args)
             else:
-                with program_deadline_context(_MAX_PROGRAM_SECONDS):
+                with program_deadline_context(_MAX_PROGRAM_SECONDS), _owned_arrays_context():
                     out = raw_fn(*args)
             if isinstance(out, pint.Quantity) and res_unit:
                 return simplify_quantity(out, res_unit)
