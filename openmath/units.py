@@ -22,6 +22,7 @@ UNIT_ALIASES: dict[str, str] = {
     "нм": "nm",
     "Angstrom": "angstrom",
     "Å": "angstrom",
+    "in_v": "inch",
     # Mass
     "мг": "mg",
     "г": "g",
