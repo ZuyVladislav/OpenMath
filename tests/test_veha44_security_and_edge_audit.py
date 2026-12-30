@@ -400,3 +400,48 @@ def test_http_and_websocket_sandbox_and_path_traversal_guards(tmp_path: pathlib.
     # 4. SPA static catch-all never serves files outside web/dist on backslash traversal
     r_spa = client.get("/..%5c..%5cpyproject.toml")
     assert "[build-system]" not in r_spa.text
+
+
+def test_standalone_packaging_scripts_and_meipass_resolvers(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    import sys
+    import tomllib
+
+    from openmath import template_gallery
+
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+
+    # 1. Verify pyproject.toml declares all runtime packages required by v0.8.0-v0.8.4
+    pyproj = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = " ".join(pyproj["project"]["dependencies"]).lower()
+    for pkg in ("cryptography", "pillow", "websockets", "python-multipart", "scipy", "sympy", "pint"):
+        assert pkg in deps, f"Missing runtime dependency in pyproject.toml: {pkg}"
+
+    # 2. Verify THIRD_PARTY_NOTICES.md documents cryptography, Pillow, websockets, python-multipart
+    notices = (repo_root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    for item in ("cryptography", "Pillow", "websockets", "python-multipart"):
+        assert item in notices, f"Missing dependency notice in THIRD_PARTY_NOTICES.md: {item}"
+
+    # 3. Verify Dockerfile ARG matches current SemVer 0.8.4
+    dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
+    assert "ARG OPENMATH_VERSION=0.8.4" in dockerfile
+
+    # 4. Verify Windows and Linux standalone packaging scripts keep PyInstaller flags synchronized
+    win_ps1 = (repo_root / "packaging" / "windows" / "build_windows_portable.ps1").read_text(encoding="utf-8")
+    lin_sh = (repo_root / "packaging" / "linux" / "build_linux_bundle.sh").read_text(encoding="utf-8")
+    for script_txt in (win_ps1, lin_sh):
+        assert "--collect-submodules openmath" in script_txt
+        assert "--collect-submodules uvicorn" in script_txt
+        assert "--collect-submodules cryptography" in script_txt
+        assert "--hidden-import websockets" in script_txt
+        assert "--hidden-import _cffi_backend" in script_txt
+        assert "--hidden-import PIL.Image" in script_txt
+        assert "schemas" in script_txt
+
+    # 5. Verify _MEIPASS resolution in frozen PyInstaller mode
+    fake_meipass = tmp_path / "_internal"
+    (fake_meipass / "examples").mkdir(parents=True)
+    monkeypatch.delenv("OPENMATH_ROOT", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(fake_meipass), raising=False)
+    assert template_gallery._examples_dir() == fake_meipass / "examples"
+

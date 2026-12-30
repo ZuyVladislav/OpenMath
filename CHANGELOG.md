@@ -22,6 +22,17 @@ While OpenMath is in active pre-1.0 engineering development and field validation
   - Optimized `IncrementalEvaluator` (`incremental.py`) with O(N) pointer-reuse fast path: **2,000 Pint formulas across 67 A4 pages** recalculate incrementally in **`6.1 ms`** (`< 15 ms` target, `384×` speedup over full pass).
   - Accelerated 2D/3D FEM assembly and sparse solves (`scipy.sparse` COO->CSC + `spsolve` in `fem_plate_2d.py` Q8, `fem_frame_modal.py`, `fem_structural.py`).
 
+### Security, Packaging & Release Readiness (`PR #254`, `PR #255`)
+
+- **Sandbox & Input Hardening (`PR #254`):**
+  - Added strict AST whitelist validation (`safe_sympify`) ahead of all symbolic CAS parsing (`symbolic_advanced.py`, `symbolic_transforms.py`, `evaluator.py`, `POST /api/symbolic`, MCP `math_symbolic`), blocking attribute/lambda/comprehension/builtin evaluation and huge constant exponents.
+  - Hardened Python `Program` (`program.py`: blocked generator `gi_frame` access and NumPy file-I/O/pickle/ctypes attributes via `_SafeNumpyProxy`), `Controls` (`controls.py`: blocked private `control_var`, oversized sequence repetitions, and chained huge integer powers), and `UserEFI` WASM binary decoder (`user_efi.py`: capped `.wasm` binary size, section counts, and per-function local declarations `<= 4096`).
+  - Enforced entity-free/network-free `lxml.etree.XMLParser` across `.xlsx`, `.sm`, and `.mcdx` readers/validators, capped Excel cell ranges (`<= 250k`) and uncompressed `.xlsx` size (`<= 64 MiB`), guarded PNG/BMP/PNM decoders against oversized image headers, sanitized custom `plot_series_styles` SVG colors/dashes, preserved `Area.id` across `.mcdx` round-trip so AES-256-GCM `Protect Area` unlocks losslessly after export/re-import, escaped `--` in `.mcdx` XML comments, enforced `excel_sandbox_context` on WebSocket live sessions, and confined `/api/test/run` and SPA static paths.
+- **Standalone Windows & Linux Packaging Audit (`PR #255`):**
+  - Declared explicit `pillow>=10.0.0` and `websockets>=12.0` runtime dependencies in `pyproject.toml` and updated `THIRD_PARTY_NOTICES.md` (`0%` GPL/AGPL).
+  - Updated PyInstaller frozen bundle definitions (`release-desktop.yml`, `build_windows_portable.ps1`, `build_linux_bundle.sh`) to include `schemas/omath.schema.json`, `uvicorn` WebSocket protocols (`websockets`), `cryptography` (`_cffi_backend`), `python-multipart`, and `PIL`, plus `sys._MEIPASS` resolution in `template_gallery.py`, `cli.py`, and `mcp_server.py`.
+  - Refined `MathRegionCard` inspector layout so the symbolic modifier strip stays single-row with right-aligned `Код` / `2D WYSIWYG` toggle and `CAS ▾` grouping, and synchronized `README.md` (RU + EN) and `docs/CLI_AND_API_REFERENCE.md` for `v0.8.4`.
+
 ## [0.8.3] - 2026-12-30
 
 ### Added & Improved

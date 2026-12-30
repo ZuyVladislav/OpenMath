@@ -48,7 +48,7 @@ done
 
 if [ -z "${VERSION}" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${REPO_ROOT}/pyproject.toml" | head -n 1)"
-  VERSION="${VERSION:-1.0.0}"
+  VERSION="${VERSION:-0.8.4}"
 fi
 
 UNAME_ARCH="$(uname -m)"
@@ -101,8 +101,19 @@ echo "==> Freezing standalone openmath-backend with PyInstaller (--onedir)"
   --workpath "${PYI_WORK}" \
   --specpath "${BUILD_ROOT}" \
   --paths "${REPO_ROOT}" \
+  --exclude-module pytest \
   --collect-submodules openmath \
+  --collect-submodules uvicorn \
+  --collect-submodules cryptography \
+  --hidden-import websockets \
+  --hidden-import _cffi_backend \
+  --hidden-import multipart \
+  --hidden-import python_multipart \
+  --hidden-import PIL.Image \
+  --hidden-import PIL.ImageDraw \
+  --hidden-import PIL.ImageFont \
   --add-data "${REPO_ROOT}/examples:examples" \
+  --add-data "${REPO_ROOT}/schemas:schemas" \
   --add-data "${REPO_ROOT}/web/dist:web/dist" \
   --add-data "${REPO_ROOT}/openmath/mcdx/xsd:openmath/mcdx/xsd" \
   --collect-all pint \
@@ -120,7 +131,7 @@ ASSET_ROOT="${BACKEND_DIR}"
 if [ -d "${BACKEND_DIR}/_internal" ]; then
   ASSET_ROOT="${BACKEND_DIR}/_internal"
 fi
-for required_asset in "examples" "web/dist/index.html" "openmath/mcdx/xsd"; do
+for required_asset in "examples" "schemas/omath.schema.json" "web/dist/index.html" "openmath/mcdx/xsd"; do
   if [ ! -e "${ASSET_ROOT}/${required_asset}" ]; then
     echo "Error: Required bundled asset missing: ${ASSET_ROOT}/${required_asset}" >&2
     exit 1
