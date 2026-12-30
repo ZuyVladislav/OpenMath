@@ -199,6 +199,13 @@ class EfiCallRequest(BaseModel):
     args: list[Any] = Field(default_factory=list)
 
 
+class SymbolicEvalRequest(BaseModel):
+    expression: str
+    modifiers: list[str] | str | None = None
+    variables: dict[str, Any] | None = None
+    precision: int = 6
+
+
 class UnitConvertRequest(BaseModel):
     expr: str
     to: str
@@ -1241,6 +1248,20 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         if not removed:
             raise HTTPException(status_code=404, detail=f"UserEFI function '{name}' not found")
         return {"ok": True, "name": name, "removed": True}
+
+    @app.post("/api/symbolic")
+    def api_symbolic_eval(req: SymbolicEvalRequest):
+        from openmath.service import symbolic_eval_service
+
+        try:
+            return symbolic_eval_service(
+                req.expression,
+                modifiers=req.modifiers,
+                variables=req.variables,
+                precision=req.precision,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/mcp")
     async def mcp_streamable_http(request: Request):

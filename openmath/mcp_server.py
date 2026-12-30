@@ -35,6 +35,7 @@ from openmath.service import (
     export_sheet_service,
     open_sheet_service,
     solve_service,
+    symbolic_eval_service,
 )
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
@@ -544,6 +545,37 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["action"],
         },
     },
+    {
+        "name": "math_symbolic",
+        "description": (
+            "Evaluate symbolic CAS expressions with chained modifiers: simplify, expand, factor, parfrac, "
+            "collect, coeffs, assume (x>0, real, positive, integer), rewrite (exp/sin/cos/ln), solve, diff, "
+            "integrate, series, float, Laplace/Fourier/Z-transforms (laplace/invlaplace, fourier/invfourier, "
+            "ztrans/invztrans), and symbolic matrix algebra (det/inv/eigenvals/transpose/trace) with parameters and units."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "expression": {
+                    "type": "string",
+                    "description": "Symbolic expression with optional `->` modifiers, e.g. 'sqrt(x^2) -> simplify, assume, x>0'.",
+                },
+                "modifiers": {
+                    "oneOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}},
+                    ],
+                    "description": "Optional additional modifier chain, e.g. ['parfrac', 's', 'invlaplace', 's', 't'].",
+                },
+                "variables": {
+                    "type": "object",
+                    "description": "Optional variable/matrix definitions with units, e.g. {'A': 'matrix([[2, 0], [0, 3]]) * kN/m'}.",
+                },
+                "precision": {"type": "integer", "default": 6},
+            },
+            "required": ["expression"],
+        },
+    },
 ]
 
 
@@ -1028,6 +1060,14 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             code = efi_c_header(fn) if lang == "c" else efi_rust_template(fn)
             return {"ok": True, "language": lang, "name": fn, "source": code}
         raise ValueError(f"Unsupported efi_registry action: {action!r}")
+
+    if name == "math_symbolic":
+        return symbolic_eval_service(
+            expression=str(args["expression"]),
+            modifiers=args.get("modifiers"),
+            variables=args.get("variables"),
+            precision=int(args.get("precision", 6)),
+        )
 
     raise KeyError(f"Unknown tool: {name}")
 
