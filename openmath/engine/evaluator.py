@@ -4415,16 +4415,25 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         orig = int(env.get("ORIGIN", 0))
                         if len(idx_exprs) == 1:
                             idx_expr = idx_exprs[0]
+                            def _is_range_like(v: Any) -> bool:
+                                raw_v = v.magnitude if isinstance(v, pint.Quantity) else v
+                                return isinstance(raw_v, (np.ndarray, list, tuple))
+
                             ivar = None
-                            if idx_expr in env and isinstance(env[idx_expr], (np.ndarray, list, tuple)):
+                            if idx_expr in env and _is_range_like(env[idx_expr]):
                                 ivar = idx_expr
                             else:
                                 for tok in re.findall(r"[^\W\d_]\w*", idx_expr):
-                                    if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
+                                    if tok in env and _is_range_like(env[tok]):
                                         ivar = tok
                                         break
                             if ivar is not None:
-                                rng = env[ivar]
+                                rng_raw = env[ivar]
+                                if isinstance(rng_raw, pint.Quantity):
+                                    rng = rng_raw.to(get_ureg().dimensionless).magnitude if rng_raw.dimensionless else rng_raw.magnitude
+                                else:
+                                    rng = rng_raw
+                                rng = np.asarray(rng).ravel()
                                 existing = env.get(arr_name)
                                 buf: dict[int, Any] = {}
                                 if isinstance(existing, pint.Quantity) and isinstance(existing.magnitude, np.ndarray):
@@ -4696,17 +4705,25 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             ie1, ie2 = idx_exprs
                             # Detect range variables inside index expressions (e.g. `j[M - m - 2, i]`)
                             def _find_rvar(iexpr: str) -> str | None:
-                                if iexpr in env and isinstance(env[iexpr], (np.ndarray, list, tuple)):
+                                def _is_rl(v: Any) -> bool:
+                                    rv = v.magnitude if isinstance(v, pint.Quantity) else v
+                                    return isinstance(rv, (np.ndarray, list, tuple))
+                                if iexpr in env and _is_rl(env[iexpr]):
                                     return iexpr
                                 for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", iexpr):
-                                    if tok in env and isinstance(env[tok], (np.ndarray, list, tuple)):
+                                    if tok in env and _is_rl(env[tok]):
                                         return tok
                                 return None
 
+                            def _unwrap_rng(v: Any) -> Any:
+                                if isinstance(v, pint.Quantity):
+                                    v = v.to(get_ureg().dimensionless).magnitude if v.dimensionless else v.magnitude
+                                return np.asarray(v).ravel()
+
                             iv1 = _find_rvar(ie1)
                             iv2 = _find_rvar(ie2)
-                            r1 = env[iv1] if iv1 else [None]
-                            r2 = env[iv2] if iv2 else [None]
+                            r1 = _unwrap_rng(env[iv1]) if iv1 else [None]
+                            r2 = _unwrap_rng(env[iv2]) if iv2 else [None]
                             if iv1 is not None or iv2 is not None:
                                 existing = env.get(arr_name)
                                 common_u = existing.units if isinstance(existing, pint.Quantity) else None

@@ -2090,6 +2090,48 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 )
                 continue
 
+    # Remap bare contextual `g` (not explicitly wrapped in `__om_unit__("g")`, not user-defined)
+    # to standard gravity `g_0` (9.80665 m/s^2), matching PTC Mathcad Prime semantics.
+    mcdx_user_defined: set[str] = set()
+    for reg in regions:
+        if reg.kind == "math" and reg.expression and ":=" in reg.expression:
+            lhs_part = reg.expression.split(":=", 1)[0].strip()
+            fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$", lhs_part)
+            if fn_m:
+                mcdx_user_defined.add(fn_m.group(1))
+                for arg_nm in fn_m.group(2).split(","):
+                    arg_c = arg_nm.strip()
+                    if arg_c:
+                        mcdx_user_defined.add(arg_c)
+            else:
+                base_nm = lhs_part.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+                if base_nm:
+                    mcdx_user_defined.add(base_nm)
+        elif reg.kind == "program" and reg.program_target:
+            pt = reg.program_target.strip()
+            fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$", pt)
+            if fn_m:
+                mcdx_user_defined.add(fn_m.group(1))
+                for arg_nm in fn_m.group(2).split(","):
+                    arg_c = arg_nm.strip()
+                    if arg_c:
+                        mcdx_user_defined.add(arg_c)
+            else:
+                mcdx_user_defined.add(pt.split("[", 1)[0].strip())
+        elif reg.kind == "solve":
+            mcdx_user_defined.update(reg.guesses.keys())
+            mcdx_user_defined.update(reg.targets)
+    if "g" not in mcdx_user_defined:
+        _bare_g_re = re.compile(r'(?<![\w."])g(?![\w("])')
+        for reg in regions:
+            if reg.kind == "math" and reg.expression:
+                new_e = _bare_g_re.sub("g_0", reg.expression)
+                if new_e != reg.expression:
+                    reg.expression = new_e
+                    reg.latex = expr_to_latex(new_e)
+            elif reg.kind == "program" and reg.program_code:
+                reg.program_code = _bare_g_re.sub("g_0", reg.program_code)
+
     return Worksheet(
         title=title,
         author=author,
