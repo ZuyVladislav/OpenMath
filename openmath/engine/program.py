@@ -137,7 +137,7 @@ _SAFE_BUILTINS = {
 }
 
 _FUNC_TARGET_RE = re.compile(r"^([^\W\d_]\w*)\s*\(([^)]*)\)$")
-_MAX_LOOP_STEPS = 80_000
+_MAX_LOOP_STEPS = 250_000
 _MAX_PROGRAM_SECONDS = 8.5
 _ACTIVE_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "openmath_active_deadline", default=None
@@ -344,7 +344,11 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         vec[i] = val
         return vec
 
-    vec = raw_arr.copy() if (isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1) else np.asarray(raw_arr).ravel().copy()
+    if isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1:
+        vec = raw_arr if len(raw_arr) <= i else raw_arr.copy()
+    else:
+        flat_raw = np.asarray(raw_arr).ravel()
+        vec = flat_raw if len(flat_raw) <= i else flat_raw.copy()
     val_is_nested_arr = isinstance(val, (str, np.ndarray, list, dict)) or (
         isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size > 1
     )
@@ -621,6 +625,7 @@ def _om_iter_range(seq: Any) -> Any:
     return seq
 
 
+_GL8_X, _GL8_W = np.polynomial.legendre.leggauss(8)
 _GL16_X, _GL16_W = np.polynomial.legendre.leggauss(16)
 _GL32_X, _GL32_W = np.polynomial.legendre.leggauss(32)
 
@@ -628,9 +633,9 @@ _GL32_X, _GL32_W = np.polynomial.legendre.leggauss(32)
 def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
     """Pint-aware definite integral inside Mathcad program blocks.
 
-    Uses 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for speed inside
-    nested program loops, automatically falling back to adaptive `scipy.integrate.quad`
-    whenever the two levels disagree by more than 5e-3 relative tolerance.
+    Uses staged Gauss-Legendre quadrature (8 -> 16 -> 32 nodes) for speed inside
+    nested program loops, automatically falling back to bounded adaptive `quad`
+    for piecewise/non-smooth integrands.
     """
     from scipy import integrate as sp_integrate
 
@@ -664,14 +669,17 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
             return float(val.to(f_unit).magnitude)
         return float(val)
 
-    # 2-level Gauss-Legendre quadrature (16 vs 32 nodes) for speed inside nested loops
+    # Staged Gauss-Legendre quadrature (8 -> 16 -> 32 nodes) for speed inside nested loops
+    i8 = half * float(sum(_GL8_W[k] * _f_scalar(mid + half * float(_GL8_X[k])) for k in range(8)))
     i16 = half * float(sum(_GL16_W[k] * _f_scalar(mid + half * float(_GL16_X[k])) for k in range(16)))
-    i32 = half * float(sum(_GL32_W[k] * _f_scalar(mid + half * float(_GL32_X[k])) for k in range(32)))
-    scale = max(1e-12, abs(i32))
-    if abs(i32 - i16) / scale <= 5e-3:
-        res_val = i32
+    if abs(i16 - i8) / max(1e-12, abs(i16)) <= 2e-3:
+        res_val = i16
     else:
-        res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=12, epsabs=1e-4, epsrel=1e-4)
+        i32 = half * float(sum(_GL32_W[k] * _f_scalar(mid + half * float(_GL32_X[k])) for k in range(32)))
+        if abs(i32 - i16) / max(1e-12, abs(i32)) <= 3e-3:
+            res_val = i32
+        else:
+            res_val, _ = sp_integrate.quad(_f_scalar, a_val, b_val, limit=6, epsabs=1e-3, epsrel=1e-3)
 
     if f_unit is not None and x_unit is not None:
         return ureg.Quantity(float(res_val), f_unit * x_unit)
@@ -1770,8 +1778,11 @@ def execute_program_block(
         res_unit = region.program_result_unit
 
         def _wrapped_prog_fn(*args):
-            with program_deadline_context(_MAX_PROGRAM_SECONDS):
+            if _ACTIVE_DEADLINE.get() is not None:
                 out = raw_fn(*args)
+            else:
+                with program_deadline_context(_MAX_PROGRAM_SECONDS):
+                    out = raw_fn(*args)
             if isinstance(out, pint.Quantity) and res_unit:
                 return simplify_quantity(out, res_unit)
             return out
