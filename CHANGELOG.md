@@ -5,6 +5,20 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.1] - 2026-12-30
+
+### Prime 10 Full-Corpus Parity & Engine Precision
+
+- **Full-Corpus Live Prime 10 Verification & Symbolic CAS/Chart Parity (`PR #257`–`#262`):**
+  - Verified **105/105 (100.00%)** new symbolic CAS transforms/modifiers (`laplace`, `invlaplace`, `fourier`, `invfourier`, `ztrans`, `invztrans`, `assume`, `parfrac`, `collect`, `coeffs`, `rewrite`, symbolic matrices) and **15/15 (100.00%)** Chart Component sheets (Polar, Y2, Quiver, Boxplot, Log-Log, custom series styles) 1-to-1 against live PTC Mathcad Prime 10.
+  - Fixed native `.mcdx` serialization of `<ml:lowerBound>` / `<ml:upperBound>` on `summation`/`mproduct`, Prime 10 `<ws:traceStyle symbol>` enum normalization (`square -> rectangle`, `triangle -> filledTriangle`), explicit `__om_unit__("...")` unit tags, `<ml:globalDefine>` with variable pre-scan, `if_cond -> if`, bare `g` constant vs numeric gram, non-contextual LHS variable defines, and monotonic region `top` ordering (`openmath/mcdx/writer.py`, `openmath/mcdx/reader.py`).
+  - Verified **2,931 / 2,931 (100.00%)** real-world `.mcdx`/`.xmcd` worksheets in live PTC Mathcad Prime 10 (**0** open failures, **2,827** verified `result.xml` reference archives, **99.60%** deterministic parity `<= 1e-6`, **99.64%** excluding `Seed()`/`time()`).
+- **Engine & Physical Units Improvements (`PR #258`–`#262`):**
+  - Relative imaginary-noise snapping in `_snap_zero_imag` preserving sub-`1e-13` phasors, scalar-by-square-matrix inversion (`scalar / M -> scalar * inv(M)`), infinite-bound `summation`/`mproduct`, native `limit()`, and complex-safe `diff()`.
+  - Short-circuit lazy `if_cond(cond, a, b)`, 2-argument linear-regression `stderr(vx, vy)` alongside 1-argument `stderr(v)`, and complex-safe `norm*`/`cond*`/`rank`/`min`/`max`.
+  - Added SI/EM units (`T`, `mT`, `uT`, `nT`, `S`, `mS`, `uS`, `nH`, `mWb`, `Bq`, `Gy`, `Sv`, `year`, `in_v` inch alias), `standard_gravity` (`g_0`) preservation for `result_unit="g"` on acceleration, dimensionless Pint `Quantity` range indexing in 1D/2D assignments, bare contextual `g -> g_0` remap in `.mcdx`, and context-aware `GL32` / `scipy.integrate.quad` precision (`<= 1e-8` on endpoint singularities with fast loop/root budget fallback).
+  - Real-world 3,102-file cached corpus improved to **96.33%** raw clean (`45,326 / 47,052`, **1,919** exact-100% sheets, **0** timeouts; **~97.97%** on computable deterministic formulas) with **500/500** Verification Book (`0.0252%`), **40/40** examples, **927/927** pytest, and **64/64** Playwright E2E.
+
 ## [0.9.0] - 2026-12-30
 
 ### Pre-1.0 Release Candidate
