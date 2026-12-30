@@ -74,6 +74,7 @@ _CONSTANTS = {
     "pi": math.pi,
     "π": math.pi,
     "e": math.e,
+    "e_const": math.e,
     "g_0": lambda: get_ureg().Quantity(9.80665, "m / s**2"),
     "g_n": lambda: get_ureg().Quantity(9.80665, "m / s**2"),
 }
@@ -116,7 +117,13 @@ def _math_unary(fn, x):
         if cfn is not None:
             return cfn(complex(x))
         return fn(float(x.real))
-    return float(fn(float(x)))
+    xf = float(x)
+    if fn in (math.acos, math.asin) and abs(xf) > 1.0:
+        if abs(xf) <= 1.0 + 1e-12:
+            xf = 1.0 if xf > 0 else -1.0
+        else:
+            return getattr(cmath, fn.__name__)(xf)
+    return float(fn(xf))
 
 
 def _sqrt_fn(x):
@@ -979,6 +986,7 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "pi": math.pi,
         "π": math.pi,
         "e": math.e,
+        "e_const": math.e,
         "g_0": ureg.Quantity(9.80665, "m / s**2"),
         "g_n": ureg.Quantity(9.80665, "m / s**2"),
         "μ_0": ureg.Quantity(4e-7 * math.pi, "H / m"),

@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 import numpy as np
 import pint
-from scipy import optimize
+from scipy import integrate, optimize
 
 from openmath.models import Region
 from openmath.units import format_unit_short, get_ureg, parse_unit, simplify_quantity
@@ -141,6 +141,9 @@ def execute_solve_block(
             local_base[gvar] = eval_expr(str(gexpr), local_base)
         except Exception:
             pass
+
+    if mode == "odesolve":
+        return _execute_odesolve_block(region, targets, expanded_constraints, eval_expr, local_base, ureg)
 
     guess_units: dict[str, pint.Unit | None] = {}
     x0: list[float] = []
@@ -480,3 +483,230 @@ def execute_solve_block(
             }
 
     return out_vars, summary
+
+
+def _execute_odesolve_block(
+    region: Region,
+    targets: list[str],
+    constraints: list[str],
+    eval_expr: Callable[[str, dict[str, Any]], Any],
+    local_base: dict[str, Any],
+    ureg: pint.UnitRegistry,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Solve 1st or 2nd order scalar ODE inside a Mathcad Solve Block (`odesolve(...)`)."""
+    import re as _re
+
+    # Parse solver call arguments:
+    # - Mathcad Prime: `h := odesolve(h(t), t_end[, nsteps])` -> targets=['h(t)', 't_end']
+    # - Mathcad 15: `h := Odesolve(t, t_end[, nsteps])` -> targets=['t', 't_end'], alias='h'
+    # - Explicit 3-arg: `odesolve(h, t, t_end)` -> targets=['h', 't', 't_end']
+    fn_name = (region.alias or "").strip()
+    t_var = "t"
+    t_end_expr = ""
+    if targets:
+        m_ft = _re.match(r"^([^\W\d_]\w*)\s*\(\s*([^\W\d_]\w*)\s*\)$", targets[0].strip())
+        if m_ft:
+            fn_name = fn_name or m_ft.group(1)
+            ode_fn_sym = m_ft.group(1)
+            t_var = m_ft.group(2)
+            t_end_expr = targets[1].strip() if len(targets) >= 2 else "1"
+        elif len(targets) >= 3 and _re.match(r"^[^\W\d_]\w*$", targets[0].strip()) and _re.match(r"^[^\W\d_]\w*$", targets[1].strip()):
+            ode_fn_sym = targets[0].strip()
+            fn_name = fn_name or ode_fn_sym
+            t_var = targets[1].strip()
+            t_end_expr = targets[2].strip()
+        elif len(targets) >= 2:
+            ode_fn_sym = fn_name or "y"
+            t_var = targets[0].strip()
+            t_end_expr = targets[1].strip()
+        else:
+            ode_fn_sym = fn_name or "y"
+            t_end_expr = targets[0].strip()
+    else:
+        raise ValueError("Odesolve block requires target function and upper integration bound.")
+
+    if not fn_name:
+        fn_name = ode_fn_sym
+
+    t_end_raw = eval_expr(t_end_expr, local_base)
+    t_unit = t_end_raw.units if isinstance(t_end_raw, pint.Quantity) else None
+    t_end_val = float(t_end_raw.magnitude) if isinstance(t_end_raw, pint.Quantity) else float(t_end_raw)
+
+    # Classify constraints into initial conditions (IC0, IC1) and ODE equation(s)
+    ic0_t0: float | None = None
+    ic0_val: Any = None
+    ic1_t0: float | None = None
+    ic1_val: Any = None
+    ode_eqs: list[tuple[str, str]] = []
+
+    fn_esc = _re.escape(ode_fn_sym)
+    tv_esc = _re.escape(t_var)
+    ic0_pat = _re.compile(rf"^{fn_esc}\s*\(([^)]+)\)$")
+    ic1_fderiv_pat = _re.compile(rf"^\(?\s*fderiv\s*\(\s*{fn_esc}\s*,\s*1\s*\)\s*\)?\s*\(([^)]+)\)$")
+    ic1_diff_pat = _re.compile(rf"^diff\s*\(\s*{fn_esc}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*([^,)]+?)(?:\s*,\s*1)?\s*\)$")
+
+    def _split_eq(cs: str) -> tuple[str, str] | None:
+        s = cs.replace("==", "=")
+        depth = 0
+        for idx_c, ch in enumerate(s):
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth = max(0, depth - 1)
+            elif ch == "=" and depth == 0:
+                if idx_c > 0 and s[idx_c - 1] in "<>!":
+                    continue
+                return s[:idx_c].strip(), s[idx_c + 1 :].strip()
+        return None
+
+    for c_str in constraints:
+        sp = _split_eq(c_str)
+        if not sp:
+            continue
+        lhs_s, rhs_s = sp
+        m0 = ic0_pat.match(lhs_s)
+        m1f = ic1_fderiv_pat.match(lhs_s)
+        m1d = ic1_diff_pat.match(lhs_s)
+        if m0 and not _re.search(rf"\b{tv_esc}\b", m0.group(1)):
+            t0_q = eval_expr(m0.group(1).strip(), local_base)
+            ic0_t0 = float(t0_q.to(t_unit).magnitude) if (t_unit is not None and isinstance(t0_q, pint.Quantity)) else float(t0_q.magnitude if isinstance(t0_q, pint.Quantity) else t0_q)
+            ic0_val = eval_expr(rhs_s, local_base)
+            continue
+        if m1f and not _re.search(rf"\b{tv_esc}\b", m1f.group(1)):
+            t0_q = eval_expr(m1f.group(1).strip(), local_base)
+            ic1_t0 = float(t0_q.to(t_unit).magnitude) if (t_unit is not None and isinstance(t0_q, pint.Quantity)) else float(t0_q.magnitude if isinstance(t0_q, pint.Quantity) else t0_q)
+            ic1_val = eval_expr(rhs_s, local_base)
+            continue
+        if m1d and not _re.search(rf"\b{tv_esc}\b", m1d.group(1)):
+            t0_q = eval_expr(m1d.group(1).strip(), local_base)
+            ic1_t0 = float(t0_q.to(t_unit).magnitude) if (t_unit is not None and isinstance(t0_q, pint.Quantity)) else float(t0_q.magnitude if isinstance(t0_q, pint.Quantity) else t0_q)
+            ic1_val = eval_expr(rhs_s, local_base)
+            continue
+        ode_eqs.append((lhs_s, rhs_s))
+
+    if not ode_eqs:
+        raise ValueError("Odesolve block requires an ODE equation constraint.")
+
+    lhs_ode, rhs_ode = ode_eqs[0]
+
+    def _subst_ode(expr_s: str) -> str:
+        s = expr_s
+        s = _re.sub(rf"diff\s*\(\s*{fn_esc}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{tv_esc}\s*,\s*2\s*\)", "__om_ode_d2__", s)
+        s = _re.sub(rf"\(?\s*fderiv\s*\(\s*{fn_esc}\s*,\s*2\s*\)\s*\)?\s*\(\s*{tv_esc}\s*\)", "__om_ode_d2__", s)
+        s = _re.sub(rf"diff\s*\(\s*{fn_esc}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{tv_esc}(?:\s*,\s*1)?\s*\)", "__om_ode_d1__", s)
+        s = _re.sub(rf"\(?\s*fderiv\s*\(\s*{fn_esc}\s*,\s*1\s*\)\s*\)?\s*\(\s*{tv_esc}\s*\)", "__om_ode_d1__", s)
+        s = _re.sub(rf"\b{fn_esc}\s*\(\s*{tv_esc}\s*\)", "__om_ode_y__", s)
+        return s
+
+    lhs_sub = _subst_ode(lhs_ode)
+    rhs_sub = _subst_ode(rhs_ode)
+    ode_order = 2 if ("__om_ode_d2__" in lhs_sub or "__om_ode_d2__" in rhs_sub) else 1
+
+    t0_val = ic0_t0 if ic0_t0 is not None else (ic1_t0 if ic1_t0 is not None else 0.0)
+    y_unit = ic0_val.units if isinstance(ic0_val, pint.Quantity) else None
+    y0_mag = float(ic0_val.magnitude) if isinstance(ic0_val, pint.Quantity) else (float(ic0_val) if ic0_val is not None else 0.0)
+    if ode_order == 2:
+        v_unit = (y_unit / t_unit) if (y_unit is not None and t_unit is not None) else (ic1_val.units if isinstance(ic1_val, pint.Quantity) else y_unit)
+        if isinstance(ic1_val, pint.Quantity) and v_unit is not None:
+            v0_mag = float(ic1_val.to(v_unit).magnitude)
+        elif isinstance(ic1_val, pint.Quantity):
+            v0_mag = float(ic1_val.magnitude)
+        else:
+            v0_mag = float(ic1_val) if ic1_val is not None else 0.0
+        d2_unit = (v_unit / t_unit) if (v_unit is not None and t_unit is not None) else v_unit
+        y0_vec = np.array([y0_mag, v0_mag], dtype=float)
+    else:
+        v_unit = (y_unit / t_unit) if (y_unit is not None and t_unit is not None) else y_unit
+        d2_unit = None
+        y0_vec = np.array([y0_mag], dtype=float)
+
+    t_start_ode = time.monotonic()
+    ode_budget = 4.0
+
+    def _eval_res(tv: float, st: np.ndarray, highest_val: float) -> float:
+        le = dict(local_base)
+        le[t_var] = ureg.Quantity(tv, t_unit) if t_unit is not None else tv
+        le["__om_ode_y__"] = ureg.Quantity(float(st[0]), y_unit) if y_unit is not None else float(st[0])
+        if ode_order == 2:
+            le["__om_ode_d1__"] = ureg.Quantity(float(st[1]), v_unit) if v_unit is not None else float(st[1])
+            le["__om_ode_d2__"] = ureg.Quantity(highest_val, d2_unit) if d2_unit is not None else highest_val
+        else:
+            le["__om_ode_d1__"] = ureg.Quantity(highest_val, v_unit) if v_unit is not None else highest_val
+        lv = eval_expr(lhs_sub, le)
+        rv = eval_expr(rhs_sub, le)
+        return _strip_quantity(_safe_diff(lv, rv))
+
+    def _ode_rhs(tv: float, st: np.ndarray) -> np.ndarray:
+        if (time.monotonic() - t_start_ode) > ode_budget:
+            raise RuntimeError("Odesolve exceeded time budget")
+        r0 = _eval_res(tv, st, 0.0)
+        r1 = _eval_res(tv, st, 1.0)
+        slope = r1 - r0
+        if abs(slope) > 1e-14:
+            d_est = -r0 / slope
+            r_chk = _eval_res(tv, st, d_est)
+            if abs(r_chk) > 1e-5 * max(1.0, abs(r0)):
+                try:
+                    sol_r = optimize.root_scalar(
+                        lambda dv: _eval_res(tv, st, dv),
+                        x0=d_est,
+                        x1=d_est + 0.1 * max(1.0, abs(d_est)),
+                        method="secant",
+                        xtol=1e-8,
+                        maxiter=30,
+                    )
+                    if sol_r.converged and math.isfinite(float(sol_r.root)):
+                        d_est = float(sol_r.root)
+                except Exception:
+                    pass
+        else:
+            d_est = 0.0
+        if ode_order == 2:
+            return np.array([float(st[1]), float(d_est)], dtype=float)
+        return np.array([float(d_est)], dtype=float)
+
+    sol = integrate.solve_ivp(
+        _ode_rhs,
+        (t0_val, t_end_val),
+        y0_vec,
+        method="RK45",
+        rtol=1e-6,
+        atol=1e-8,
+        dense_output=True,
+    )
+    if not sol.success or sol.sol is None:
+        sol = integrate.solve_ivp(
+            _ode_rhs,
+            (t0_val, t_end_val),
+            y0_vec,
+            method="Radau",
+            rtol=1e-5,
+            atol=1e-7,
+            dense_output=True,
+        )
+    if not sol.success or sol.sol is None:
+        raise RuntimeError(f"Odesolve failed: {sol.message}")
+
+    sol_dense = sol.sol
+    t_lo = min(t0_val, t_end_val)
+    t_hi = max(t0_val, t_end_val)
+
+    def _ode_callable(tq: Any) -> Any:
+        if isinstance(tq, pint.Quantity) and t_unit is not None:
+            t_num = tq.to(t_unit).magnitude
+        elif isinstance(tq, pint.Quantity):
+            t_num = tq.magnitude
+        else:
+            t_num = tq
+        if isinstance(t_num, np.ndarray):
+            arr_t = np.clip(np.asarray(t_num, dtype=float), t_lo, t_hi)
+            res_y = np.asarray(sol_dense(arr_t)[0], dtype=float)
+            return ureg.Quantity(res_y, y_unit) if y_unit is not None else res_y
+        tf = float(np.clip(float(t_num), t_lo, t_hi))
+        yv = float(sol_dense(tf)[0])
+        return ureg.Quantity(yv, y_unit) if y_unit is not None else yv
+
+    out_vars = {fn_name: _ode_callable}
+    summary = {fn_name: {"value": f"{fn_name}({t_var})", "display": f"Odesolve({fn_name}, [{t0_val:g}, {t_end_val:g}])", "unit": format_unit_short(y_unit) if y_unit is not None else ""}}
+    return out_vars, summary
+

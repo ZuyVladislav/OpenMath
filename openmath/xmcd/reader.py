@@ -597,32 +597,49 @@ def _parse_xmcd_ml_node(
     if tag == "program":
         local_map: dict[str, str] = {}
         last_expr = "0"
+        if_branches: list[tuple[str, str]] = []
+        otherwise_expr: str | None = None
+
+        def _subst_locals(txt: str) -> str:
+            res = txt
+            for k_prev, v_prev in local_map.items():
+                res = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", res)
+            return res
+
         for st in el:
             st_tag = localname(st.tag)
             if st_tag == "localDefine" and len(st) >= 2:
                 lk = _parse_xmcd_ml_node(st[0], colliding_subs).strip()
-                lv = _parse_xmcd_ml_node(st[1], colliding_subs).strip()
-                for k_prev, v_prev in local_map.items():
-                    lv = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", lv)
+                lv = _subst_locals(_parse_xmcd_ml_node(st[1], colliding_subs).strip())
                 if lk:
                     local_map[lk] = lv
                 last_expr = lv
             elif st_tag == "return" and len(st) >= 1:
-                rv = _parse_xmcd_ml_node(st[0], colliding_subs).strip()
-                for k_prev, v_prev in local_map.items():
-                    rv = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", rv)
-                last_expr = rv
+                last_expr = _subst_locals(_parse_xmcd_ml_node(st[0], colliding_subs).strip())
             elif st_tag == "if":
-                iv = _parse_inline_if_xmcd(st)
-                for k_prev, v_prev in local_map.items():
-                    iv = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", iv)
-                last_expr = iv
+                last_expr = _subst_locals(_parse_inline_if_xmcd(st))
+            elif st_tag in ("ifThen", "ifOtherwise") and len(st) >= 2:
+                cond_s = _subst_locals(_parse_xmcd_ml_node(st[0], colliding_subs).strip())
+                val_s = _subst_locals(_parse_xmcd_ml_node(st[1], colliding_subs).strip())
+                if cond_s and val_s:
+                    if_branches.append((cond_s, val_s))
+                if len(st) >= 3:
+                    ow_s = _subst_locals(_parse_xmcd_ml_node(st[2], colliding_subs).strip())
+                    if ow_s:
+                        otherwise_expr = ow_s
+            elif st_tag in ("otherwise", "else") and len(st) >= 1:
+                ow_s = _subst_locals(_parse_xmcd_ml_node(st[0], colliding_subs).strip())
+                if ow_s:
+                    otherwise_expr = ow_s
             else:
                 ev = _parse_xmcd_ml_node(st, colliding_subs).strip()
                 if ev:
-                    for k_prev, v_prev in local_map.items():
-                        ev = re.sub(rf"\b{re.escape(k_prev)}\b", f"({v_prev})", ev)
-                    last_expr = ev
+                    last_expr = _subst_locals(ev)
+        if if_branches:
+            acc_if = otherwise_expr if otherwise_expr is not None else last_expr
+            for cond_s, val_s in reversed(if_branches):
+                acc_if = f"if_cond({cond_s}, {val_s}, {acc_if})"
+            return f"({acc_if})"
         return last_expr
 
     if tag in ("define", "globalDefine"):
