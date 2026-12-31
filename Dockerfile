@@ -10,7 +10,7 @@ RUN npm run build
 
 FROM python:3.12-slim AS runtime
 
-ARG OPENMATH_VERSION=0.9.2
+ARG OPENMATH_VERSION=0.9.3
 
 LABEL org.opencontainers.image.title="OpenMath Studio" \
       org.opencontainers.image.description="Open-source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx)" \
