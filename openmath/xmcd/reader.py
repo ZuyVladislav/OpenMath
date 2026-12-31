@@ -1318,7 +1318,14 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
 def parse_xmcd_xml(data: bytes | str, *, title: str = "Mathcad 15 Sheet", source_file: str = "") -> Worksheet:
     """Parse Mathcad 12/13/14/15 `.xmcd` XML content into a `Worksheet`."""
     raw_bytes = data.encode("utf-8") if isinstance(data, str) else data
-    parser = etree.XMLParser(resolve_entities=False, recover=True, huge_tree=False)
+    parser = etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        dtd_validation=False,
+        recover=True,
+        huge_tree=False,
+    )
     root = etree.fromstring(raw_bytes, parser=parser)
     if root is None or localname(root.tag).lower() != "worksheet":
         raise ValueError("Invalid Mathcad 15 .xmcd XML: missing <worksheet> root element")

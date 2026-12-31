@@ -81,7 +81,18 @@ export function getRegionIO(r: Region, knownDefs?: Set<string>): RegionIO {
       }
     }
   } else if (r.kind === "solve") {
-    if (r.alias) defines.add(r.alias.trim());
+    if (r.solve_target && r.solve_target.trim()) defines.add(r.solve_target.trim());
+    else if (r.alias && r.alias_role !== "input" && r.alias_role !== "output") defines.add(r.alias.trim());
+    const sf = (r.solve_func_name || "").trim();
+    if (sf === "matrix" || sf.startsWith("matrix(")) {
+      for (const p of r.solve_func_params || []) {
+        for (const tok of extractIdents(p, knownDefs)) {
+          if (tok !== "matrix") defines.add(tok);
+        }
+      }
+    } else if (sf) {
+      defines.add(sf);
+    }
     for (const t of r.targets || []) defines.add(t.trim());
     for (const c of r.constraints || []) {
       for (const tok of extractIdents(c, knownDefs)) {
@@ -95,8 +106,20 @@ export function getRegionIO(r: Region, knownDefs?: Set<string>): RegionIO {
     }
   } else if (r.kind === "program") {
     if (r.program_target) {
-      const pt = r.program_target.trim().split("(", 1)[0].trim();
-      if (pt) defines.add(pt);
+      const rawPt = r.program_target.trim();
+      if (rawPt.startsWith("matrix(") && rawPt.endsWith(")")) {
+        for (const tok of extractIdents(rawPt, knownDefs)) {
+          if (tok !== "matrix") defines.add(tok);
+        }
+      } else {
+        const pt = rawPt.split("(", 1)[0].split("[", 1)[0].replace(/^[()]+|[()]+$/g, "").trim();
+        if (pt) defines.add(pt);
+        if (rawPt.includes("[")) {
+          for (const tok of extractIdents(rawPt.slice(rawPt.indexOf("[")), knownDefs)) {
+            uses.add(tok);
+          }
+        }
+      }
     }
     for (const tok of extractIdents(r.program_code || "", knownDefs)) {
       if (!defines.has(tok)) uses.add(tok);
