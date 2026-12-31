@@ -152,11 +152,16 @@ def solve_service(
             regions.append(Region(id=f"v{idx}", kind="math", y=y, expression=f"{k} := {rhs}", operator="define"))
             y += 12.0
 
+    valid_modes = {"find", "minimize", "maximize", "minerr", "odesolve", "pdesolve"}
+    mode_norm = str(mode or "find").strip().lower()
+    if mode_norm not in valid_modes:
+        raise ValueError(f"Unsupported solve mode '{mode}'. Expected one of: {', '.join(sorted(valid_modes))}.")
+
     solve_reg = Region(
         id="solve_main",
         kind="solve",
         y=y + 5.0,
-        solve_mode=mode if mode in ("find", "minimize", "maximize") else "find",  # type: ignore[arg-type]
+        solve_mode=mode_norm,  # type: ignore[arg-type]
         guesses={str(k): str(v) for k, v in guesses.items()},
         constraints=list(constraints),
         objective=objective,

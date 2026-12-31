@@ -2053,8 +2053,12 @@ def _render_pdf_pass(
                 y -= rh
 
             hdr_measured = _measure_tbl_row(hdr_cells, True) if hdr_cells is not None else None
+            hdr_h = hdr_measured[0] if hdr_measured else 0.0
             first_rows_h = sum(_measure_tbl_row(r, False)[0] for r in region.rows[:2])
-            min_start_h = (5.5 * mm) + (hdr_measured[0] if hdr_measured else 0.0) + first_rows_h + 4.0 * mm
+            min_start_h = min(
+                (5.5 * mm) + hdr_h + first_rows_h + 4.0 * mm,
+                (5.5 * mm) + hdr_h + 12.0 * mm,
+            )
             _ensure_space(min_start_h)
 
             c.setFont(_FONT_BOLD, 9.8)
@@ -2064,37 +2068,89 @@ def _render_pdf_pass(
             y -= 5.2 * mm
             if hdr_cells is not None:
                 _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
+
+            def _start_table_continuation() -> None:
+                nonlocal y
+                _new_page()
+                c.setFont(_FONT_ITALIC, 9.2)
+                c.setFillColor(colors.black)
+                c.drawString(left_margin, y, f"Продолжение таблицы {tbl_counter}")
+                y -= 4.8 * mm
+                if hdr_cells is not None:
+                    _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
+
             for r in region.rows:
                 row_m = _measure_tbl_row(r, is_hdr=False)
-                if y - row_m[0] < _cur_bottom():
-                    _new_page()
-                    # GOST 2.105 continuation caption + repeated header row
-                    c.setFont(_FONT_ITALIC, 9.2)
-                    c.setFillColor(colors.black)
-                    c.drawString(left_margin, y, f"Продолжение таблицы {tbl_counter}")
-                    y -= 4.8 * mm
-                    if hdr_cells is not None:
-                        _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
-                _draw_tbl_row(r, is_hdr=False, precomputed=row_m)
+                rh_full, wrapped_full = row_m
+                avail_now = y - _cur_bottom()
+                # Check if row fits on current page
+                if rh_full <= avail_now:
+                    _draw_tbl_row(r, is_hdr=False, precomputed=row_m)
+                    continue
+                # Check if row fits intact on a fresh continuation page
+                fresh_avail = (page_h - top_margin) - _page_bottom_limit(pages_drawn + 1) - 4.8 * mm - hdr_h
+                if rh_full <= fresh_avail:
+                    _start_table_continuation()
+                    _draw_tbl_row(r, is_hdr=False, precomputed=row_m)
+                    continue
+                # Tall row exceeds a single printable page -> split wrapped cell lines across pages safely
+                max_lines_total = max(len(col) for col in wrapped_full) if wrapped_full else 1
+                line_idx = 0
+                while line_idx < max_lines_total:
+                    avail_chunk = y - _cur_bottom()
+                    if avail_chunk < max(6.4 * mm, line_h + 2.4 * mm):
+                        _start_table_continuation()
+                        avail_chunk = y - _cur_bottom()
+                    fit_lines = max(1, int((avail_chunk - 2.4 * mm) // line_h))
+                    chunk_cols = [col[line_idx : line_idx + fit_lines] for col in wrapped_full]
+                    chunk_max = max((len(col) for col in chunk_cols), default=1)
+                    chunk_rh = max(6.4 * mm, chunk_max * line_h + 2.4 * mm)
+                    if y - chunk_rh < _cur_bottom() and y < (page_h - top_margin - 1.0 * mm):
+                        _start_table_continuation()
+                        avail_chunk = y - _cur_bottom()
+                        fit_lines = max(1, int((avail_chunk - 2.4 * mm) // line_h))
+                        chunk_cols = [col[line_idx : line_idx + fit_lines] for col in wrapped_full]
+                        chunk_max = max((len(col) for col in chunk_cols), default=1)
+                        chunk_rh = max(6.4 * mm, chunk_max * line_h + 2.4 * mm)
+                    _draw_tbl_row(r, is_hdr=False, precomputed=(chunk_rh, chunk_cols))
+                    line_idx += fit_lines
             y -= 5 * mm
 
         elif region.kind == "solve":
-            # Render Solve Block with crisp 2D equations inside a bordered engineering box
+            # Render Solve Block with crisp 2D equations inside a bordered engineering box (with page-break safety)
             eq_texes = [expr_to_latex(f"{k} := {v}") for k, v in region.guesses.items()]
             eq_texes.extend(expr_to_latex(constr) for constr in region.constraints)
             if region.result and region.result.ok and region.result.latex:
                 eq_texes.append(region.result.latex)
-            est_h = 10 * mm + sum(
-                max(8 * mm, math_renderer.measure_latex(c, t, usable_w - 12 * mm)[0].height + 4)
+            eq_heights = [
+                max(8 * mm, math_renderer.measure_latex(c, t, usable_w - 12 * mm)[0].height + 4.0)
                 for t in eq_texes
-            )
-            _ensure_space(est_h + 6 * mm)
+            ]
+            est_h = 10 * mm + sum(eq_heights)
+            if est_h + 6 * mm <= _cur_usable_h():
+                _ensure_space(est_h + 6 * mm)
+            else:
+                _ensure_space(20 * mm)
             box_top = y + 3 * mm
             c.setFont(_FONT_BOLD, 9.5)
             c.setFillColor(colors.black)
             c.drawString(left_margin + 3 * mm, y - 1 * mm, f"Блок решения (Solve Block — {region.solve_mode.upper()})")
             y -= 6.5 * mm
-            for t in eq_texes:
+            for t, eh in zip(eq_texes, eq_heights):
+                if y - eh < _cur_bottom():
+                    c.setStrokeColor(colors.black)
+                    c.setLineWidth(0.6)
+                    c.rect(left_margin, y - 1 * mm, usable_w, box_top - (y - 1 * mm), stroke=1, fill=0)
+                    _new_page()
+                    box_top = y + 3 * mm
+                    c.setFont(_FONT_BOLD, 9.2)
+                    c.setFillColor(colors.black)
+                    c.drawString(
+                        left_margin + 3 * mm,
+                        y - 1 * mm,
+                        f"Блок решения (продолжение — {region.solve_mode.upper()})",
+                    )
+                    y -= 6.5 * mm
                 used = math_renderer.draw_latex(c, t, left_margin + 6 * mm, y, max_width=usable_w - 12 * mm)
                 y -= used + 2.0
             c.setStrokeColor(colors.black)

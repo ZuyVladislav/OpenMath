@@ -992,27 +992,33 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
     if name == "session_upsert_region":
         reg = Region.model_validate(args["region"])
+        exp_v = args.get("expected_version")
         snap = DEFAULT_SESSION_MANAGER.upsert_region(
             str(args["session_id"]),
             reg,
             evaluate=bool(args.get("evaluate", True)),
+            expected_version=int(exp_v) if isinstance(exp_v, int) else None,
             source="mcp",
         )
         return {"ok": True, "session": snap.model_dump(mode="json")}
 
     if name == "session_delete_region":
+        exp_v = args.get("expected_version")
         snap = DEFAULT_SESSION_MANAGER.delete_region(
             str(args["session_id"]),
             str(args["region_id"]),
-            evaluate=True,
+            evaluate=bool(args.get("evaluate", True)),
+            expected_version=int(exp_v) if isinstance(exp_v, int) else None,
             source="mcp",
         )
         return {"ok": True, "session": snap.model_dump(mode="json")}
 
     if name == "session_evaluate":
+        exp_v = args.get("expected_version")
         snap = DEFAULT_SESSION_MANAGER.evaluate_session(
             str(args["session_id"]),
             inputs=args.get("inputs"),
+            expected_version=int(exp_v) if isinstance(exp_v, int) else None,
             source="mcp",
         )
         return {"ok": True, "session": snap.model_dump(mode="json")}
@@ -1022,11 +1028,13 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return {"ok": deleted, "session_id": str(args["session_id"]), "deleted": deleted}
 
     if name == "session_trigger_control":
+        exp_v = args.get("expected_version")
         snap = DEFAULT_SESSION_MANAGER.trigger_control(
             str(args["session_id"]),
             str(args["region_id"]),
             action=str(args.get("action") or "change"),
             value=args.get("value"),
+            expected_version=int(exp_v) if isinstance(exp_v, int) else None,
             source="mcp",
         )
         return {"ok": True, "session": snap.model_dump(mode="json")}

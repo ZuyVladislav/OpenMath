@@ -110,12 +110,37 @@ export function getLiveSessionSseUrl(sessionId: string): string {
   return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/events`;
 }
 
-export async function pushLiveSessionWorksheet(sessionId: string, worksheet: Worksheet): Promise<void> {
-  await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/worksheet`, {
+export interface LiveSessionPushResult {
+  ok: boolean;
+  conflict: boolean;
+  version?: number;
+  stale?: boolean;
+  worksheet?: Worksheet;
+}
+
+export async function pushLiveSessionWorksheet(
+  sessionId: string,
+  worksheet: Worksheet,
+  expectedVersion?: number,
+  evaluate = false,
+): Promise<LiveSessionPushResult> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/worksheet`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ worksheet, evaluate: false }),
+    body: JSON.stringify({
+      worksheet,
+      evaluate,
+      ...(typeof expectedVersion === "number" ? { expected_version: expectedVersion } : {}),
+    }),
   });
+  if (res.status === 409) {
+    return { ok: false, conflict: true };
+  }
+  if (!res.ok) {
+    return { ok: false, conflict: false };
+  }
+  const snap = (await res.json()) as { version?: number; stale?: boolean; worksheet?: Worksheet };
+  return { ok: true, conflict: false, version: snap.version, stale: snap.stale, worksheet: snap.worksheet };
 }
 
 export async function triggerWorksheetControl(
@@ -123,6 +148,7 @@ export async function triggerWorksheetControl(
   regionId: string,
   action: "change" | "click" | "reset" = "change",
   value?: string | number | boolean,
+  signal?: AbortSignal,
 ): Promise<Worksheet> {
   const res = await fetch(`${API_BASE}/api/controls/trigger`, {
     method: "POST",
@@ -133,6 +159,7 @@ export async function triggerWorksheetControl(
       action,
       value,
     }),
+    signal,
   });
   return handleJson<Worksheet>(res);
 }
@@ -1290,7 +1317,7 @@ export async function fetchDoctorReport(): Promise<DoctorReport> {
   const health = (await hRes.json()) as { status?: string; version?: string };
   return {
     ok: health.status === "ok",
-    openmath_version: health.version || "0.9.4",
+    openmath_version: health.version || "0.9.5",
     packages: {
       numpy: "installed",
       scipy: "installed",
@@ -1605,7 +1632,7 @@ export async function fetchVerificationBenchmarks(): Promise<VerificationBookRep
   const maxErr = cases.reduce((acc, c) => Math.max(acc, c.rel_error_pct), 0);
   return {
     ok: passedCases === cases.length,
-    openmath_version: "0.9.4",
+    openmath_version: "0.9.5",
     python_version: "live",
     total_cases: cases.length,
     passed_cases: passedCases,

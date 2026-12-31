@@ -569,10 +569,18 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
 
 
 def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
-    """Mathcad ORIGIN-aware 1D/2D indexing inside program blocks."""
+    """Mathcad ORIGIN-aware 1D/2D indexing inside program blocks (strictly rejects negative indices)."""
     ureg = get_ureg()
+
+    def _chk_idx(raw_k: Any) -> int:
+        k_val = _strip_dimless_int(raw_k)
+        pos = k_val - origin
+        if pos < 0:
+            raise IndexError(f"Array index {k_val} is below ORIGIN ({origin}).")
+        return pos
+
     if isinstance(idx, tuple):
-        norm_idx = tuple(_strip_dimless_int(k) - origin for k in idx)
+        norm_idx = tuple(_chk_idx(k) for k in idx)
         if isinstance(arr, pint.Quantity):
             m = arr.magnitude
             if isinstance(m, np.ndarray) and m.ndim == 1 and len(norm_idx) == 2 and norm_idx[0] == 0:
@@ -587,6 +595,8 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
         return el.item() if isinstance(el, np.generic) else el
     if isinstance(idx, np.ndarray):
         idxs = np.asarray(idx, dtype=int) - origin
+        if np.any(idxs < 0):
+            raise IndexError(f"Array index below ORIGIN ({origin}).")
         if isinstance(arr, pint.Quantity) and isinstance(arr.magnitude, np.ndarray):
             m = arr.magnitude
             if m.ndim == 2 and (m.shape[1] == 1 or m.shape[0] == 1):
@@ -596,7 +606,7 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
             if arr.ndim == 2 and (arr.shape[1] == 1 or arr.shape[0] == 1):
                 return arr.ravel()[idxs]
             return arr[idxs]
-    i0 = _strip_dimless_int(idx) - origin
+    i0 = _chk_idx(idx)
     if isinstance(arr, pint.Quantity) and isinstance(arr.magnitude, np.ndarray):
         a = arr.magnitude
         el = a.ravel()[i0] if (a.ndim == 2 and (a.shape[1] == 1 or a.shape[0] == 1)) else a[i0]

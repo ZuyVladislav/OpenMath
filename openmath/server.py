@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import pathlib
@@ -18,7 +19,12 @@ from pydantic import BaseModel, Field
 
 from openmath import __version__
 from openmath.area_crypto import AreaDecryptionError, lock_worksheet_area, unlock_worksheet_area
-from openmath.sessions import DEFAULT_SESSION_MANAGER, SessionSnapshot, SessionSummary
+from openmath.sessions import (
+    DEFAULT_SESSION_MANAGER,
+    SessionSnapshot,
+    SessionSummary,
+    SessionVersionConflictError,
+)
 from openmath.audit_sheet import AuditReport, audit_worksheet
 from openmath.batch import batch_variants_zip_bytes
 from openmath.cad.api import router as cad_router
@@ -148,20 +154,24 @@ class SessionCreateRequest(BaseModel):
 class SessionWorksheetRequest(BaseModel):
     worksheet: Worksheet
     evaluate: bool = True
+    expected_version: int | None = None
 
 
 class SessionRegionUpsertRequest(BaseModel):
     region: Region
     evaluate: bool = True
+    expected_version: int | None = None
 
 
 class SessionRegionPatchRequest(BaseModel):
     patch: dict[str, Any] = Field(default_factory=dict)
     evaluate: bool = True
+    expected_version: int | None = None
 
 
 class SessionEvaluateRequest(BaseModel):
     inputs: dict[str, Any] | None = None
+    expected_version: int | None = None
 
 
 class ExcelComponentExportRequest(BaseModel):
@@ -181,6 +191,7 @@ class ControlTriggerRequest(BaseModel):
 class SessionControlTriggerRequest(BaseModel):
     action: str = "change"
     value: Any = None
+    expected_version: int | None = None
 
 
 class EfiRegisterRequest(BaseModel):
@@ -211,6 +222,69 @@ class UnitConvertRequest(BaseModel):
     to: str
 
 
+_DEFAULT_LOCAL_CORS_ORIGINS: list[str] = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:8012",
+    "http://localhost:8012",
+    "tauri://localhost",
+    "http://tauri.localhost",
+]
+
+_HEAVY_COMPUTE_PATHS: tuple[str, ...] = (
+    "/api/evaluate",
+    "/api/batch",
+    "/api/controls/trigger",
+    "/api/optimize",
+    "/mcp",
+)
+
+
+def _resolve_cors_origins() -> list[str]:
+    raw = os.environ.get("OPENMATH_CORS_ORIGINS", "").strip()
+    if raw:
+        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        if origins:
+            return origins
+    return list(_DEFAULT_LOCAL_CORS_ORIGINS)
+
+
+def _extract_auth_token(headers: Any, query_params: Any) -> str:
+    auth_hdr = str(headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    x_tok = str(headers.get("x-openmath-token") or "").strip()
+    if x_tok:
+        return x_tok
+    if query_params is not None:
+        q_tok = str(query_params.get("token") or "").strip()
+        if q_tok:
+            return q_tok
+    return ""
+
+
+def _check_request_auth(path: str, headers: Any, query_params: Any) -> tuple[int, str] | None:
+    """Enforce bearer/API-key auth when `OPENMATH_API_TOKEN` is set or in `OPENMATH_PROFILE=server`."""
+    if path == "/api/health" or not (path.startswith("/api/") or path == "/mcp"):
+        return None
+    profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower()
+    expected_token = os.environ.get("OPENMATH_API_TOKEN", "").strip()
+    allow_anon = os.environ.get("OPENMATH_ALLOW_ANONYMOUS", "").strip().lower() in ("1", "true", "yes")
+    if expected_token:
+        provided = _extract_auth_token(headers, query_params)
+        if not provided or not hmac.compare_digest(provided, expected_token):
+            return 401, "Unauthorized: valid Authorization Bearer token or X-OpenMath-Token header required."
+        return None
+    if profile == "server" and not allow_anon:
+        return (
+            503,
+            "Server profile requires OPENMATH_API_TOKEN to be configured (or explicit OPENMATH_ALLOW_ANONYMOUS=1).",
+        )
+    return None
+
+
 def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     app = FastAPI(
         title="OpenMath API",
@@ -218,26 +292,65 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         description="Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
     )
 
+    cors_origins = _resolve_cors_origins()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=cors_origins,
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-OpenMath-Token"],
     )
+
+    max_conc = max(1, int(os.environ.get("OPENMATH_MAX_CONCURRENT_EVALS", "16") or "16"))
+    eval_semaphore = asyncio.Semaphore(max_conc)
 
     def _effective_sandbox_root() -> pathlib.Path:
         env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
         return (data_root or (pathlib.Path(env_root) if env_root else pathlib.Path.cwd())).resolve()
 
     @app.middleware("http")
-    async def _excel_io_sandbox_middleware(request: Request, call_next: Any) -> Response:
-        with excel_sandbox_context(_effective_sandbox_root()):
-            return await call_next(request)
+    async def _security_and_sandbox_middleware(request: Request, call_next: Any) -> Response:
+        # 1. Request body size guard (default 32 MiB)
+        max_body = max(65536, int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)))
+        cl_hdr = request.headers.get("content-length")
+        if cl_hdr:
+            try:
+                if int(cl_hdr) > max_body:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
+                    )
+            except ValueError:
+                pass
+
+        # 2. Authentication check (skip CORS preflight OPTIONS)
+        if request.method != "OPTIONS":
+            auth_err = _check_request_auth(request.url.path, request.headers, request.query_params)
+            if auth_err is not None:
+                code, msg = auth_err
+                return JSONResponse(status_code=code, content={"detail": msg})
+
+        # 3. Concurrency cap for compute-heavy endpoints + sandbox context
+        is_heavy = request.method == "POST" and any(request.url.path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
+        if is_heavy:
+            async with eval_semaphore:
+                with excel_sandbox_context(_effective_sandbox_root()):
+                    resp = await call_next(request)
+        else:
+            with excel_sandbox_context(_effective_sandbox_root()):
+                resp = await call_next(request)
+
+        # 4. Baseline HTTP security headers
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        return resp
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"status": "ok", "version": __version__}
+        profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower() or "desktop"
+        auth_enabled = bool(os.environ.get("OPENMATH_API_TOKEN", "").strip())
+        return {"status": "ok", "version": __version__, "profile": profile, "auth_enabled": auth_enabled}
 
     @app.get("/api/doctor", response_model=DoctorReport)
     def api_doctor() -> DoctorReport:
@@ -1000,8 +1113,11 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 session_id,
                 req.worksheet,
                 evaluate=req.evaluate,
+                expected_version=req.expected_version,
                 source="rest",
             )
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1012,8 +1128,11 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 session_id,
                 req.region,
                 evaluate=req.evaluate,
+                expected_version=req.expected_version,
                 source="rest",
             )
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1025,17 +1144,33 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 region_id,
                 req.patch,
                 evaluate=req.evaluate,
+                expected_version=req.expected_version,
                 source="rest",
             )
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.delete("/api/sessions/{session_id}/regions/{region_id}", response_model=SessionSnapshot)
-    def api_session_delete_region(session_id: str, region_id: str) -> SessionSnapshot:
+    def api_session_delete_region(
+        session_id: str,
+        region_id: str,
+        evaluate: bool = True,
+        expected_version: int | None = None,
+    ) -> SessionSnapshot:
         try:
-            return DEFAULT_SESSION_MANAGER.delete_region(session_id, region_id, evaluate=True, source="rest")
+            return DEFAULT_SESSION_MANAGER.delete_region(
+                session_id,
+                region_id,
+                evaluate=evaluate,
+                expected_version=expected_version,
+                source="rest",
+            )
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1070,8 +1205,11 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 region_id,
                 action=req.action,
                 value=req.value,
+                expected_version=req.expected_version,
                 source="rest",
             )
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except (ControlSandboxError, ValueError) as exc:
@@ -1081,21 +1219,30 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     def api_session_evaluate(session_id: str, req: SessionEvaluateRequest | None = None) -> SessionSnapshot:
         try:
             inputs = req.inputs if req is not None else None
-            return DEFAULT_SESSION_MANAGER.evaluate_session(session_id, inputs=inputs, source="rest")
+            exp_ver = req.expected_version if req is not None else None
+            return DEFAULT_SESSION_MANAGER.evaluate_session(
+                session_id, inputs=inputs, expected_version=exp_ver, source="rest"
+            )
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/sessions/{session_id}/undo", response_model=SessionSnapshot)
-    def api_session_undo(session_id: str) -> SessionSnapshot:
+    def api_session_undo(session_id: str, expected_version: int | None = None) -> SessionSnapshot:
         try:
-            return DEFAULT_SESSION_MANAGER.undo(session_id)
+            return DEFAULT_SESSION_MANAGER.undo(session_id, expected_version=expected_version)
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/sessions/{session_id}/redo", response_model=SessionSnapshot)
-    def api_session_redo(session_id: str) -> SessionSnapshot:
+    def api_session_redo(session_id: str, expected_version: int | None = None) -> SessionSnapshot:
         try:
-            return DEFAULT_SESSION_MANAGER.redo(session_id)
+            return DEFAULT_SESSION_MANAGER.redo(session_id, expected_version=expected_version)
+        except SessionVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1113,6 +1260,7 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                     "type": "snapshot",
                     "session_id": snap.session_id,
                     "version": snap.version,
+                    "stale": snap.stale,
                     "updated_at": snap.updated_at,
                     "worksheet": snap.worksheet.model_dump(mode="json"),
                 }
@@ -1139,6 +1287,10 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
 
     @app.websocket("/api/sessions/{session_id}/ws")
     async def api_session_ws(websocket: WebSocket, session_id: str) -> None:
+        auth_err = _check_request_auth(f"/api/sessions/{session_id}/ws", websocket.headers, websocket.query_params)
+        if auth_err is not None:
+            await websocket.close(code=4401, reason="Unauthorized")
+            return
         loop = asyncio.get_running_loop()
         try:
             snap, sub = DEFAULT_SESSION_MANAGER.subscribe(session_id, loop=loop)
@@ -1152,6 +1304,7 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 "type": "snapshot",
                 "session_id": snap.session_id,
                 "version": snap.version,
+                "stale": snap.stale,
                 "updated_at": snap.updated_at,
                 "worksheet": snap.worksheet.model_dump(mode="json"),
             }
@@ -1170,46 +1323,76 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             while True:
                 msg = await websocket.receive_json()
                 action = str(msg.get("action") or "").strip().lower()
-                with excel_sandbox_context(_effective_sandbox_root()):
-                    if action == "ping":
-                        await websocket.send_json({"type": "pong", "session_id": session_id})
-                    elif action == "sync":
-                        cur = DEFAULT_SESSION_MANAGER.get_session(session_id)
-                        await websocket.send_json(
-                            {
-                                "type": "snapshot",
-                                "session_id": cur.session_id,
-                                "version": cur.version,
-                                "updated_at": cur.updated_at,
-                                "worksheet": cur.worksheet.model_dump(mode="json"),
-                            }
-                        )
-                    elif action == "replace_worksheet" and msg.get("worksheet"):
-                        ws_obj = Worksheet.model_validate(msg["worksheet"])
-                        DEFAULT_SESSION_MANAGER.replace_worksheet(
-                            session_id, ws_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
-                        )
-                    elif action == "upsert_region" and msg.get("region"):
-                        reg_obj = Region.model_validate(msg["region"])
-                        DEFAULT_SESSION_MANAGER.upsert_region(
-                            session_id, reg_obj, evaluate=bool(msg.get("evaluate", True)), source="ws"
-                        )
-                    elif action == "delete_region" and msg.get("region_id"):
-                        DEFAULT_SESSION_MANAGER.delete_region(
-                            session_id, str(msg["region_id"]), evaluate=True, source="ws"
-                        )
-                    elif action == "evaluate":
-                        DEFAULT_SESSION_MANAGER.evaluate_session(
-                            session_id, inputs=msg.get("inputs"), source="ws"
-                        )
-                    elif action == "trigger_control" and msg.get("region_id"):
-                        DEFAULT_SESSION_MANAGER.trigger_control(
-                            session_id,
-                            str(msg["region_id"]),
-                            action=str(msg.get("control_action") or "change"),
-                            value=msg.get("value"),
-                            source="ws",
-                        )
+                exp_v = msg.get("expected_version")
+                exp_ver_int = int(exp_v) if isinstance(exp_v, int) else None
+                try:
+                    with excel_sandbox_context(_effective_sandbox_root()):
+                        if action == "ping":
+                            await websocket.send_json({"type": "pong", "session_id": session_id})
+                        elif action == "sync":
+                            cur = DEFAULT_SESSION_MANAGER.get_session(session_id)
+                            await websocket.send_json(
+                                {
+                                    "type": "snapshot",
+                                    "session_id": cur.session_id,
+                                    "version": cur.version,
+                                    "stale": cur.stale,
+                                    "updated_at": cur.updated_at,
+                                    "worksheet": cur.worksheet.model_dump(mode="json"),
+                                }
+                            )
+                        elif action == "replace_worksheet" and msg.get("worksheet"):
+                            ws_obj = Worksheet.model_validate(msg["worksheet"])
+                            DEFAULT_SESSION_MANAGER.replace_worksheet(
+                                session_id,
+                                ws_obj,
+                                evaluate=bool(msg.get("evaluate", True)),
+                                expected_version=exp_ver_int,
+                                source="ws",
+                            )
+                        elif action == "upsert_region" and msg.get("region"):
+                            reg_obj = Region.model_validate(msg["region"])
+                            DEFAULT_SESSION_MANAGER.upsert_region(
+                                session_id,
+                                reg_obj,
+                                evaluate=bool(msg.get("evaluate", True)),
+                                expected_version=exp_ver_int,
+                                source="ws",
+                            )
+                        elif action == "delete_region" and msg.get("region_id"):
+                            DEFAULT_SESSION_MANAGER.delete_region(
+                                session_id,
+                                str(msg["region_id"]),
+                                evaluate=bool(msg.get("evaluate", True)),
+                                expected_version=exp_ver_int,
+                                source="ws",
+                            )
+                        elif action == "evaluate":
+                            DEFAULT_SESSION_MANAGER.evaluate_session(
+                                session_id,
+                                inputs=msg.get("inputs"),
+                                expected_version=exp_ver_int,
+                                source="ws",
+                            )
+                        elif action == "trigger_control" and msg.get("region_id"):
+                            DEFAULT_SESSION_MANAGER.trigger_control(
+                                session_id,
+                                str(msg["region_id"]),
+                                action=str(msg.get("control_action") or "change"),
+                                value=msg.get("value"),
+                                expected_version=exp_ver_int,
+                                source="ws",
+                            )
+                except SessionVersionConflictError as exc:
+                    await websocket.send_json(
+                        {
+                            "type": "conflict",
+                            "session_id": session_id,
+                            "expected_version": exc.expected_version,
+                            "current_version": exc.current_version,
+                            "detail": str(exc),
+                        }
+                    )
         except (WebSocketDisconnect, Exception):
             pass
         finally:

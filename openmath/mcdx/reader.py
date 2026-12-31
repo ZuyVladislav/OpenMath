@@ -142,8 +142,15 @@ def _normalize_unit_label(raw: str) -> str:
     s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("µ", "u").replace("μ", "u").replace("Ω", "ohm")
     s = s.replace("³", "**3").replace("²", "**2").replace("⁴", "**4")
-    s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
-    s = s.replace("°F", "degF").replace("°C", "degC").replace("°", "deg")
+    s = s.replace("Δ°F", "delta_degF").replace("Δ°C", "delta_degC")
+    s = re.sub(r"^\s*/\s*°F", "1/delta_degF", s)
+    s = re.sub(r"^\s*/\s*°C", "1/delta_degC", s)
+    s = re.sub(r"/\s*°F", "/delta_degF", s)
+    s = re.sub(r"/\s*°C", "/delta_degC", s)
+    if "/" in s or "*" in s:
+        s = s.replace("°F", "delta_degF").replace("°C", "delta_degC").replace("°", "deg")
+    else:
+        s = s.replace("°F", "degF").replace("°C", "degC").replace("°", "deg")
     return s
 
 
@@ -1404,6 +1411,28 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                     )
                             except Exception:
                                 restored_table = None
+                        elif ct.startswith("openmath-program:"):
+                            import json as _json
+
+                            try:
+                                pm = _json.loads(ct.split("openmath-program:", 1)[1].strip())
+                                if isinstance(pm, dict):
+                                    p_lang_raw = str(pm.get("program_lang") or "python")
+                                    p_lang = p_lang_raw if p_lang_raw in ("python", "mathcad") else "python"
+                                    restored_table = Region(
+                                        id=resolved_rid,
+                                        kind="program",
+                                        page=page_num,
+                                        x=x_mm,
+                                        y=y_mm,
+                                        width=max(w_mm, 110.0),
+                                        program_lang=p_lang,  # type: ignore[arg-type]
+                                        program_target=str(pm.get("program_target") or ""),
+                                        program_code=str(pm.get("program_code") or ""),
+                                        program_result_unit=str(pm.get("program_result_unit") or ""),
+                                    )
+                            except Exception:
+                                restored_table = None
                         elif ct.startswith("openmath-control:"):
                             import json as _json
 
@@ -1462,6 +1491,26 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                 ref = p_el.get("item-idref")
                 img_uri = ""
                 caption = "Embedded Image"
+                img_text = ""
+                img_style = "note"
+                for node in p_el:
+                    if isinstance(node, etree._Comment):
+                        ct = (node.text or "").strip()
+                        if ct.startswith("openmath-image:"):
+                            import json as _json
+
+                            try:
+                                im = _json.loads(ct.split("openmath-image:", 1)[1].strip())
+                                if isinstance(im, dict):
+                                    if im.get("image_caption"):
+                                        caption = str(im["image_caption"])
+                                    if im.get("text"):
+                                        img_text = str(im["text"])
+                                    ts_raw = str(im.get("text_style") or "note")
+                                    if ts_raw in ("body", "heading", "subheading", "note"):
+                                        img_style = ts_raw
+                            except Exception:
+                                pass
                 if ref and ref in rels:
                     tgt = rels[ref].lstrip("/")
                     if tgt not in zf.namelist() and f"mathcad/{tgt}" in zf.namelist():
@@ -1469,9 +1518,15 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     if tgt in zf.namelist():
                         raw_img = zf.read(tgt)
                         ext = pathlib.Path(tgt).suffix.lower().lstrip(".") or "png"
-                        mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+                        if ext in ("jpg", "jpeg"):
+                            mime = "image/jpeg"
+                        elif ext == "svg":
+                            mime = "image/svg+xml"
+                        else:
+                            mime = f"image/{ext}"
                         img_uri = f"data:{mime};base64,{base64.b64encode(raw_img).decode('ascii')}"
-                        caption = pathlib.Path(tgt).name
+                        if caption == "Embedded Image":
+                            caption = pathlib.Path(tgt).name
                 regions.append(
                     Region(
                         id=resolved_rid,
@@ -1480,8 +1535,8 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         x=x_mm,
                         y=y_mm,
                         width=w_mm,
-                        text=f"[Image: {caption}]",
-                        text_style="note",
+                        text=img_text or f"[Image: {caption}]",
+                        text_style=img_style,  # type: ignore[arg-type]
                         image_data_uri=img_uri,
                         image_caption=caption,
                     )

@@ -46,24 +46,30 @@ def _make_sym_locals(names: tuple[str, ...]) -> dict[str, Any]:
     for nm in names:
         clean = str(nm).strip()
         if clean:
-            loc[clean] = (
-                sp.Symbol(clean, real=True, positive=True)
-                if clean in ("t", "a", "w", "omega", "tau", "k")
-                else sp.Symbol(clean)
-            )
+            loc[clean] = sp.Symbol(clean, real=True) if clean in ("t", "w", "omega", "tau") else sp.Symbol(clean)
     return loc
 
 
-def _with_positive_params(
+def _preserve_abs_symbols(expr: sp.Expr) -> set[str]:
+    """Return symbol names appearing inside `Abs(...)` or `sign(...)` that must NEVER receive positive assumptions."""
+    protected: set[str] = set()
+    for node in sp.preorder_traversal(expr):
+        if isinstance(node, (sp.Abs, sp.sign)):
+            for fs in node.free_symbols:
+                protected.add(str(fs))
+    return protected
+
+
+def _with_real_params(
     expr: sp.Expr,
     exclude: tuple[sp.Symbol, ...],
 ) -> tuple[sp.Expr, dict[sp.Symbol, sp.Symbol]]:
-    """Attach positive real assumptions to unspecified free parameters to avoid Piecewise convergence guards."""
+    """Attach strictly real (NOT positive!) assumptions only where needed, preserving `Abs(a)` intact."""
     repl: dict[sp.Symbol, sp.Symbol] = {}
-    excl_names = {str(s) for s in exclude}
+    excl_names = {str(s) for s in exclude} | _preserve_abs_symbols(expr)
     for fs in expr.free_symbols:
-        if str(fs) not in excl_names and fs.is_positive is None and fs.is_negative is None and fs.is_integer is None:
-            repl[fs] = sp.Symbol(str(fs), real=True, positive=True)
+        if str(fs) not in excl_names and fs.is_real is None and fs.is_integer is None:
+            repl[fs] = sp.Symbol(str(fs), real=True)
     return (expr.subs(repl) if repl else expr), repl
 
 
@@ -163,10 +169,51 @@ def laplace_transform(
         extra[s_name] = s_sym
         parsed = _sym_parse(expr, extra_locals=extra)
 
-    work, repl = _with_positive_params(parsed, (t_sym, s_sym))
-    res = sp.laplace_transform(work, t_sym, s_sym, noconds=True)
+    work, repl = _with_real_params(parsed, (t_sym, s_sym))
+    terms = sp.Add.make_args(sp.expand(work))
+    parts: list[sp.Expr] = []
+    for term in terms:
+        coeff, dep = term.as_independent(t_sym, as_Add=False)
+        lt_dep = sp.laplace_transform(dep, t_sym, s_sym, noconds=True)
+        parts.append(coeff * lt_dep)
+    res = sp.Add(*parts) if parts else sp.Integer(0)
     res = _restore_symbols(res, repl, {t_sym: sp.Symbol(t_name)})
     return sp.simplify(res)
+
+
+def _simplify_even_abs_identities(expr: sp.Expr, protected_abs: set[str]) -> sp.Expr:
+    """Apply strictly valid real identities `cos(c*|x|) == cos(c*x)` and `sin(c*|x|)/|x| == sin(c*x)/x`
+    ONLY for symbols `x` that did NOT appear inside `Abs(...)` in the original input."""
+    abs_nodes = [
+        n for n in expr.atoms(sp.Abs)
+        if isinstance(n.args[0], sp.Symbol) and str(n.args[0]) not in protected_abs
+    ]
+    if not abs_nodes:
+        return expr
+    cur = expr
+    for abs_node in abs_nodes:
+        sym = abs_node.args[0]
+        # Replace cos(k*Abs(sym)) -> cos(k*sym) and cosh(k*Abs(sym)) -> cosh(k*sym)
+        for fn_cls in (sp.cos, sp.cosh):
+            cur = cur.replace(
+                lambda e, _fn=fn_cls, _a=abs_node: isinstance(e, _fn) and e.args[0].has(_a),
+                lambda e, _fn=fn_cls, _a=abs_node, _s=sym: _fn(e.args[0].subs(_a, _s)),
+            )
+        # Replace sin(k*Abs(sym))/Abs(sym) -> sin(k*sym)/sym (and sinh)
+        for fn_cls in (sp.sin, sp.sinh):
+            # Test if substituting Abs(sym) -> sym leaves the expression invariant for sym = -1 vs +1
+            if cur.has(fn_cls) and cur.has(abs_node):
+                cand = cur.subs(abs_node, sym)
+                # Verify algebraic evenness in sym around Abs: if swapping sym -> -sym in cand
+                # equals cur.subs(abs_node, -sym) for negative sym, the substitution is exact for all real sym != 0
+                try:
+                    pos_side = sp.simplify(cur.subs(abs_node, sym) - cand)
+                    neg_side = sp.simplify(cur.subs(abs_node, -sym) - cand)
+                    if pos_side == 0 and neg_side == 0:
+                        cur = cand
+                except Exception:
+                    pass
+    return cur
 
 
 def inv_laplace_transform(
@@ -188,10 +235,30 @@ def inv_laplace_transform(
         extra[t_name] = t_sym
         parsed = _sym_parse(expr, extra_locals=extra)
 
-    work, repl = _with_positive_params(parsed, (s_sym, t_sym))
-    res = sp.inverse_laplace_transform(work, s_sym, t_sym)
+    orig_abs = _preserve_abs_symbols(parsed)
+    work, repl = _with_real_params(parsed, (s_sym, t_sym))
+    terms = sp.Add.make_args(work)
+    parts: list[sp.Expr] = []
+    for term in terms:
+        coeff, dep = term.as_independent(s_sym, as_Add=False)
+        ilt_dep = sp.inverse_laplace_transform(dep, s_sym, t_sym)
+        if ilt_dep.has(sp.InverseLaplaceTransform):
+            # Only for convergence of unexpanded rational poles in `dep` (never touching `coeff` or `Abs` symbols)
+            prot = _preserve_abs_symbols(dep)
+            pos_map = {
+                fs: sp.Symbol(str(fs), real=True, positive=True)
+                for fs in dep.free_symbols
+                if str(fs) not in (s_name, t_name) and str(fs) not in prot and fs.is_positive is None and fs.is_negative is None
+            }
+            if pos_map:
+                cand = sp.inverse_laplace_transform(dep.subs(pos_map), s_sym, t_sym)
+                if not cand.has(sp.InverseLaplaceTransform):
+                    ilt_dep = cand.subs({v: k for k, v in pos_map.items()})
+        parts.append(coeff * ilt_dep)
+    res = sp.Add(*parts) if parts else sp.Integer(0)
     res = res.subs(sp.Heaviside(t_sym), sp.Integer(1))
     res = _restore_symbols(res, repl, {t_sym: sp.Symbol(t_name)})
+    res = _simplify_even_abs_identities(res, orig_abs)
     return sp.simplify(res)
 
 
@@ -215,18 +282,27 @@ def _fourier_single_term(term: sp.Expr, t_sym: sp.Symbol, w_sym: sp.Symbol) -> s
     # exp(-a * Abs(t)) -> 2*a / (a^2 + w^2)
     if isinstance(dep, sp.exp):
         arg = dep.args[0]
-        # Gaussian: exp(-a * t^2) -> sqrt(pi/a) * exp(-w^2 / (4*a))
+        # Gaussian: exp(-a * t^2) -> sqrt(pi/a) * exp(-w^2 / (4*a)) (converges for Re(a) > 0)
         poly_t = sp.Poly(arg, t_sym) if arg.is_polynomial(t_sym) else None
         if poly_t is not None and poly_t.degree() == 2:
             a2, a1, a0 = poly_t.all_coeffs()
             alpha = sp.simplify(-a2)
-            if alpha.is_positive is True or (alpha.is_number and complex(alpha.evalf()).real > 0):
-                # int exp(-alpha*t^2 + a1*t + a0 - I*w*t) dt
+            is_valid_decay = (
+                alpha.is_positive is True
+                or (alpha.is_number and complex(alpha.evalf()).real > 0)
+                or (not alpha.is_number and alpha.is_negative is not True and not alpha.has(sp.Abs))
+            )
+            if is_valid_decay:
                 return coeff * sp.exp(a0) * sp.sqrt(sp.pi / alpha) * sp.exp((a1 - sp.I * w_sym) ** 2 / (4 * alpha))
-        # Double-sided exponential: exp(-a * Abs(t))
+        # Double-sided exponential: exp(-a * Abs(t)) (converges for Re(a) > 0)
         if arg.has(sp.Abs(t_sym)):
             alpha = sp.simplify(-arg / sp.Abs(t_sym))
-            if not alpha.has(t_sym) and (alpha.is_positive is True or (alpha.is_number and complex(alpha.evalf()).real > 0)):
+            is_valid_decay = (
+                alpha.is_positive is True
+                or (alpha.is_number and complex(alpha.evalf()).real > 0)
+                or (not alpha.is_number and alpha.is_negative is not True and not alpha.has(sp.Abs))
+            )
+            if not alpha.has(t_sym) and is_valid_decay:
                 return coeff * (2 * alpha) / (alpha**2 + w_sym**2)
 
     # Causal exponential: exp(-a*t) * Heaviside(t) -> 1 / (a + I*w)
@@ -263,7 +339,7 @@ def fourier_transform(
         extra[w_name] = w_sym
         parsed = _sym_parse(expr, extra_locals=extra)
 
-    work, repl = _with_positive_params(parsed, (t_sym, w_sym))
+    work, repl = _with_real_params(parsed, (t_sym, w_sym))
 
     # Try linearity over Add with fast exact rules
     terms = sp.Add.make_args(sp.expand(work))
@@ -339,7 +415,7 @@ def _inv_fourier_single_term(term: sp.Expr, w_sym: sp.Symbol, t_sym: sp.Symbol) 
             # num / (c1*w + c0) = (num / (c1/I)) / (I*w + I*c0/c1)
             a_val = sp.simplify(sp.I * c0 / c1)
             scale = sp.simplify(num * sp.I / c1)
-            if a_val.is_positive is True or (a_val.is_number and complex(a_val.evalf()).real > 0):
+            if a_val.is_positive is True or (a_val.is_number and complex(a_val.evalf()).real > 0) or (not a_val.is_number and a_val.is_negative is not True and not a_val.has(sp.Abs)):
                 return coeff * scale * sp.exp(-a_val * t_sym) * sp.Heaviside(t_sym)
             if a_val.is_negative is True or (a_val.is_number and complex(a_val.evalf()).real < 0):
                 return -coeff * scale * sp.exp(-a_val * t_sym) * sp.Heaviside(-t_sym)
@@ -348,7 +424,10 @@ def _inv_fourier_single_term(term: sp.Expr, w_sym: sp.Symbol, t_sym: sp.Symbol) 
             if sp.simplify(c1) == 0:
                 a2 = sp.simplify(c0 / c2)
                 a_root = sp.simplify(sp.sqrt(a2))
-                if a_root.is_positive is True or (a_root.is_number and complex(a_root.evalf()).real > 0):
+                if a_root.is_positive is True or (a_root.is_number and complex(a_root.evalf()).real > 0) or (not a_root.is_number and a_root.is_negative is not True):
+                    # Normalize sqrt(a^2) to a when a is a free decay parameter (not under Abs)
+                    if isinstance(a2, sp.Pow) and a2.exp == 2 and isinstance(a2.base, sp.Symbol) and not a2.base.is_negative:
+                        a_root = a2.base
                     return coeff * (num / c2) * sp.exp(-a_root * sp.Abs(t_sym)) / (2 * a_root)
 
     return None
@@ -373,7 +452,7 @@ def inv_fourier_transform(
         extra[t_name] = t_sym
         parsed = _sym_parse(expr, extra_locals=extra)
 
-    work, repl = _with_positive_params(parsed, (w_sym, t_sym))
+    work, repl = _with_real_params(parsed, (w_sym, t_sym))
 
     terms = sp.Add.make_args(work)
     fast_parts: list[sp.Expr] = []
@@ -515,7 +594,7 @@ def z_transform(
         extra[z_name] = z_sym
         parsed = _sym_parse(expr, extra_locals=extra)
 
-    work, repl = _with_positive_params(parsed, (n_sym, z_sym))
+    work, repl = _with_real_params(parsed, (n_sym, z_sym))
 
     terms = sp.Add.make_args(sp.expand(work))
     parts: list[sp.Expr] = []
@@ -635,7 +714,7 @@ def inv_z_transform(
         extra[n_name] = n_sym
         parsed = _sym_parse(expr, extra_locals=extra)
 
-    work, repl = _with_positive_params(parsed, (z_sym, n_sym))
+    work, repl = _with_real_params(parsed, (z_sym, n_sym))
 
     # Special case: exp(a / z) -> a^n / n!
     if isinstance(work, sp.exp):

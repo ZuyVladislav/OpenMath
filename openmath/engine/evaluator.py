@@ -2026,8 +2026,50 @@ def _safe_fast_pow(a: float, b: float) -> float:
     return float(res)
 
 
+def _check_mathcad_index(raw_val: Any, orig: int) -> int:
+    """Convert a Mathcad subscript index to 0-based Python index, rejecting indices below ORIGIN."""
+    raw_i = int(round(float(raw_val)))
+    idx = raw_i - orig
+    if idx < 0:
+        raise IndexError(f"Array index {raw_i} is below ORIGIN ({orig}).")
+    return idx
+
+
 def _fast_1d_idx(v: float, orig: int) -> int:
-    return int(round(float(v))) - orig
+    return _check_mathcad_index(v, orig)
+
+
+def _is_offset_unit(q: pint.Quantity) -> bool:
+    """Return True if a Pint Quantity uses an affine/offset unit (e.g. degC / degF)."""
+    ureg = get_ureg()
+    try:
+        for u_name in q.units._units:
+            u_def = ureg._units.get(u_name)
+            if u_def is not None and not u_def.is_multiplicative:
+                return True
+    except Exception:
+        pass
+    u_str = str(q.units)
+    return any(tok in u_str for tok in ("degree_Celsius", "degree_Fahrenheit", "degC", "degF"))
+
+
+def _is_negligible_complex_array(arr: np.ndarray) -> bool:
+    """Elementwise check whether imaginary parts are strictly zero or numerical noise relative to real part."""
+    if not np.all(np.isfinite(arr)):
+        return False
+    im = np.abs(np.imag(arr))
+    if np.all(im == 0.0):
+        return True
+    re = np.abs(np.real(arr))
+    return bool(np.all((re > 0.0) & (im <= 1e-14 * re)))
+
+
+def _complex_ndarray_to_nested(arr: np.ndarray) -> Any:
+    """Convert a complex ndarray to nested Python lists preserving full precision and ND shape."""
+    if arr.ndim == 0:
+        z = complex(arr.item())
+        return {"real": float(z.real), "imag": float(z.imag)}
+    return [_complex_ndarray_to_nested(sub) for sub in arr]
 
 
 _FAST_MATH_FUNCS: dict[str, Any] = {
@@ -2086,7 +2128,7 @@ def _try_compile_scalar_fn(
             if nid in base_env:
                 v = base_env[nid]
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    ns[nid] = float(v)
+                    ns[nid] = v
                     return
                 valid = False
                 return
@@ -2145,11 +2187,6 @@ def _try_compile_scalar_fn(
         return None
     try:
         class _SafePowT(ast.NodeTransformer):
-            def visit_Constant(self, node: ast.Constant) -> ast.AST:
-                if isinstance(node.value, int) and not isinstance(node.value, bool):
-                    return ast.Constant(value=float(node.value))
-                return node
-
             def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
                 if isinstance(node.op, ast.Pow):
                     orig_right = node.right
@@ -2231,7 +2268,7 @@ def _try_compile_1d_range_loop(
             if nid in le:
                 v = le[nid]
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    ns[nid] = float(v)
+                    ns[nid] = v
                     return
                 if _is_clean_1d_num(v):
                     ns[nid] = v.ravel()
@@ -2298,11 +2335,6 @@ def _try_compile_1d_range_loop(
         return None
 
     class _ShiftSub(ast.NodeTransformer):
-        def visit_Constant(self, node: ast.Constant) -> ast.AST:
-            if isinstance(node.value, int) and not isinstance(node.value, bool):
-                return ast.Constant(value=float(node.value))
-            return node
-
         def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
             val_node = self.visit(node.value)
             slice_node = self.visit(node.slice)
@@ -2371,6 +2403,12 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             return node.value
         if isinstance(node, ast.Name):
             name = node.id
+            errored_map = env.get("__om_errored_vars__")
+            if isinstance(errored_map, dict) and name in errored_map:
+                src_rid, src_err = errored_map[name]
+                raise RuntimeError(
+                    f"Variable '{name}' is invalid due to an earlier error in region '{src_rid}': {src_err}"
+                )
             if name in env:
                 return env[name]
             # Only allow explicitly known unit symbols as bare identifiers (prevents false matches like nb->nanobarn, Mx->maxwell)
@@ -2486,9 +2524,8 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         if np.all(np.isfinite(_a_num)) and np.all(np.isfinite(_b_num)):
                             _sol = np.linalg.solve(_a_num, _b_num)
                             if np.all(np.isfinite(_sol)):
-                                if np.iscomplexobj(_sol) and np.max(np.abs(np.imag(_sol))) < 1e-12 * max(
-                                    1.0, float(np.max(np.abs(_sol)))
-                                ):
+                                # Never drop significant imaginary components via global max comparison (P1-03)
+                                if np.iscomplexobj(_sol) and _is_negligible_complex_array(_sol):
                                     _sol = np.real(_sol)
                                 if _a_is_q and _b_is_q:
                                     return _snap_zero_imag(ureg.Quantity(_sol, right.units / _base_a.units))
@@ -2536,40 +2573,68 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                                 return left.to("K") + right.to("K")
                             raise
                         except pint.DimensionalityError:
-                            # Mathcad zero-magnitude absorption across non-offset units (e.g. MPa + 0*N)
+                            # Mathcad zero-magnitude absorption across non-offset units (NEVER offset temperatures degC/degF)
                             if (
                                 np.isscalar(right.magnitude)
                                 and right.magnitude == 0
-                                and "degC" not in str(right.units)
-                                and "degF" not in str(right.units)
+                                and not _is_offset_unit(right)
                             ):
                                 return left
                             if (
                                 np.isscalar(left.magnitude)
                                 and left.magnitude == 0
-                                and "degC" not in str(left.units)
-                                and "degF" not in str(left.units)
+                                and not _is_offset_unit(left)
                             ):
                                 return right
                             raise
                     try:
                         return _snap_zero_imag(left + right)
                     except pint.DimensionalityError:
-                        if isinstance(right, (int, float, np.number)) and not isinstance(right, bool) and float(right) == 0.0:
+                        if (
+                            isinstance(right, (int, float, np.number))
+                            and not isinstance(right, bool)
+                            and float(right) == 0.0
+                            and not (isinstance(left, pint.Quantity) and _is_offset_unit(left))
+                        ):
                             return left
-                        if isinstance(left, (int, float, np.number)) and not isinstance(left, bool) and float(left) == 0.0:
+                        if (
+                            isinstance(left, (int, float, np.number))
+                            and not isinstance(left, bool)
+                            and float(left) == 0.0
+                            and not (isinstance(right, pint.Quantity) and _is_offset_unit(right))
+                        ):
                             return right
                         raise
                 try:
                     return _snap_zero_imag(left - right)
                 except pint.DimensionalityError:
-                    if isinstance(right, pint.Quantity) and np.isscalar(right.magnitude) and right.magnitude == 0 and "degC" not in str(right.units) and "degF" not in str(right.units):
+                    if (
+                        isinstance(right, pint.Quantity)
+                        and np.isscalar(right.magnitude)
+                        and right.magnitude == 0
+                        and not _is_offset_unit(right)
+                    ):
                         return left
-                    if isinstance(left, pint.Quantity) and np.isscalar(left.magnitude) and left.magnitude == 0 and "degC" not in str(left.units) and "degF" not in str(left.units):
+                    if (
+                        isinstance(left, pint.Quantity)
+                        and np.isscalar(left.magnitude)
+                        and left.magnitude == 0
+                        and not _is_offset_unit(left)
+                    ):
                         return -right
-                    if isinstance(right, (int, float, np.number)) and not isinstance(right, bool) and float(right) == 0.0:
+                    if (
+                        isinstance(right, (int, float, np.number))
+                        and not isinstance(right, bool)
+                        and float(right) == 0.0
+                        and not (isinstance(left, pint.Quantity) and _is_offset_unit(left))
+                    ):
                         return left
-                    if isinstance(left, (int, float, np.number)) and not isinstance(left, bool) and float(left) == 0.0:
+                    if (
+                        isinstance(left, (int, float, np.number))
+                        and not isinstance(left, bool)
+                        and float(left) == 0.0
+                        and not (isinstance(right, pint.Quantity) and _is_offset_unit(right))
+                    ):
                         return -right
                     raise
             if isinstance(node.op, ast.Mult):
@@ -2868,13 +2933,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 for idx_el in idx:
                     raw_i = _strip_if_dimensionless(idx_el)
                     if isinstance(raw_i, np.ndarray) and raw_i.ndim >= 1 and raw_i.size > 1:
-                        norm_idx.append(np.rint(raw_i).astype(int) - orig)
+                        arr_i = np.rint(raw_i).astype(int) - orig
+                        if np.any(arr_i < 0):
+                            raise IndexError(f"Array index below ORIGIN ({orig}).")
+                        norm_idx.append(arr_i)
                     else:
                         if isinstance(raw_i, np.ndarray) and raw_i.size == 1:
                             raw_i = raw_i.item()
                         if isinstance(raw_i, (complex, np.complexfloating)) and abs(float(raw_i.imag)) < 1e-9:
                             raw_i = float(raw_i.real)
-                        norm_idx.append(int(round(float(raw_i))) - orig)
+                        norm_idx.append(_check_mathcad_index(raw_i, orig))
                 t_idx = tuple(norm_idx)
                 if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
                     res_m = target.magnitude[t_idx]
@@ -2886,6 +2954,8 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             raw_idx_s = _strip_if_dimensionless(idx)
             if isinstance(raw_idx_s, np.ndarray) and raw_idx_s.ndim == 1 and raw_idx_s.size > 1:
                 idx_arr = np.rint(raw_idx_s).astype(int) - orig
+                if np.any(idx_arr < 0):
+                    raise IndexError(f"Array index below ORIGIN ({orig}).")
                 if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
                     arr_t = target.magnitude
                     if arr_t.ndim == 2 and (arr_t.shape[1] == 1 or arr_t.shape[0] == 1):
@@ -2899,7 +2969,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 raw_idx_s = raw_idx_s.item()
             if isinstance(raw_idx_s, (complex, np.complexfloating)) and abs(float(raw_idx_s.imag)) < 1e-9:
                 raw_idx_s = float(raw_idx_s.real)
-            i0 = int(round(float(raw_idx_s))) - orig
+            i0 = _check_mathcad_index(raw_idx_s, orig)
             # Mathcad 1-index subscript on column (N,1) or row (1,N) vector returns scalar element
             if isinstance(target, pint.Quantity) and isinstance(target.magnitude, np.ndarray):
                 arr = target.magnitude
@@ -3945,18 +4015,8 @@ def _eval_symbolic_full(
             has_c = any(isinstance(v, complex) for r_ in mat_rows for v in r_)
             num_val = np.array(mat_rows, dtype=complex if has_c else float)
     elif isinstance(res, list) and res:
-        # Pick real numeric solutions (respecting optional `assume` constraints)
-        num_sols: list[float] = []
-        for item in res:
-            if isinstance(item, sp.Basic) and not item.free_symbols:
-                try:
-                    c = complex(item.evalf(float_prec or 15))
-                    if abs(c.imag) < 1e-9:
-                        num_sols.append(float(c.real))
-                except Exception:
-                    pass
-        if assume_conds and num_sols:
-            filtered: list[float] = list(num_sols)
+        # Pick real numeric solutions (strictly enforcing `assume` constraints — empty set stays empty!)
+        def _satisfies_assumes(v: float) -> bool:
             for cond in assume_conds:
                 c_str = cond.strip()
                 rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", c_str, re.IGNORECASE)
@@ -3966,7 +4026,8 @@ def _eval_symbolic_full(
 
                         lo_rr = float(_safe_sympify(rr_m.group(1)).evalf())
                         hi_rr = float(_safe_sympify(rr_m.group(2)).evalf())
-                        filtered = [v for v in filtered if lo_rr <= v <= hi_rr]
+                        if not (lo_rr <= v <= hi_rr):
+                            return False
                     except Exception:
                         pass
                 elif ">" in c_str or "<" in c_str:
@@ -3977,18 +4038,39 @@ def _eval_symbolic_full(
                             from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
 
                             bnd = float(_safe_sympify(rhs_c).evalf())
-                            if op_c == ">":
-                                filtered = [v for v in filtered if v > bnd]
-                            elif op_c == ">=":
-                                filtered = [v for v in filtered if v >= bnd]
-                            elif op_c == "<":
-                                filtered = [v for v in filtered if v < bnd]
-                            elif op_c == "<=":
-                                filtered = [v for v in filtered if v <= bnd]
+                            if op_c == ">" and not (v > bnd):
+                                return False
+                            if op_c == ">=" and not (v >= bnd):
+                                return False
+                            if op_c == "<" and not (v < bnd):
+                                return False
+                            if op_c == "<=" and not (v <= bnd):
+                                return False
                         except Exception:
                             pass
-            if filtered:
-                num_sols = filtered
+            return True
+
+        filtered_items: list[Any] = []
+        num_sols: list[float] = []
+        for item in res:
+            if isinstance(item, sp.Basic) and not item.free_symbols:
+                try:
+                    c = complex(item.evalf(float_prec or 15))
+                    if abs(c.imag) < 1e-9:
+                        rv = float(c.real)
+                        if not assume_conds or _satisfies_assumes(rv):
+                            num_sols.append(rv)
+                            filtered_items.append(item)
+                    else:
+                        if not assume_conds:
+                            filtered_items.append(item)
+                except Exception:
+                    if not assume_conds:
+                        filtered_items.append(item)
+            else:
+                filtered_items.append(item)
+        if assume_conds:
+            res = filtered_items
         if num_sols:
             if any(op_n == "coeffs" for op_n, _ in other_ops):
                 num_val = np.array([[v] for v in num_sols], dtype=float)
@@ -4068,7 +4150,7 @@ def _format_value(
         if isinstance(val, pint.Quantity) and val.dimensionless:
             raw_p = val.to(get_ureg().dimensionless).magnitude
             if isinstance(raw_p, np.ndarray) and np.issubdtype(raw_p.dtype, np.number):
-                arr_p = np.round(raw_p / _num_scale, precision).tolist()
+                arr_p = (raw_p / _num_scale).tolist()
                 u_tex_p = "\\%" if _scale_label == "%" else _scale_label
                 return arr_p, _matrix_to_text(arr_p, precision), _scale_label, f"{_matrix_to_latex(arr_p, precision)}{u_tex_p}"
             if np.isscalar(raw_p) and not isinstance(raw_p, (bool, complex)):
@@ -4084,7 +4166,7 @@ def _format_value(
             u_tex_p = "\\%" if _scale_label == "%" else f"\\,{_scale_label}"
             return fmag, disp, _scale_label, f"{val_tex}{u_tex_p}"
         elif isinstance(val, np.ndarray) and np.issubdtype(val.dtype, np.number):
-            arr_p = np.round(val / _num_scale, precision).tolist()
+            arr_p = (val / _num_scale).tolist()
             u_tex_p = "\\%" if _scale_label == "%" else _scale_label
             return arr_p, _matrix_to_text(arr_p, precision), _scale_label, f"{_matrix_to_latex(arr_p, precision)}{u_tex_p}"
 
@@ -4114,24 +4196,16 @@ def _format_value(
         mag = q.magnitude
         if isinstance(mag, np.ndarray):
             if np.iscomplexobj(mag):
-                if np.all(np.isfinite(mag)) and np.all(np.abs(np.imag(mag)) < 1e-10):
+                if _is_negligible_complex_array(mag):
                     mag = np.real(mag).astype(float)
                 else:
-                    arr_list = [
-                        {"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)}
-                        for z in mag.ravel()
-                    ]
-                    disp = (
-                        "["
-                        + ", ".join(
-                            f"{z['real']:g}{'+' if z['imag'] >= 0 else ''}{z['imag']:g}i"
-                            for z in arr_list[:8]
-                        )
-                        + ("]" if len(arr_list) <= 8 else ", ...]")
-                    )
-                    full_tex = f"{disp}\\,{u_tex}" if u_tex else disp
-                    return arr_list, disp, u_short, full_tex
-            arr_list = np.round(mag, precision).tolist() if np.issubdtype(mag.dtype, np.number) else mag.tolist()
+                    nested_json = _complex_ndarray_to_nested(mag)
+                    raw_nested = mag.tolist()
+                    disp = _matrix_to_text(raw_nested, precision)
+                    m_tex = _matrix_to_latex(raw_nested, precision)
+                    full_tex = f"{m_tex}\\,{u_tex}" if u_tex else m_tex
+                    return nested_json, disp, u_short, full_tex
+            arr_list = mag.tolist()
             disp = _matrix_to_text(arr_list, precision)
             m_tex = _matrix_to_latex(arr_list, precision)
             full_tex = f"{m_tex}\\,{u_tex}" if u_tex else m_tex
@@ -4158,14 +4232,14 @@ def _format_value(
 
     if isinstance(val, np.ndarray):
         if np.iscomplexobj(val):
-            if np.all(np.isfinite(val)) and np.all(np.abs(np.imag(val)) < 1e-10):
+            if _is_negligible_complex_array(val):
                 val = np.real(val).astype(float)
             else:
-                arr_list = [{"real": round(float(z.real), precision), "imag": round(float(z.imag), precision)} for z in val.ravel()]
-                disp = "[" + ", ".join(f"{z['real']:g}{'+' if z['imag']>=0 else ''}{z['imag']:g}i" for z in arr_list[:8]) + ("]" if len(arr_list) <= 8 else ", ...]")
-                return arr_list, disp, "", disp
+                nested_json = _complex_ndarray_to_nested(val)
+                raw_nested = val.tolist()
+                return nested_json, _matrix_to_text(raw_nested, precision), "", _matrix_to_latex(raw_nested, precision)
         if np.issubdtype(val.dtype, np.number):
-            arr_list = np.round(val, precision).tolist()
+            arr_list = val.tolist()
             return arr_list, _matrix_to_text(arr_list, precision), "", _matrix_to_latex(arr_list, precision)
         def _to_nested(x: Any) -> Any:
             if isinstance(x, pint.Quantity):
@@ -4188,8 +4262,10 @@ def _format_value(
                 return [_to_nested(el) for el in x]
             if isinstance(x, np.generic):
                 x = x.item()
-            if isinstance(x, complex) and abs(x.imag) < 1e-10:
-                return float(x.real)
+            if isinstance(x, complex):
+                if abs(x.imag) <= 1e-12 * abs(x.real) and abs(x.imag) < 1e-12:
+                    return float(x.real)
+                return {"real": float(x.real), "imag": float(x.imag)}
             return x
         arr_list = _to_nested(val)
         return arr_list, str(arr_list), target_unit if target_unit else "", str(arr_list)
@@ -4210,8 +4286,10 @@ def _format_value(
                 return [_to_json_nested(el) for el in x]
             if isinstance(x, np.generic):
                 x = x.item()
-            if isinstance(x, complex) and abs(x.imag) < 1e-10:
-                return float(x.real)
+            if isinstance(x, complex):
+                if abs(x.imag) <= 1e-12 * abs(x.real) and abs(x.imag) < 1e-12:
+                    return float(x.real)
+                return {"real": float(x.real), "imag": float(x.imag)}
             return x
         clean_list = _to_json_nested(val)
         return clean_list, str(clean_list), target_unit if target_unit else "", str(clean_list)
@@ -4432,8 +4510,37 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
     env["_om_int_deadline"] = time.monotonic() + 14.0
     defined_vars: set[str] = set()
     range_vars: set[str] = set()
+    errored_vars: dict[str, tuple[str, str]] = {}
     env["_om_range_vars"] = range_vars
+    env["__om_errored_vars__"] = errored_vars
     plot_time_used = 0.0
+
+    def _poison_failed_lhs(raw_expr: str, rid: str, err_msg: str) -> None:
+        """Invalidate/poison any LHS variable(s) when a definition fails (prevents stale reuse)."""
+        if ":=" not in raw_expr:
+            return
+        lhs_raw_f = unicodedata.normalize("NFKC", raw_expr.split(":=", 1)[0].strip()).replace("∞", "inf")
+        if not lhs_raw_f:
+            return
+        targets_f: list[str] = []
+        if lhs_raw_f.startswith("matrix(") and lhs_raw_f.endswith(")"):
+            for tok_f in re.findall(r"[^\W\d_]\w*", lhs_raw_f):
+                if tok_f != "matrix":
+                    targets_f.append(tok_f)
+        elif "(" in lhs_raw_f:
+            fn_f = lhs_raw_f.split("(", 1)[0].strip()
+            if fn_f.isidentifier():
+                targets_f.append(fn_f)
+        elif "[" in lhs_raw_f:
+            arr_f = lhs_raw_f.split("[", 1)[0].strip()
+            if arr_f.isidentifier():
+                targets_f.append(arr_f)
+        elif lhs_raw_f.isidentifier():
+            targets_f.append(lhs_raw_f)
+        for tn in targets_f:
+            env.pop(tn, None)
+            range_vars.discard(tn)
+            errored_vars[tn] = (rid, err_msg)
 
     _helper_pre_cache: dict[tuple[str, int, tuple[str, ...]], tuple[str, set[str]]] = {}
 
@@ -4866,6 +4973,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 stored_v = np.array(stored_v)
                             env[lhs_assign] = stored_v
                             defined_vars.add(lhs_assign)
+                            errored_vars.pop(lhs_assign, None)
+                    elif lhs_assign and "[" not in lhs_assign and "(" not in lhs_assign and isinstance(sym_raw, list) and len(sym_raw) == 0:
+                        # Empty symbolic solution set (e.g. assume excluded all roots): never leave stale or false scalar
+                        env.pop(lhs_assign, None)
+                        errored_vars[lhs_assign] = (region.id, "Symbolic solve returned empty solution set under assume constraints")
                     region.result = EvalResult(
                         ok=True,
                         value=out_val,
@@ -5225,9 +5337,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     fast_ok = False
                                     if fast_pair is not None and not (buf and any(isinstance(bv, (pint.Quantity, complex, str, np.ndarray, list)) for bv in buf.values())):
                                         f_idx, f_rhs = fast_pair
-                                        f_live: list[float] = [float(x) for x in live_arr]
-                                        f_buf: dict[int, float] = {}
-                                        f_vals: list[float] = []
+                                        f_live: list[Any] = list(live_arr)
+                                        f_buf: dict[int, Any] = {}
+                                        f_vals: list[Any] = []
                                         try:
                                             for r_idx1, iv in enumerate(rng):
                                                 if (r_idx1 & 127) == 0 and time.monotonic() > rng1_dl:
@@ -5236,18 +5348,19 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 pos = f_idx(iv_i)
                                                 if pos > _MAX_RANGE_ASSIGN_INDEX:
                                                     raise MemoryError("1D range assignment index exceeds safety limit")
-                                                val_f = float(f_rhs(iv_i, f_live))
+                                                val_f = f_rhs(iv_i, f_live)
+                                                if not isinstance(val_f, (int, float)) or isinstance(val_f, bool) or not math.isfinite(val_f):
+                                                    raise ValueError("Non-finite or non-scalar fast 1D result")
                                                 f_buf[pos] = val_f
-                                                if pos >= 0:
-                                                    if pos >= len(f_live):
-                                                        f_live.extend([0.0] * (pos + 1 - len(f_live)))
-                                                    f_live[pos] = val_f
+                                                if pos >= len(f_live):
+                                                    f_live.extend([0.0] * (pos + 1 - len(f_live)))
+                                                f_live[pos] = val_f
                                                 f_vals.append(val_f)
                                             buf.update(f_buf)
                                             live_arr = f_live
                                             range_vals_list.extend(f_vals)
                                             fast_ok = True
-                                        except (RuntimeError, MemoryError):
+                                        except (RuntimeError, MemoryError, IndexError):
                                             raise
                                         except Exception:
                                             fast_ok = False
@@ -5256,7 +5369,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                             if time.monotonic() > rng1_dl:
                                                 raise RuntimeError("1D range assignment exceeded time budget")
                                             le[ivar] = int(round(float(iv)))
-                                            pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
+                                            pos = _check_mathcad_index(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i)), orig)
                                             if pos > _MAX_RANGE_ASSIGN_INDEX:
                                                 raise MemoryError("1D range assignment index exceeds safety limit")
                                             val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
@@ -5708,8 +5821,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 if _fast_scalar_fn is not None and not vec_mode:
                                     if all(type(a) is float or type(a) is int for a in call_args):
                                         try:
-                                            fv = _fast_scalar_fn(*(float(a) for a in call_args))
-                                            if isinstance(fv, float) and math.isfinite(fv):
+                                            fv = _fast_scalar_fn(*call_args)
+                                            if isinstance(fv, (int, float)) and not isinstance(fv, bool) and math.isfinite(fv):
                                                 return fv
                                         except (ZeroDivisionError, OverflowError, ValueError, TypeError):
                                             pass
@@ -5798,6 +5911,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
 
                         env[fn_name] = _make_fn(rhs, params, closure_env, closure_vars)
                         defined_vars.add(fn_name)
+                        errored_vars.pop(fn_name, None)
                         region.result = EvalResult(
                             ok=True,
                             display_value=f"{fn_name}({', '.join(params)}) defined",
@@ -5816,6 +5930,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
 
                     env[lhs] = val
                     defined_vars.add(lhs)
+                    errored_vars.pop(lhs, None)
                     if lhs == "ORIGIN":
                         try:
                             new_origin = int(round(float(_strip_if_dimensionless(val))))
@@ -5914,11 +6029,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     substitution_latex=sub_tex,
                 )
             except pint.DimensionalityError as exc:
-                region.result = EvalResult(
-                    ok=False,
-                    error=f"Dimensionality error: cannot convert {exc.units1} to {exc.units2}",
-                )
+                err_s = f"Dimensionality error: cannot convert {exc.units1} to {exc.units2}"
+                _poison_failed_lhs(raw, region.id, err_s)
+                region.result = EvalResult(ok=False, error=err_s)
             except Exception as exc:
+                _poison_failed_lhs(raw, region.id, str(exc))
                 region.result = EvalResult(ok=False, error=str(exc))
             continue
 
@@ -5996,6 +6111,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         return
                     env[kn] = val_v
                     defined_vars.add(kn)
+                    errored_vars.pop(kn, None)
 
                 if is_destructure and region.solve_func_params:
                     published_ds = False
@@ -6035,6 +6151,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         vals = list(solved_env.values())
                     env[solve_lhs] = vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
                     defined_vars.add(solve_lhs)
+                    errored_vars.pop(solve_lhs, None)
                     for k, v in solved_env.items():
                         _publish_solved_var(k, v, only_if_new=True)
                 elif region.operator == "eval":
@@ -6063,7 +6180,20 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     solved_variables=summary,
                 )
             except Exception as exc:
-                region.result = EvalResult(ok=False, error=str(exc))
+                sb_err = str(exc)
+                if region.solve_target and region.solve_target.strip().isidentifier():
+                    tn = unicodedata.normalize("NFKC", region.solve_target.strip())
+                    env.pop(tn, None)
+                    defined_vars.discard(tn)
+                    errored_vars[tn] = (region.id, sb_err)
+                elif region.operator != "eval" and region.targets:
+                    for t_nm in region.targets:
+                        tn = unicodedata.normalize("NFKC", str(t_nm).strip())
+                        if tn.isidentifier():
+                            env.pop(tn, None)
+                            defined_vars.discard(tn)
+                            errored_vars[tn] = (region.id, sb_err)
+                region.result = EvalResult(ok=False, error=sb_err)
             continue
 
         if region.kind == "program":
@@ -6204,6 +6334,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         key_name = fn_m.group(1) if fn_m else target
                         env[key_name] = val
                         defined_vars.add(key_name)
+                        errored_vars.pop(key_name, None)
                 if callable(val):
                     region.result = EvalResult(
                         ok=True,
@@ -6221,7 +6352,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     stdout=stdout_txt or None,
                 )
             except Exception as exc:
-                region.result = EvalResult(ok=False, error=str(exc))
+                prog_err = str(exc)
+                pt = (region.program_target or "").strip()
+                if pt:
+                    _poison_failed_lhs(f"{pt} := 0", region.id, prog_err)
+                region.result = EvalResult(ok=False, error=prog_err)
             continue
 
         if region.kind == "plot":

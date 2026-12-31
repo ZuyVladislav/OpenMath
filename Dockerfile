@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage on-premise OpenMath deployment image (zero GPL runtime dependencies).
+# Multi-stage on-premise OpenMath deployment image (Apache-2.0; fail-closed server profile).
 
 FROM node:22-alpine AS frontend-builder
 WORKDIR /app/web
@@ -10,7 +10,7 @@ RUN npm run build
 
 FROM python:3.12-slim AS runtime
 
-ARG OPENMATH_VERSION=0.9.4
+ARG OPENMATH_VERSION=0.9.5
 
 LABEL org.opencontainers.image.title="OpenMath Studio" \
       org.opencontainers.image.description="Open-source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx)" \
@@ -23,6 +23,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     OPENMATH_HOST=0.0.0.0 \
     OPENMATH_PORT=8000 \
+    OPENMATH_PROFILE=server \
+    OPENMATH_MAX_BODY_BYTES=33554432 \
+    OPENMATH_MAX_CONCURRENT_EVALS=16 \
     OPENMATH_ROOT=/app \
     OPENMATH_DATA_DIR=/data
 
