@@ -4075,16 +4075,14 @@ def _format_value(
                 fmag = float(raw_p) / _num_scale
                 disp = _format_scalar(fmag, precision)
                 val_tex = _scalar_to_latex(fmag, precision)
-                jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
                 u_tex_p = "\\%" if _scale_label == "%" else f"\\,{_scale_label}"
-                return jval, disp, _scale_label, f"{val_tex}{u_tex_p}"
+                return fmag, disp, _scale_label, f"{val_tex}{u_tex_p}"
         elif isinstance(val, (int, float, np.number)) and not isinstance(val, (bool, complex)):
             fmag = float(val) / _num_scale
             disp = _format_scalar(fmag, precision)
             val_tex = _scalar_to_latex(fmag, precision)
-            jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
             u_tex_p = "\\%" if _scale_label == "%" else f"\\,{_scale_label}"
-            return jval, disp, _scale_label, f"{val_tex}{u_tex_p}"
+            return fmag, disp, _scale_label, f"{val_tex}{u_tex_p}"
         elif isinstance(val, np.ndarray) and np.issubdtype(val.dtype, np.number):
             arr_p = np.round(val / _num_scale, precision).tolist()
             u_tex_p = "\\%" if _scale_label == "%" else _scale_label
@@ -4100,16 +4098,14 @@ def _format_value(
                     fmag = float(ratio)
                     disp = _format_scalar(fmag, precision)
                     val_tex = _scalar_to_latex(fmag, precision)
-                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
-                    return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
+                    return fmag, disp, target_unit, f"{val_tex}\\,{target_unit}"
                 if val.dimensionless and isinstance(scale_q, (int, float, np.number)) and not isinstance(scale_q, bool):
                     sv = float(scale_q)
                     if sv != 0.0 and math.isfinite(sv):
                         fmag = float(val.to(get_ureg().dimensionless).magnitude) / sv
                         disp = _format_scalar(fmag, precision)
                         val_tex = _scalar_to_latex(fmag, precision)
-                        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
-                        return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
+                        return fmag, disp, target_unit, f"{val_tex}\\,{target_unit}"
             except Exception:
                 pass
         q = simplify_quantity(val, target_unit, si_base_default=si_base_default, unit_system=unit_system)
@@ -4151,8 +4147,7 @@ def _format_value(
         disp = _format_scalar(fmag, precision)
         val_tex = _scalar_to_latex(fmag, precision)
         full_tex = f"{val_tex}\\,{u_tex}" if u_tex else val_tex
-        jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
-        return jval, disp, u_short, full_tex
+        return fmag, disp, u_short, full_tex
 
     if isinstance(val, complex):
         re_s = _format_scalar(val.real, precision)
@@ -4233,8 +4228,7 @@ def _format_value(
                 fmag = float(q_ang.magnitude)
                 disp = _format_scalar(fmag, precision)
                 u_short = format_unit_short(q_ang.units)
-                jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
-                return jval, disp, u_short, f"{_scalar_to_latex(fmag, precision)}\\,{unit_to_latex(q_ang.units)}"
+                return fmag, disp, u_short, f"{_scalar_to_latex(fmag, precision)}\\,{unit_to_latex(q_ang.units)}"
             except Exception:
                 pass
         if target_unit and any(ch in target_unit for ch in ("(", "**", "10^", "%")):
@@ -4250,13 +4244,11 @@ def _format_value(
                     fmag = fval / scale_v
                     disp = _format_scalar(fmag, precision)
                     val_tex = _scalar_to_latex(fmag, precision)
-                    jval = fmag if (not math.isfinite(fmag) or (0 < abs(fmag) < 1.0)) else round(fmag, max(precision + 4, 8))
-                    return jval, disp, target_unit, f"{val_tex}\\,{target_unit}"
+                    return fmag, disp, target_unit, f"{val_tex}\\,{target_unit}"
             except Exception:
                 pass
         disp = _format_scalar(fval, precision)
-        jval = fval if (not math.isfinite(fval) or (0 < abs(fval) < 1e-4)) else round(fval, max(precision + 2, 6))
-        return jval, disp, "", _scalar_to_latex(fval, precision)
+        return fval, disp, "", _scalar_to_latex(fval, precision)
 
     if isinstance(val, sp.Basic):
         return str(val), str(val), "", sp.latex(val)

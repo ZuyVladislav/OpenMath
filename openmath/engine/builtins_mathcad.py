@@ -495,12 +495,19 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         if not sol.success or sol.sol is None:
             raise RuntimeError(f"Odesolve ({method}) failed: {sol.message}")
 
+        t_lo = min(t_start, t_end)
+        t_hi = max(t_start, t_end)
+        t_eps = 1e-9 * max(1.0, abs(t_hi - t_lo))
+
         def _solution_callable(tq: Any) -> Any:
             if t_u is not None and isinstance(tq, pint.Quantity):
                 tv = float(tq.to(t_u).magnitude)
             else:
                 tv = float(_mag(tq))
-            yv = np.atleast_1d(sol.sol(tv)).ravel()
+            if not math.isfinite(tv) or tv < t_lo - t_eps or tv > t_hi + t_eps:
+                raise ValueError(f"Odesolve evaluation point {tv:g} is outside integration interval [{t_lo:g}, {t_hi:g}].")
+            tv_safe = min(t_hi, max(t_lo, tv))
+            yv = np.atleast_1d(sol.sol(tv_safe)).ravel()
             return _pack_ivp_state(yv, y_units, is_scalar)
 
         return _solution_callable

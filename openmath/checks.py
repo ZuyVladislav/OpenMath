@@ -24,6 +24,7 @@ from openmath.models import Region, Worksheet
 
 _INEQ_RE = re.compile(r"(<=|>=|≤|≥|<|>)")
 _LHS_RE = re.compile(r"^\s*([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*)\s*:=")
+_FN_DEF_RE = re.compile(r"^\s*[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*\s*\([^)]*\)\s*:=")
 
 _UTIL_PREFIXES = ("util", "k_isp", "eta_load", "load_ratio")
 _SAFETY_PREFIXES = (
@@ -39,8 +40,78 @@ _SAFETY_PREFIXES = (
     "fos",
     "safety_factor",
 )
-_PASS_STR_TOKENS = ("ok", "pass", "годен", "проходит", "выполнено", "обеспечена", "допустимо", "да", "true")
-_FAIL_STR_TOKENS = ("fail", "не годен", "не проходит", "не выполнено", "перегруз", "превыш", "ошибка", "нет", "false")
+_VERDICT_NAMES = (
+    "verdict",
+    "state",
+    "status",
+    "check",
+    "conclusion",
+    "result_check",
+    "ok",
+    "pass",
+    "вывод",
+    "заключение",
+    "проверка",
+    "статус",
+    "итог",
+)
+
+# Priority FAIL patterns (checked strictly before any PASS tokens; word-bounded so negations always win)
+_FAIL_VERDICT_RE = re.compile(
+    r"(?<!\w)("
+    r"не\s+обеспечен\w*|"
+    r"не\s+допустим\w*|недопустим\w*|"
+    r"не\s+год[ен]\w*|негод[ен]\w*|"
+    r"не\s+проход\w*|не\s+пройден\w*|"
+    r"не\s+выполнен\w*|"
+    r"не\s+удовлетвор\w*|"
+    r"не\s+соответств\w*|"
+    r"не\s+подтвержден\w*|"
+    r"недостаточн\w*|"
+    r"не\s+хватает|"
+    r"not\s+ok|not\s+pass\w*|not\s+satisf\w*|not\s+met|not\s+allow\w*|not\s+acceptable|"
+    r"unacceptable|inadequate|unsafe|exceeded|overload\w*|"
+    r"fail(?:ed|ure)?|перегруз\w*|превыш\w*|разруш\w*|аварийн\w*|запрещ[её]н\w*|"
+    r"отказ\w*|ошибк\w*|error|invalid|rejected|false|ng"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+
+# Explicit PASS tokens (matched strictly at word boundaries, never inside negations or arbitrary words like "данные")
+_EXACT_FAIL_WORDS = frozenset({"нет", "no"})
+_EXACT_PASS_WORDS = frozenset({
+    "ok",
+    "pass",
+    "passed",
+    "да",
+    "yes",
+    "true",
+    "годен",
+    "годна",
+    "годно",
+    "проходит",
+    "выполнено",
+    "выполнена",
+    "обеспечена",
+    "обеспечено",
+    "допустимо",
+    "допустима",
+    "safe",
+    "valid",
+})
+_PASS_VERDICT_RE = re.compile(
+    r"(?<!\w)("
+    r"ok|pass(?:ed)?|safe|valid|"
+    r"годен|годна|годно|"
+    r"проходит|пройден[ао]?|"
+    r"выполнен[оа]?|"
+    r"обеспечен[ао]?|"
+    r"допустим[оа]?|"
+    r"удовлетворяет|соответствует"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+_ANY_NEGATION_WORD_RE = re.compile(r"(?<!\w)(?:не|нет|not|no|never|without)(?!\w)", re.IGNORECASE)
 
 
 class DesignCheck(BaseModel):
@@ -50,7 +121,7 @@ class DesignCheck(BaseModel):
     label: str
     expression: str
     kind: Literal["inequality", "verdict", "utilization", "safety_factor"]
-    status: Literal["PASS", "FAIL"]
+    status: Literal["PASS", "FAIL", "UNKNOWN", "ERROR"]
     value: Any = None
     display_value: str = ""
     unit: str = ""
@@ -66,6 +137,8 @@ class DesignChecksReport(BaseModel):
     total_checks: int = 0
     passed: int = 0
     failed: int = 0
+    unknown: int = 0
+    errors: int = 0
     ok: bool = True
     max_utilization_pct: float | None = None
     checks: list[DesignCheck] = Field(default_factory=list)
@@ -92,17 +165,37 @@ def _is_safety_name(name: str) -> bool:
     return any(low.startswith(p) for p in _SAFETY_PREFIXES)
 
 
+def _is_verdict_name(name: str) -> bool:
+    low = name.strip().lower()
+    return any(low == v or low.startswith(f"{v}_") or low.endswith(f"_{v}") for v in _VERDICT_NAMES)
+
+
 def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
-    low = text.strip().lower()
-    if not low:
+    """Strictly classify explicit engineering verdict strings without substring false positives."""
+    raw = text.strip()
+    if not raw:
         return None
-    # Check FAIL tokens first because "не годен" contains "годен"
-    for tok in _FAIL_STR_TOKENS:
-        if tok in low:
-            return "FAIL"
-    for tok in _PASS_STR_TOKENS:
-        if tok in low:
-            return "PASS"
+    # Serialized dicts/lists (e.g. FEM/control result payloads) are never textual design verdicts
+    if raw[0] in ("{", "["):
+        return None
+    low = raw.lower()
+    low_clean = low.strip(" .!?;:\"'()[]")
+    if not low_clean:
+        return None
+
+    # 1. Priority FAIL detection (negated positive phrases, failure terms, exact "нет"/"no")
+    if low_clean in _EXACT_FAIL_WORDS or _FAIL_VERDICT_RE.search(low):
+        return "FAIL"
+
+    # 2. Exact single-word / exact-token PASS verdicts (e.g. "OK", "ГОДЕН", "Да")
+    if low_clean in _EXACT_PASS_WORDS:
+        return "PASS"
+
+    # 3. Multi-word PASS phrases ONLY when no negation particle ("не"/"not"/"no") is present
+    if _ANY_NEGATION_WORD_RE.search(low):
+        return None
+    if _PASS_VERDICT_RE.search(low):
+        return "PASS"
     return None
 
 
@@ -112,6 +205,13 @@ def _numeric_value(val: Any) -> float | None:
     if isinstance(val, (int, float)) and math.isfinite(float(val)):
         return float(val)
     return None
+
+
+def _raw_result_value(res: Any) -> Any:
+    """Return unrounded machine value (`raw_value`) for normative comparisons."""
+    if getattr(res, "raw_value", None) is not None:
+        return res.raw_value
+    return res.value
 
 
 def extract_design_checks(
@@ -128,37 +228,109 @@ def extract_design_checks(
         if r.kind != "math" or r.result is None:
             continue
         expr = (r.expression or "").strip()
+        # Function definitions (e.g. piecewise `v_prof(t) := if_cond(...)`) are not normative checks
+        if _FN_DEF_RE.match(expr):
+            continue
         label = _var_label(r)
         res = r.result
+        raw_val = _raw_result_value(res)
 
         # Strip optional LHS 'var :=' when scanning for inequality operators
         rhs = expr.split(":=", 1)[1].strip() if ":=" in expr else expr
         rhs_clean = rhs.rstrip("=").strip()
 
-        # 1. Conditional verdict via if_cond(...) or explicit string verdict
-        if "if_cond" in rhs_clean or isinstance(res.value, str):
-            verdict_text = str(res.value if isinstance(res.value, str) else res.display_value)
-            verdict = _classify_string_verdict(verdict_text)
-            if verdict is not None:
+        # 1. Explicit conditional verdict via if_cond(...) or explicit string verdict
+        is_if_cond = "if_cond" in rhs_clean
+        if is_if_cond and (not res.ok or isinstance(raw_val, str)):
+            if not res.ok:
                 checks.append(
                     DesignCheck(
                         id=r.id,
                         label=label,
                         expression=expr,
                         kind="verdict",
-                        status=verdict,
-                        value=res.value,
+                        status="ERROR",
+                        value=None,
                         display_value=res.display_value,
                         unit=res.unit,
-                        message=f"Условие '{label}': {verdict_text}",
+                        message=f"Ошибка вычисления проверки '{label}': {res.error or 'evaluation error'}",
+                    )
+                )
+                continue
+            verdict_text = str(raw_val)
+            verdict = _classify_string_verdict(verdict_text)
+            checks.append(
+                DesignCheck(
+                    id=r.id,
+                    label=label,
+                    expression=expr,
+                    kind="verdict",
+                    status=verdict if verdict is not None else "UNKNOWN",
+                    value=raw_val,
+                    display_value=res.display_value,
+                    unit=res.unit,
+                    message=f"Условие '{label}': {verdict_text}",
+                )
+            )
+            continue
+
+        if res.ok and isinstance(raw_val, str):
+            verdict_text = raw_val
+            verdict = _classify_string_verdict(verdict_text)
+            if verdict == "FAIL":
+                checks.append(
+                    DesignCheck(
+                        id=r.id,
+                        label=label,
+                        expression=expr,
+                        kind="verdict",
+                        status="FAIL",
+                        value=raw_val,
+                        display_value=res.display_value,
+                        unit=res.unit,
+                        message=f"Отрицательное заключение '{label}': {verdict_text}",
+                    )
+                )
+                continue
+            if _is_verdict_name(label):
+                checks.append(
+                    DesignCheck(
+                        id=r.id,
+                        label=label,
+                        expression=expr,
+                        kind="verdict",
+                        status=verdict if verdict is not None else "UNKNOWN",
+                        value=raw_val,
+                        display_value=res.display_value,
+                        unit=res.unit,
+                        message=(
+                            f"Условие '{label}': {verdict_text}"
+                            if verdict is not None
+                            else f"Неопознанное текстовое заключение '{label}': {verdict_text}"
+                        ),
                     )
                 )
                 continue
 
         # 2. Explicit inequality expression (e.g. `sigma <= R_y` or `ok_def := delta <= delta_lim`)
         if _INEQ_RE.search(rhs_clean) and not any(op in rhs_clean for op in ("==", "!=")):
-            num = _numeric_value(res.value)
-            if res.ok and num is not None:
+            if not res.ok:
+                checks.append(
+                    DesignCheck(
+                        id=r.id,
+                        label=label,
+                        expression=expr,
+                        kind="inequality",
+                        status="ERROR",
+                        value=None,
+                        display_value=res.display_value,
+                        unit=res.unit,
+                        message=f"Ошибка вычисления неравенства {rhs_clean}: {res.error or 'evaluation error'}",
+                    )
+                )
+                continue
+            num = _numeric_value(raw_val)
+            if num is not None:
                 passed = num > 0.5
                 checks.append(
                     DesignCheck(
@@ -167,7 +339,7 @@ def extract_design_checks(
                         expression=expr,
                         kind="inequality",
                         status="PASS" if passed else "FAIL",
-                        value=res.value,
+                        value=raw_val,
                         display_value=res.display_value,
                         unit=res.unit,
                         message=f"Неравенство {rhs_clean}: {'выполнено' if passed else 'нарушено'}",
@@ -178,18 +350,35 @@ def extract_design_checks(
         # Skip pure input definitions for ratio/safety-factor heuristics
         if r.alias_role == "input" or r.operator == "define":
             continue
+
+        is_util = _is_utilization_name(label)
+        is_safety = _is_safety_name(label)
         if not res.ok:
+            if is_util or is_safety:
+                checks.append(
+                    DesignCheck(
+                        id=r.id,
+                        label=label,
+                        expression=expr,
+                        kind="utilization" if is_util else "safety_factor",
+                        status="ERROR",
+                        value=None,
+                        display_value=res.display_value,
+                        unit=res.unit,
+                        message=f"Ошибка вычисления проверки '{label}': {res.error or 'evaluation error'}",
+                    )
+                )
             continue
 
-        num = _numeric_value(res.value)
+        num = _numeric_value(raw_val)
         if num is None or res.unit:
             continue
 
-        # 3. Utilization ratio (`util_* <= 1.0`)
-        if _is_utilization_name(label):
+        # 3. Utilization ratio (`util_* <= 1.0`) — evaluated strictly on unrounded machine float64
+        if is_util:
             passed = 0.0 <= num <= 1.0 + 1e-9
             util_pct = round(num * 100.0, 2)
-            margin = round(1.0 - num, 4)
+            margin = round(1.0 - num, 6)
             checks.append(
                 DesignCheck(
                     id=r.id,
@@ -207,11 +396,11 @@ def extract_design_checks(
             )
             continue
 
-        # 4. Safety factor (`k_safety >= 1.0`, `k_def >= 1.0`, `k_H >= 1.0`, etc.)
-        if _is_safety_name(label):
+        # 4. Safety factor (`k_safety >= 1.0`, `k_def >= 1.0`, `k_H >= 1.0`, etc.) — unrounded float64
+        if is_safety:
             passed = num >= 1.0 - 1e-9
             util_pct = round(100.0 / num, 2) if num > 1e-9 else None
-            margin = round(num - 1.0, 4)
+            margin = round(num - 1.0, 6)
             checks.append(
                 DesignCheck(
                     id=r.id,
@@ -229,7 +418,9 @@ def extract_design_checks(
             )
 
     passed_cnt = sum(1 for c in checks if c.status == "PASS")
-    failed_cnt = len(checks) - passed_cnt
+    failed_cnt = sum(1 for c in checks if c.status == "FAIL")
+    unknown_cnt = sum(1 for c in checks if c.status == "UNKNOWN")
+    error_cnt = sum(1 for c in checks if c.status == "ERROR")
     utils = [c.utilization_pct for c in checks if c.utilization_pct is not None]
     max_util = round(max(utils), 2) if utils else None
 
@@ -238,7 +429,9 @@ def extract_design_checks(
         total_checks=len(checks),
         passed=passed_cnt,
         failed=failed_cnt,
-        ok=(failed_cnt == 0),
+        unknown=unknown_cnt,
+        errors=error_cnt,
+        ok=(failed_cnt == 0 and error_cnt == 0 and unknown_cnt == 0),
         max_utilization_pct=max_util,
         checks=checks,
     )
@@ -248,9 +441,14 @@ def format_design_checks_text(report: DesignChecksReport) -> str:
     """Format DesignChecksReport as a clean plain-text summary table for CLI output."""
     status_tag = "PASS" if report.ok else "FAIL"
     max_u = f" | Max utilization: {report.max_utilization_pct:.1f}%" if report.max_utilization_pct is not None else ""
+    extra = ""
+    if report.unknown:
+        extra += f" | Unknown: {report.unknown}"
+    if report.errors:
+        extra += f" | Errors: {report.errors}"
     lines = [
         f"OpenMath Design Checks [{status_tag}] {report.title}",
-        f"Total: {report.total_checks} | Passed: {report.passed} | Failed: {report.failed}{max_u}",
+        f"Total: {report.total_checks} | Passed: {report.passed} | Failed: {report.failed}{extra}{max_u}",
     ]
     if report.checks:
         lines.append("-" * 88)

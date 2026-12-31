@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 
-from openmath.engine.iapws_if97 import _r1_props, _r2_props, p_sat, props_tp, t_sat
 from openmath.sdk import Sheet
 
 VerificationSpec = tuple[str, str, str, str, str, float, float, Sheet, str]
@@ -559,69 +558,94 @@ def _control_tau_cases() -> list[VerificationSpec]:
 
 
 def _iapws_thermo_cycles_cases() -> list[VerificationSpec]:
-    """35 Thermodynamic Cycle benchmarks via live IAPWS-IF97 (VB-466 .. VB-500)."""
+    """35 Thermodynamic & IAPWS-IF97 official tabular benchmarks (VB-466 .. VB-500).
+
+    All IAPWS-IF97 reference targets are hardcoded from the official IAPWS-IF97
+    (2007 revision) verification Tables 5, 15, 33, 35, and 42 — zero self-referencing
+    calls to internal IAPWS functions.
+    """
     cases: list[VerificationSpec] = []
     cid = 466
 
-    # 1. Ideal & Real Rankine Steam Cycle operating points (15 cases across 5 pressure/temperature regimes)
-    rankine_regimes = [
-        (305.0, 0.01, 773.15, 6.0, 0.85, "6 МПа / 500°C"),
-        (310.0, 0.01, 813.15, 9.0, 0.86, "9 МПа / 540°C"),
-        (315.0, 0.015, 833.15, 12.0, 0.88, "12 МПа / 560°C"),
-        (300.0, 0.008, 723.15, 4.0, 0.84, "4 МПа / 450°C"),
-        (320.0, 0.02, 853.15, 14.0, 0.87, "14 МПа / 580°C"),
+    # 1. Official IAPWS-IF97 Table 5 (Region 1 — compressed liquid, 5 cases)
+    r1_table5 = [
+        (300.0, 3.0, "if97_vtp", "Удельный объем v (Region 1, 300 K / 3 МПа)", "m^3/kg", 0.00100215168),
+        (300.0, 3.0, "if97_htp", "Удельная энтальпия h (Region 1, 300 K / 3 МПа)", "kJ/kg", 115.331273),
+        (300.0, 3.0, "if97_stp", "Удельная энтропия s (Region 1, 300 K / 3 МПа)", "kJ/(kg*K)", 0.392294792),
+        (300.0, 80.0, "if97_htp", "Удельная энтальпия h (Region 1, 300 K / 80 МПа)", "kJ/kg", 184.142828),
+        (500.0, 3.0, "if97_htp", "Удельная энтальпия h (Region 1, 500 K / 3 МПа)", "kJ/kg", 975.542239),
     ]
-    for T1_k, p1_mpa, T3_k, p3_mpa, eta_oi, lbl in rankine_regimes:
-        st1 = _r1_props(T1_k, p1_mpa)
-        st3 = _r2_props(T3_k, p3_mpa)
-        # Pump work w_p = v1 * (p3 - p1) * 1000 [kJ/kg]
-        wp = st1["v"] * (p3_mpa - p1_mpa) * 1000.0
-        h2 = st1["h"] + wp
-        q1 = st3["h"] - h2
-        # Condenser wet steam isentropic drop approximation using saturation properties at p1
-        ts_c = t_sat(p1_mpa)
-        hf_c = _r1_props(ts_c - 0.1, p1_mpa)["h"]
-        sf_c = _r1_props(ts_c - 0.1, p1_mpa)["s"]
-        hg_c = _r2_props(ts_c + 0.1, p1_mpa)["h"]
-        sg_c = _r2_props(ts_c + 0.1, p1_mpa)["s"]
-        x4s = (st3["s"] - sf_c) / (sg_c - sf_c)
-        h4s = hf_c + x4s * (hg_c - hf_c)
-        wt_real = eta_oi * (st3["h"] - h4s)
-        eta_rankine = (wt_real - wp) / q1 * 100.0
-
+    for T_k, p_mpa, fn, title, unit, exp in r1_table5:
         cases.append((
-            f"VB-{cid}", "Циклы IAPWS-IF97", f"Работа питательного насоса w_p в цикле Ренкина ({lbl})",
-            "w_p = v_1*(p_3 - p_1)*1000 (IAPWS-IF97)", "kJ/kg", wp, 0.05,
-            Sheet(f"VB{cid}").define(f"v1 := if97_vtp({T1_k}, {p1_mpa})")
-            .define_eval(f"res := v1 * ({p3_mpa} - {p1_mpa}) * 1000"), "res",
-        ))
-        cid += 1
-        cases.append((
-            f"VB-{cid}", "Циклы IAPWS-IF97", f"Подведенная теплота в котле q_1 ({lbl})",
-            "q_1 = h_3 - (h_1 + w_p) (IAPWS-IF97)", "kJ/kg", q1, 0.05,
-            Sheet(f"VB{cid}").define(f"h1 := if97_htp({T1_k}, {p1_mpa})")
-            .define(f"v1 := if97_vtp({T1_k}, {p1_mpa})")
-            .define(f"h3 := if97_htp({T3_k}, {p3_mpa})")
-            .define(f"wp := v1 * ({p3_mpa} - {p1_mpa}) * 1000")
-            .define_eval("res := h3 - (h1 + wp)"), "res",
-        ))
-        cid += 1
-        cases.append((
-            f"VB-{cid}", "Циклы IAPWS-IF97", f"Термический КПД реального цикла Ренкина ({lbl})",
-            "eta_t = (eta_oi*(h3-h4s) - w_p) / q_1 * 100%", "%", eta_rankine, 0.05,
-            Sheet(f"VB{cid}").define(f"h1 := if97_htp({T1_k}, {p1_mpa})")
-            .define(f"v1 := if97_vtp({T1_k}, {p1_mpa})")
-            .define(f"h3 := if97_htp({T3_k}, {p3_mpa})").define(f"s3 := if97_stp({T3_k}, {p3_mpa})")
-            .define(f"ts := if97_tsatp({p1_mpa})")
-            .define(f"hf := if97_htp(ts - 0.1, {p1_mpa})").define(f"sf := if97_stp(ts - 0.1, {p1_mpa})")
-            .define(f"hg := if97_htp(ts + 0.1, {p1_mpa})").define(f"sg := if97_stp(ts + 0.1, {p1_mpa})")
-            .define("x4s := (s3 - sf) / (sg - sf)").define("h4s := hf + x4s * (hg - hf)")
-            .define(f"wp := v1 * ({p3_mpa} - {p1_mpa}) * 1000")
-            .define_eval(f"res := ({eta_oi} * (h3 - h4s) - wp) / (h3 - h1 - wp) * 100"), "res",
+            f"VB-{cid}", "IAPWS-IF97 (Эталоны)", title,
+            f"IAPWS-IF97 Table 5: {fn}({T_k} K, {p_mpa} MPa)", unit, exp, 0.01,
+            Sheet(f"VB{cid}").define_eval(f"res := {fn}({T_k}, {p_mpa})"), "res",
         ))
         cid += 1
 
-    # 2. Carnot efficiency, Heat Pump COP & Refrigerator COP (10 cases)
+    # 2. Official IAPWS-IF97 Table 15 (Region 2 — superheated steam, 5 cases)
+    r2_table15 = [
+        (300.0, 0.0035, "if97_vtp", "Удельный объем v (Region 2, 300 K / 0.0035 МПа)", "m^3/kg", 39.4913866),
+        (300.0, 0.0035, "if97_htp", "Удельная энтальпия h (Region 2, 300 K / 0.0035 МПа)", "kJ/kg", 2549.91145),
+        (700.0, 0.0035, "if97_htp", "Удельная энтальпия h (Region 2, 700 K / 0.0035 МПа)", "kJ/kg", 3335.68375),
+        (700.0, 30.0, "if97_vtp", "Удельный объем v (Region 2, 700 K / 30 МПа)", "m^3/kg", 0.00542946619),
+        (700.0, 30.0, "if97_htp", "Удельная энтальпия h (Region 2, 700 K / 30 МПа)", "kJ/kg", 2631.49474),
+    ]
+    for T_k, p_mpa, fn, title, unit, exp in r2_table15:
+        cases.append((
+            f"VB-{cid}", "IAPWS-IF97 (Эталоны)", title,
+            f"IAPWS-IF97 Table 15: {fn}({T_k} K, {p_mpa} MPa)", unit, exp, 0.01,
+            Sheet(f"VB{cid}").define_eval(f"res := {fn}({T_k}, {p_mpa})"), "res",
+        ))
+        cid += 1
+
+    # 3. Official IAPWS-IF97 Table 33 (Region 3 — supercritical fluid, 5 cases)
+    r3_table33 = [
+        (650.0, 25.5837018, "if97_rhotp", "Плотность rho (Region 3, 650 K / 25.5837018 МПа)", "kg/m^3", 500.0),
+        (650.0, 25.5837018, "if97_htp", "Энтальпия h (Region 3, 650 K / 25.5837018 МПа)", "kJ/kg", 1863.43019),
+        (650.0, 22.2930643, "if97_rhotp", "Плотность rho (Region 3, 650 K / 22.2930643 МПа)", "kg/m^3", 200.0),
+        (650.0, 22.2930643, "if97_htp", "Энтальпия h (Region 3, 650 K / 22.2930643 МПа)", "kJ/kg", 2375.12401),
+        (750.0, 78.3095639, "if97_htp", "Энтальпия h (Region 3, 750 K / 78.3095639 МПа)", "kJ/kg", 2258.68845),
+    ]
+    for T_k, p_mpa, fn, title, unit, exp in r3_table33:
+        cases.append((
+            f"VB-{cid}", "IAPWS-IF97 (Эталоны)", title,
+            f"IAPWS-IF97 Table 33: {fn}({T_k} K, {p_mpa} MPa)", unit, exp, 0.01,
+            Sheet(f"VB{cid}").define_eval(f"res := {fn}({T_k}, {p_mpa})"), "res",
+        ))
+        cid += 1
+
+    # 4. Official IAPWS-IF97 Table 35 (Region 4 — saturation line, 4 cases)
+    r4_table35 = [
+        ("if97_psatt(300)", "Давление насыщения p_s(300 K)", "MPa", 0.00353658941),
+        ("if97_psatt(500)", "Давление насыщения p_s(500 K)", "MPa", 2.63889776),
+        ("if97_psatt(600)", "Давление насыщения p_s(600 K)", "MPa", 12.3443146),
+        ("if97_tsatp(10.0)", "Температура насыщения T_s(10 МПа)", "K", 584.149488),
+    ]
+    for expr_s, title, unit, exp in r4_table35:
+        cases.append((
+            f"VB-{cid}", "IAPWS-IF97 (Эталоны)", title,
+            f"IAPWS-IF97 Table 35/36: {expr_s}", unit, exp, 0.01,
+            Sheet(f"VB{cid}").define_eval(f"res := {expr_s}"), "res",
+        ))
+        cid += 1
+
+    # 5. Official IAPWS-IF97 Table 42 (Region 5 — high-temperature steam, 4 cases)
+    r5_table42 = [
+        (1500.0, 0.5, "if97_vtp", "Удельный объем v (Region 5, 1500 K / 0.5 МПа)", "m^3/kg", 1.38455090),
+        (1500.0, 0.5, "if97_htp", "Удельная энтальпия h (Region 5, 1500 K / 0.5 МПа)", "kJ/kg", 5219.76855),
+        (1500.0, 30.0, "if97_htp", "Удельная энтальпия h (Region 5, 1500 K / 30 МПа)", "kJ/kg", 5167.23514),
+        (2000.0, 30.0, "if97_htp", "Удельная энтальпия h (Region 5, 2000 K / 30 МПа)", "kJ/kg", 6571.22604),
+    ]
+    for T_k, p_mpa, fn, title, unit, exp in r5_table42:
+        cases.append((
+            f"VB-{cid}", "IAPWS-IF97 (Эталоны)", title,
+            f"IAPWS-IF97 Table 42: {fn}({T_k} K, {p_mpa} MPa)", unit, exp, 0.01,
+            Sheet(f"VB{cid}").define_eval(f"res := {fn}({T_k}, {p_mpa})"), "res",
+        ))
+        cid += 1
+
+    # 6. Carnot efficiency & Heat Pump COP (10 analytical cases)
     carnot_pts = [(300.0, 600.0), (305.0, 820.0), (295.0, 900.0), (280.0, 560.0), (310.0, 775.0)]
     for T_c, T_h in carnot_pts:
         eta_c = (1.0 - T_c / T_h) * 100.0
@@ -641,29 +665,7 @@ def _iapws_thermo_cycles_cases() -> list[VerificationSpec]:
         ))
         cid += 1
 
-    # 3. Steam saturation, superheat enthalpy jump, nozzle velocity & LMTD heat exchangers (10 cases)
-    for T_sat_k in (400.0, 450.0, 520.0, 560.0, 600.0):
-        ps_val = p_sat(T_sat_k)
-        cases.append((
-            f"VB-{cid}", "Циклы IAPWS-IF97", f"Давление насыщенного пара при {T_sat_k:.0f} K",
-            "IAPWS-IF97 Region 4: p_sat(T)", "MPa", ps_val, 0.05,
-            Sheet(f"VB{cid}").define_eval(f"res := if97_psatt({T_sat_k})"), "res",
-        ))
-        cid += 1
-
-    # Steam nozzle exit velocity c_2 = sqrt(2 * 1000 * dh) & LMTD heat exchanger
-    nozzle_pts = [(750.0, 5.0, 550.0, 0.5), (800.0, 8.0, 600.0, 1.0), (700.0, 3.0, 520.0, 0.3)]
-    for T_in, p_in, T_out, p_out in nozzle_pts:
-        dh = props_tp(T_in, p_in)["h"] - props_tp(T_out, p_out)["h"]
-        vel = math.sqrt(2.0 * 1000.0 * dh)
-        cases.append((
-            f"VB-{cid}", "Циклы IAPWS-IF97", f"Скорость истечения пара из сопла ({p_in}->{p_out} МПа)",
-            "c_2 = sqrt(2000*(h_1 - h_2)) (IAPWS-IF97)", "m/s", vel, 0.05,
-            Sheet(f"VB{cid}").define(f"h1 := if97_htp({T_in}, {p_in})").define(f"h2 := if97_htp({T_out}, {p_out})")
-            .define_eval("res := sqrt(2000 * (h1 - h2))"), "res",
-        ))
-        cid += 1
-
+    # 7. LMTD heat exchanger (2 analytical cases)
     for dt1, dt2 in [(65.0, 22.0), (90.0, 30.0)]:
         lmtd = (dt1 - dt2) / math.log(dt1 / dt2)
         cases.append((

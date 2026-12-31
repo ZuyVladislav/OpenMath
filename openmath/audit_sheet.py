@@ -41,6 +41,8 @@ class AuditReport(BaseModel):
     checks_total: int
     checks_passed: int
     checks_failed: int
+    checks_unknown: int = 0
+    checks_errors: int = 0
     has_text_notes: bool
     has_visuals: bool
     gost_ready: bool
@@ -105,14 +107,36 @@ def audit_worksheet(source: Worksheet | str | pathlib.Path) -> AuditReport:
             )
         )
         recommendations.append("Пересмотрите сечения/материалы: часть нормативных неравенств или коэффициентов запаса не выполнена.")
-    elif chk_rep.total_checks == 0:
+    if chk_rep.errors > 0:
+        score -= min(35, 15 * chk_rep.errors)
+        findings.append(
+            AuditFinding(
+                category="checks",
+                severity="error",
+                code="DESIGN_CHECKS_ERROR",
+                message=f"{chk_rep.errors} нормативных проверок завершились ошибкой вычисления.",
+            )
+        )
+        recommendations.append("Устраните ошибки в выражениях нормативных проверок.")
+    if chk_rep.unknown > 0:
+        score -= min(16, 8 * chk_rep.unknown)
+        findings.append(
+            AuditFinding(
+                category="checks",
+                severity="warning",
+                code="DESIGN_CHECKS_UNKNOWN",
+                message=f"{chk_rep.unknown} текстовых заключений не распознаны (статус UNKNOWN — не засчитаны как PASS).",
+            )
+        )
+        recommendations.append("Замените неоднозначные текстовые вердикты на явные числовые проверки или стандартные статусы PASS/FAIL.")
+    if chk_rep.passed == 0 and chk_rep.failed == 0 and chk_rep.errors == 0:
         score -= 8
         findings.append(
             AuditFinding(
                 category="checks",
                 severity="info",
                 code="NO_DESIGN_CHECKS",
-                message="На листе не обнаружено явных проверочных неравенств (<=, >=) или коэффициентов запаса.",
+                message="На листе не обнаружено подтвержденных проверочных неравенств (<=, >=) или коэффициентов запаса.",
             )
         )
         recommendations.append("Добавьте явную проверку прочности/запаса (например `ok_check := sigma <= R_y` или `k_safety := R_y / sigma`).")
@@ -158,16 +182,17 @@ def audit_worksheet(source: Worksheet | str | pathlib.Path) -> AuditReport:
         recommendations.append("Заполните шифр документа и автора в `page_settings.gost_stamp` перед экспортом в PDF/DOCX.")
 
     score = max(0, min(100, int(score)))
-    if score >= 90 and math_errors == 0 and chk_rep.failed == 0:
+    checks_blocking = chk_rep.failed > 0 or chk_rep.errors > 0
+    if score >= 90 and math_errors == 0 and not checks_blocking and chk_rep.unknown == 0:
         grade: Literal["A", "B", "C", "D"] = "A"
-    elif score >= 75 and math_errors == 0 and chk_rep.failed == 0:
+    elif score >= 75 and math_errors == 0 and not checks_blocking:
         grade = "B"
     elif score >= 55:
         grade = "C"
     else:
         grade = "D"
 
-    ok = math_errors == 0 and chk_rep.failed == 0
+    ok = math_errors == 0 and not checks_blocking
     return AuditReport(
         ok=ok,
         title=ws.title or "Без названия",
@@ -179,6 +204,8 @@ def audit_worksheet(source: Worksheet | str | pathlib.Path) -> AuditReport:
         checks_total=chk_rep.total_checks,
         checks_passed=chk_rep.passed,
         checks_failed=chk_rep.failed,
+        checks_unknown=chk_rep.unknown,
+        checks_errors=chk_rep.errors,
         has_text_notes=has_text_notes,
         has_visuals=has_visuals,
         gost_ready=gost_ready,
