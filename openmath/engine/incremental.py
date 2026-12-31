@@ -15,6 +15,7 @@ Zero GPL dependencies.
 
 from __future__ import annotations
 
+import ast
 import bisect
 import copy
 import re
@@ -25,6 +26,7 @@ from typing import Any
 
 from openmath.engine.evaluator import (
     _eval_ast_expr,
+    _eval_parsed_ast,
     _format_value,
     _make_base_env,
     evaluate_worksheet,
@@ -65,35 +67,71 @@ def _sort_regions(regions: list[Region]) -> list[Region]:
     ]
 
 
+_OBJ_NEW = object.__new__
+_OBJ_SETATTR = object.__setattr__
+_MUTABLE_TYPES = (list, dict)
+
+
+def _clone_region_scalar(
+    rd0: dict[str, Any],
+    fs_r: set[str],
+    resd0: dict[str, Any] | None,
+    fs_res: set[str] | None,
+    _new=_OBJ_NEW,
+    _set=_OBJ_SETATTR,
+    _Reg=Region,
+    _Res=EvalResult,
+) -> Region:
+    """Fastest isolated clone for cached regions with immutable scalar EvalResult."""
+    rn = _new(_Reg)
+    rd = rd0.copy()
+    if resd0 is not None:
+        en = _new(_Res)
+        _set(en, "__dict__", resd0.copy())
+        _set(en, "__pydantic_fields_set__", fs_res)
+        rd["result"] = en
+    _set(rn, "__dict__", rd)
+    _set(rn, "__pydantic_fields_set__", fs_r)
+    return rn
+
+
 def _clone_region_isolated(r: Region) -> Region:
-    """Ultra-fast isolated clone of `Region` + `EvalResult` (<3ms for 1600 regions, immune to result mutation)."""
-    r_new = object.__new__(Region)
+    """Fast isolated clone of `Region` + `EvalResult` (immune to in-place result/field mutation)."""
+    r_new = _OBJ_NEW(Region)
     rd = r.__dict__.copy()
-    res = rd.get("result")
+    res = rd["result"]
     if res is not None:
-        res_new = object.__new__(EvalResult)
+        res_new = _OBJ_NEW(EvalResult)
         res_d = res.__dict__.copy()
-        v = res_d.get("value")
-        if isinstance(v, (list, dict)):
+        v = res_d["value"]
+        if type(v) in _MUTABLE_TYPES:
             res_d["value"] = copy.deepcopy(v)
-        rv = res_d.get("raw_value")
-        if isinstance(rv, (list, dict)):
+        rv = res_d["raw_value"]
+        if type(rv) in _MUTABLE_TYPES:
             res_d["raw_value"] = copy.deepcopy(rv)
-        object.__setattr__(res_new, "__dict__", res_d)
-        object.__setattr__(res_new, "__pydantic_fields_set__", res.__pydantic_fields_set__)
-        object.__setattr__(res_new, "__pydantic_extra__", res.__pydantic_extra__)
-        object.__setattr__(res_new, "__pydantic_private__", res.__pydantic_private__)
+        _OBJ_SETATTR(res_new, "__dict__", res_d)
+        _OBJ_SETATTR(res_new, "__pydantic_fields_set__", res.__pydantic_fields_set__)
         rd["result"] = res_new
-    object.__setattr__(r_new, "__dict__", rd)
-    object.__setattr__(r_new, "__pydantic_fields_set__", r.__pydantic_fields_set__)
-    object.__setattr__(r_new, "__pydantic_extra__", r.__pydantic_extra__)
-    object.__setattr__(r_new, "__pydantic_private__", r.__pydantic_private__)
+    _OBJ_SETATTR(r_new, "__dict__", rd)
+    _OBJ_SETATTR(r_new, "__pydantic_fields_set__", r.__pydantic_fields_set__)
     return r_new
+
+
+def _pack_cache_entry(r: Region) -> tuple[Region, dict[str, Any], set[str], dict[str, Any] | None, set[str] | None, bool]:
+    """Store an isolated cache copy plus pre-extracted dicts for fast scalar cloning."""
+    iso = _clone_region_isolated(r)
+    rd = iso.__dict__
+    res = rd["result"]
+    if res is None:
+        return (iso, rd, iso.__pydantic_fields_set__, None, None, False)
+    res_d = res.__dict__
+    has_mut = (type(res_d["value"]) in _MUTABLE_TYPES) or (type(res_d["raw_value"]) in _MUTABLE_TYPES)
+    return (iso, rd, iso.__pydantic_fields_set__, res_d, res.__pydantic_fields_set__, has_mut)
 
 
 def _region_signature(r: Region) -> tuple[Any, ...]:
     d = r.__dict__
-    expr = d["expression"] or ""
+    expr = d["expression"]
     return (
         d["id"],
         d["kind"],
@@ -101,18 +139,18 @@ def _region_signature(r: Region) -> tuple[Any, ...]:
         d["x"],
         d["y"],
         expr,
-        "" if expr else (d["latex"] or ""),
-        d["result_unit"] or "",
-        d["operator"] or "",
-        d["text"] or "",
-        d["alias"] or "",
-        d["alias_role"] or "",
-        d["comment"] or "",
-        d["text_style"] or "",
+        "" if expr else d["latex"],
+        d["result_unit"],
+        d["operator"],
+        d["text"],
+        d["alias"],
+        d["alias_role"],
+        d["comment"],
+        d["text_style"],
         d["width"],
         d["height"],
         d["show_substitution"],
-        d["area_title"] or "",
+        d["area_title"],
         d["area_collapsed"],
         d["area_locked"],
         d["area_hide_on_export"],
@@ -173,6 +211,10 @@ class IncrementalEvaluator:
         self._env_base: dict[str, Any] = {}
         self._results: dict[str, EvalResult] = {}
         self._cached_regions: dict[str, Region] = {}
+        self._cache_entries: dict[
+            str, tuple[Region, dict[str, Any], set[str], dict[str, Any] | None, set[str] | None, bool]
+        ] = {}
+        self._ast_cache: dict[tuple[str, frozenset[str]], ast.Expression] = {}
         self._region_defines: dict[str, set[str]] = {}
         self._region_refs: dict[str, set[str]] = {}
         self._region_simple: dict[str, bool] = {}
@@ -265,8 +307,14 @@ class IncrementalEvaluator:
                 rhs_raw = m_def.group(2).strip()
                 want_eval = rhs_raw.endswith("=") and not rhs_raw.endswith("==")
                 rhs = rhs_raw[:-1].strip() if want_eval else rhs_raw
-                pre = preprocess_expression(rhs, defined_vars)
-                val = _eval_ast_expr(pre, env, defined_vars)
+                cache_key = (rhs, frozenset(defined_vars))
+                tree = self._ast_cache.get(cache_key)
+                if tree is None:
+                    pre = preprocess_expression(rhs, defined_vars)
+                    tree = ast.parse(pre, mode="eval")
+                    if len(self._ast_cache) < 4096:
+                        self._ast_cache[cache_key] = tree
+                val = _eval_parsed_ast(tree, env, defined_vars)
                 jval, disp, u_short, res_tex = _format_value(
                     val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                 )
@@ -280,8 +328,14 @@ class IncrementalEvaluator:
                 return {lhs_name: val}, {}
             else:
                 eval_s = raw[:-1].strip() if (raw.endswith("=") and not raw.endswith("==")) else raw
-                pre = preprocess_expression(eval_s, defined_vars)
-                val = _eval_ast_expr(pre, env, defined_vars)
+                cache_key = (eval_s, frozenset(defined_vars))
+                tree = self._ast_cache.get(cache_key)
+                if tree is None:
+                    pre = preprocess_expression(eval_s, defined_vars)
+                    tree = ast.parse(pre, mode="eval")
+                    if len(self._ast_cache) < 4096:
+                        self._ast_cache[cache_key] = tree
+                val = _eval_parsed_ast(tree, env, defined_vars)
                 jval, disp, u_short, res_tex = _format_value(
                     val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                 )
@@ -326,6 +380,7 @@ class IncrementalEvaluator:
             self._region_errors.clear()
             self._results.clear()
             self._cached_regions.clear()
+            self._cache_entries.clear()
             self._signatures.clear()
 
             for region in ordered_out:
@@ -333,7 +388,9 @@ class IncrementalEvaluator:
                     region.result = EvalResult(ok=True, display_value=region.text)
                     self._signatures[region.id] = _region_signature(region)
                     self._results[region.id] = copy.copy(region.result)
-                    self._cached_regions[region.id] = _clone_region_isolated(region)
+                    entry = _pack_cache_entry(region)
+                    self._cached_regions[region.id] = entry[0]
+                    self._cache_entries[region.id] = entry
                     self._region_values[region.id] = {}
                     self._region_errors[region.id] = {}
                     continue
@@ -341,7 +398,9 @@ class IncrementalEvaluator:
                     region.result = EvalResult(ok=True, display_value=region.area_title or "Area")
                     self._signatures[region.id] = _region_signature(region)
                     self._results[region.id] = copy.copy(region.result)
-                    self._cached_regions[region.id] = _clone_region_isolated(region)
+                    entry = _pack_cache_entry(region)
+                    self._cached_regions[region.id] = entry[0]
+                    self._cache_entries[region.id] = entry
                     self._region_values[region.id] = {}
                     self._region_errors[region.id] = {}
                     continue
@@ -357,7 +416,9 @@ class IncrementalEvaluator:
                     errored_vars[k] = err_info
                 self._signatures[region.id] = _region_signature(region)
                 self._results[region.id] = copy.copy(region.result) if region.result else EvalResult(ok=True)
-                self._cached_regions[region.id] = _clone_region_isolated(region)
+                entry = _pack_cache_entry(region)
+                self._cached_regions[region.id] = entry[0]
+                self._cache_entries[region.id] = entry
                 self._region_values[region.id] = prod_vals
                 self._region_errors[region.id] = prod_errs
 
@@ -410,20 +471,20 @@ class IncrementalEvaluator:
             layout_ok = True
             sigs_map = self._signatures
             in_ids = self._input_ids
-            for idx_i in range(n_in):
-                r_cur = regs_in[idx_i]
-                if r_cur.id != in_ids[idx_i]:
+            sig_fn = _region_signature
+            for r_cur, exp_id in zip(regs_in, in_ids):
+                if r_cur.__dict__["id"] != exp_id:
                     layout_ok = False
                     break
-                prev_sig = sigs_map.get(r_cur.id)
-                cur_sig = _region_signature(r_cur)
+                prev_sig = sigs_map[exp_id]
+                cur_sig = sig_fn(r_cur)
                 if prev_sig != cur_sig:
-                    if prev_sig is None or prev_sig[2:5] != cur_sig[2:5] or prev_sig[8] != cur_sig[8]:
+                    if prev_sig[2:5] != cur_sig[2:5] or prev_sig[8] != cur_sig[8]:
                         # page/x/y/operator changed -> may affect Mathcad evaluation order
                         layout_ok = False
                         break
-                    changed_fast.append(r_cur.id)
-                    region_by_id[r_cur.id] = r_cur
+                    changed_fast.append(exp_id)
+                    region_by_id[exp_id] = r_cur
             if layout_ok:
                 fast_changed_ids = changed_fast
 
@@ -431,8 +492,13 @@ class IncrementalEvaluator:
             changed_ids = fast_changed_ids
             if not changed_ids:
                 ws_out = copy.copy(ws)
-                cached_map = self._cached_regions
-                ws_out.regions = [_clone_region_isolated(cached_map[rid]) for rid in self._input_ids]
+                entries_map = self._cache_entries
+                cl_sc = _clone_region_scalar
+                cl_iso = _clone_region_isolated
+                ws_out.regions = [
+                    cl_iso(e[0]) if e[5] else cl_sc(e[1], e[2], e[3], e[4])
+                    for e in (entries_map[rid] for rid in self._input_ids)
+                ]
                 self.last_stats = {
                     "mode": "cache_hit",
                     "evaluated_count": 0,
@@ -527,15 +593,25 @@ class IncrementalEvaluator:
                 self._region_errors[rid] = prod_errs
             self._signatures[rid] = _region_signature(r_copy)
             self._results[rid] = copy.copy(r_copy.result) if r_copy.result else EvalResult(ok=True)
-            cached_map[rid] = _clone_region_isolated(r_copy)
+            entry = _pack_cache_entry(r_copy)
+            cached_map[rid] = entry[0]
+            self._cache_entries[rid] = entry
             updated_regions[rid] = r_copy
 
         ws_out = copy.copy(ws)
+        entries_map = self._cache_entries
+        cl_sc = _clone_region_scalar
+        cl_iso = _clone_region_isolated
         ws_out.regions = [
-            _clone_region_isolated(updated_regions[rid])
+            updated_regions[rid]
             if rid in updated_regions
-            else _clone_region_isolated(cached_map[rid])
+            else (
+                cl_iso(e[0])
+                if e[5]
+                else cl_sc(e[1], e[2], e[3], e[4])
+            )
             for rid in self._input_ids
+            for e in (entries_map[rid],)
         ]
         self.last_stats = {
             "mode": "incremental",
