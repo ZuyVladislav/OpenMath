@@ -5,6 +5,27 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.3] - 2026-12-31
+
+### Systemic Engine Speed, Program Copy-on-Write, PRNG & Parity Hardening
+
+- **Fast Cached Pint Arithmetic & Program Copy-on-Write (`PR #267`):**
+  - Added cached scalar Pint fast paths (`_om_prog_mul`, `_om_prog_div`, `_om_prog_add`, `_om_prog_sub`) bypassing generic Pint dispatch for non-offset scalar quantities inside Mathcad program blocks, plus 4-panel Gauss-Legendre bisection in `_om_prog_integrate` and reduced per-call deadline overhead (`openmath/engine/program.py`).
+  - Added context-scoped copy-on-write array ownership tracking (`_OWNED_ARRS` / `__om_detach__`) in `_om_prog_setitem` to eliminate repeated full-array `.copy()` inside loops while preserving Mathcad alias isolation.
+- **Compiled Pure-Scalar Fast Paths & Shadowing Safety (`PR #267`, `PR #268`):**
+  - Added AST-whitelisted Python compilation for pure scalar user functions (`_try_compile_scalar_fn`) and 1D range recurrence loops (`_try_compile_1d_range_loop`) with `_safe_fast_pow` exponent guards, cutting `RC_col.mcdx` to `1.55s` and 10k-20k RK4 range loops from `29.2s` timeout to `1.16s` (`0` errors).
+  - Checked worksheet `base_env`/`le` before built-in `pi`/`e` constants inside fast-path compilers so user variables named `e` (e.g., elementary charge `1.602176634e-19`) are never shadowed.
+  - Raised `_matrix_to_text` / `_matrix_to_latex` preview truncation thresholds to `25,000` elements while preserving full `result.value`.
+- **PRNG Distributions, Matrix Optimization & Diagnostics (`PR #267`):**
+  - Added `rpois` and `rexp` (rate parameterization) and wired all `r*` random distribution generators to the worksheet's stateful `Seed` RNG (`openmath/engine/builtins_mathcad.py`).
+  - Added 1D/2D matrix guess support to `Maximize` / `Minimize` (`openmath/engine/builtins_mathcad.py`).
+  - Improved subscript diagnostics when indexing an undefined variable matching a Pint unit name (`Undefined variable or unit: '<name>'`, `openmath/engine/evaluator.py`).
+- **Verification & Manifest Sync:**
+  - Added 8 targeted regression tests (`tests/test_veha49_parity_v093.py`); **947** `pytest` checks (including **500/500** Verification Book and **40/40** examples) and **64/64** Playwright E2E green.
+  - Full 3,102-file real-world corpus improved to **`45,390 / 47,100 (96.37%)`** (`+42` matched vs `v0.9.2`), **`1,936` exact-100% files** (`+7`), **`0` timeouts** (`PRIOR_1923: 96.90%`, `NIGHT_NEW_1179: 95.17%`).
+  - Offline Prime 10 reference verification improved to **`21,863 / 21,944 (99.63%)`** (**`99.67%`** excl. `Seed()`/`time()`).
+  - Synchronized version `0.9.2 -> 0.9.3` across all project manifests, `Cargo.lock`, UI badges, OpenAPI, docs, and README benchmarks.
+
 ## [0.9.2] - 2026-12-30
 
 ### Systemic Mathcad Parity Fixes & Documentation Sync

@@ -1,6 +1,6 @@
 [package]
 name = "openmath-desktop"
-version = "0.9.2"
+version = "0.9.3"
 description = "OpenMath native desktop shell (Tauri v2)"
 authors = ["Vladislav Zyuzin <vlados9597@mail.ru>"]
 license = "Apache-2.0"
