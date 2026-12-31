@@ -3,7 +3,7 @@
 [![CI](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/ci.yml)
 [![Linux Standalone](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml/badge.svg)](https://github.com/ZuyVladislav/OpenMath/actions/workflows/release-linux.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[Pre-1.0 Release Candidate v0.9.3](CHANGELOG.md#092---2026-12-30)
+[Pre-1.0 Release Candidate v0.9.3](CHANGELOG.md#093---2026-12-31)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **OpenMath** — открытая инженерная САПР-среда для живых 2D-расчетов (`Apache-2.0`), совместимая 1-в-1 с **PTC Mathcad Prime (`.mcdx`)** и **Mathcad 12–15 (`.xmcd`)**.
@@ -65,7 +65,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
 | **Analytical Verification Book (`openmath verify-benchmarks`)** | **500/500** classical & standards benchmarks PASS through the live Pint engine (**max relative error `0.0252%` <= `0.05%`**) |
 | **Official Engineering Suite (40 `.omath.json`)** | **40/40** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **947 `pytest`** unit/integration/security/contract tests + **64 Playwright E2E** live-browser scenarios |
+| **Automated Test Suites** | **954 `pytest`** unit/integration/security/contract tests + **64 Playwright E2E** live-browser scenarios |
 | **Stress & Scale (`tools/stress_benchmark.py` / `IncrementalEvaluator`)** | **2,000 Pint formulas / 67 A4 pages**: **`6.1 ms` incremental** (`384×` speedup); **50 concurrent `/api/evaluate`** `p50=115 ms` / `p95=221 ms` (**0 errors**); PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**, **0% GPL/AGPL/LGPL/SSPL** runtime dependencies (enforced by `tests/test_licenses_and_hygiene.py`) |
 

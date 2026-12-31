@@ -16,6 +16,7 @@ import contextlib
 import contextvars
 import copy
 import functools
+import keyword
 import math
 import re
 import time
@@ -1972,15 +1973,30 @@ def _eval_calculus_calls(
     return None
 
 
+_MAX_RANGE_ASSIGN_INDEX = 2_000_000
+_MAX_MATRIX_ASSIGN_CELLS = 4_000_000
+
+_RNG_CALL_RE = re.compile(
+    r"\b(?:rnd|runif|rnorm|rpois|rexp|rbeta|rbinom|rgamma|rchisq|rF|rgeom|rlnorm|rlogis|rnbinom|rhypergeom|rcauchy|rweibull|rt)\s*\("
+)
+
+
 def _safe_fast_pow(a: float, b: float) -> float:
-    if isinstance(b, int) and abs(b) > 1024:
-        raise OverflowError("Exponent limit exceeded in fast scalar path")
-    if isinstance(a, int) and isinstance(b, int) and b >= 0:
-        return math.pow(float(a), float(b))
-    res = a ** b
+    af = float(a)
+    bf = float(b)
+    if af < 0.0 and not bf.is_integer():
+        raise ValueError("Fractional power of negative base falls back to Mathcad path")
+    if abs(bf) > 1024.0 and abs(af) not in (0.0, 1.0):
+        if (abs(af) > 1.0 and bf > 1024.0) or (0.0 < abs(af) < 1.0 and bf < -1024.0):
+            raise OverflowError("Exponent limit exceeded in fast scalar path")
+    res = af ** bf
     if isinstance(res, complex):
         raise ValueError("Complex result in fast scalar path")
     return float(res)
+
+
+def _fast_1d_idx(v: float, orig: int) -> int:
+    return int(round(float(v))) - orig
 
 
 _FAST_MATH_FUNCS: dict[str, Any] = {
@@ -1998,9 +2014,9 @@ _FAST_MATH_FUNCS: dict[str, Any] = {
     "log": math.log10,
     "log10": math.log10,
     "sqrt": math.sqrt,
-    "abs": abs,
-    "floor": math.floor,
-    "ceil": math.ceil,
+    "abs": lambda x: float(abs(x)),
+    "floor": lambda x: float(math.floor(x)),
+    "ceil": lambda x: float(math.ceil(x)),
 }
 
 
@@ -2008,18 +2024,20 @@ def _try_compile_scalar_fn(
     tree: ast.Expression | None,
     pnames: list[str],
     base_env: dict[str, Any],
+    user_vars: set[str] | None = None,
 ) -> Callable[..., float] | None:
     """Compile a pure scalar Mathcad user function into a fast Python callable."""
     if tree is None:
         return None
-    if any(not p.isidentifier() for p in pnames):
+    if any(not p.isidentifier() or p.startswith("_") or keyword.iskeyword(p) for p in pnames):
         return None
     param_set = set(pnames)
     ns: dict[str, Any] = {"__builtins__": {}}
     valid = True
+    max_sub_depth = 0
 
     def _check(n: ast.AST) -> None:
-        nonlocal valid
+        nonlocal valid, max_sub_depth
         if not valid:
             return
         if isinstance(n, ast.Expression):
@@ -2029,6 +2047,9 @@ def _try_compile_scalar_fn(
                 valid = False
         elif isinstance(n, ast.Name):
             nid = n.id
+            if nid.startswith("_") or keyword.iskeyword(nid):
+                valid = False
+                return
             if nid in param_set:
                 return
             if nid in base_env:
@@ -2052,10 +2073,34 @@ def _try_compile_scalar_fn(
             _check(n.right)
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and not n.keywords:
             fid = n.func.id
-            if fid in _FAST_MATH_FUNCS:
+            if fid.startswith("_") or keyword.iskeyword(fid) or fid in param_set:
+                valid = False
+                return
+            is_user_overridden = (user_vars is not None and fid in user_vars) or (
+                fid in base_env and hasattr(base_env[fid], "_om_fn_meta")
+            )
+            if is_user_overridden:
+                sub_fn = getattr(base_env.get(fid), "_om_fast_scalar_fn", None)
+                sub_d = int(getattr(sub_fn, "_om_fast_depth", 1)) if sub_fn is not None else 99
+                if sub_fn is not None and sub_d <= 6:
+                    ns[fid] = sub_fn
+                    if sub_d > max_sub_depth:
+                        max_sub_depth = sub_d
+                else:
+                    valid = False
+                    return
+            elif fid in _FAST_MATH_FUNCS and len(n.args) == 1:
                 ns[fid] = _FAST_MATH_FUNCS[fid]
             elif fid in base_env and getattr(base_env[fid], "_om_fast_scalar_fn", None) is not None:
-                ns[fid] = base_env[fid]._om_fast_scalar_fn
+                sub_fn = base_env[fid]._om_fast_scalar_fn
+                sub_d = int(getattr(sub_fn, "_om_fast_depth", 1))
+                if sub_d <= 6:
+                    ns[fid] = sub_fn
+                    if sub_d > max_sub_depth:
+                        max_sub_depth = sub_d
+                else:
+                    valid = False
+                    return
             else:
                 valid = False
                 return
@@ -2069,29 +2114,38 @@ def _try_compile_scalar_fn(
         return None
     try:
         class _SafePowT(ast.NodeTransformer):
+            def visit_Constant(self, node: ast.Constant) -> ast.AST:
+                if isinstance(node.value, int) and not isinstance(node.value, bool):
+                    return ast.Constant(value=float(node.value))
+                return node
+
             def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
-                node = self.generic_visit(node)  # type: ignore[assignment]
                 if isinstance(node.op, ast.Pow):
-                    # Keep literal small exponents inline for max speed; guard all others
+                    orig_right = node.right
+                    left_t = self.visit(node.left)
                     if (
-                        isinstance(node.right, ast.Constant)
-                        and isinstance(node.right.value, (int, float))
-                        and not isinstance(node.right.value, bool)
-                        and abs(node.right.value) <= 64
+                        isinstance(orig_right, ast.Constant)
+                        and isinstance(orig_right.value, int)
+                        and not isinstance(orig_right.value, bool)
+                        and 0 <= orig_right.value <= 16
                     ):
-                        return node
+                        return ast.BinOp(left=left_t, op=ast.Pow(), right=ast.Constant(value=int(orig_right.value)))
+                    right_t = self.visit(orig_right)
                     return ast.Call(
                         func=ast.Name(id="__spow__", ctx=ast.Load()),
-                        args=[node.left, node.right],
+                        args=[left_t, right_t],
                         keywords=[],
                     )
-                return node
+                return self.generic_visit(node)  # type: ignore[return-value]
 
         ns["__spow__"] = _safe_fast_pow
         safe_body = _SafePowT().visit(ast.parse(ast.unparse(tree.body), mode="eval"))
         src = f"lambda {', '.join(pnames)}: {ast.unparse(safe_body.body)}"
         fn = eval(compile(src, "<om_fast_scalar>", "eval"), ns, {})
-        return fn if callable(fn) else None
+        if callable(fn):
+            fn._om_fast_depth = max_sub_depth + 1  # type: ignore[attr-defined]
+            return fn
+        return None
     except Exception:
         return None
 
@@ -2104,9 +2158,18 @@ def _try_compile_1d_range_loop(
     orig: int,
     le: dict[str, Any],
     arr_was_callable: bool,
+    user_vars: set[str] | None = None,
 ) -> tuple[Callable[[int], int], Callable[[int, list[Any]], float]] | None:
     """Compile a pure scalar 1D range assignment body for fast recurrence loops (e.g. RK4)."""
-    if arr_was_callable or not ivar.isidentifier() or not arr_name.isidentifier():
+    if (
+        arr_was_callable
+        or not ivar.isidentifier()
+        or not arr_name.isidentifier()
+        or ivar.startswith("_")
+        or arr_name.startswith("_")
+        or keyword.iskeyword(ivar)
+        or keyword.iskeyword(arr_name)
+    ):
         return None
     ns: dict[str, Any] = {"__builtins__": {}}
     valid = True
@@ -2129,6 +2192,9 @@ def _try_compile_1d_range_loop(
                 valid = False
         elif isinstance(n, ast.Name):
             nid = n.id
+            if nid.startswith("_") or keyword.iskeyword(nid):
+                valid = False
+                return
             if nid == ivar or (not is_idx and nid == arr_name):
                 return
             if nid in le:
@@ -2165,10 +2231,28 @@ def _try_compile_1d_range_loop(
             _check(n.slice, False)
         elif not is_idx and isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and not n.keywords:
             fid = n.func.id
-            if fid in _FAST_MATH_FUNCS:
+            if fid.startswith("_") or keyword.iskeyword(fid) or fid in (ivar, arr_name):
+                valid = False
+                return
+            is_user_overridden = (user_vars is not None and fid in user_vars) or (
+                fid in le and hasattr(le[fid], "_om_fn_meta")
+            )
+            if is_user_overridden:
+                sub_fn = getattr(le.get(fid), "_om_fast_scalar_fn", None)
+                if sub_fn is not None and int(getattr(sub_fn, "_om_fast_depth", 1)) <= 6:
+                    ns[fid] = sub_fn
+                else:
+                    valid = False
+                    return
+            elif fid in _FAST_MATH_FUNCS and len(n.args) == 1:
                 ns[fid] = _FAST_MATH_FUNCS[fid]
             elif fid in le and getattr(le[fid], "_om_fast_scalar_fn", None) is not None:
-                ns[fid] = le[fid]._om_fast_scalar_fn
+                sub_fn = le[fid]._om_fast_scalar_fn
+                if int(getattr(sub_fn, "_om_fast_depth", 1)) <= 6:
+                    ns[fid] = sub_fn
+                else:
+                    valid = False
+                    return
             else:
                 valid = False
                 return
@@ -2183,40 +2267,48 @@ def _try_compile_1d_range_loop(
         return None
 
     class _ShiftSub(ast.NodeTransformer):
-        def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
-            node = self.generic_visit(node)  # type: ignore[assignment]
-            if orig != 0:
-                node.slice = ast.BinOp(
-                    left=ast.Call(func=ast.Name(id="int", ctx=ast.Load()), args=[node.slice], keywords=[]),
-                    op=ast.Sub(),
-                    right=ast.Constant(value=orig),
-                )
-            else:
-                node.slice = ast.Call(func=ast.Name(id="int", ctx=ast.Load()), args=[node.slice], keywords=[])
+        def visit_Constant(self, node: ast.Constant) -> ast.AST:
+            if isinstance(node.value, int) and not isinstance(node.value, bool):
+                return ast.Constant(value=float(node.value))
             return node
+
+        def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+            val_node = self.visit(node.value)
+            slice_node = self.visit(node.slice)
+            return ast.Subscript(
+                value=val_node,
+                slice=ast.Call(
+                    func=ast.Name(id="__sidx__", ctx=ast.Load()),
+                    args=[slice_node, ast.Constant(value=orig)],
+                    keywords=[],
+                ),
+                ctx=node.ctx,
+            )
 
         def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
-            node = self.generic_visit(node)  # type: ignore[assignment]
             if isinstance(node.op, ast.Pow):
+                orig_right = node.right
+                left_t = self.visit(node.left)
                 if (
-                    isinstance(node.right, ast.Constant)
-                    and isinstance(node.right.value, (int, float))
-                    and not isinstance(node.right.value, bool)
-                    and abs(node.right.value) <= 64
+                    isinstance(orig_right, ast.Constant)
+                    and isinstance(orig_right.value, int)
+                    and not isinstance(orig_right.value, bool)
+                    and 0 <= orig_right.value <= 16
                 ):
-                    return node
+                    return ast.BinOp(left=left_t, op=ast.Pow(), right=ast.Constant(value=int(orig_right.value)))
+                right_t = self.visit(orig_right)
                 return ast.Call(
                     func=ast.Name(id="__spow__", ctx=ast.Load()),
-                    args=[node.left, node.right],
+                    args=[left_t, right_t],
                     keywords=[],
                 )
-            return node
+            return self.generic_visit(node)  # type: ignore[return-value]
 
     try:
-        ns["int"] = int
+        ns["__sidx__"] = _fast_1d_idx
         ns["__spow__"] = _safe_fast_pow
         rhs_shifted = _ShiftSub().visit(ast.parse(ast.unparse(rhs_tree.body), mode="eval"))
-        idx_fn = eval(compile(f"lambda {ivar}: int({ast.unparse(idx_tree.body)}) - {orig}", "<om_fast_idx>", "eval"), ns, {})
+        idx_fn = eval(compile(f"lambda {ivar}: __sidx__({ast.unparse(idx_tree.body)}, {orig})", "<om_fast_idx>", "eval"), ns, {})
         rhs_fn = eval(compile(f"lambda {ivar}, {arr_name}: {ast.unparse(rhs_shifted.body)}", "<om_fast_rhs>", "eval"), ns, {})
         return idx_fn, rhs_fn
     except Exception:
@@ -2589,6 +2681,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     except Exception:
                         pass
                     return res_q
+                if (
+                    isinstance(left, int)
+                    and isinstance(right, int)
+                    and not isinstance(left, bool)
+                    and not isinstance(right, bool)
+                    and right > 1024
+                    and abs(left) > 1
+                ):
+                    left = float(left)
+                    right = float(right)
                 return _snap_zero_imag(left ** right)
             raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
         if isinstance(node, ast.Compare):
@@ -4831,14 +4933,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 pre_rhs_i = preprocess_expression(rhs, defined_vars | {ivar})
                                 idx_tree = ast.parse(pre_idx, mode="eval")
                                 rhs_tree_i = ast.parse(pre_rhs_i, mode="eval")
-                                use_fast_rhs = not any(
-                                    k in pre_rhs_i
-                                    for k in (
-                                        "summation(", "mproduct(", "integrate(", "diff(",
-                                        "rnd(", "runif(", "rnorm(", "rbeta(", "rbinom(",
-                                        "rgamma(", "rpois(", "rchisq(", "rF(", "rgeom(",
-                                        "rlnorm(", "rlogis(", "rnbinom(", "rhyper(",
-                                    )
+                                use_fast_rhs = (
+                                    not any(k in pre_rhs_i for k in ("summation(", "mproduct(", "integrate(", "diff("))
+                                    and _RNG_CALL_RE.search(pre_rhs_i) is None
                                 )
                                 dv_i = defined_vars | {ivar, arr_name}
 
@@ -5006,7 +5103,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 tok_rng1 = _IN_ROOT_OR_LOOP.set(True)
                                 try:
                                     fast_pair = (
-                                        _try_compile_1d_range_loop(idx_tree, rhs_tree_i, ivar, arr_name, orig, le, arr_was_callable)
+                                        _try_compile_1d_range_loop(
+                                            idx_tree, rhs_tree_i, ivar, arr_name, orig, le, arr_was_callable, user_vars=defined_vars
+                                        )
                                         if (use_fast_rhs and len(rng) >= 64)
                                         else None
                                     )
@@ -5022,6 +5121,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                     raise RuntimeError("1D range assignment exceeded time budget")
                                                 iv_i = int(round(float(iv)))
                                                 pos = f_idx(iv_i)
+                                                if pos > _MAX_RANGE_ASSIGN_INDEX:
+                                                    raise MemoryError("1D range assignment index exceeds safety limit")
                                                 val_f = float(f_rhs(iv_i, f_live))
                                                 f_buf[pos] = val_f
                                                 if pos >= 0:
@@ -5033,7 +5134,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                             live_arr = f_live
                                             range_vals_list.extend(f_vals)
                                             fast_ok = True
-                                        except RuntimeError:
+                                        except (RuntimeError, MemoryError):
                                             raise
                                         except Exception:
                                             fast_ok = False
@@ -5043,6 +5144,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 raise RuntimeError("1D range assignment exceeded time budget")
                                             le[ivar] = int(round(float(iv)))
                                             pos = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(idx_tree, le, dv_i))))) - orig
+                                            if pos > _MAX_RANGE_ASSIGN_INDEX:
+                                                raise MemoryError("1D range assignment index exceeds safety limit")
                                             val_i = _eval_parsed_ast(rhs_tree_i, le, dv_i) if use_fast_rhs else _eval_ast_expr(pre_rhs_i, le, dv_i)
                                             if isinstance(val_i, pint.Quantity) and isinstance(val_i.magnitude, np.ndarray) and val_i.magnitude.size == 1:
                                                 val_i = get_ureg().Quantity(val_i.magnitude.item(), val_i.units)
@@ -5198,6 +5301,12 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                     )
                                     for ev_val in grid_buf.values()
                                 )
+                                if (
+                                    max_r > _MAX_RANGE_ASSIGN_INDEX
+                                    or max_c > _MAX_RANGE_ASSIGN_INDEX
+                                    or (max(1, max_r + 1) * max(1, max_c + 1)) > _MAX_MATRIX_ASSIGN_CELLS
+                                ):
+                                    raise MemoryError("2D range assignment matrix exceeds safety limit")
                                 live_mat = np.zeros((max(1, max_r + 1), max(1, max_c + 1)), dtype=complex if grid_has_complex else float)
                                 g_cast = complex if grid_has_complex else float
                                 for (er, ec), ev_val in grid_buf.items():
@@ -5456,25 +5565,27 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             except SyntaxError:
                                 compiled_tree = None
                                 is_calc = False
-                            is_pure_memo = not any(
-                                tok in pre_b
-                                for tok in (
-                                    "rnd(",
-                                    "runif(",
-                                    "rnorm(",
-                                    "rbeta(",
-                                    "rbinom(",
-                                    "rgamma(",
-                                    "rpois(",
-                                    "READ",
-                                    "WRITE",
-                                    "rfp_set_fluids",
+                            is_pure_memo = (
+                                not any(
+                                    tok in pre_b
+                                    for tok in (
+                                        "time(",
+                                        "Seed(",
+                                        "READ",
+                                        "WRITE",
+                                        "rfp_set_fluids",
+                                    )
                                 )
+                                and _RNG_CALL_RE.search(pre_b) is None
                             )
                             _memo: dict[tuple[Any, ...], Any] = {}
                             _work_env = dict(base_env)
                             _busy = False
-                            _fast_scalar_fn = _try_compile_scalar_fn(compiled_tree, pnames, base_env) if (is_pure_memo and not is_calc) else None
+                            _fast_scalar_fn = (
+                                _try_compile_scalar_fn(compiled_tree, pnames, base_env, user_vars=base_vars)
+                                if (is_pure_memo and not is_calc)
+                                else None
+                            )
 
                             def _user_fn(*call_args):
                                 nonlocal _busy
@@ -5484,7 +5595,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 if _fast_scalar_fn is not None and not vec_mode:
                                     if all(type(a) is float or type(a) is int for a in call_args):
                                         try:
-                                            fv = _fast_scalar_fn(*call_args)
+                                            fv = _fast_scalar_fn(*(float(a) for a in call_args))
                                             if isinstance(fv, float) and math.isfinite(fv):
                                                 return fv
                                         except (ZeroDivisionError, OverflowError, ValueError, TypeError):
