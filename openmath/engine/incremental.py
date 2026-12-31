@@ -66,43 +66,56 @@ def _sort_regions(regions: list[Region]) -> list[Region]:
 
 
 def _clone_region_isolated(r: Region) -> Region:
-    """Fast shallow clone of `Region` with isolated `result` copy (prevents cache poisoning under 15ms/1600 regions)."""
-    r_new = copy.copy(r)
-    res = r.result
+    """Ultra-fast isolated clone of `Region` + `EvalResult` (<3ms for 1600 regions, immune to result mutation)."""
+    r_new = object.__new__(Region)
+    rd = r.__dict__.copy()
+    res = rd.get("result")
     if res is not None:
-        res_new = copy.copy(res)
-        if isinstance(res_new.value, (list, dict)):
-            res_new.value = copy.deepcopy(res_new.value)
-        if isinstance(res_new.raw_value, (list, dict)):
-            res_new.raw_value = copy.deepcopy(res_new.raw_value)
-        r_new.result = res_new
+        res_new = object.__new__(EvalResult)
+        res_d = res.__dict__.copy()
+        v = res_d.get("value")
+        if isinstance(v, (list, dict)):
+            res_d["value"] = copy.deepcopy(v)
+        rv = res_d.get("raw_value")
+        if isinstance(rv, (list, dict)):
+            res_d["raw_value"] = copy.deepcopy(rv)
+        object.__setattr__(res_new, "__dict__", res_d)
+        object.__setattr__(res_new, "__pydantic_fields_set__", res.__pydantic_fields_set__)
+        object.__setattr__(res_new, "__pydantic_extra__", res.__pydantic_extra__)
+        object.__setattr__(res_new, "__pydantic_private__", res.__pydantic_private__)
+        rd["result"] = res_new
+    object.__setattr__(r_new, "__dict__", rd)
+    object.__setattr__(r_new, "__pydantic_fields_set__", r.__pydantic_fields_set__)
+    object.__setattr__(r_new, "__pydantic_extra__", r.__pydantic_extra__)
+    object.__setattr__(r_new, "__pydantic_private__", r.__pydantic_private__)
     return r_new
 
 
 def _region_signature(r: Region) -> tuple[Any, ...]:
-    expr = r.expression or ""
+    d = r.__dict__
+    expr = d["expression"] or ""
     return (
-        r.id,
-        r.kind,
-        r.page,
-        r.x,
-        r.y,
+        d["id"],
+        d["kind"],
+        d["page"],
+        d["x"],
+        d["y"],
         expr,
-        "" if expr else (r.latex or ""),
-        r.result_unit or "",
-        r.operator or "",
-        r.text or "",
-        r.alias or "",
-        r.alias_role or "",
-        r.comment or "",
-        r.text_style or "",
-        r.width,
-        r.height,
-        r.show_substitution,
-        r.area_title or "",
-        r.area_collapsed,
-        r.area_locked,
-        r.area_hide_on_export,
+        "" if expr else (d["latex"] or ""),
+        d["result_unit"] or "",
+        d["operator"] or "",
+        d["text"] or "",
+        d["alias"] or "",
+        d["alias_role"] or "",
+        d["comment"] or "",
+        d["text_style"] or "",
+        d["width"],
+        d["height"],
+        d["show_substitution"],
+        d["area_title"] or "",
+        d["area_collapsed"],
+        d["area_locked"],
+        d["area_hide_on_export"],
     )
 
 
