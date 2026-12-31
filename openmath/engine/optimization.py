@@ -211,10 +211,315 @@ def minimize_constrained(
         options={"ftol": 1e-10, "maxiter": 500},
     )
     x_opt = np.asarray(res.x, dtype=float)
+    if not np.all(np.isfinite(x_opt)):
+        raise RuntimeError(f"minimize_constrained failed to find a finite solution: {res.message}")
+    raw_f_star = _as_float(obj_adapter(x_opt))
+    if not math.isfinite(raw_f_star):
+        raise RuntimeError("minimize_constrained objective evaluated to a non-finite value at candidate optimum.")
+
+    # Strictly verify box bounds and all equality/inequality constraints (never return infeasible x_opt)
+    eps64 = 2.220446049250313e-16
+    for idx_b in range(n):
+        lo_b, hi_b = float(lb_arr[idx_b]), float(ub_arr[idx_b])
+        xv_b = float(x_opt[idx_b])
+        if math.isfinite(lo_b) and xv_b < lo_b - 1e-9 * max(1.0, abs(lo_b)):
+            raise RuntimeError(f"minimize_constrained bound violated: x[{idx_b}]={xv_b:g} < lb={lo_b:g}")
+        if math.isfinite(hi_b) and xv_b > hi_b + 1e-9 * max(1.0, abs(hi_b)):
+            raise RuntimeError(f"minimize_constrained bound violated: x[{idx_b}]={xv_b:g} > ub={hi_b:g}")
+
+    def _is_feasible_pt(x_cand: np.ndarray, *, strict_tol: float = 1e-7) -> bool:
+        if not np.all(np.isfinite(x_cand)):
+            return False
+        for k_b in range(n):
+            lo_k, hi_k = float(lb_arr[k_b]), float(ub_arr[k_b])
+            xk = float(x_cand[k_b])
+            if math.isfinite(lo_k) and xk < lo_k - 16.0 * eps64 * max(1.0, abs(lo_k)):
+                return False
+            if math.isfinite(hi_k) and xk > hi_k + 16.0 * eps64 * max(1.0, abs(hi_k)):
+                return False
+        for c_item in constraints:
+            c_vals = np.asarray(c_item["fun"](x_cand), dtype=float).ravel()
+            if not np.all(np.isfinite(c_vals)):
+                return False
+            if c_item["type"] == "eq":
+                if np.any(np.abs(c_vals) > strict_tol):
+                    return False
+            else:
+                if np.any(c_vals < -strict_tol):
+                    return False
+        return True
+
+    if not _is_feasible_pt(x_opt, strict_tol=1e-6):
+        raise RuntimeError(f"minimize_constrained constraints are infeasible ({res.message}).")
+
+    # Verify boundedness / absence of feasible descent ray
+    step_base = max(1.0, float(np.linalg.norm(x_opt)))
+    grad_est = np.zeros(n, dtype=float)
+    for j in range(n):
+        hj = 1e-6 * max(1.0, abs(float(x_opt[j])))
+        xp = x_opt.copy()
+        xm = x_opt.copy()
+        xp[j] += hj
+        xm[j] -= hj
+        try:
+            fp = _as_float(obj_adapter(xp))
+            fm = _as_float(obj_adapter(xm))
+            if math.isfinite(fp) and math.isfinite(fm):
+                grad_est[j] = (fp - fm) / (2.0 * hj)
+        except Exception:
+            pass
+    ray_dirs: list[np.ndarray] = []
+    gn = float(np.linalg.norm(grad_est))
+    if gn > 1e-12:
+        ray_dirs.append(-grad_est / gn)
+    for j in range(n):
+        ej = np.zeros(n, dtype=float)
+        ej[j] = 1.0
+        ray_dirs.append(ej)
+        ray_dirs.append(-ej)
+    f_tol = max(1e-7 * max(1.0, abs(raw_f_star)), 1e-12)
+    for d_v in ray_dirs:
+        for alpha in (1e-4, 1e-3, 1e-2):
+            x1 = x_opt + (alpha * step_base) * d_v
+            if not _is_feasible_pt(x1, strict_tol=1e-9):
+                continue
+            try:
+                f1 = _as_float(obj_adapter(x1))
+            except Exception:
+                continue
+            if math.isfinite(f1) and f1 < raw_f_star - f_tol:
+                x2 = x_opt + (2.0 * alpha * step_base) * d_v
+                if _is_feasible_pt(x2, strict_tol=1e-9):
+                    try:
+                        f2 = _as_float(obj_adapter(x2))
+                        if math.isfinite(f2) and f2 < f1:
+                            raise RuntimeError(
+                                f"minimize_constrained problem is unbounded or did not converge ({res.message})."
+                            )
+                    except RuntimeError:
+                        raise
+                    except Exception:
+                        pass
+                if not res.success:
+                    raise RuntimeError(f"minimize_constrained did not converge to a local minimum ({res.message}).")
+    if not res.success and float(np.linalg.norm(x_opt)) > 1e8 * max(1.0, float(np.linalg.norm(x0_clipped))):
+        raise RuntimeError(f"minimize_constrained diverged (unbounded problem): {res.message}")
+
     ureg = get_ureg()
     if was_scalar:
         return ureg.Quantity(float(x_opt[0]), unit) if unit is not None else float(x_opt[0])
     return ureg.Quantity(x_opt, unit) if unit is not None else x_opt
+
+
+def verify_unconstrained_local_minimum(
+    obj_fn: Callable[[np.ndarray], float],
+    x_star: np.ndarray,
+    x0: np.ndarray,
+    *,
+    converged: bool = True,
+    message: str = "",
+) -> None:
+    """Reject unbounded or non-converged unconstrained optimization (`Minimize(f, x)` / `Maximize(f, x)`)."""
+    x_arr = np.asarray(x_star, dtype=float).ravel()
+    x0_arr = np.asarray(x0, dtype=float).ravel()
+    if x_arr.size == 0 or not np.all(np.isfinite(x_arr)):
+        raise ValueError(f"Optimization failed to converge to a finite point ({message}).")
+    f_star = float(obj_fn(x_arr))
+    if not math.isfinite(f_star):
+        raise ValueError("Optimization objective diverged to a non-finite value.")
+
+    n = x_arr.size
+    grad = np.zeros(n, dtype=float)
+    for j in range(n):
+        hj = 1e-6 * max(1.0, abs(float(x_arr[j])))
+        xp = x_arr.copy()
+        xm = x_arr.copy()
+        xp[j] += hj
+        xm[j] -= hj
+        try:
+            fp = float(obj_fn(xp))
+            fm = float(obj_fn(xm))
+            if math.isfinite(fp) and math.isfinite(fm):
+                grad[j] = (fp - fm) / (2.0 * hj)
+        except Exception:
+            pass
+
+    dirs: list[np.ndarray] = []
+    gn = float(np.linalg.norm(grad))
+    if gn > 1e-12:
+        dirs.append(-grad / gn)
+    for j in range(n):
+        ej = np.zeros(n, dtype=float)
+        ej[j] = 1.0
+        dirs.append(ej)
+        dirs.append(-ej)
+
+    step_base = max(1.0, float(np.linalg.norm(x_arr)))
+    f_tol = max(1e-7 * max(1.0, abs(f_star)), 1e-12)
+    for d_v in dirs:
+        for alpha in (1e-4, 1e-3, 1e-2):
+            x1 = x_arr + (alpha * step_base) * d_v
+            if not np.all(np.isfinite(x1)):
+                continue
+            try:
+                f1 = float(obj_fn(x1))
+            except Exception:
+                continue
+            if math.isfinite(f1) and f1 < f_star - f_tol:
+                x2 = x_arr + (2.0 * alpha * step_base) * d_v
+                if np.all(np.isfinite(x2)):
+                    try:
+                        f2 = float(obj_fn(x2))
+                        if math.isfinite(f2) and f2 < f1:
+                            raise ValueError(
+                                f"Optimization problem is unbounded or did not converge to a local optimum ({message})."
+                            )
+                    except ValueError:
+                        raise
+                    except Exception:
+                        pass
+                if not converged:
+                    raise ValueError(f"Optimization did not converge to a local optimum ({message}).")
+
+    if not converged:
+        if gn > 1e-4 * max(1.0, abs(f_star)) or float(np.linalg.norm(x_arr)) > 1e8 * max(
+            1.0, float(np.linalg.norm(x0_arr))
+        ):
+            raise ValueError(f"Optimization failed to converge ({message}).")
+
+
+def verify_real_root_1d(
+    f_fn: Callable[[float], float],
+    r_sol: float,
+    *,
+    bracket: tuple[float, float] | None = None,
+) -> bool:
+    """Shift- and scale-invariant IEEE-754 verification that `r_sol` is an actual real root of `f_fn(x) = 0`.
+
+    Rejects:
+    - Scaled positive-definite functions (`1e-9 * (x^2 + 1) = 0`);
+    - Shifted positive-definite quadratics (`(x - 10^9)^2 + 1 = 0`, `(x - 10^8)^2 + 0.001 = 0`);
+    - Non-vanishing exponential/hyperbolic asymptotes (`exp(-200000 * (x - 1)) = 0`).
+    Accepts:
+    - Simple roots with genuine sign change or quadratic Newton step contraction;
+    - Exact and irrational even-multiplicity tangent roots (`x^2 = 0`, `(x - 10^9)^2 = 0`, `(x - sqrt(2))^2 = 0`).
+    """
+    eps = 2.220446049250313e-16
+    if not math.isfinite(r_sol):
+        return False
+    try:
+        y0 = float(f_fn(r_sol))
+    except Exception:
+        return False
+    if not math.isfinite(y0):
+        return False
+    if y0 == 0.0:
+        return True
+
+    a_b = -math.inf
+    b_b = math.inf
+    span_b = 0.0
+    if bracket is not None:
+        a_b, b_b = min(bracket[0], bracket[1]), max(bracket[0], bracket[1])
+        span_b = abs(b_b - a_b)
+        if r_sol < a_b - 1e-12 * max(1.0, span_b) or r_sol > b_b + 1e-12 * max(1.0, span_b):
+            return False
+
+    x_mag = max(abs(r_sol), 1.0)
+    h_s = max(1e-7 * x_mag, 64.0 * eps * x_mag)
+    try:
+        fp = float(f_fn(r_sol + h_s))
+        fm = float(f_fn(r_sol - h_s))
+        df = (fp - fm) / (2.0 * h_s)
+    except Exception:
+        df = 0.0
+
+    if math.isfinite(df) and abs(df) > 0.0:
+        dx = -y0 / df
+        if abs(dx) <= 1e-5 * x_mag:
+            for mult in (1.0, 2.0, 4.0):
+                xt = r_sol + mult * dx
+                if bracket is not None and (
+                    xt < a_b - 1e-5 * max(1.0, span_b) or xt > b_b + 1e-5 * max(1.0, span_b)
+                ):
+                    continue
+                try:
+                    ft = float(f_fn(xt))
+                    if math.isfinite(ft) and ft * y0 <= 0.0:
+                        return True
+                except Exception:
+                    continue
+            # Quadratic Newton step contraction check (rejects constant-step asymptotes like exp(-k*x))
+            x1 = r_sol + dx
+            if bracket is None or (a_b - 1e-5 * max(1.0, span_b) <= x1 <= b_b + 1e-5 * max(1.0, span_b)):
+                try:
+                    y1 = float(f_fn(x1))
+                    if math.isfinite(y1) and abs(y1) <= 0.05 * abs(y0):
+                        df1 = (float(f_fn(x1 + h_s)) - float(f_fn(x1 - h_s))) / (2.0 * h_s)
+                        if math.isfinite(df1) and abs(df1) > 0.0:
+                            dx2 = -y1 / df1
+                            if abs(dx2) <= 0.1 * abs(dx):
+                                y2 = float(f_fn(x1 + dx2))
+                                if math.isfinite(y2) and (y2 * y0 <= 0.0 or abs(y2) <= 0.05 * abs(y1)):
+                                    return True
+                except Exception:
+                    pass
+
+    # Even-multiplicity tangent root check at fine IEEE-754 ULP neighborhood around local vertex
+    if abs(r_sol) > 1e150:
+        return False
+    rad = 1e-4 * max(abs(r_sol), 1e-12)
+    lo_m = max(a_b, r_sol - rad) if bracket is not None else (r_sol - rad)
+    hi_m = min(b_b, r_sol + rad) if bracket is not None else (r_sol + rad)
+    x_min = r_sol
+    best_abs = abs(y0)
+    if hi_m > lo_m:
+        try:
+            opt_m = sp_opt.minimize_scalar(
+                lambda xv: abs(float(f_fn(xv))),
+                bounds=(lo_m, hi_m),
+                method="bounded",
+                options={"xatol": max(eps * abs(r_sol), 1e-15), "maxiter": 40},
+            )
+            xc = float(opt_m.x)
+            if math.isfinite(xc):
+                yc = float(f_fn(xc))
+                if math.isfinite(yc):
+                    if yc == 0.0 or yc * y0 <= 0.0:
+                        return True
+                    if abs(yc) < best_abs:
+                        x_min = xc
+                        best_abs = abs(yc)
+        except Exception:
+            pass
+
+    ulp_x = eps * max(abs(x_min), 1e-15)
+    for k_ulp in (-8.0, -4.0, -2.0, -1.0, 1.0, 2.0, 4.0, 8.0):
+        xu = x_min + k_ulp * ulp_x
+        if bracket is not None and (xu < a_b or xu > b_b):
+            continue
+        try:
+            yu = float(f_fn(xu))
+            if math.isfinite(yu):
+                if yu == 0.0 or yu * y0 <= 0.0:
+                    return True
+                if abs(yu) < best_abs:
+                    best_abs = abs(yu)
+        except Exception:
+            continue
+
+    h_fine = max(1024.0 * eps * abs(x_min), 1e-11)
+    try:
+        yp_f = float(f_fn(x_min + h_fine))
+        ym_f = float(f_fn(x_min - h_fine))
+        if not (math.isfinite(yp_f) and math.isfinite(ym_f)):
+            return False
+        if yp_f * y0 <= 0.0 or ym_f * y0 <= 0.0:
+            return True
+        curv_fine = max(abs(yp_f) - best_abs, abs(ym_f) - best_abs)
+        return bool(curv_fine > 0.0 and best_abs <= 1e-5 * curv_fine)
+    except Exception:
+        return False
 
 
 # ----------------------------------------------------------------------
@@ -301,16 +606,18 @@ def root_brent(
         return _as_float(fn(arg))
 
     fa, fb = _f(a_v), _f(b_v)
-    if abs(fa) <= xtol:
+    if fa == 0.0:
         r = a_v
-    elif abs(fb) <= xtol:
+    elif fb == 0.0:
         r = b_v
     else:
         if fa * fb > 0.0:
             raise ValueError(
                 f"root_brent requires opposite signs at bracket endpoints: f({a_v})={fa:.4g}, f({b_v})={fb:.4g}."
             )
-        r = float(sp_opt.brentq(_f, a_v, b_v, xtol=xtol, maxiter=200))
+        r = float(sp_opt.brentq(_f, a_v, b_v, xtol=min(xtol, 1e-12), rtol=1e-12, maxiter=200))
+    if not verify_real_root_1d(_f, r, bracket=(a_v, b_v)):
+        raise ValueError(f"root_brent found no real root in [{a_v:g}, {b_v:g}] (residual={abs(_f(r)):.3g}).")
     return ureg.Quantity(r, unit) if unit is not None else r
 
 
@@ -347,17 +654,40 @@ def find_all_roots(
         y0, y1 = float(vals[i]), float(vals[i + 1])
         if not (math.isfinite(y0) and math.isfinite(y1)):
             continue
-        if abs(y0) <= xtol:
+        if y0 == 0.0:
             raw_roots.append(x0)
             continue
-        if i == n_s - 1 and abs(y1) <= xtol:
+        if i == n_s - 1 and y1 == 0.0:
             raw_roots.append(x1)
             continue
         if y0 * y1 < 0.0:
             try:
-                r = float(sp_opt.brentq(_f, x0, x1, xtol=xtol, maxiter=200))
-                if abs(_f(r)) < 1e-4 * (1.0 + abs(y0) + abs(y1)):
+                r = float(sp_opt.brentq(_f, x0, x1, xtol=min(xtol, 1e-12), rtol=1e-12, maxiter=200))
+                if verify_real_root_1d(_f, r, bracket=(x0, x1)):
                     raw_roots.append(r)
+            except Exception:
+                pass
+        elif (
+            i > 0
+            and math.isfinite(vals[i - 1])
+            and vals[i - 1] * y0 > 0.0
+            and y0 * y1 > 0.0
+            and abs(y0) < abs(vals[i - 1])
+            and abs(y0) <= abs(y1)
+        ):
+            # Probe possible even-multiplicity tangent root (no sign change on either side)
+            try:
+                lo_t = float(grid[i - 1])
+                hi_t = x1
+                opt_t = sp_opt.minimize_scalar(
+                    lambda xv: abs(_f(xv)),
+                    bounds=(lo_t, hi_t),
+                    method="bounded",
+                    options={"xatol": 1e-12, "maxiter": 60},
+                )
+                rt = float(opt_t.x)
+                if verify_real_root_1d(_f, rt, bracket=(lo_t, hi_t)):
+                    raw_roots.append(rt)
             except Exception:
                 pass
 

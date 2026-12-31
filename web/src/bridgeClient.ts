@@ -5,6 +5,8 @@
  * Local Bridge API (`/api/bridge/*` and `/api/plugins`).
  */
 
+import { withAuthHeaders } from "./api";
+
 export const BRIDGE_PROTOCOL_VERSION = "1.0.0";
 
 export interface BridgeParameter {
@@ -49,13 +51,17 @@ export class OpenMathBridgeClient {
   }
 
   async getInfo(): Promise<BridgeInfoResponse> {
-    const res = await fetch(`${this.baseUrl}/api/bridge/info`);
+    const res = await fetch(`${this.baseUrl}/api/bridge/info`, {
+      headers: withAuthHeaders(),
+    });
     if (!res.ok) throw new Error(`Bridge info failed: HTTP ${res.status}`);
     return (await res.json()) as BridgeInfoResponse;
   }
 
   async listPlugins(): Promise<{ plugins: Array<Record<string, unknown>> }> {
-    const res = await fetch(`${this.baseUrl}/api/plugins`);
+    const res = await fetch(`${this.baseUrl}/api/plugins`, {
+      headers: withAuthHeaders(),
+    });
     if (!res.ok) throw new Error(`Plugins list failed: HTTP ${res.status}`);
     return (await res.json()) as { plugins: Array<Record<string, unknown>> };
   }
@@ -67,7 +73,7 @@ export class OpenMathBridgeClient {
   ): Promise<BridgeSyncResponse> {
     const res = await fetch(`${this.baseUrl}/api/bridge/sync`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         protocol_version: BRIDGE_PROTOCOL_VERSION,
         client_name: clientName,

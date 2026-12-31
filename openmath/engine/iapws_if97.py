@@ -1387,7 +1387,14 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
         if out in ("S", "SMASS"):
             return (dl["s"] + q * (dv["s"] - dl["s"])) * 1000.0
         if out in ("C", "CPMASS"):
-            return (dl["cp"] + q * (dv["cp"] - dl["cp"])) * 1000.0
+            if 0.0 < q < 1.0 or t_k >= T_CRIT - 1e-9 or p_mpa >= P_CRIT - 1e-9:
+                raise ValueError(
+                    f"IAPWS-IF97 single-phase Cp is undefined or divergent at (T={t_k} K, Q={q}) in two-phase/critical region."
+                )
+            cp_sat = dl["cp"] if q <= 0.0 else dv["cp"]
+            if not (math.isfinite(cp_sat) and cp_sat > 0.0):
+                raise ValueError(f"IAPWS-IF97 saturation Cp is undefined at T={t_k} K, Q={q}.")
+            return cp_sat * 1000.0
         if out in ("V", "VISCOSITY"):
             return dl["mu"] + q * (dv["mu"] - dl["mu"])
         if out in ("L", "CONDUCTIVITY"):
@@ -1406,7 +1413,14 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
         if out in ("S", "SMASS"):
             return (dl["s"] + q * (dv["s"] - dl["s"])) * 1000.0
         if out in ("C", "CPMASS"):
-            return (dl["cp"] + q * (dv["cp"] - dl["cp"])) * 1000.0
+            if 0.0 < q < 1.0 or p_mpa >= P_CRIT - 1e-9 or dl["T"] >= T_CRIT - 1e-9:
+                raise ValueError(
+                    f"IAPWS-IF97 single-phase Cp is undefined or divergent at (P={p_mpa} MPa, Q={q}) in two-phase/critical region."
+                )
+            cp_sat = dl["cp"] if q <= 0.0 else dv["cp"]
+            if not (math.isfinite(cp_sat) and cp_sat > 0.0):
+                raise ValueError(f"IAPWS-IF97 saturation Cp is undefined at P={p_mpa} MPa, Q={q}.")
+            return cp_sat * 1000.0
         if out in ("V", "VISCOSITY"):
             return dl["mu"] + q * (dv["mu"] - dl["mu"])
         if out in ("L", "CONDUCTIVITY"):

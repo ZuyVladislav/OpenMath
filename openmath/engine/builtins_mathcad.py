@@ -48,7 +48,11 @@ from openmath.engine.linalg_advanced import make_linalg_advanced_builtins
 from openmath.engine.mathcad_interp import make_interp_builtins
 from openmath.engine.numerical_pro import make_numerical_pro_builtins
 from openmath.engine.ode_signals_pro import make_ode_signals_pro_builtins
-from openmath.engine.optimization import make_optimization_builtins
+from openmath.engine.optimization import (
+    make_optimization_builtins,
+    verify_real_root_1d,
+    verify_unconstrained_local_minimum,
+)
 from openmath.engine.pde_1d_solvers import make_pde_1d_solvers_builtins
 from openmath.engine.pdesolve import (
     pdesolve_fn,
@@ -191,62 +195,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         *,
         bracket: tuple[float, float] | None = None,
     ) -> bool:
-        """Scale-invariant verification that `r_sol` is an actual real root of `f_fn(x) = 0`.
-
-        Rejects positive-definite / non-zero-minimum functions such as `1e-9 * (x^2 + 1)` where
-        any fixed absolute tolerance (`1e-7`) would falsely accept a non-root minimum.
-        """
-        if not math.isfinite(r_sol):
-            return False
-        try:
-            y0 = float(f_fn(r_sol))
-        except Exception:
-            return False
-        if not math.isfinite(y0):
-            return False
-        if y0 == 0.0:
-            return True
-        if bracket is not None:
-            a_b, b_b = min(bracket[0], bracket[1]), max(bracket[0], bracket[1])
-            span_b = abs(b_b - a_b)
-            if r_sol < a_b - 1e-12 * max(1.0, span_b) or r_sol > b_b + 1e-12 * max(1.0, span_b):
-                return False
-            x_sc = max(abs(r_sol), span_b) if (r_sol != 0.0 or span_b > 0.0) else 1.0
-        else:
-            x_sc = abs(r_sol) if r_sol != 0.0 else 1.0
-
-        h_s = 1e-6 * x_sc
-        try:
-            fp = float(f_fn(r_sol + h_s))
-            fm = float(f_fn(r_sol - h_s))
-            df = (fp - fm) / (2.0 * h_s)
-        except Exception:
-            df = 0.0
-
-        if math.isfinite(df) and abs(df) > 0.0:
-            dx = -y0 / df
-            if abs(dx) <= 1e-5 * x_sc:
-                for mult in (1.0, 2.0, 4.0):
-                    try:
-                        ft = float(f_fn(r_sol + mult * dx))
-                        if math.isfinite(ft) and (ft * y0 <= 0.0 or abs(ft) <= 0.1 * abs(y0)):
-                            return True
-                    except Exception:
-                        continue
-
-        # Tangent / even-multiplicity root check (e.g. c*(x - x0)^2 = 0):
-        # residual must vanish rapidly relative to local quadratic curvature across shrinking steps.
-        for rel_h in (1e-4, 1e-6):
-            h_t = rel_h * x_sc
-            try:
-                fp_t = float(f_fn(r_sol + h_t))
-                fm_t = float(f_fn(r_sol - h_t))
-                curv = max(abs(fp_t - y0), abs(fm_t - y0))
-                if not (math.isfinite(curv) and curv > 0.0 and abs(y0) <= 1e-6 * curv):
-                    return False
-            except Exception:
-                return False
-        return True
+        return verify_real_root_1d(f_fn, r_sol, bracket=bracket)
 
     def _origin_idx(raw_k: Any, upper: int | None = None) -> int:
         fv = float(_strip_dimless(raw_k))
@@ -2113,7 +2062,16 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
                 res_m = sp_opt.minimize(_obj_mat, x0_vec, method="L-BFGS-B", options={"maxiter": 500})
                 if not res_m.success or not np.all(np.isfinite(res_m.x)):
-                    res_m = sp_opt.minimize(_obj_mat, x0_vec, method="Nelder-Mead", options={"maxiter": 2000})
+                    res_nm = sp_opt.minimize(_obj_mat, x0_vec, method="Nelder-Mead", options={"maxiter": 2000})
+                    if np.all(np.isfinite(res_nm.x)) and (not np.all(np.isfinite(res_m.x)) or res_nm.fun < res_m.fun):
+                        res_m = res_nm
+                verify_unconstrained_local_minimum(
+                    _obj_mat,
+                    np.asarray(res_m.x, dtype=float),
+                    x0_vec,
+                    converged=bool(res_m.success),
+                    message=str(res_m.message),
+                )
                 out_m = np.asarray(res_m.x, dtype=float).reshape(shape0)
                 return ureg.Quantity(out_m, g0_u) if g0_u is not None else out_m
         g_units = [_unit_of(g) for g in guesses]
@@ -2157,7 +2115,18 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
         res = sp_opt.minimize(_obj, x0, method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-8, "maxiter": 2000})
         if not res.success or not np.all(np.isfinite(res.x)):
-            res = sp_opt.minimize(_obj, x0, method="BFGS")
+            res_bfgs = sp_opt.minimize(_obj, x0, method="BFGS")
+            if np.all(np.isfinite(res_bfgs.x)) and (
+                not np.all(np.isfinite(res.x)) or res_bfgs.success or res_bfgs.fun < res.fun
+            ):
+                res = res_bfgs
+        verify_unconstrained_local_minimum(
+            _obj,
+            np.asarray(res.x, dtype=float),
+            x0,
+            converged=bool(res.success),
+            message=str(res.message),
+        )
         xs_opt = np.asarray(res.x, dtype=float).ravel()
         xs = np.concatenate([xs_opt, x0_all[eff_n:]]) if eff_n < len(guesses) else xs_opt
         if len(guesses) == 1:

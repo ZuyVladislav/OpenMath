@@ -24,7 +24,11 @@ import unicodedata
 from collections import ChainMap, deque
 from typing import Any
 
+import pint
+
 from openmath.engine.evaluator import (
+    _RNG_CALL_RE,
+    _build_substitution_latex,
     _eval_ast_expr,
     _eval_parsed_ast,
     _format_value,
@@ -34,6 +38,7 @@ from openmath.engine.evaluator import (
 )
 from openmath.engine.latex_parser import expr_to_latex, latex_to_expr
 from openmath.models import EvalResult, Region, Worksheet
+from openmath.units import simplify_quantity
 
 _IDENT_RE = re.compile(r"[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*")
 _DEF_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*:=\s*(.+)$", re.S)
@@ -166,7 +171,15 @@ def _analyze_math_region(r: Region) -> tuple[set[str], set[str], bool]:
         raw = latex_to_expr(r.latex).strip()
     if not raw:
         return set(), set(), True
-    if "->" in raw or r.operator == "symbolic" or ".." in raw or "…" in raw:
+    if (
+        "->" in raw
+        or r.operator == "symbolic"
+        or ".." in raw
+        or "…" in raw
+        or "mrange(" in raw
+        or "Seed(" in raw
+        or _RNG_CALL_RE.search(raw) is not None
+    ):
         refs = {_norm_id(m) for m in _IDENT_RE.findall(raw)}
         return set(), refs, False
 
@@ -315,8 +328,18 @@ class IncrementalEvaluator:
                     if len(self._ast_cache) < 4096:
                         self._ast_cache[cache_key] = tree
                 val = _eval_parsed_ast(tree, env, defined_vars)
+                fmt_target_unit = region.result_unit
+                if isinstance(val, pint.Quantity) and region.result_unit:
+                    val = simplify_quantity(val, region.result_unit)
+                    if region.result_unit.strip() == "g" and val.dimensionless:
+                        fmt_target_unit = ""
                 jval, disp, u_short, res_tex = _format_value(
-                    val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                    val, fmt_target_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
+                )
+                sub_tex = (
+                    _build_substitution_latex(rhs, env, defined_vars - {lhs_name}, precision)
+                    if region.show_substitution
+                    else ""
                 )
                 region.result = EvalResult(
                     ok=True,
@@ -324,6 +347,7 @@ class IncrementalEvaluator:
                     display_value=disp,
                     unit=u_short,
                     latex=res_tex,
+                    substitution_latex=sub_tex if want_eval or sub_tex else "",
                 )
                 return {lhs_name: val}, {}
             else:
@@ -339,12 +363,18 @@ class IncrementalEvaluator:
                 jval, disp, u_short, res_tex = _format_value(
                     val, region.result_unit, precision, env, si_base_default=si_base_default, unit_system=unit_system
                 )
+                sub_tex = (
+                    _build_substitution_latex(eval_s, env, defined_vars, precision)
+                    if region.show_substitution
+                    else ""
+                )
                 region.result = EvalResult(
                     ok=True,
                     value=jval,
                     display_value=disp,
                     unit=u_short,
                     latex=res_tex,
+                    substitution_latex=sub_tex,
                 )
                 return {}, {}
         except Exception as exc:

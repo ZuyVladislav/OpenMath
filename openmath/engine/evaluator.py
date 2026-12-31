@@ -32,6 +32,7 @@ from scipy import interpolate as sp_interp
 from openmath.engine.builtins_mathcad import make_mathcad_builtins
 from openmath.engine.latex_parser import expr_to_latex, identifier_to_latex, latex_to_expr
 from openmath.engine.plotting import evaluate_plot_region
+from openmath.engine.optimization import verify_real_root_1d
 from openmath.engine.program import (
     ProgramLimitError,
     SecurityError,
@@ -1789,48 +1790,7 @@ def _eval_calculus_calls(
                     return float(yv)
 
                 def _verify_root_ev(f_cb, r_cand: float, brk: tuple[float, float] | None = None) -> bool:
-                    if not math.isfinite(r_cand):
-                        return False
-                    try:
-                        y_c = float(f_cb(r_cand))
-                    except Exception:
-                        return False
-                    if not math.isfinite(y_c):
-                        return False
-                    if y_c == 0.0:
-                        return True
-                    if brk is not None:
-                        a_b, b_b = min(brk[0], brk[1]), max(brk[0], brk[1])
-                        span_b = abs(b_b - a_b)
-                        if r_cand < a_b - 1e-12 * max(1.0, span_b) or r_cand > b_b + 1e-12 * max(1.0, span_b):
-                            return False
-                        x_sc = max(abs(r_cand), span_b) if (r_cand != 0.0 or span_b > 0.0) else 1.0
-                    else:
-                        x_sc = abs(r_cand) if r_cand != 0.0 else 1.0
-                    h_s = 1e-6 * x_sc
-                    try:
-                        df_c = (float(f_cb(r_cand + h_s)) - float(f_cb(r_cand - h_s))) / (2.0 * h_s)
-                    except Exception:
-                        df_c = 0.0
-                    if math.isfinite(df_c) and abs(df_c) > 0.0:
-                        dx_c = -y_c / df_c
-                        if abs(dx_c) <= 1e-5 * x_sc:
-                            for mult in (1.0, 2.0, 4.0):
-                                try:
-                                    ft_c = float(f_cb(r_cand + mult * dx_c))
-                                    if math.isfinite(ft_c) and (ft_c * y_c <= 0.0 or abs(ft_c) <= 0.1 * abs(y_c)):
-                                        return True
-                                except Exception:
-                                    continue
-                    for rel_h in (1e-4, 1e-6):
-                        h_t = rel_h * x_sc
-                        try:
-                            curv = max(abs(float(f_cb(r_cand + h_t)) - y_c), abs(float(f_cb(r_cand - h_t)) - y_c))
-                            if not (math.isfinite(curv) and curv > 0.0 and abs(y_c) <= 1e-6 * curv):
-                                return False
-                        except Exception:
-                            return False
-                    return True
+                    return verify_real_root_1d(lambda xv: float(f_cb(xv)), r_cand, bracket=brk)
 
                 tok_rl = _IN_ROOT_OR_LOOP.set(True)
                 try:
@@ -1884,41 +1844,9 @@ def _eval_calculus_calls(
                     yv_c = _eval_raw_root2(r_cand)
                 except Exception:
                     return False
-                if isinstance(yv_c, complex):
-                    if abs(yv_c.imag) > 1e-6 * max(1.0, abs(yv_c.real)):
-                        return False
-                    y_c = float(yv_c.real)
-                else:
-                    y_c = float(yv_c)
-                if not math.isfinite(y_c):
+                if isinstance(yv_c, complex) and abs(yv_c.imag) > 1e-6 * max(1.0, abs(yv_c.real)):
                     return False
-                if y_c == 0.0:
-                    return True
-                x_sc = abs(r_cand) if r_cand != 0.0 else 1.0
-                h_s = 1e-6 * x_sc
-                try:
-                    df_c = (_f_root2(r_cand + h_s) - _f_root2(r_cand - h_s)) / (2.0 * h_s)
-                except Exception:
-                    df_c = 0.0
-                if math.isfinite(df_c) and abs(df_c) > 0.0:
-                    dx_c = -y_c / df_c
-                    if abs(dx_c) <= 1e-5 * x_sc:
-                        for mult in (1.0, 2.0, 4.0):
-                            try:
-                                ft_c = _f_root2(r_cand + mult * dx_c)
-                                if math.isfinite(ft_c) and (ft_c * y_c <= 0.0 or abs(ft_c) <= 0.1 * abs(y_c)):
-                                    return True
-                            except Exception:
-                                continue
-                for rel_h in (1e-4, 1e-6):
-                    h_t = rel_h * x_sc
-                    try:
-                        curv = max(abs(_f_root2(r_cand + h_t) - y_c), abs(_f_root2(r_cand - h_t) - y_c))
-                        if not (math.isfinite(curv) and curv > 0.0 and abs(y_c) <= 1e-6 * curv):
-                            return False
-                    except Exception:
-                        return False
-                return True
+                return verify_real_root_1d(lambda xv: float(_f_root2(xv)), r_cand)
 
             tok_rl2 = _IN_ROOT_OR_LOOP.set(True)
             try:
@@ -3232,7 +3160,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 cur_org = int(env.get("ORIGIN", 0))
                 raw_idx = args[0].magnitude if isinstance(args[0], pint.Quantity) else args[0]
                 if isinstance(raw_idx, (int, float, np.number)) and not isinstance(raw_idx, bool):
-                    i_pos = int(round(float(raw_idx))) - cur_org
+                    i_pos = _check_mathcad_index(raw_idx, cur_org)
                     raw_arr = fn.magnitude if isinstance(fn, pint.Quantity) else fn
                     u_arr = fn.units if isinstance(fn, pint.Quantity) else None
                     if raw_arr.ndim == 2 and raw_arr.shape[1] == 1:
@@ -5712,7 +5640,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                 continue
                             else:
-                                pos_idx = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(idx_expr, defined_vars), env, defined_vars)))))
+                                raw_pos_idx = _strip_if_dimensionless(
+                                    _eval_ast_expr(preprocess_expression(idx_expr, defined_vars), env, defined_vars)
+                                )
+                                _check_mathcad_index(raw_pos_idx, orig)
+                                pos_idx = int(round(float(raw_pos_idx)))
                                 val_i = _eval_ast_expr(preprocess_expression(rhs, defined_vars), env, defined_vars)
                                 out_arr = _om_prog_setitem(env.get(arr_name), pos_idx, val_i, orig)
                                 env[arr_name] = out_arr
@@ -5775,7 +5707,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 for v1 in r1:
                                     if iv1:
                                         le_tmp[iv1] = int(round(float(v1)))
-                                    p1 = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(t_ie1, le_tmp, dv_2))))) - orig
+                                    p1 = _check_mathcad_index(
+                                        _strip_if_dimensionless(_eval_parsed_ast(t_ie1, le_tmp, dv_2)), orig
+                                    )
                                     coords_r.append((v1, p1))
                                     if p1 > max_r:
                                         max_r = p1
@@ -5783,7 +5717,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 for v2 in r2:
                                     if iv2:
                                         le_tmp[iv2] = int(round(float(v2)))
-                                    p2 = int(round(float(_strip_if_dimensionless(_eval_parsed_ast(t_ie2, le_tmp, dv_2))))) - orig
+                                    p2 = _check_mathcad_index(
+                                        _strip_if_dimensionless(_eval_parsed_ast(t_ie2, le_tmp, dv_2)), orig
+                                    )
                                     coords_c.append((v2, p2))
                                     if p2 > max_c:
                                         max_c = p2
@@ -5991,8 +5927,16 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 continue
                             else:
                                 # Scalar 2D element assignment (e.g. `D[0, 0] := val`, `D[1, 2] := val`)
-                                p1_idx = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(ie1, defined_vars), env, defined_vars)))))
-                                p2_idx = int(round(float(_strip_if_dimensionless(_eval_ast_expr(preprocess_expression(ie2, defined_vars), env, defined_vars)))))
+                                raw_p1 = _strip_if_dimensionless(
+                                    _eval_ast_expr(preprocess_expression(ie1, defined_vars), env, defined_vars)
+                                )
+                                raw_p2 = _strip_if_dimensionless(
+                                    _eval_ast_expr(preprocess_expression(ie2, defined_vars), env, defined_vars)
+                                )
+                                _check_mathcad_index(raw_p1, orig)
+                                _check_mathcad_index(raw_p2, orig)
+                                p1_idx = int(round(float(raw_p1)))
+                                p2_idx = int(round(float(raw_p2)))
                                 val_ij = _eval_ast_expr(preprocess_expression(rhs, defined_vars), env, defined_vars)
                                 out_mat = _om_prog_setitem(env.get(arr_name), (p1_idx, p2_idx), val_ij, orig)
                                 env[arr_name] = out_mat

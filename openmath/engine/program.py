@@ -292,6 +292,23 @@ def _strip_dimless_int(val: Any) -> int:
     return int(round(float(val)))
 
 
+def _check_prog_index(val: Any, origin: int = 0) -> int:
+    """Validate an integer Mathcad array index in program blocks and shift by ORIGIN."""
+    raw = val
+    if isinstance(raw, pint.Quantity):
+        if not raw.dimensionless:
+            raise IndexError(f"Array index cannot have physical units ({raw.units}).")
+        raw = raw.to(get_ureg().dimensionless).magnitude
+    fv = float(raw)
+    if not math.isfinite(fv) or abs(fv - round(fv)) > 1e-9:
+        raise IndexError(f"Array index {fv:g} must be an integer (ORIGIN={origin}).")
+    k_val = int(round(fv))
+    pos = k_val - origin
+    if pos < 0:
+        raise IndexError(f"Array index {k_val} is below ORIGIN ({origin}).")
+    return pos
+
+
 _OWNED_ARRS: contextvars.ContextVar[dict[int, weakref.ReferenceType[np.ndarray]] | None] = contextvars.ContextVar(
     "_OWNED_ARRS", default=None
 )
@@ -388,10 +405,8 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         val = el0.item() if isinstance(el0, np.generic) else el0
 
     if isinstance(idx, tuple) and len(idx) == 2:
-        r = _strip_dimless_int(idx[0]) - origin
-        c = _strip_dimless_int(idx[1]) - origin
-        if r < 0 or c < 0:
-            raise IndexError(f"Negative index after ORIGIN={origin}: ({r}, {c})")
+        r = _check_prog_index(idx[0], origin)
+        c = _check_prog_index(idx[1], origin)
         if r > _MAX_PROG_ARRAY_INDEX or c > _MAX_PROG_ARRAY_INDEX or (r + 1) * (c + 1) > _MAX_PROG_MATRIX_CELLS:
             raise MemoryError(f"2D program matrix index ({r}, {c}) exceeds safety limit")
         if isinstance(val, (np.ndarray, list, dict)) or (
@@ -472,9 +487,7 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         return ureg.Quantity(mat, u_out) if u_out is not None else mat
 
     # 1D vector assignment
-    i = _strip_dimless_int(idx) - origin
-    if i < 0:
-        raise IndexError(f"Negative index after ORIGIN={origin}: {i}")
+    i = _check_prog_index(idx, origin)
     if i > _MAX_PROG_ARRAY_INDEX:
         raise MemoryError(f"1D program array index {i} exceeds safety limit")
     arr_u = arr.units if isinstance(arr, pint.Quantity) else None
@@ -573,11 +586,7 @@ def _om_prog_getitem(arr: Any, idx: Any, origin: int = 0) -> Any:
     ureg = get_ureg()
 
     def _chk_idx(raw_k: Any) -> int:
-        k_val = _strip_dimless_int(raw_k)
-        pos = k_val - origin
-        if pos < 0:
-            raise IndexError(f"Array index {k_val} is below ORIGIN ({origin}).")
-        return pos
+        return _check_prog_index(raw_k, origin)
 
     if isinstance(idx, tuple):
         norm_idx = tuple(_chk_idx(k) for k in idx)
@@ -1249,9 +1258,7 @@ def _om_prog_cmp(op_code: str, left: Any, right: Any) -> bool:
 
 def _om_prog_setcol(arr: Any, col_idx: Any, val: Any, origin: int = 0) -> Any:
     """Assign a column vector `val` into column `col_idx` of 2D matrix `arr` (auto-growing)."""
-    c = int(round(float(col_idx.magnitude if isinstance(col_idx, pint.Quantity) else col_idx))) - origin
-    if c < 0:
-        raise IndexError(f"Negative column index {c}")
+    c = _check_prog_index(col_idx, origin)
     col_u = val.units if isinstance(val, pint.Quantity) else None
     col_raw = np.asarray(val.magnitude if isinstance(val, pint.Quantity) else val).ravel()
     n_rows = int(col_raw.shape[0])
@@ -1277,9 +1284,7 @@ def _om_prog_setcol(arr: Any, col_idx: Any, val: Any, origin: int = 0) -> Any:
 
 def _om_prog_setrow(arr: Any, row_idx: Any, val: Any, origin: int = 0) -> Any:
     """Assign a row vector `val` into row `row_idx` of 2D matrix `arr` (auto-growing)."""
-    r = int(round(float(row_idx.magnitude if isinstance(row_idx, pint.Quantity) else row_idx))) - origin
-    if r < 0:
-        raise IndexError(f"Negative row index {r}")
+    r = _check_prog_index(row_idx, origin)
     row_u = val.units if isinstance(val, pint.Quantity) else None
     row_raw = np.asarray(val.magnitude if isinstance(val, pint.Quantity) else val).ravel()
     n_cols = int(row_raw.shape[0])
@@ -1878,6 +1883,37 @@ class _PythonProgramGuard(ast.NodeTransformer):
         return node
 
 
+def _replace_caret_outside_strings(line: str) -> str:
+    """Replace Mathcad exponentiation `^` with Python `**` outside quoted string literals."""
+    if "^" not in line:
+        return line
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch in ('"', "'"):
+            q = ch
+            j = i + 1
+            while j < n:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == q:
+                    j += 1
+                    break
+                j += 1
+            out.append(line[i:j])
+            i = j
+            continue
+        if ch == "^":
+            out.append("**")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _transpile_mathcad_program(
     code: str,
     func_name: str = "__openmath_prog__",
@@ -1895,7 +1931,7 @@ def _transpile_mathcad_program(
         return "\n".join(out_lines) + "\n"
 
     for raw in raw_lines:
-        stripped = raw.strip()
+        stripped = _replace_caret_outside_strings(raw.strip())
         if not stripped or stripped.startswith("#") or stripped.startswith("//"):
             continue
         indent = len(raw) - len(raw.lstrip(" \t"))

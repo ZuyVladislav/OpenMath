@@ -22,6 +22,7 @@ from scipy import optimize as sp_opt
 from openmath.batch import load_template
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.models import Region, Worksheet
+from openmath.units import get_ureg, parse_unit
 
 _LHS_RE = re.compile(r"^\s*([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*)\s*:=\s*(.+)$")
 _NUM_UNIT_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*?)\s*$")
@@ -135,21 +136,27 @@ def _collect_evaluated_values(ws_eval: Worksheet) -> tuple[dict[str, float], dic
     return vals, units
 
 
-def _resolve_term(term: str, vals: dict[str, float]) -> float:
+def _resolve_term(term: str, vals: dict[str, float], units: dict[str, str] | None = None) -> tuple[float, str]:
     t = term.strip()
     try:
-        return float(t)
+        return float(t), ""
     except ValueError:
         pass
     if t in vals:
-        return vals[t]
+        return vals[t], (units.get(t, "") if units else "")
+    nm = _NUM_UNIT_RE.match(t)
+    if nm and nm.group(2).strip():
+        return float(nm.group(1)), nm.group(2).strip()
     raise ValueError(f"Constraint term '{t}' not found among evaluated worksheet variables.")
 
 
 def _evaluate_constraints(
     constraint_specs: Sequence[OptimizeConstraintSpec],
     vals: dict[str, float],
+    units: dict[str, str] | None = None,
 ) -> list[OptimizeConstraintResult]:
+    eps = 2.220446049250313e-16
+    ureg = get_ureg()
     out: list[OptimizeConstraintResult] = []
     for cs in constraint_specs:
         m = _CONSTRAINT_RE.match(cs.expr)
@@ -157,19 +164,23 @@ def _evaluate_constraints(
             raise ValueError(f"Invalid constraint syntax '{cs.expr}'. Expected e.g. 'util_M <= 0.95'.")
         lhs_s, op, rhs_s = m.group(1), m.group(2), m.group(3)
         try:
-            lhs_v = _resolve_term(lhs_s, vals)
-            rhs_v = _resolve_term(rhs_s, vals)
-        except ValueError:
+            lhs_v, lhs_u = _resolve_term(lhs_s, vals, units)
+            rhs_v, rhs_u = _resolve_term(rhs_s, vals, units)
+            if lhs_u and rhs_u and lhs_u != rhs_u:
+                q_l = ureg.Quantity(lhs_v, parse_unit(lhs_u))
+                lhs_v = float(q_l.to(parse_unit(rhs_u)).magnitude)
+        except Exception:
             out.append(OptimizeConstraintResult(expr=cs.expr, satisfied=False))
             continue
 
+        tol = 4.0 * eps * max(abs(lhs_v), abs(rhs_v))
         # Convention: margin >= 0 means constraint is satisfied
         if op in ("<=", "≤", "<"):
             margin = rhs_v - lhs_v
-            sat = (lhs_v <= rhs_v + 1e-7) if op in ("<=", "≤") else (lhs_v < rhs_v)
+            sat = (lhs_v <= rhs_v + tol) if op in ("<=", "≤") else (lhs_v < rhs_v)
         else:
             margin = lhs_v - rhs_v
-            sat = (lhs_v >= rhs_v - 1e-7) if op in (">=", "≥") else (lhs_v > rhs_v)
+            sat = (lhs_v >= rhs_v - tol) if op in (">=", "≥") else (lhs_v > rhs_v)
 
         out.append(
             OptimizeConstraintResult(
@@ -206,8 +217,8 @@ def optimize_worksheet(
     x0_list: list[float] = []
 
     for vs in variables:
-        if vs.low >= vs.high:
-            raise ValueError(f"Variable '{vs.name}' requires low < high (got {vs.low} >= {vs.high}).")
+        if not (math.isfinite(vs.low) and math.isfinite(vs.high)) or vs.low >= vs.high:
+            raise ValueError(f"Variable '{vs.name}' requires finite bounds low < high (got {vs.low} >= {vs.high}).")
         idx = _find_var_region_index(ws_base, vs.name)
         init_val, detected_unit = _extract_var_initial_and_unit(ws_base.regions[idx])
         eff_unit = vs.unit.strip() if vs.unit.strip() else detected_unit
@@ -254,14 +265,14 @@ def optimize_worksheet(
             return cached
 
         eval_count += 1
-        _, vals, _ = _apply_and_eval(x_clamped)
+        _, vals, cur_units = _apply_and_eval(x_clamped)
         if objective not in vals:
             res_err = (1e18, [OptimizeConstraintResult(expr=c.expr, satisfied=False) for c in constraints])
             eval_cache[cache_key] = res_err
             return res_err
 
         raw_obj = float(vals[objective])
-        c_res = _evaluate_constraints(constraints, vals)
+        c_res = _evaluate_constraints(constraints, vals, cur_units)
         feas = all(c.satisfied for c in c_res)
         signed_obj = sign * raw_obj
 
@@ -351,7 +362,7 @@ def optimize_worksheet(
     best_x = best_feasible[1] if best_feasible is not None else (best_any[1] if best_any is not None else x0_list)
     final_ws, final_vals, final_units = _apply_and_eval(best_x)
     final_obj = final_vals.get(objective)
-    final_cons_raw = _evaluate_constraints(constraints, final_vals)
+    final_cons_raw = _evaluate_constraints(constraints, final_vals, final_units)
     final_cons = [
         OptimizeConstraintResult(
             expr=c.expr,

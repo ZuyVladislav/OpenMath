@@ -58,11 +58,13 @@ _VERDICT_NAMES = (
     "итог",
 )
 
-# Partial / caveat / zero-margin qualifiers that ALWAYS disqualify a positive-looking verdict
+# Partial / caveat / zero-margin / doubtful qualifiers that ALWAYS disqualify a positive-looking verdict
 _QUALIFIED_FAIL_RE = re.compile(
     r"(?<!\w)("
     r"частичн\w*|неполн\w*|не\s+в\s+полной\s+мере|лишь\s+частичн\w*|"
-    r"partially|partial|incomplete|"
+    r"вряд\s+ли|едва\s+ли|сомнительн\w*|условн\w*|под\s+вопросом|"
+    r"требует\w*\s+(?:проверк\w*|уточнени\w*|перерасчет\w*|доработк\w*|усилени\w*)|"
+    r"partially|partial|incomplete|unlikely|doubtful|questionable|conditionally|"
     r"запас\w*\s+(?:отсутств\w*|нет|равен\s+0|нулев\w*)|"
     r"(?:отсутств\w*|нет|без)\s+запас\w*|"
     r"no\s+(?:safety\s+)?margin|zero\s+margin|without\s+margin"
@@ -236,6 +238,10 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
     # 3. Priority FAIL detection (negated positive phrases, failure terms, exact "нет"/"no")
     if low_clean in _EXACT_FAIL_WORDS or _FAIL_VERDICT_RE.search(low_for_fail):
         return "FAIL"
+
+    # Interrogative strings (e.g. "Прочность обеспечена?", "OK?") are questions, never affirmative PASS verdicts
+    if "?" in raw:
+        return None
 
     # 4. Safe negated-failure phrase with no remaining FAIL terms -> PASS
     if safe_neg_matched and not _ANY_NEGATION_WORD_RE.search(low_for_fail):
