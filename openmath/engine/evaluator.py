@@ -616,7 +616,7 @@ def _inv_fn(m):
         raw_q = np.asarray(m.magnitude)
         arr = np.asarray(raw_q, dtype=complex if np.iscomplexobj(raw_q) else float)
         inv_a = np.linalg.inv(arr)
-        if np.iscomplexobj(inv_a) and np.max(np.abs(np.imag(inv_a))) < 1e-12 * max(1.0, float(np.max(np.abs(inv_a)))):
+        if np.iscomplexobj(inv_a) and _is_negligible_complex_array(inv_a):
             inv_a = np.real(inv_a)
         return ureg.Quantity(inv_a, m.units ** (-1))
     arr = np.asarray(m)
@@ -626,7 +626,7 @@ def _inv_fn(m):
             is_c = any(isinstance(el, (complex, np.complexfloating)) for el in arr.ravel())
             arr_f = np.asarray(arr, dtype=complex if is_c else float)
             inv_a = np.linalg.inv(arr_f)
-            if np.iscomplexobj(inv_a) and np.max(np.abs(np.imag(inv_a))) < 1e-12 * max(1.0, float(np.max(np.abs(inv_a)))):
+            if np.iscomplexobj(inv_a) and _is_negligible_complex_array(inv_a):
                 inv_a = np.real(inv_a)
             return inv_a
         # Heterogeneous Pint Quantity matrix (e.g. normal equations with mixed units per row/col)
@@ -655,14 +655,16 @@ def _inv_fn(m):
             for j in range(n):
                 u_ij = (col_u[i] * row_u[j]) ** (-1)
                 v_ij = complex(inv_mags[i, j]) if is_c else float(inv_mags[i, j])
-                if isinstance(v_ij, complex) and abs(v_ij.imag) < 1e-12 * max(1.0, abs(v_ij.real)):
+                if isinstance(v_ij, complex) and (
+                    v_ij.imag == 0.0 or (abs(v_ij.real) > 0.0 and abs(v_ij.imag) <= 1e-14 * abs(v_ij.real))
+                ):
                     v_ij = float(v_ij.real)
                 q_ij = ureg.Quantity(v_ij, u_ij).to_reduced_units()
                 out[i, j] = (q_ij.magnitude if isinstance(q_ij.magnitude, complex) else float(q_ij.magnitude)) if q_ij.dimensionless else q_ij
         return out
     arr_f = np.asarray(arr, dtype=complex if np.iscomplexobj(arr) else float)
     inv_a = np.linalg.inv(arr_f)
-    if np.iscomplexobj(inv_a) and np.max(np.abs(np.imag(inv_a))) < 1e-12 * max(1.0, float(np.max(np.abs(inv_a)))):
+    if np.iscomplexobj(inv_a) and _is_negligible_complex_array(inv_a):
         inv_a = np.real(inv_a)
     return inv_a
 
@@ -1063,6 +1065,38 @@ def _cspline_fn(xs, ys, xq):
     return get_ureg().Quantity(res, y_u) if y_u is not None else res
 
 
+def _atan2_fn(x: Any, y: Any) -> pint.Quantity:
+    """Mathcad `atan2(x, y)` in (-pi, pi] with strict physical dimension alignment."""
+    ureg = get_ureg()
+    x_is_q = isinstance(x, pint.Quantity)
+    y_is_q = isinstance(y, pint.Quantity)
+    if x_is_q and y_is_q:
+        yv = float(y.to(x.units).magnitude)
+        xv = float(x.magnitude)
+    elif x_is_q and not y_is_q:
+        if x.dimensionless:
+            xv = float(x.to(ureg.dimensionless).magnitude)
+            yv = float(y)
+        elif float(y) == 0.0:
+            xv = float(x.magnitude)
+            yv = 0.0
+        else:
+            raise pint.DimensionalityError(x.units, ureg.dimensionless)
+    elif y_is_q and not x_is_q:
+        if y.dimensionless:
+            xv = float(x)
+            yv = float(y.to(ureg.dimensionless).magnitude)
+        elif float(x) == 0.0:
+            xv = 0.0
+            yv = float(y.magnitude)
+        else:
+            raise pint.DimensionalityError(ureg.dimensionless, y.units)
+    else:
+        xv = float(x)
+        yv = float(y)
+    return ureg.Quantity(math.atan2(yv, xv), "rad")
+
+
 def _make_base_env(origin: int = 0) -> dict[str, Any]:
     ureg = get_ureg()
     env: dict[str, Any] = {
@@ -1099,13 +1133,7 @@ def _make_base_env(origin: int = 0) -> dict[str, Any]:
         "asin": lambda x: ureg.Quantity(_math_unary(math.asin, x), "rad"),
         "acos": lambda x: ureg.Quantity(_math_unary(math.acos, x), "rad"),
         "atan": lambda x: ureg.Quantity(_math_unary(math.atan, x), "rad"),
-        "atan2": lambda x, y: ureg.Quantity(
-            math.atan2(
-                float(y.to_base_units().magnitude if isinstance(y, pint.Quantity) else y),
-                float(x.to_base_units().magnitude if isinstance(x, pint.Quantity) else x),
-            ),
-            "rad",
-        ),
+        "atan2": _atan2_fn,
         "sinh": lambda x: _math_unary(math.sinh, x),
         "cosh": lambda x: _math_unary(math.cosh, x),
         "tanh": lambda x: _math_unary(math.tanh, x),
@@ -1713,7 +1741,16 @@ def _eval_calculus_calls(
                 sym_expr = _safe_sympify(body_src)
                 return sp.diff(sym_expr, sym_x)
 
-        if fname == "root" and len(tree.body.args) in (2, 4):
+        if (
+            fname == "root"
+            and len(tree.body.args) in (2, 4)
+            and isinstance(tree.body.args[1], ast.Name)
+            and not (
+                len(tree.body.args) == 2
+                and isinstance(tree.body.args[0], ast.Name)
+                and callable(env.get(tree.body.args[0].id))
+            )
+        ):
             from scipy import optimize as sp_opt
 
             expr_node = tree.body.args[0]
@@ -1757,8 +1794,19 @@ def _eval_calculus_calls(
                     else:
                         res_opt = sp_opt.minimize_scalar(lambda xv: abs(_f_root(xv)), bounds=(min(a_num, b_num), max(a_num, b_num)), method="bounded")
                         r_sol = float(res_opt.x)
+                    f_res = abs(_f_root(r_sol))
+                    h_step = 1e-6 * max(1.0, abs(r_sol))
+                    try:
+                        df_est = abs(_f_root(r_sol + h_step) - _f_root(r_sol - h_step)) / (2.0 * h_step)
+                    except Exception:
+                        df_est = 0.0
+                    tol_r = 1e-7 + 1e-4 * df_est * max(1e-6, abs(r_sol))
                 finally:
                     _IN_ROOT_OR_LOOP.reset(tok_rl)
+                if not math.isfinite(r_sol) or not math.isfinite(f_res) or f_res > tol_r:
+                    raise ValueError(
+                        f"root() found no real root in [{a_num:g}, {b_num:g}] (residual={f_res:.3g})"
+                    )
                 return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
 
             # 2-argument Mathcad root(expr, var) using current env[var] as initial guess
@@ -1770,12 +1818,16 @@ def _eval_calculus_calls(
             le_r = dict(env)
             le_r["_om_in_root"] = True
 
-            def _f_root2(xv: Any) -> float:
-                xv_s = float(np.asarray(xv, dtype=float).ravel()[0])
+            def _eval_raw_root2(xv_s: float) -> Any:
                 le_r[var_name] = ureg.Quantity(xv_s, x_unit) if x_unit is not None else xv_s
                 yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
                 if isinstance(yv, pint.Quantity):
                     yv = yv.magnitude
+                return yv
+
+            def _f_root2(xv: Any) -> float:
+                xv_s = float(np.asarray(xv, dtype=float).ravel()[0])
+                yv = _eval_raw_root2(xv_s)
                 if isinstance(yv, complex):
                     yv = yv.real
                 return float(yv)
@@ -1783,9 +1835,24 @@ def _eval_calculus_calls(
             tok_rl2 = _IN_ROOT_OR_LOOP.set(True)
             try:
                 r_arr = sp_opt.fsolve(_f_root2, x0_num, full_output=False)
+                r_sol = float(np.asarray(r_arr, dtype=float).ravel()[0])
+                yv_fin = _eval_raw_root2(r_sol)
+                if isinstance(yv_fin, complex):
+                    if abs(yv_fin.imag) > 1e-6 * max(1.0, abs(yv_fin.real)):
+                        raise ValueError("Complex value at candidate root in real root()")
+                    f_res = abs(float(yv_fin.real))
+                else:
+                    f_res = abs(float(yv_fin))
+                h_step = 1e-6 * max(1.0, abs(r_sol))
+                try:
+                    df_est = abs(_f_root2(r_sol + h_step) - _f_root2(r_sol - h_step)) / (2.0 * h_step)
+                except Exception:
+                    df_est = 0.0
+                tol_r2 = 1e-7 + 1e-4 * df_est * max(1e-6, abs(r_sol))
             finally:
                 _IN_ROOT_OR_LOOP.reset(tok_rl2)
-            r_sol = float(np.asarray(r_arr, dtype=float).ravel()[0])
+            if not math.isfinite(r_sol) or not math.isfinite(f_res) or f_res > tol_r2:
+                raise ValueError(f"root() did not converge to a real root (residual={f_res:.3g})")
             return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
 
         if fname in ("summation", "mproduct") and len(tree.body.args) in (2, 4):
@@ -4017,37 +4084,74 @@ def _eval_symbolic_full(
     elif isinstance(res, list) and res:
         # Pick real numeric solutions (strictly enforcing `assume` constraints — empty set stays empty!)
         def _satisfies_assumes(v: float) -> bool:
+            from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+            def _check_kw_pred(kw: str) -> bool | None:
+                k = kw.strip().lower()
+                if k == "positive":
+                    return v > 0.0
+                if k == "negative":
+                    return v < 0.0
+                if k in ("nonnegative", "non-negative"):
+                    return v >= 0.0
+                if k in ("nonpositive", "non-positive"):
+                    return v <= 0.0
+                if k in ("nonzero", "non-zero"):
+                    return abs(v) > 1e-12
+                if k == "integer":
+                    return abs(v - round(v)) <= 1e-9
+                if k == "even":
+                    return abs(v - round(v)) <= 1e-9 and (int(round(v)) % 2 == 0)
+                if k == "odd":
+                    return abs(v - round(v)) <= 1e-9 and (int(round(v)) % 2 != 0)
+                if k == "real":
+                    return math.isfinite(v)
+                return None
+
             for cond in assume_conds:
                 c_str = cond.strip()
+                if not c_str:
+                    continue
                 rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", c_str, re.IGNORECASE)
                 if rr_m:
                     try:
-                        from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
-
                         lo_rr = float(_safe_sympify(rr_m.group(1)).evalf())
                         hi_rr = float(_safe_sympify(rr_m.group(2)).evalf())
                         if not (lo_rr <= v <= hi_rr):
                             return False
                     except Exception:
                         pass
-                elif ">" in c_str or "<" in c_str:
-                    m_cmp = re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*\s*(>=|<=|>|<)\s*(.+)$", c_str)
-                    if m_cmp:
-                        op_c, rhs_c = m_cmp.group(1), m_cmp.group(2)
-                        try:
-                            from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
-
-                            bnd = float(_safe_sympify(rhs_c).evalf())
-                            if op_c == ">" and not (v > bnd):
+                    continue
+                kw_direct = _check_kw_pred(c_str)
+                if kw_direct is not None:
+                    if not kw_direct:
+                        return False
+                    continue
+                m_cmp = re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*\s*(!=|<>|>=|<=|==|>|<|=)\s*(.+)$", c_str)
+                if m_cmp:
+                    op_c, rhs_c = m_cmp.group(1), m_cmp.group(2).strip()
+                    if op_c in ("=", "=="):
+                        kw_rhs = _check_kw_pred(rhs_c)
+                        if kw_rhs is not None:
+                            if not kw_rhs:
                                 return False
-                            if op_c == ">=" and not (v >= bnd):
-                                return False
-                            if op_c == "<" and not (v < bnd):
-                                return False
-                            if op_c == "<=" and not (v <= bnd):
-                                return False
-                        except Exception:
-                            pass
+                            continue
+                    try:
+                        bnd = float(_safe_sympify(rhs_c).evalf())
+                        if op_c == ">" and not (v > bnd):
+                            return False
+                        if op_c == ">=" and not (v >= bnd):
+                            return False
+                        if op_c == "<" and not (v < bnd):
+                            return False
+                        if op_c == "<=" and not (v <= bnd):
+                            return False
+                        if op_c in ("!=", "<>") and abs(v - bnd) <= 1e-9 * max(1.0, abs(bnd)):
+                            return False
+                        if op_c in ("=", "==") and abs(v - bnd) > 1e-9 * max(1.0, abs(bnd)):
+                            return False
+                    except Exception:
+                        pass
             return True
 
         filtered_items: list[Any] = []

@@ -1185,11 +1185,69 @@ def run_stdio_server() -> None:
 
 
 def create_http_mcp_app():
-    """Create a standalone FastAPI Streamable HTTP MCP application at POST /mcp."""
-    from fastapi import Body, FastAPI
+    """Create a standalone FastAPI Streamable HTTP MCP application at POST /mcp with unified security guards."""
+    import asyncio
+    import os
+
+    from fastapi import Body, FastAPI, Request
+    from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse, Response
 
+    from openmath.engine.excel_io import excel_sandbox_context
+    from openmath.server import _check_request_auth, _resolve_cors_origins
+
     mcp_app = FastAPI(title="openmath-mcp", version=__version__)
+    mcp_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_resolve_cors_origins(),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-OpenMath-Token"],
+    )
+
+    max_conc = max(1, int(os.environ.get("OPENMATH_MAX_CONCURRENT_EVALS", "16") or "16"))
+    mcp_semaphore = asyncio.Semaphore(max_conc)
+
+    def _sandbox_root() -> pathlib.Path:
+        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+        return (pathlib.Path(env_root) if env_root else pathlib.Path.cwd()).resolve()
+
+    @mcp_app.middleware("http")
+    async def _mcp_security_middleware(request: Request, call_next: Any) -> Response:
+        max_body = max(
+            65536,
+            int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)),
+        )
+        cl_hdr = request.headers.get("content-length")
+        if cl_hdr:
+            try:
+                if int(cl_hdr) > max_body:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
+                    )
+            except ValueError:
+                pass
+
+        if request.method != "OPTIONS":
+            auth_err = _check_request_auth(request.url.path, request.headers, request.query_params)
+            if auth_err is not None:
+                code, msg = auth_err
+                return JSONResponse(status_code=code, content={"detail": msg})
+
+        async with mcp_semaphore:
+            with excel_sandbox_context(_sandbox_root()):
+                resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        return resp
+
+    @mcp_app.get("/api/health")
+    def mcp_health() -> dict[str, Any]:
+        profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower() or "desktop"
+        auth_enabled = bool(os.environ.get("OPENMATH_API_TOKEN", "").strip())
+        return {"status": "ok", "version": __version__, "profile": profile, "auth_enabled": auth_enabled}
 
     @mcp_app.post("/mcp")
     async def mcp_endpoint(body: Any = Body(...)):

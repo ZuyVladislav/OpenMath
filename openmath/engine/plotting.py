@@ -2558,6 +2558,29 @@ def evaluate_plot_region(
     env: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
     """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Polar, Histogram, Contour, or 3D Surface plots."""
+    import unicodedata as _ud
+
+    errored_map = env.get("__om_errored_vars__")
+    if isinstance(errored_map, dict) and errored_map:
+        bound_plot_vars = {
+            _ud.normalize("NFKC", (region.plot_var or "x").strip()),
+            _ud.normalize("NFKC", (region.plot_var_y or "y").strip()),
+        }
+        probe_exprs = [
+            *(region.plot_exprs or []),
+            *(region.plot_secondary_exprs or []),
+            *(region.plot_markers or []),
+            region.x_min or "",
+            region.x_max or "",
+        ]
+        for p_ex in probe_exprs:
+            for tok in re.findall(r"[^\W\d_]\w*", _ud.normalize("NFKC", p_ex)):
+                if tok not in bound_plot_vars and tok in errored_map:
+                    src_rid, src_err = errored_map[tok]
+                    raise RuntimeError(
+                        f"Variable '{tok}' is invalid due to an earlier error in region '{src_rid}': {src_err}"
+                    )
+
     ureg = get_ureg()
     ptype = region.plot_type or "xy"
     sample_error_logged = False
