@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenMath API",
     "description": "Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
-    "version": "0.9.4"
+    "version": "0.9.5"
   },
   "paths": {
     "/api/health": {
@@ -2519,6 +2519,32 @@
               "type": "string",
               "title": "Region Id"
             }
+          },
+          {
+            "name": "evaluate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Evaluate"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
           }
         ],
         "responses": {
@@ -2710,6 +2736,22 @@
               "type": "string",
               "title": "Session Id"
             }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
           }
         ],
         "responses": {
@@ -2748,6 +2790,22 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
             }
           }
         ],
@@ -6661,6 +6719,17 @@
           },
           "value": {
             "title": "Value"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           }
         },
         "type": "object",
@@ -6716,6 +6785,17 @@
               }
             ],
             "title": "Inputs"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           }
         },
         "type": "object",
@@ -6732,6 +6812,17 @@
             "type": "boolean",
             "title": "Evaluate",
             "default": true
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           }
         },
         "type": "object",
@@ -6746,6 +6837,17 @@
             "type": "boolean",
             "title": "Evaluate",
             "default": true
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           }
         },
         "type": "object",
@@ -6763,6 +6865,11 @@
           "version": {
             "type": "integer",
             "title": "Version"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
           },
           "created_at": {
             "type": "string",
@@ -6811,6 +6918,11 @@
             "type": "integer",
             "title": "Version"
           },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          },
           "regions_count": {
             "type": "integer",
             "title": "Regions Count"
@@ -6850,6 +6962,17 @@
             "type": "boolean",
             "title": "Evaluate",
             "default": true
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           }
         },
         "type": "object",

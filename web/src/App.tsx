@@ -98,6 +98,7 @@ import {
   listExamples,
   loadExample,
   lockWorksheetArea,
+  pushLiveSessionWorksheet,
   triggerWorksheetControl,
   unlockWorksheetArea,
   type ExportFormat,
@@ -357,7 +358,7 @@ export const App: React.FC = () => {
   const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
   const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
-  const [appVersion, setAppVersion] = useState<string>("0.9.4");
+  const [appVersion, setAppVersion] = useState<string>("0.9.5");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
@@ -498,6 +499,18 @@ export const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const evalTimerRef = useRef<number | null>(null);
   const evalAbortRef = useRef<AbortController | null>(null);
+  const docRevisionRef = useRef<number>(0);
+  const activeSheetTabIdRef = useRef<string>(activeSheetTabId);
+  const liveSessionIdRef = useRef<string | null>(
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session")?.trim() || null : null
+  );
+  const liveSessionVersionRef = useRef<number>(0);
+  const applyingRemoteRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeSheetTabIdRef.current = activeSheetTabId;
+    docRevisionRef.current += 1;
+  }, [activeSheetTabId]);
 
   const cancelPendingEval = useCallback(() => {
     setEvaluation("ready");
@@ -518,6 +531,8 @@ export const App: React.FC = () => {
     if (evalAbortRef.current) {
       evalAbortRef.current.abort();
     }
+    const reqTabId = activeSheetTabIdRef.current;
+    const reqRev = docRevisionRef.current;
     setStatus("Пересчёт...");
     setEvaluation("running");
     const runNow = async () => {
@@ -526,12 +541,16 @@ export const App: React.FC = () => {
       const t0 = performance.now();
       try {
         const evaluated = await evaluateWorksheet(ws, ctrl.signal);
+        if (activeSheetTabIdRef.current !== reqTabId || docRevisionRef.current !== reqRev) {
+          return;
+        }
         setEvaluation("ready");
         setLastEvalMs(Math.max(1, Math.round(performance.now() - t0)));
         setWorksheet(evaluated);
         setStatus("Пересчитано");
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (activeSheetTabIdRef.current !== reqTabId) return;
         setEvaluation("failed");
         setStatus(`Ошибка API: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -547,15 +566,30 @@ export const App: React.FC = () => {
   const commitWorksheet = useCallback(
     (updater: (prev: Worksheet) => Worksheet, pushHistory = true) => {
       isDirtyRef.current = true;
+      docRevisionRef.current += 1;
+      let nextSnapshot: Worksheet | null = null;
       setWorksheet((prev) => {
         if (pushHistory) {
           setPast((h) => [...h.slice(-49), prev]);
           setFuture([]);
         }
         const next = updater(prev);
+        nextSnapshot = next;
         triggerEvaluate(next);
         return next;
       });
+      const sid = liveSessionIdRef.current;
+      if (sid && !applyingRemoteRef.current && nextSnapshot) {
+        const toPush = nextSnapshot;
+        const expectedVer = liveSessionVersionRef.current > 0 ? liveSessionVersionRef.current : undefined;
+        void pushLiveSessionWorksheet(sid, toPush, expectedVer, true).then((res) => {
+          if (res.ok && typeof res.version === "number" && res.version >= liveSessionVersionRef.current) {
+            liveSessionVersionRef.current = res.version;
+          } else if (res.conflict) {
+            setStatus(`Live-сессия: обнаружен конфликт версий (${sid}), синхронизация...`);
+          }
+        });
+      }
     },
     [triggerEvaluate]
   );
@@ -695,16 +729,39 @@ export const App: React.FC = () => {
 
   // Optional live bidirectional session sync when opened with `?session=<session_id>`
   useEffect(() => {
-    const sid = new URLSearchParams(window.location.search).get("session")?.trim();
+    const sid = liveSessionIdRef.current;
     if (!sid) return;
     let closed = false;
     let ws: WebSocket | null = null;
     let es: EventSource | null = null;
 
-    const applyRemote = (payload: { worksheet?: Worksheet; version?: number }) => {
-      if (closed || !payload?.worksheet) return;
-      setWorksheet(enforceGostLayout(payload.worksheet));
-      setStatus(`Live-сессия: ${sid} (v${payload.version ?? 1})`);
+    const applyRemote = (payload: { type?: string; worksheet?: Worksheet; version?: number; stale?: boolean }) => {
+      if (closed) return;
+      if (payload?.type === "conflict") {
+        setStatus(`Live-сессия: конфликт версий (${sid})`);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ action: "sync" }));
+        }
+        return;
+      }
+      if (!payload?.worksheet) return;
+      const incomingVer = typeof payload.version === "number" ? payload.version : 0;
+      if (incomingVer > 0 && incomingVer < liveSessionVersionRef.current) {
+        return;
+      }
+      cancelPendingEval();
+      applyingRemoteRef.current = true;
+      try {
+        if (incomingVer > 0) {
+          liveSessionVersionRef.current = incomingVer;
+        }
+        docRevisionRef.current += 1;
+        setWorksheet(enforceGostLayout(payload.worksheet));
+        const staleTag = payload.stale ? " · устарело" : "";
+        setStatus(`Live-сессия: ${sid} (v${incomingVer || 1}${staleTag})`);
+      } finally {
+        applyingRemoteRef.current = false;
+      }
     };
 
     const startSseFallback = () => {
@@ -718,7 +775,16 @@ export const App: React.FC = () => {
             // ignore malformed SSE frame
           }
         };
-        for (const t of ["snapshot", "worksheet_replaced", "region_upserted", "region_deleted", "evaluated", "undo", "redo"]) {
+        for (const t of [
+          "snapshot",
+          "worksheet_replaced",
+          "region_upserted",
+          "region_deleted",
+          "evaluated",
+          "control_triggered",
+          "undo",
+          "redo",
+        ]) {
           es.addEventListener(t, onEv as EventListener);
         }
       } catch {
@@ -755,7 +821,7 @@ export const App: React.FC = () => {
         // ignore
       }
     };
-  }, []);
+  }, [cancelPendingEval]);
 
   const handleUpdateRegion = useCallback(
     (updated: Region, pushHistory = true) => {
@@ -5341,11 +5407,42 @@ export const App: React.FC = () => {
             showToast(shouldLock ? "Область защищена (AES-256-GCM)" : "Область разблокирована");
           }}
           onTriggerControl={(regionId, action, value) => {
+            const reqTabId = activeSheetTabIdRef.current;
+            const reqRev = docRevisionRef.current;
             void triggerWorksheetControl(worksheet, regionId, action, value)
               .then((nextWs) => {
-                commitWorksheet(() => nextWs, false);
+                // Discard stale response if the user switched document tabs while the request was in flight
+                if (activeSheetTabIdRef.current !== reqTabId) {
+                  return;
+                }
+                if (docRevisionRef.current === reqRev) {
+                  docRevisionRef.current += 1;
+                  isDirtyRef.current = true;
+                  setWorksheet(nextWs);
+                  setStatus("Пересчитано");
+                  return;
+                }
+                // User edited other regions while control script ran: merge ONLY this control's updated value and re-evaluate
+                const updatedCtrl = nextWs.regions.find((r) => r.id === regionId);
+                if (!updatedCtrl) return;
+                commitWorksheet(
+                  (prev) => ({
+                    ...prev,
+                    regions: prev.regions.map((r) =>
+                      r.id === regionId
+                        ? {
+                            ...r,
+                            control_value: updatedCtrl.control_value,
+                            result: updatedCtrl.result,
+                          }
+                        : r
+                    ),
+                  }),
+                  false
+                );
               })
               .catch((err) => {
+                if (activeSheetTabIdRef.current !== reqTabId) return;
                 showToast(err instanceof Error ? err.message : "Ошибка скрипта контрола");
               });
           }}

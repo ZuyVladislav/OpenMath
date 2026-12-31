@@ -14,6 +14,7 @@ Produces valid `.mcdx` ZIP/OPC archives containing:
 from __future__ import annotations
 
 import ast
+import base64
 import io
 import json
 import math
@@ -1236,6 +1237,8 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
     ws_rels_root = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
 
     xaml_files: dict[str, bytes] = {}
+    media_files: dict[str, bytes] = {}
+    media_content_types: dict[str, str] = {}
     defined_vars: set[str] = set()
     # Pre-scan global definitions (`≡` / `operator == "global_define"`) so earlier regions treat them as VARIABLE
     for _g_reg in worksheet.sorted_regions():
@@ -1675,6 +1678,53 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             rd.set("result-id", res_id)
             rd.set("calculation-status", "Synchronized")
 
+        elif (region.image_data_uri or "").strip().startswith("data:image/"):
+            # Native <ws:picture> region with binary image part in mathcad/media/ + OpenMath caption metadata
+            uri = region.image_data_uri.strip()
+            m_uri = re.match(r"^data:(image/[A-Za-z0-9.+-]+);base64,(.*)$", uri, flags=re.DOTALL)
+            raw_img_bytes = b""
+            img_mime = "image/png"
+            img_ext = "png"
+            if m_uri:
+                img_mime = m_uri.group(1).lower()
+                sub = img_mime.split("/", 1)[1]
+                if sub in ("jpeg", "jpg"):
+                    img_ext = "jpg"
+                    img_mime = "image/jpeg"
+                elif sub == "svg+xml":
+                    img_ext = "svg"
+                elif sub in ("png", "gif", "webp", "bmp"):
+                    img_ext = sub
+                else:
+                    img_ext = "png"
+                try:
+                    raw_img_bytes = base64.b64decode(m_uri.group(2).strip(), validate=False)
+                except Exception:
+                    raw_img_bytes = b""
+            rel_id = f"R{uuid.uuid4().hex[:16]}"
+            media_part = f"mathcad/media/image{idx}.{img_ext}"
+            media_files[media_part] = raw_img_bytes
+            media_content_types[img_ext] = img_mime
+
+            rel_el = etree.SubElement(ws_rels_root, f"{{{REL_NS}}}Relationship")
+            rel_el.set("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image")
+            rel_el.set("Target", f"/{media_part}")
+            rel_el.set("Id", rel_id)
+
+            reg_el.set("width", f"{width_px:.2f}")
+            pic_el = etree.SubElement(reg_el, f"{_WS}picture")
+            pic_el.set("item-idref", rel_id)
+            pic_el.append(
+                _safe_xml_comment(
+                    "openmath-image",
+                    {
+                        "image_caption": region.image_caption or "",
+                        "text": region.text or "",
+                        "text_style": region.text_style or "note",
+                    },
+                )
+            )
+
         else:
             # Render text, table, python script descriptions as valid FlowDocument text regions
             text_body = _region_as_text(region)
@@ -1705,6 +1755,25 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                         },
                     )
                 )
+            elif region.kind == "program":
+                t_el.append(
+                    _safe_xml_comment(
+                        "openmath-program",
+                        {
+                            "program_lang": region.program_lang or "python",
+                            "program_target": region.program_target or "",
+                            "program_code": region.program_code or "",
+                            "program_result_unit": region.program_result_unit or "",
+                        },
+                    )
+                )
+                ptgt = (region.program_target or "").strip()
+                if ptgt:
+                    fn_m = re.match(r"^([^\W\d_]\w*)\s*\(", ptgt)
+                    if fn_m:
+                        defined_vars.add(fn_m.group(1))
+                    elif ptgt.isidentifier():
+                        defined_vars.add(ptgt)
             fd = etree.SubElement(t_el, f"{{{XAML_NS}}}FlowDocument", nsmap={None: XAML_NS})
             fd.set("FontFamily", "Tahoma")
             fd.set("FontStyle", "Normal")
@@ -1721,6 +1790,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         ("xml", "application/vnd.openxmlformats-officedocument.mathprocessingml.mathcad.main+xml"),
         ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
         ("XamlPackage", "application/zip"),
+        *sorted(media_content_types.items()),
     ]:
         d = etree.SubElement(ct_root, f"{{{CT_NS}}}Default")
         d.set("Extension", ext)
@@ -1766,9 +1836,11 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         zf.writestr("docProps/core.xml", _build_core_xml(worksheet))
         zf.writestr("docProps/app.xml", _build_app_xml())
         zf.writestr("mathcad/worksheet.xml", _xml_bytes(ws_root))
-        if xaml_files:
+        if xaml_files or media_files:
             zf.writestr("mathcad/_rels/worksheet.xml.rels", _xml_bytes(ws_rels_root))
             for fname, data in xaml_files.items():
+                zf.writestr(fname, data)
+            for fname, data in media_files.items():
                 zf.writestr(fname, data)
         zf.writestr("mathcad/result.xml", _xml_bytes(res_root))
         zf.writestr("mathcad/integration.xml", _xml_bytes(int_root))

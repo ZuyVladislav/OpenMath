@@ -732,15 +732,16 @@ def execute_solve_block(
             mag = float(q.magnitude)
             u_str = format_unit_short(q.units)
             summary[var] = {
-                "value": round(mag, precision) if math.isfinite(mag) else mag,
+                "value": mag,
                 "display": f"{mag:.{precision}g}",
                 "unit": u_str,
             }
         else:
+            f_raw = float(raw_val)
             out_vars[var] = raw_val
             summary[var] = {
-                "value": round(float(raw_val), precision),
-                "display": f"{float(raw_val):.{precision}g}",
+                "value": f_raw,
+                "display": f"{f_raw:.{precision}g}",
                 "unit": "",
             }
 

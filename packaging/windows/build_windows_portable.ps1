@@ -61,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ($null -ne $match) {
         $Version = $match.Matches[0].Groups[1].Value
     } else {
-        $Version = "0.9.4"
+        $Version = "0.9.5"
     }
 }
 

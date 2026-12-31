@@ -10,8 +10,10 @@ from __future__ import annotations
 import asyncio
 import copy
 import datetime as _dt
+import json
 import re
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,11 +26,51 @@ from openmath.models import Region, Worksheet
 
 _MAX_HISTORY = 50
 _MAX_SESSIONS = 256
+_MAX_SESSION_TTL_SEC = 3600.0
+_MAX_TOTAL_MEMORY_BYTES = 128 * 1024 * 1024
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class SessionVersionConflictError(ValueError):
+    """Raised when an optimistic-concurrency `expected_version` does not match the current session version."""
+
+    def __init__(self, session_id: str, expected_version: int, current_version: int) -> None:
+        self.session_id = session_id
+        self.expected_version = expected_version
+        self.current_version = current_version
+        super().__init__(
+            f"Version conflict for session '{session_id}': expected v{expected_version}, current is v{current_version}."
+        )
 
 
 def _utc_now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _estimate_ws_bytes(ws: Worksheet) -> int:
+    try:
+        return len(json.dumps(ws.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+    except Exception:
+        return max(1024, len(ws.regions) * 1024)
+
+
+def _invalidate_stale_results(ws: Worksheet, from_region_id: str | None = None) -> None:
+    """Clear stale cached results when a worksheet is mutated with `evaluate=False`."""
+    ordered = ws.sorted_regions()
+    if from_region_id is None:
+        for r in ordered:
+            r.result = None
+        return
+    clearing = False
+    for r in ordered:
+        if r.id == from_region_id:
+            clearing = True
+        if clearing:
+            r.result = None
+    if not clearing:
+        # Region was deleted or not found — invalidate conservatively
+        for r in ordered:
+            r.result = None
 
 
 class SessionSummary(BaseModel):
@@ -37,6 +79,7 @@ class SessionSummary(BaseModel):
     session_id: str
     title: str
     version: int
+    stale: bool = False
     regions_count: int
     created_at: str
     updated_at: str
@@ -48,6 +91,7 @@ class SessionSnapshot(BaseModel):
 
     session_id: str
     version: int
+    stale: bool = False
     created_at: str
     updated_at: str
     can_undo: bool = False
@@ -66,11 +110,15 @@ class _SessionEntry:
     session_id: str
     worksheet: Worksheet
     version: int = 1
+    stale: bool = False
     created_at: str = field(default_factory=_utc_now_iso)
     updated_at: str = field(default_factory=_utc_now_iso)
+    last_access_mono: float = field(default_factory=time.monotonic)
+    approx_bytes: int = 0
     undo_stack: list[Worksheet] = field(default_factory=list)
     redo_stack: list[Worksheet] = field(default_factory=list)
     subscribers: list[_Subscriber] = field(default_factory=list)
+    lock: threading.RLock = field(default_factory=threading.RLock)
 
 
 class SessionManager:
@@ -80,10 +128,54 @@ class SessionManager:
         self._lock = threading.RLock()
         self._sessions: dict[str, _SessionEntry] = {}
 
+    def _get_entry(self, session_id: str) -> _SessionEntry:
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is None:
+                raise KeyError(f"Session '{session_id}' not found.")
+            entry.last_access_mono = time.monotonic()
+            return entry
+
+    def _check_expected_version(self, entry: _SessionEntry, expected_version: int | None) -> None:
+        if expected_version is not None and entry.version != expected_version:
+            raise SessionVersionConflictError(entry.session_id, expected_version, entry.version)
+
+    def _evict_expired_and_over_budget_locked(self, protect_sid: str = "") -> None:
+        now_m = time.monotonic()
+        expired = [
+            sid
+            for sid, e in self._sessions.items()
+            if sid != protect_sid and not e.subscribers and (now_m - e.last_access_mono) > _MAX_SESSION_TTL_SEC
+        ]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+        while len(self._sessions) >= _MAX_SESSIONS:
+            evict_id = next(
+                (k for k, e in sorted(self._sessions.items(), key=lambda kv: kv[1].last_access_mono) if k != protect_sid and not e.subscribers),
+                None,
+            )
+            if evict_id is None:
+                evict_id = next((k for k in self._sessions if k != protect_sid), None)
+            if evict_id is None:
+                break
+            self._sessions.pop(evict_id, None)
+        total_bytes = sum(e.approx_bytes for e in self._sessions.values())
+        while total_bytes > _MAX_TOTAL_MEMORY_BYTES and len(self._sessions) > 1:
+            victim = next(
+                (k for k, e in sorted(self._sessions.items(), key=lambda kv: kv[1].last_access_mono) if k != protect_sid and not e.subscribers),
+                None,
+            )
+            if victim is None:
+                break
+            rem = self._sessions.pop(victim, None)
+            if rem is not None:
+                total_bytes -= rem.approx_bytes
+
     def _to_snapshot(self, entry: _SessionEntry) -> SessionSnapshot:
         return SessionSnapshot(
             session_id=entry.session_id,
             version=entry.version,
+            stale=entry.stale,
             created_at=entry.created_at,
             updated_at=entry.updated_at,
             can_undo=bool(entry.undo_stack),
@@ -96,6 +188,7 @@ class SessionManager:
             session_id=entry.session_id,
             title=entry.worksheet.title,
             version=entry.version,
+            stale=entry.stale,
             regions_count=len(entry.worksheet.regions),
             created_at=entry.created_at,
             updated_at=entry.updated_at,
@@ -107,6 +200,7 @@ class SessionManager:
             "type": event_type,
             "session_id": entry.session_id,
             "version": entry.version,
+            "stale": entry.stale,
             "updated_at": entry.updated_at,
             "worksheet": entry.worksheet.model_dump(mode="json"),
         }
@@ -161,40 +255,49 @@ class SessionManager:
         else:
             sid = f"s_{uuid.uuid4().hex[:12]}"
         ws = copy.deepcopy(worksheet) if worksheet is not None else Worksheet(title=title)
+        stale = False
         if evaluate and ws.regions:
             ws = evaluate_worksheet(ws)
+        elif not evaluate and ws.regions:
+            stale = any(r.kind in ("math", "solve", "program", "plot", "table", "control") for r in ws.regions)
+            if stale:
+                _invalidate_stale_results(ws)
+        approx = _estimate_ws_bytes(ws)
         with self._lock:
-            if sid not in self._sessions and len(self._sessions) >= _MAX_SESSIONS:
-                # Evict oldest idle session without active WS/SSE subscribers
-                evict_id = next(
-                    (k for k, e in self._sessions.items() if not e.subscribers),
-                    next(iter(self._sessions)),
-                )
-                self._sessions.pop(evict_id, None)
+            self._evict_expired_and_over_budget_locked(protect_sid=sid)
             now = _utc_now_iso()
-            entry = _SessionEntry(session_id=sid, worksheet=ws, version=1, created_at=now, updated_at=now)
+            entry = _SessionEntry(
+                session_id=sid,
+                worksheet=ws,
+                version=1,
+                stale=stale,
+                created_at=now,
+                updated_at=now,
+                last_access_mono=time.monotonic(),
+                approx_bytes=approx,
+            )
             self._sessions[sid] = entry
             return self._to_snapshot(entry)
 
     def list_sessions(self) -> list[SessionSummary]:
         with self._lock:
-            return [self._to_summary(e) for e in self._sessions.values()]
+            entries = list(self._sessions.values())
+        return [self._to_summary(e) for e in entries]
 
     def get_session(self, session_id: str) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
             return self._to_snapshot(entry)
 
     def delete_session(self, session_id: str) -> bool:
         with self._lock:
             entry = self._sessions.pop(session_id, None)
-            if entry is None:
-                return False
+        if entry is None:
+            return False
+        with entry.lock:
             self._broadcast(entry, "session_deleted")
             entry.subscribers.clear()
-            return True
+        return True
 
     def replace_worksheet(
         self,
@@ -202,19 +305,37 @@ class SessionManager:
         worksheet: Worksheet,
         *,
         evaluate: bool = True,
+        expected_version: int | None = None,
         source: str = "api",
     ) -> SessionSnapshot:
-        ws_next = copy.deepcopy(worksheet)
-        if evaluate and ws_next.regions:
-            ws_next = evaluate_worksheet(ws_next)
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
+            ws_next = copy.deepcopy(worksheet)
+            stale = False
+            if evaluate and ws_next.regions:
+                ws_next = evaluate_worksheet(ws_next)
+            elif not evaluate and ws_next.regions:
+                stale = True
+                # Preserve unchanged leading results only if identical to current worksheet, invalidate from first diff
+                old_by_id = {r.id: r for r in entry.worksheet.regions}
+                first_diff_id: str | None = None
+                for r in ws_next.sorted_regions():
+                    prev_r = old_by_id.get(r.id)
+                    if prev_r is None or prev_r.model_dump(exclude={"result"}) != r.model_dump(exclude={"result"}):
+                        first_diff_id = r.id
+                        break
+                if first_diff_id is not None or len(ws_next.regions) != len(entry.worksheet.regions):
+                    _invalidate_stale_results(ws_next, from_region_id=first_diff_id)
+                else:
+                    stale = entry.stale
             self._push_undo(entry)
             entry.worksheet = ws_next
+            entry.stale = stale
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_next)
             self._broadcast(entry, "worksheet_replaced", {"source": source})
             return self._to_snapshot(entry)
 
@@ -224,12 +345,12 @@ class SessionManager:
         region: Region,
         *,
         evaluate: bool = True,
+        expected_version: int | None = None,
         source: str = "api",
     ) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             self._push_undo(entry)
             ws_next = copy.deepcopy(entry.worksheet)
             replaced = False
@@ -242,9 +363,15 @@ class SessionManager:
                 ws_next.regions.append(copy.deepcopy(region))
             if evaluate:
                 ws_next = evaluate_worksheet(ws_next)
+                entry.stale = False
+            else:
+                _invalidate_stale_results(ws_next, from_region_id=region.id)
+                entry.stale = True
             entry.worksheet = ws_next
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_next)
             self._broadcast(
                 entry,
                 "region_upserted",
@@ -259,19 +386,25 @@ class SessionManager:
         patch: dict[str, Any],
         *,
         evaluate: bool = True,
+        expected_version: int | None = None,
         source: str = "api",
     ) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             target = next((r for r in entry.worksheet.regions if r.id == region_id), None)
             if target is None:
                 raise KeyError(f"Region '{region_id}' not found in session '{session_id}'.")
             merged_data = target.model_dump(mode="python")
             merged_data.update({k: v for k, v in patch.items() if k != "id"})
             updated_region = Region.model_validate(merged_data)
-            return self.upsert_region(session_id, updated_region, evaluate=evaluate, source=source)
+            return self.upsert_region(
+                session_id,
+                updated_region,
+                evaluate=evaluate,
+                expected_version=expected_version,
+                source=source,
+            )
 
     def delete_region(
         self,
@@ -279,12 +412,12 @@ class SessionManager:
         region_id: str,
         *,
         evaluate: bool = True,
+        expected_version: int | None = None,
         source: str = "api",
     ) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             if not any(r.id == region_id for r in entry.worksheet.regions):
                 raise KeyError(f"Region '{region_id}' not found in session '{session_id}'.")
             self._push_undo(entry)
@@ -292,9 +425,17 @@ class SessionManager:
             ws_next.regions = [r for r in ws_next.regions if r.id != region_id]
             if evaluate and ws_next.regions:
                 ws_next = evaluate_worksheet(ws_next)
+                entry.stale = False
+            elif not evaluate and ws_next.regions:
+                _invalidate_stale_results(ws_next)
+                entry.stale = True
+            else:
+                entry.stale = False
             entry.worksheet = ws_next
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_next)
             self._broadcast(entry, "region_deleted", {"region_id": region_id, "source": source})
             return self._to_snapshot(entry)
 
@@ -303,20 +444,23 @@ class SessionManager:
         session_id: str,
         *,
         inputs: dict[str, Any] | None = None,
+        expected_version: int | None = None,
         source: str = "api",
     ) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             ws_work = copy.deepcopy(entry.worksheet)
             if inputs:
                 self._push_undo(entry)
                 ws_work = apply_inputs(ws_work, inputs)
             ws_eval = evaluate_worksheet(ws_work)
             entry.worksheet = ws_eval
+            entry.stale = False
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_eval)
             self._broadcast(entry, "evaluated", {"source": source})
             return self._to_snapshot(entry)
 
@@ -327,14 +471,14 @@ class SessionManager:
         *,
         action: str = "change",
         value: Any = None,
+        expected_version: int | None = None,
         source: str = "api",
     ) -> SessionSnapshot:
         from openmath.engine.controls import trigger_control as _trigger_control
 
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             ws_next = copy.deepcopy(entry.worksheet)
             target = next((r for r in ws_next.regions if r.id == region_id), None)
             if target is None:
@@ -343,8 +487,11 @@ class SessionManager:
             self._push_undo(entry)
             ws_eval = evaluate_worksheet(ws_next)
             entry.worksheet = ws_eval
+            entry.stale = False
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_eval)
             self._broadcast(
                 entry,
                 "control_triggered",
@@ -352,45 +499,57 @@ class SessionManager:
             )
             return self._to_snapshot(entry)
 
-    def undo(self, session_id: str, *, evaluate: bool = True) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+    def undo(self, session_id: str, *, evaluate: bool = True, expected_version: int | None = None) -> SessionSnapshot:
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             if not entry.undo_stack:
                 return self._to_snapshot(entry)
             entry.redo_stack.append(copy.deepcopy(entry.worksheet))
             ws_prev = entry.undo_stack.pop()
             if evaluate and ws_prev.regions:
                 ws_prev = evaluate_worksheet(ws_prev)
+                entry.stale = False
+            elif not evaluate and ws_prev.regions:
+                _invalidate_stale_results(ws_prev)
+                entry.stale = True
+            else:
+                entry.stale = False
             entry.worksheet = ws_prev
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_prev)
             self._broadcast(entry, "undo")
             return self._to_snapshot(entry)
 
-    def redo(self, session_id: str, *, evaluate: bool = True) -> SessionSnapshot:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+    def redo(self, session_id: str, *, evaluate: bool = True, expected_version: int | None = None) -> SessionSnapshot:
+        entry = self._get_entry(session_id)
+        with entry.lock:
+            self._check_expected_version(entry, expected_version)
             if not entry.redo_stack:
                 return self._to_snapshot(entry)
             entry.undo_stack.append(copy.deepcopy(entry.worksheet))
             ws_next = entry.redo_stack.pop()
             if evaluate and ws_next.regions:
                 ws_next = evaluate_worksheet(ws_next)
+                entry.stale = False
+            elif not evaluate and ws_next.regions:
+                _invalidate_stale_results(ws_next)
+                entry.stale = True
+            else:
+                entry.stale = False
             entry.worksheet = ws_next
             entry.version += 1
             entry.updated_at = _utc_now_iso()
+            entry.last_access_mono = time.monotonic()
+            entry.approx_bytes = _estimate_ws_bytes(ws_next)
             self._broadcast(entry, "redo")
             return self._to_snapshot(entry)
 
     def subscribe(self, session_id: str, loop: asyncio.AbstractEventLoop | None = None) -> tuple[SessionSnapshot, _Subscriber]:
-        with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                raise KeyError(f"Session '{session_id}' not found.")
+        entry = self._get_entry(session_id)
+        with entry.lock:
             sub = _Subscriber(queue=asyncio.Queue(maxsize=64), loop=loop)
             entry.subscribers.append(sub)
             return self._to_snapshot(entry), sub
@@ -398,8 +557,10 @@ class SessionManager:
     def unsubscribe(self, session_id: str, sub: _Subscriber) -> None:
         with self._lock:
             entry = self._sessions.get(session_id)
-            if entry is not None and sub in entry.subscribers:
-                entry.subscribers.remove(sub)
+        if entry is not None:
+            with entry.lock:
+                if sub in entry.subscribers:
+                    entry.subscribers.remove(sub)
 
 
 # Shared process-wide live session registry used by FastAPI REST/WS/SSE and MCP server

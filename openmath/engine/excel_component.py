@@ -264,10 +264,10 @@ class _ExcelFormulaEvaluator:
         return left
 
     def _parse_mul(self) -> Any:
-        left = self._parse_unary()
+        left = self._parse_power()
         while (tok := self._peek()) is not None and tok[0] == "OP" and tok[1] in ("*", "/"):
             op = self._eat()[1]
-            right = self._parse_unary()
+            right = self._parse_power()
             rv = _to_number(right)
             if op == "/":
                 if rv == 0.0:
@@ -277,21 +277,37 @@ class _ExcelFormulaEvaluator:
                 left = _to_number(left) * rv
         return left
 
+    def _parse_power(self) -> Any:
+        # Excel operator precedence: unary +/- binds tighter than `^` (`=-2^2` == 4),
+        # and `^` is left-associative (`=2^3^2` == `(2^3)^2` == 64).
+        base = self._parse_unary()
+        while (tok := self._peek()) is not None and tok[0] == "OP" and tok[1] == "^":
+            self._eat()
+            exp = self._parse_unary()
+            base = _to_number(base) ** _to_number(exp)
+        return base
+
     def _parse_unary(self) -> Any:
         tok = self._peek()
         if tok is not None and tok[0] == "OP" and tok[1] in ("+", "-"):
             op = self._eat()[1]
             val = _to_number(self._parse_unary())
             return -val if op == "-" else val
-        return self._parse_power()
+        return self._parse_primary()
 
-    def _parse_power(self) -> Any:
-        base = self._parse_primary()
-        if (tok := self._peek()) is not None and tok[0] == "OP" and tok[1] == "^":
+    def _skip_arg_tokens(self) -> None:
+        """Advance token cursor over an unevaluated argument until top-level `,`, `;`, or `)`."""
+        depth = 0
+        while (t_sk := self._peek()) is not None:
+            if t_sk[0] == "OP" and t_sk[1] == "(":
+                depth += 1
+            elif t_sk[0] == "OP" and t_sk[1] == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif t_sk[0] == "OP" and t_sk[1] in (",", ";") and depth == 0:
+                break
             self._eat()
-            exp = self._parse_unary()
-            return _to_number(base) ** _to_number(exp)
-        return base
 
     def _parse_primary(self) -> Any:
         tok = self._peek()
@@ -326,6 +342,31 @@ class _ExcelFormulaEvaluator:
                 return False
             if (nxt := self._peek()) is not None and nxt[0] == "OP" and nxt[1] == "(":
                 self._eat("OP", "(")
+                if name in ("IF", "ЕСЛИ"):
+                    # Lazy (short-circuit) Excel IF: only evaluate the selected branch!
+                    cond_val = bool(self._parse_comparison())
+                    sep1 = self._peek()
+                    if sep1 is not None and sep1[0] == "OP" and sep1[1] in (",", ";"):
+                        self._eat()
+                        if cond_val:
+                            res_if = self._parse_comparison()
+                            sep2 = self._peek()
+                            if sep2 is not None and sep2[0] == "OP" and sep2[1] in (",", ";"):
+                                self._eat()
+                                self._skip_arg_tokens()
+                            self._eat("OP", ")")
+                            return res_if
+                        self._skip_arg_tokens()
+                        sep2 = self._peek()
+                        if sep2 is not None and sep2[0] == "OP" and sep2[1] in (",", ";"):
+                            self._eat()
+                            res_else = self._parse_comparison()
+                            self._eat("OP", ")")
+                            return res_else
+                        self._eat("OP", ")")
+                        return False
+                    self._eat("OP", ")")
+                    return cond_val
                 if name in ("IFERROR", "ЕСЛИОШИБКА"):
                     first_val: Any = None
                     first_err = False
@@ -333,18 +374,7 @@ class _ExcelFormulaEvaluator:
                         first_val = self._parse_comparison()
                     except Exception:
                         first_err = True
-                        # Skip remaining tokens of the first argument until top-level `,` or `;` or `)`
-                        depth = 0
-                        while (t_sk := self._peek()) is not None:
-                            if t_sk[0] == "OP" and t_sk[1] == "(":
-                                depth += 1
-                            elif t_sk[0] == "OP" and t_sk[1] == ")":
-                                if depth == 0:
-                                    break
-                                depth -= 1
-                            elif t_sk[0] == "OP" and t_sk[1] in (",", ";") and depth == 0:
-                                break
-                            self._eat()
+                        self._skip_arg_tokens()
                     fallback_val: Any = ""
                     sep = self._peek()
                     if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
@@ -599,7 +629,13 @@ class _ExcelFormulaEvaluator:
         if name == "MOD":
             return _to_number(args[0]) % _to_number(args[1])
         if name in ("ROUND", "ОКРУГЛ"):
-            return round(_to_number(args[0]), int(_to_number(args[1])) if len(args) > 1 else 0)
+            from decimal import Decimal, ROUND_HALF_UP
+
+            x_val = _to_number(args[0])
+            digits = int(_to_number(args[1])) if len(args) > 1 else 0
+            d_val = Decimal(repr(float(x_val)))
+            q_step = Decimal(10) ** (-digits)
+            return float(d_val.quantize(q_step, rounding=ROUND_HALF_UP))
         if name == "INT":
             return float(math.floor(_to_number(args[0])))
         if name == "FLOOR":

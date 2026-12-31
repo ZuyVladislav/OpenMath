@@ -463,3 +463,19 @@ def test_no_external_mcdx_outside_fixtures() -> None:
             violations.append(f"external .mcdx tracked outside tests/fixtures/: {rel_path}")
 
     assert not violations, "Corpus boundary violations:\n" + "\n".join(violations)
+
+
+def test_honest_pre10_status_and_gcc_runtime_exception_notice() -> None:
+    """Pre-1.0 versions must declare Beta maturity, and THIRD_PARTY_NOTICES must disclose OpenBLAS/GCC-exception-3.1."""
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ver = str(pyproject["project"]["version"])
+    classifiers = list(pyproject["project"].get("classifiers") or [])
+    if ver.startswith("0."):
+        assert "Development Status :: 4 - Beta" in classifiers
+        assert "Development Status :: 5 - Production/Stable" not in classifiers
+
+    notices = (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    assert "Apache License 2.0" in notices
+    assert "OpenBLAS" in notices
+    assert "GCC Runtime Library Exception 3.1" in notices
+    assert "GCC-exception-3.1" in notices

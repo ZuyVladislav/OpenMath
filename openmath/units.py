@@ -326,9 +326,16 @@ def normalize_unit_expr(unit_str: str) -> str:
         lambda m: f"**({_snap_rational_exponent(m.group(1))})",
         s,
     )
-    s = s.replace("/°F", "1/delta_degF").replace("/°C", "1/delta_degC")
+    # Distinguish temperature intervals (delta_degC/delta_degF) in compound units from absolute temperatures
     s = s.replace("Δ°F", "delta_degF").replace("Δ°C", "delta_degC")
-    s = s.replace("°F", "degF").replace("°C", "degC")
+    s = re.sub(r"^\s*/\s*°F", "1/delta_degF", s)
+    s = re.sub(r"^\s*/\s*°C", "1/delta_degC", s)
+    s = re.sub(r"/\s*°F", "/delta_degF", s)
+    s = re.sub(r"/\s*°C", "/delta_degC", s)
+    if "/" in s or "*" in s:
+        s = s.replace("°F", "delta_degF").replace("°C", "delta_degC")
+    else:
+        s = s.replace("°F", "degF").replace("°C", "degC")
     s = s.replace("µ", "u").replace("μ", "u")
     s = s.replace("Ω", "ohm")
 

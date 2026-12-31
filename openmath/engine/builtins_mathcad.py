@@ -1557,7 +1557,35 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.logspace(math.log10(av), math.log10(bv), nv)
 
     def angle_fn(x: Any, y: Any) -> pint.Quantity:
-        ang = math.atan2(float(_mag(y)), float(_mag(x)))
+        """Mathcad `angle(x, y)` in [0, 2*pi) with strict physical dimension alignment."""
+        x_is_q = isinstance(x, pint.Quantity)
+        y_is_q = isinstance(y, pint.Quantity)
+        if x_is_q and y_is_q:
+            y_conv = y.to(x.units)
+            xv = float(x.magnitude)
+            yv = float(y_conv.magnitude)
+        elif x_is_q and not y_is_q:
+            if x.dimensionless:
+                xv = float(x.to(ureg.dimensionless).magnitude)
+                yv = float(y)
+            elif float(y) == 0.0:
+                xv = float(x.magnitude)
+                yv = 0.0
+            else:
+                raise pint.DimensionalityError(x.units, ureg.dimensionless)
+        elif y_is_q and not x_is_q:
+            if y.dimensionless:
+                xv = float(x)
+                yv = float(y.to(ureg.dimensionless).magnitude)
+            elif float(x) == 0.0:
+                xv = 0.0
+                yv = float(y.magnitude)
+            else:
+                raise pint.DimensionalityError(ureg.dimensionless, y.units)
+        else:
+            xv = float(x)
+            yv = float(y)
+        ang = math.atan2(yv, xv)
         if ang < 0:
             ang += 2.0 * math.pi
         return ureg.Quantity(ang, "rad")

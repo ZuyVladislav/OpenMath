@@ -1,8 +1,8 @@
 # Third-Party Open Source Notices
 
-OpenMath builds on and interoperates with the following open-source libraries and
-community engineering specifications. All dependencies use permissive open-source
-licenses (MIT, BSD-3-Clause, Apache-2.0) compatible with Apache License 2.0.
+OpenMath is licensed under **Apache License 2.0**. All OpenMath source code and
+direct/transitive Python and npm package dependencies use permissive open-source
+licenses (MIT, BSD-3-Clause, Apache-2.0, ISC, PSF) compatible with Apache-2.0.
 
 ## Core Libraries
 
@@ -20,6 +20,11 @@ licenses (MIT, BSD-3-Clause, Apache-2.0) compatible with Apache License 2.0.
 - **MathLive** (`arnog/mathlive`, MIT) — 2D WYSIWYG mathematical formula editor (`<math-field>`).
 - **KaTeX** (MIT) — fast mathematical typesetting in the browser.
 - **React** (MIT) & **Vite** (MIT) — web UI runtime and build tooling.
+
+## Binary Wheel & Packaging Runtime Exceptions
+
+- **NumPy / SciPy Binary Wheels (OpenBLAS & GCC Runtime Libraries):** Official prebuilt PyPI wheels for NumPy and SciPy bundle OpenBLAS (BSD-3-Clause) together with GCC runtime support libraries (`libgfortran`, `libgcc`, `libquadmath`) licensed under **GPL-3.0-or-later WITH GCC-exception-3.1** (**GCC Runtime Library Exception 3.1**). Under GCC Runtime Library Exception 3.1, target code compiled with GCC and linked against these runtime libraries may be distributed under Apache-2.0 without triggering GPL copyleft obligations on OpenMath.
+- **PyInstaller (Optional Packaging Tool Only):** Used exclusively at build time to assemble standalone desktop/portable bundles; not a Python runtime dependency of OpenMath. Distributed under GPL-2.0-or-later with the PyInstaller Bootloader Exception, which permits distributing bundled Apache-2.0 applications.
 
 ## Community Specifications & Inspiration
 
