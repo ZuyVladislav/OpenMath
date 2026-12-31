@@ -358,7 +358,7 @@ export const App: React.FC = () => {
   const [activeSheetTabId, setActiveSheetTabId] = useState<string>("tab_1");
   const tabSeqRef = useRef<number>(2);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
-  const [appVersion, setAppVersion] = useState<string>("0.9.5");
+  const [appVersion, setAppVersion] = useState<string>("0.9.6");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
@@ -501,6 +501,7 @@ export const App: React.FC = () => {
   const evalAbortRef = useRef<AbortController | null>(null);
   const docRevisionRef = useRef<number>(0);
   const activeSheetTabIdRef = useRef<string>(activeSheetTabId);
+  const controlRequestSeqRef = useRef<Record<string, number>>({});
   const liveSessionIdRef = useRef<string | null>(
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session")?.trim() || null : null
   );
@@ -510,6 +511,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     activeSheetTabIdRef.current = activeSheetTabId;
     docRevisionRef.current += 1;
+    controlRequestSeqRef.current = {};
   }, [activeSheetTabId]);
 
   const cancelPendingEval = useCallback(() => {
@@ -5409,10 +5411,15 @@ export const App: React.FC = () => {
           onTriggerControl={(regionId, action, value) => {
             const reqTabId = activeSheetTabIdRef.current;
             const reqRev = docRevisionRef.current;
+            const nextSeq = (controlRequestSeqRef.current[regionId] ?? 0) + 1;
+            controlRequestSeqRef.current[regionId] = nextSeq;
             void triggerWorksheetControl(worksheet, regionId, action, value)
               .then((nextWs) => {
-                // Discard stale response if the user switched document tabs while the request was in flight
-                if (activeSheetTabIdRef.current !== reqTabId) {
+                // Discard stale response if user switched tabs or triggered a newer change on this control
+                if (
+                  activeSheetTabIdRef.current !== reqTabId ||
+                  controlRequestSeqRef.current[regionId] !== nextSeq
+                ) {
                   return;
                 }
                 if (docRevisionRef.current === reqRev) {
@@ -5442,7 +5449,12 @@ export const App: React.FC = () => {
                 );
               })
               .catch((err) => {
-                if (activeSheetTabIdRef.current !== reqTabId) return;
+                if (
+                  activeSheetTabIdRef.current !== reqTabId ||
+                  controlRequestSeqRef.current[regionId] !== nextSeq
+                ) {
+                  return;
+                }
                 showToast(err instanceof Error ? err.message : "Ошибка скрипта контрола");
               });
           }}

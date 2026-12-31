@@ -634,7 +634,9 @@ class _ExcelFormulaEvaluator:
             x_val = _to_number(args[0])
             digits = int(_to_number(args[1])) if len(args) > 1 else 0
             d_val = Decimal(repr(float(x_val)))
-            q_step = Decimal(10) ** (-digits)
+            # Use explicit exponent `1e{-digits}` so negative digits (e.g. ROUND(125, -1) -> 130)
+            # quantize to the 10^1 / 10^2 place instead of `Decimal(10)**1` (exponent 0).
+            q_step = Decimal(f"1e{-digits}")
             return float(d_val.quantize(q_step, rounding=ROUND_HALF_UP))
         if name == "INT":
             return float(math.floor(_to_number(args[0])))

@@ -500,6 +500,7 @@ def simplify_quantity(
     *,
     si_base_default: bool = False,
     unit_system: str = "si",
+    strict: bool = False,
 ) -> pint.Quantity:
     """Convert a quantity to target_unit or auto-simplify compound SI/USCS units."""
     ureg = get_ureg()
@@ -515,11 +516,26 @@ def simplify_quantity(
         try:
             u = parse_unit(target_unit)
         except Exception:
+            if strict:
+                raise ValueError(f"Unknown or invalid target unit '{target_unit}'.")
             u = None
         if u is not None:
             try:
                 return q.to(u)
             except pint.DimensionalityError:
+                # Temperature-interval conversion (e.g. `20 degC - 0 degC` = `20 delta_degC` converted to `degF` -> `36 delta_degF`,
+                # never dividing by the offset unit `1 degF = 255.93 K` which would yield `0.078 °F`).
+                u_str_t = str(u)
+                is_offset_target = any(
+                    tok in u_str_t for tok in ("degree_Celsius", "degree_Fahrenheit", "degC", "degF")
+                )
+                if q.dimensionality == ureg.K.dimensionality and is_offset_target:
+                    if "Fahrenheit" in u_str_t or "degF" in u_str_t:
+                        return q.to("delta_degF")
+                    if "Celsius" in u_str_t or "degC" in u_str_t:
+                        return q.to("delta_degC")
+                if strict or is_offset_target:
+                    raise
                 # PTC Mathcad Prime partial unitOverride semantics (e.g. `mA` on `mA * V` = `W`):
                 # scale by `u` and keep remaining base SI units (`mA * V` -> magnitude in `mA`, units `mA * V`).
                 try:

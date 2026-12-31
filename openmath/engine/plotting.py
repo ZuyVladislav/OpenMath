@@ -2560,12 +2560,14 @@ def evaluate_plot_region(
     """Sample 2D XY (multi-curve + dual-Y + markers + log10), Quiver, Polar, Histogram, Contour, or 3D Surface plots."""
     import unicodedata as _ud
 
+    ptype = region.plot_type or "xy"
     errored_map = env.get("__om_errored_vars__")
     if isinstance(errored_map, dict) and errored_map:
         bound_plot_vars = {
             _ud.normalize("NFKC", (region.plot_var or "x").strip()),
-            _ud.normalize("NFKC", (region.plot_var_y or "y").strip()),
         }
+        if ptype in ("contour", "surface3d", "quiver"):
+            bound_plot_vars.add(_ud.normalize("NFKC", (region.plot_var_y or "y").strip()))
         probe_exprs = [
             *(region.plot_exprs or []),
             *(region.plot_secondary_exprs or []),
@@ -2582,7 +2584,6 @@ def evaluate_plot_region(
                     )
 
     ureg = get_ureg()
-    ptype = region.plot_type or "xy"
     sample_error_logged = False
 
     # --- 2D FEM Continuum Mesh plot (von Mises stress OR steady-state temperature field) ---

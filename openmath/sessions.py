@@ -43,6 +43,17 @@ class SessionVersionConflictError(ValueError):
         )
 
 
+class SessionAlreadyExistsError(ValueError):
+    """Raised when `create_session` is called with an already active `session_id` (prevents version reset)."""
+
+    def __init__(self, session_id: str, current_version: int) -> None:
+        self.session_id = session_id
+        self.current_version = current_version
+        super().__init__(
+            f"Session '{session_id}' already exists (current v{current_version}); refusing to overwrite and reset version."
+        )
+
+
 def _utc_now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -265,6 +276,9 @@ class SessionManager:
         approx = _estimate_ws_bytes(ws)
         with self._lock:
             self._evict_expired_and_over_budget_locked(protect_sid=sid)
+            existing = self._sessions.get(sid)
+            if existing is not None:
+                raise SessionAlreadyExistsError(sid, existing.version)
             now = _utc_now_iso()
             entry = _SessionEntry(
                 session_id=sid,

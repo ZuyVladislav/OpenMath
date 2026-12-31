@@ -249,7 +249,10 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return True
 
     def _origin_idx(raw_k: Any, upper: int | None = None) -> int:
-        k_val = int(round(float(_strip_dimless(raw_k))))
+        fv = float(_strip_dimless(raw_k))
+        if not math.isfinite(fv) or abs(fv - round(fv)) > 1e-9:
+            raise IndexError(f"Array index {fv:g} must be an integer (ORIGIN={origin}).")
+        k_val = int(round(fv))
         idx = k_val - origin
         if idx < 0:
             raise IndexError(f"Array index {k_val} is below ORIGIN ({origin}).")

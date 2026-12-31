@@ -872,7 +872,9 @@ def execute_solve_block(
             le = _build_env(u_vec * scale_vec)
             res_list: list[float] = []
             for c_str in expanded_constraints:
-                kind, r = _eval_constraint_residual(c_str, eval_expr, le)
+                # Use unscaled residuals (`fixed_scale=1.0`) so Minerr least-squares weights are
+                # strictly invariant under equivalent rearrangements (`x = 2` vs `x - 2 = 0`).
+                kind, r = _eval_constraint_residual(c_str, eval_expr, le, fixed_scale=1.0)
                 if kind == "eq":
                     res_list.append(r)
                 else:
@@ -1149,9 +1151,9 @@ def execute_solve_block(
     for i, var in enumerate(targets):
         u = guess_units[var]
         raw_val: Any = ureg.Quantity(float(sol_x[i]), u) if u is not None else float(sol_x[i])
-        t_unit = region.target_units.get(var, "")
+        t_unit = (region.target_units.get(var, "") or "").strip()
         if isinstance(raw_val, pint.Quantity):
-            q = simplify_quantity(raw_val, t_unit)
+            q = simplify_quantity(raw_val, t_unit, strict=bool(t_unit))
             out_vars[var] = q
             mag = float(q.magnitude)
             u_str = format_unit_short(q.units)
@@ -1162,6 +1164,18 @@ def execute_solve_block(
             }
         else:
             f_raw = float(raw_val)
+            if t_unit:
+                u_chk = parse_unit(t_unit)
+                q_chk = ureg.Quantity(f_raw, ureg.dimensionless).to(u_chk)
+                out_vars[var] = q_chk
+                mag = float(q_chk.magnitude)
+                u_str = format_unit_short(q_chk.units)
+                summary[var] = {
+                    "value": mag,
+                    "display": f"{mag:.{precision}g}",
+                    "unit": u_str,
+                }
+                continue
             out_vars[var] = raw_val
             summary[var] = {
                 "value": f_raw,

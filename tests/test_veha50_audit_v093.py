@@ -121,19 +121,22 @@ def test_compiled_1d_range_loop_index_rounding_and_oom_guard() -> None:
             Region(id="x", kind="math", expression="x := mrange(0, 100)", operator="define"),
             Region(id="i1", kind="math", expression="i1 := mrange(0, 10)", operator="define"),
             Region(id="a0", kind="math", expression="a[0] := 0", operator="define"),
-            Region(id="al", kind="math", expression="a[i1 + 1] := a[i1] + x[0.6 * i1]", operator="define"),
+            Region(id="al", kind="math", expression="a[i1 + 1] := a[i1] + x[round(0.6 * i1)]", operator="define"),
             Region(id="av", kind="math", expression="a[10]", operator="eval"),
             Region(id="i2", kind="math", expression="i2 := mrange(0, 70)", operator="define"),
             Region(id="b0", kind="math", expression="b[0] := 0", operator="define"),
-            Region(id="bl", kind="math", expression="b[i2 + 1] := b[i2] + x[0.6 * i2]", operator="define"),
+            Region(id="bl", kind="math", expression="b[i2 + 1] := b[i2] + x[round(0.6 * i2)]", operator="define"),
             Region(id="bv", kind="math", expression="b[10]", operator="eval"),
             Region(id="bad", kind="math", expression="z[i2 * 100000000] := 1", operator="define"),
+            Region(id="bad_frac", kind="math", expression="c[0] := 0", operator="define"),
+            Region(id="bad_frac_loop", kind="math", expression="c[i2 + 1] := c[i2] + x[0.6 * i2]", operator="define"),
         ]
     )
     assert ws.regions[4].result is not None and ws.regions[4].result.ok
     assert ws.regions[8].result is not None and ws.regions[8].result.ok
     assert float(ws.regions[8].result.value) == pytest.approx(float(ws.regions[4].result.value))
     assert ws.regions[9].result is not None and not ws.regions[9].result.ok
+    assert ws.regions[11].result is not None and not ws.regions[11].result.ok
 
 
 def test_prng_runif_seed_and_rexp_no_memo_or_vec_duplication() -> None:

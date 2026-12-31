@@ -899,6 +899,18 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
     raw_lines = [ln for ln in (code or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
     i = 0
 
+    inline_try_re = re.compile(r"^try\s+(.+?)\s+on\s+error\s+(.+)$", re.IGNORECASE)
+
+    def _emit_expr_or_try(expr_s: str) -> etree._Element:
+        es = expr_s.strip()
+        m_tr = inline_try_re.match(es)
+        if m_tr:
+            tc = etree.Element(f"{_ML}tryCatch")
+            tc.append(_emit_expr_or_try(m_tr.group(1)))
+            tc.append(_emit_expr_or_try(m_tr.group(2)))
+            return tc
+        return _expr_to_ml(es, local_vars)
+
     def _emit_block(start_idx: int, min_indent: int, container: etree._Element) -> int:
         idx = start_idx
         while idx < len(raw_lines):
@@ -907,11 +919,23 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
             if ind < min_indent:
                 break
             s = raw.strip()
+            if s.lower() in ("try", "try:"):
+                tc_el = etree.SubElement(container, f"{_ML}tryCatch")
+                try_prog = etree.SubElement(tc_el, f"{_ML}program")
+                idx = _emit_block(idx + 1, ind + 1, try_prog)
+                catch_prog = etree.SubElement(tc_el, f"{_ML}program")
+                if idx < len(raw_lines):
+                    nxt_t = raw_lines[idx]
+                    n_ind_t = len(nxt_t) - len(nxt_t.lstrip(" \t"))
+                    ns_t = nxt_t.strip().lower()
+                    if n_ind_t == ind and ns_t in ("on error", "on error:", "on_error", "on_error:"):
+                        idx = _emit_block(idx + 1, ind + 1, catch_prog)
+                continue
             if s.startswith("if "):
                 cond_s = s[3:].rstrip(":").strip()
                 if_el = etree.SubElement(container, f"{_ML}if")
                 test_el = etree.SubElement(if_el, f"{_ML}test")
-                test_el.append(_expr_to_ml(cond_s, local_vars))
+                test_el.append(_emit_expr_or_try(cond_s))
                 then_el = etree.SubElement(if_el, f"{_ML}then")
                 then_prog = etree.SubElement(then_el, f"{_ML}program")
                 idx = _emit_block(idx + 1, ind + 1, then_prog)
@@ -929,7 +953,7 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
                         else_prog = etree.SubElement(else_el, f"{_ML}program")
                         nested_if = etree.SubElement(else_prog, f"{_ML}if")
                         et = etree.SubElement(nested_if, f"{_ML}test")
-                        et.append(_expr_to_ml(ec.rstrip(":").strip(), local_vars))
+                        et.append(_emit_expr_or_try(ec.rstrip(":").strip()))
                         ethen = etree.SubElement(nested_if, f"{_ML}then")
                         eprog = etree.SubElement(ethen, f"{_ML}program")
                         idx = _emit_block(idx + 1, ind + 1, eprog)
@@ -948,20 +972,20 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
                 for_el = etree.SubElement(container, f"{_ML}for")
                 for_el.append(_ml_id(vname.strip(), label="VARIABLE"))
                 local_vars.add(vname.strip())
-                for_el.append(_expr_to_ml(it_expr.strip(), local_vars))
+                for_el.append(_emit_expr_or_try(it_expr.strip()))
                 body_prog = etree.SubElement(for_el, f"{_ML}program")
                 idx = _emit_block(idx + 1, ind + 1, body_prog)
                 continue
             if s.startswith("while "):
                 cond_s = s[6:].rstrip(":").strip()
                 w_el = etree.SubElement(container, f"{_ML}while")
-                w_el.append(_expr_to_ml(cond_s, local_vars))
+                w_el.append(_emit_expr_or_try(cond_s))
                 body_prog = etree.SubElement(w_el, f"{_ML}program")
                 idx = _emit_block(idx + 1, ind + 1, body_prog)
                 continue
             if s.startswith("return "):
                 ret_el = etree.SubElement(container, f"{_ML}return")
-                ret_el.append(_expr_to_ml(s[7:].strip(), local_vars))
+                ret_el.append(_emit_expr_or_try(s[7:].strip()))
                 idx += 1
                 continue
             if "←" in s or ":=" in s:
@@ -982,10 +1006,10 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
                 else:
                     ld.append(_ml_id(lhs_c, label="VARIABLE"))
                     local_vars.add(lhs_c)
-                ld.append(_expr_to_ml(rhs.strip(), local_vars))
+                ld.append(_emit_expr_or_try(rhs.strip()))
                 idx += 1
                 continue
-            container.append(_expr_to_ml(s, local_vars))
+            container.append(_emit_expr_or_try(s))
             idx += 1
         return idx
 
