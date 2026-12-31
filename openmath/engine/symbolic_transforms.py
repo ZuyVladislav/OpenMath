@@ -17,6 +17,7 @@ Functions:
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -282,11 +283,13 @@ def _fourier_single_term(term: sp.Expr, t_sym: sp.Symbol, w_sym: sp.Symbol) -> s
     # exp(-a * Abs(t)) -> 2*a / (a^2 + w^2)
     if isinstance(dep, sp.exp):
         arg = dep.args[0]
-        # Gaussian: exp(-a * t^2) -> sqrt(pi/a) * exp(-w^2 / (4*a)) (converges for Re(a) > 0)
+        # Gaussian: exp(-a * t^2) -> sqrt(pi/a) * exp(-w^2 / (4*a)) (converges ONLY for Re(a) > 0)
         poly_t = sp.Poly(arg, t_sym) if arg.is_polynomial(t_sym) else None
         if poly_t is not None and poly_t.degree() == 2:
             a2, a1, a0 = poly_t.all_coeffs()
             alpha = sp.simplify(-a2)
+            if alpha.is_negative is True or (alpha.is_number and complex(alpha.evalf()).real <= 0):
+                raise ValueError(f"Fourier transform of '{dep}' diverges as |t| -> oo.")
             is_valid_decay = (
                 alpha.is_positive is True
                 or (alpha.is_number and complex(alpha.evalf()).real > 0)
@@ -294,16 +297,39 @@ def _fourier_single_term(term: sp.Expr, t_sym: sp.Symbol, w_sym: sp.Symbol) -> s
             )
             if is_valid_decay:
                 return coeff * sp.exp(a0) * sp.sqrt(sp.pi / alpha) * sp.exp((a1 - sp.I * w_sym) ** 2 / (4 * alpha))
-        # Double-sided exponential: exp(-a * Abs(t)) (converges for Re(a) > 0)
+        if poly_t is not None and poly_t.degree() == 1:
+            a1, a0 = poly_t.all_coeffs()
+            if a1.is_number and abs(complex(a1.evalf()).real) > 1e-12:
+                raise ValueError(f"Fourier transform of '{dep}' diverges as t -> +/-oo.")
+        # Double-sided exponential: exp(-a * Abs(t)) (converges ONLY for Re(a) > 0)
         if arg.has(sp.Abs(t_sym)):
             alpha = sp.simplify(-arg / sp.Abs(t_sym))
-            is_valid_decay = (
-                alpha.is_positive is True
-                or (alpha.is_number and complex(alpha.evalf()).real > 0)
-                or (not alpha.is_number and alpha.is_negative is not True and not alpha.has(sp.Abs))
-            )
-            if not alpha.has(t_sym) and is_valid_decay:
-                return coeff * (2 * alpha) / (alpha**2 + w_sym**2)
+            if not alpha.has(t_sym):
+                if alpha.is_negative is True or (alpha.is_number and complex(alpha.evalf()).real <= 0):
+                    raise ValueError(f"Fourier transform of '{dep}' diverges (non-decaying exponential at infinity).")
+                is_valid_decay = (
+                    alpha.is_positive is True
+                    or (alpha.is_number and complex(alpha.evalf()).real > 0)
+                    or (not alpha.is_number and alpha.is_negative is not True and not alpha.has(sp.Abs))
+                )
+                if is_valid_decay:
+                    return coeff * (2 * alpha) / (alpha**2 + w_sym**2)
+
+    # Lorentzian / even quadratic rational: 1 / (c2 * t^2 + c0) -> (pi / (c2 * a)) * exp(-a * Abs(w))
+    num_r, den_r = sp.fraction(sp.together(dep))
+    if not num_r.has(t_sym) and den_r.is_polynomial(t_sym):
+        p_den = sp.Poly(den_r, t_sym)
+        if p_den.degree() == 2:
+            c2, c1, c0 = p_den.all_coeffs()
+            if c1 == 0 and c2 != 0:
+                ratio = sp.simplify(c0 / c2)
+                is_pos_ratio = (
+                    ratio.is_positive is True
+                    or (ratio.is_number and complex(ratio.evalf()).real > 0 and abs(complex(ratio.evalf()).imag) < 1e-12)
+                )
+                if is_pos_ratio:
+                    a_root = sp.simplify(sp.sqrt(ratio))
+                    return coeff * num_r * (sp.pi / (c2 * a_root)) * sp.exp(-a_root * sp.Abs(w_sym))
 
     # Causal exponential: exp(-a*t) * Heaviside(t) -> 1 / (a + I*w)
     if dep.has(sp.Heaviside(t_sym)):
@@ -318,6 +344,27 @@ def _fourier_single_term(term: sp.Expr, t_sym: sp.Symbol, w_sym: sp.Symbol) -> s
                 pass
 
     return None
+
+
+def _check_fourier_exponential_divergence(work: sp.Expr, t_sym: sp.Symbol) -> None:
+    """Reject exponentially growing functions at +/-oo whose Fourier transform does not exist even as a distribution."""
+    if work.has(sp.DiracDelta, sp.Heaviside):
+        return
+    if work.free_symbols - {t_sym}:
+        return
+    try:
+        f_num = sp.lambdify(t_sym, work, "math")
+        for sign_t in (1.0, -1.0):
+            v10 = abs(complex(f_num(sign_t * 10.0)))
+            v60 = abs(complex(f_num(sign_t * 60.0)))
+            if math.isfinite(v10) and (not math.isfinite(v60) or v60 > 1e12 * max(1.0, v10)):
+                raise ValueError("Fourier transform integral diverges (exponential growth at infinity).")
+    except OverflowError as exc:
+        raise ValueError("Fourier transform integral diverges (exponential growth at infinity).") from exc
+    except ValueError:
+        raise
+    except Exception:
+        pass
 
 
 def fourier_transform(
@@ -340,6 +387,7 @@ def fourier_transform(
         parsed = _sym_parse(expr, extra_locals=extra)
 
     work, repl = _with_real_params(parsed, (t_sym, w_sym))
+    _check_fourier_exponential_divergence(work, t_sym)
 
     # Try linearity over Add with fast exact rules
     terms = sp.Add.make_args(sp.expand(work))
@@ -366,6 +414,20 @@ def fourier_transform(
             if isinstance(res, sp.Piecewise):
                 res = res.args[0][0]
             res = sp.simplify(res)
+
+        # Enforce parity consistency for even functions `f(-t) == f(t)`: SymPy's `fourier_transform`
+        # occasionally returns the `w > 0` branch (e.g. `pi*exp(-w)`) missing `Abs(w)`.
+        try:
+            is_even_t = sp.simplify(work.subs(t_sym, -t_sym) - work) == 0
+            if is_even_t and res.has(w_sym):
+                parity_diff = sp.simplify(res.subs(w_sym, -w_sym) - res)
+                if parity_diff != 0:
+                    w_pos = sp.Symbol("_om_wpos", positive=True)
+                    res_even = sp.simplify(res.subs(w_sym, w_pos)).subs(w_pos, sp.Abs(w_sym))
+                    if sp.simplify(res_even.subs(w_sym, -w_sym) - res_even) == 0:
+                        res = res_even
+        except Exception:
+            pass
 
     res = _restore_symbols(res, repl, {t_sym: sp.Symbol(t_name), w_sym: sp.Symbol(w_name)})
     return sp.simplify(res)

@@ -21,6 +21,7 @@ from openmath import __version__
 from openmath.area_crypto import AreaDecryptionError, lock_worksheet_area, unlock_worksheet_area
 from openmath.sessions import (
     DEFAULT_SESSION_MANAGER,
+    SessionAlreadyExistsError,
     SessionSnapshot,
     SessionSummary,
     SessionVersionConflictError,
@@ -1085,6 +1086,8 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 session_id=req.session_id,
                 evaluate=req.evaluate,
             )
+        except SessionAlreadyExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

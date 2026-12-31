@@ -2162,7 +2162,17 @@ _RNG_CALL_RE = re.compile(
 )
 
 
-def _safe_fast_pow(a: float, b: float) -> float:
+def _safe_fast_pow(a: float, b: float) -> Any:
+    if (
+        isinstance(a, int)
+        and not isinstance(a, bool)
+        and isinstance(b, int)
+        and not isinstance(b, bool)
+        and 0 <= b <= 1024
+    ):
+        # Preserve exact arbitrary-precision integer arithmetic (`(9^17 + 1) - 9^17 == 1`)
+        # matching direct AST evaluation instead of silently rounding through float64.
+        return a ** b
     af = float(a)
     bf = float(b)
     if af < 0.0 and not bf.is_integer():
@@ -2177,8 +2187,11 @@ def _safe_fast_pow(a: float, b: float) -> float:
 
 
 def _check_mathcad_index(raw_val: Any, orig: int) -> int:
-    """Convert a Mathcad subscript index to 0-based Python index, rejecting indices below ORIGIN."""
-    raw_i = int(round(float(raw_val)))
+    """Convert a Mathcad subscript index to 0-based Python index, rejecting non-integers and indices < ORIGIN."""
+    fv = float(raw_val)
+    if not math.isfinite(fv) or abs(fv - round(fv)) > 1e-9:
+        raise IndexError(f"Array index {fv:g} must be an integer (ORIGIN={orig}).")
+    raw_i = int(round(fv))
     idx = raw_i - orig
     if idx < 0:
         raise IndexError(f"Array index {raw_i} is below ORIGIN ({orig}).")
@@ -2803,10 +2816,16 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     raise
             if isinstance(node.op, ast.Mult):
                 if isinstance(right, _OffsetUnitToken):
+                    if isinstance(left, pint.Quantity):
+                        delta_u = "delta_degC" if right.unit_name == "degC" else "delta_degF"
+                        return left * ureg.Quantity(1.0, delta_u)
                     if isinstance(left, np.ndarray):
                         return ureg.Quantity(np.asarray(left, dtype=float), right.unit_name)
                     return ureg.Quantity(float(left), right.unit_name)
                 if isinstance(left, _OffsetUnitToken):
+                    if isinstance(right, pint.Quantity):
+                        delta_u = "delta_degC" if left.unit_name == "degC" else "delta_degF"
+                        return ureg.Quantity(1.0, delta_u) * right
                     if isinstance(right, np.ndarray):
                         return ureg.Quantity(np.asarray(right, dtype=float), left.unit_name)
                     return ureg.Quantity(float(right), left.unit_name)
@@ -4180,8 +4199,37 @@ def _eval_symbolic_full(
             num_val = np.array(mat_rows, dtype=complex if has_c else float)
     elif isinstance(res, list) and res:
         # Pick real numeric solutions (strictly enforcing `assume` constraints — empty set stays empty!)
+        solve_var_name = ""
+        for _on, _oa in other_ops:
+            if _on == "solve" and _oa:
+                solve_var_name = _oa[0].strip()
+                break
+
         def _satisfies_assumes(v: float) -> bool:
             from openmath.engine.symbolic_advanced import safe_sympify as _safe_sympify
+
+            # Build substitution map for defined worksheet parameters (excluding the solved target variable)
+            param_subs: dict[sp.Symbol, Any] = {}
+            if env_subs:
+                for sk, sv in env_subs.items():
+                    if str(sk) != solve_var_name:
+                        param_subs[sk] = sv
+
+            def _eval_assume_side(expr_txt: str, cand_v: float, target_sym_name: str) -> float:
+                sym_expr = _safe_sympify(expr_txt.strip())
+                if param_subs:
+                    sym_expr = sym_expr.subs(param_subs)
+                if target_sym_name:
+                    sym_expr = sym_expr.subs(sp.Symbol(target_sym_name), sp.Float(cand_v))
+                elif len(sym_expr.free_symbols) == 1:
+                    only_sym = next(iter(sym_expr.free_symbols))
+                    sym_expr = sym_expr.subs(only_sym, sp.Float(cand_v))
+                if sym_expr.free_symbols:
+                    raise ValueError(f"Unresolved symbols in assume condition: {sym_expr.free_symbols}")
+                cv = complex(sym_expr.evalf())
+                if abs(cv.imag) > 1e-9:
+                    raise ValueError("Complex value in real assume comparison")
+                return float(cv.real)
 
             def _check_kw_pred(kw: str) -> bool | None:
                 k = kw.strip().lower()
@@ -4205,6 +4253,7 @@ def _eval_symbolic_full(
                     return math.isfinite(v)
                 return None
 
+            cmp_split_re = re.compile(r"\s*(!=|<>|>=|<=|==|>|<|=)\s*")
             for cond in assume_conds:
                 c_str = cond.strip()
                 if not c_str:
@@ -4212,43 +4261,61 @@ def _eval_symbolic_full(
                 rr_m = re.search(r"RealRange\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)", c_str, re.IGNORECASE)
                 if rr_m:
                     try:
-                        lo_rr = float(_safe_sympify(rr_m.group(1)).evalf())
-                        hi_rr = float(_safe_sympify(rr_m.group(2)).evalf())
+                        lo_rr = _eval_assume_side(rr_m.group(1), v, "")
+                        hi_rr = _eval_assume_side(rr_m.group(2), v, "")
                         if not (lo_rr <= v <= hi_rr):
                             return False
                     except Exception:
-                        pass
+                        return False
                     continue
                 kw_direct = _check_kw_pred(c_str)
                 if kw_direct is not None:
                     if not kw_direct:
                         return False
                     continue
-                m_cmp = re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*\s*(!=|<>|>=|<=|==|>|<|=)\s*(.+)$", c_str)
-                if m_cmp:
-                    op_c, rhs_c = m_cmp.group(1), m_cmp.group(2).strip()
-                    if op_c in ("=", "=="):
-                        kw_rhs = _check_kw_pred(rhs_c)
-                        if kw_rhs is not None:
-                            if not kw_rhs:
-                                return False
-                            continue
+                # Keyword equality form `x = positive` / `x == odd`
+                m_kw_eq = re.match(r"^[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*\s*(?:==|=)\s*([A-Za-z-]+)$", c_str)
+                if m_kw_eq:
+                    kw_rhs = _check_kw_pred(m_kw_eq.group(1))
+                    if kw_rhs is not None:
+                        if not kw_rhs:
+                            return False
+                        continue
+                # General single or chained comparison (`x > 3`, `3 < x`, `x > a`, `1 < x <= b`)
+                parts = cmp_split_re.split(c_str)
+                if len(parts) >= 3 and len(parts) % 2 == 1:
+                    # Determine target variable symbol in this condition (prefer explicit solve_var_name)
+                    tgt_nm = solve_var_name
+                    if not tgt_nm:
+                        known_p = {str(s) for s in param_subs}
+                        free_cands = [
+                            tok
+                            for seg in parts[0::2]
+                            for tok in re.findall(r"[A-Za-zΑ-Ωα-ω_][A-Za-zΑ-Ωα-ω0-9_]*", seg)
+                            if tok not in known_p
+                        ]
+                        if free_cands:
+                            tgt_nm = free_cands[0]
                     try:
-                        bnd = float(_safe_sympify(rhs_c).evalf())
-                        if op_c == ">" and not (v > bnd):
-                            return False
-                        if op_c == ">=" and not (v >= bnd):
-                            return False
-                        if op_c == "<" and not (v < bnd):
-                            return False
-                        if op_c == "<=" and not (v <= bnd):
-                            return False
-                        if op_c in ("!=", "<>") and abs(v - bnd) <= 1e-9 * max(1.0, abs(bnd)):
-                            return False
-                        if op_c in ("=", "==") and abs(v - bnd) > 1e-9 * max(1.0, abs(bnd)):
-                            return False
+                        vals_p = [_eval_assume_side(seg, v, tgt_nm) for seg in parts[0::2]]
                     except Exception:
-                        pass
+                        return False
+                    for idx_p in range(0, len(parts) - 2, 2):
+                        lv_c = vals_p[idx_p // 2]
+                        op_c = parts[idx_p + 1]
+                        rv_c = vals_p[idx_p // 2 + 1]
+                        if op_c == ">" and not (lv_c > rv_c):
+                            return False
+                        if op_c == ">=" and not (lv_c >= rv_c):
+                            return False
+                        if op_c == "<" and not (lv_c < rv_c):
+                            return False
+                        if op_c == "<=" and not (lv_c <= rv_c):
+                            return False
+                        if op_c in ("!=", "<>") and abs(lv_c - rv_c) <= 1e-9 * max(1.0, abs(lv_c), abs(rv_c)):
+                            return False
+                        if op_c in ("=", "==") and abs(lv_c - rv_c) > 1e-9 * max(1.0, abs(lv_c), abs(rv_c)):
+                            return False
             return True
 
         filtered_items: list[Any] = []

@@ -42,6 +42,73 @@ function resolveApiBase(): string {
 }
 
 const API_BASE = resolveApiBase();
+const AUTH_STORAGE_KEY = "openmath_api_token";
+let memoryAuthToken: string | null = null;
+
+export function setApiAuthToken(token: string | null): void {
+  const clean = (token || "").trim();
+  memoryAuthToken = clean || null;
+  if (typeof window !== "undefined") {
+    try {
+      if (clean) {
+        window.sessionStorage.setItem(AUTH_STORAGE_KEY, clean);
+      } else {
+        window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }
+}
+
+export function getApiAuthToken(): string {
+  if (memoryAuthToken) return memoryAuthToken;
+  if (typeof window !== "undefined") {
+    const winToken = (window as unknown as { __OPENMATH_API_TOKEN__?: string }).__OPENMATH_API_TOKEN__;
+    if (typeof winToken === "string" && winToken.trim()) {
+      return winToken.trim();
+    }
+    try {
+      const urlTok = new URLSearchParams(window.location.search).get("token")?.trim();
+      if (urlTok) {
+        memoryAuthToken = urlTok;
+        try {
+          window.sessionStorage.setItem(AUTH_STORAGE_KEY, urlTok);
+        } catch {
+          // ignore storage restrictions
+        }
+        return urlTok;
+      }
+      const sessTok = window.sessionStorage.getItem(AUTH_STORAGE_KEY)?.trim();
+      if (sessTok) return sessTok;
+      const locTok = window.localStorage.getItem(AUTH_STORAGE_KEY)?.trim();
+      if (locTok) return locTok;
+    } catch {
+      // ignore storage/URL errors
+    }
+  }
+  const envTok = (import.meta.env.VITE_OPENMATH_API_TOKEN as string | undefined)?.trim();
+  return envTok || "";
+}
+
+export function withAuthHeaders(headers?: HeadersInit): Headers {
+  const out = new Headers(headers);
+  const token = getApiAuthToken();
+  if (token) {
+    if (!out.has("Authorization")) {
+      out.set("Authorization", `Bearer ${token}`);
+    }
+    if (!out.has("X-OpenMath-Token")) {
+      out.set("X-OpenMath-Token", token);
+    }
+  }
+  return out;
+}
+
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const headers = withAuthHeaders(init?.headers);
+  return fetch(input, { ...init, headers });
+}
 
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -52,7 +119,7 @@ async function handleJson<T>(res: Response): Promise<T> {
 }
 
 export async function evaluateWorksheet(ws: Worksheet, signal?: AbortSignal): Promise<Worksheet> {
-  const res = await fetch(`${API_BASE}/api/evaluate`, {
+  const res = await apiFetch(`${API_BASE}/api/evaluate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -67,7 +134,7 @@ export async function lockWorksheetArea(
   password: string,
   hideOnExport = true,
 ): Promise<Worksheet> {
-  const res = await fetch(`${API_BASE}/api/area/lock`, {
+  const res = await apiFetch(`${API_BASE}/api/area/lock`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -85,7 +152,7 @@ export async function unlockWorksheetArea(
   areaId: string,
   password: string,
 ): Promise<Worksheet> {
-  const res = await fetch(`${API_BASE}/api/area/unlock`, {
+  const res = await apiFetch(`${API_BASE}/api/area/unlock`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -99,15 +166,19 @@ export async function unlockWorksheetArea(
 
 export function getLiveSessionWsUrl(sessionId: string): string {
   const encoded = encodeURIComponent(sessionId);
+  const token = getApiAuthToken();
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
   if (API_BASE) {
-    return `${API_BASE.replace(/^http/i, "ws")}/api/sessions/${encoded}/ws`;
+    return `${API_BASE.replace(/^http/i, "ws")}/api/sessions/${encoded}/ws${qs}`;
   }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/api/sessions/${encoded}/ws`;
+  return `${proto}//${window.location.host}/api/sessions/${encoded}/ws${qs}`;
 }
 
 export function getLiveSessionSseUrl(sessionId: string): string {
-  return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/events`;
+  const token = getApiAuthToken();
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+  return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/events${qs}`;
 }
 
 export interface LiveSessionPushResult {
@@ -124,7 +195,7 @@ export async function pushLiveSessionWorksheet(
   expectedVersion?: number,
   evaluate = false,
 ): Promise<LiveSessionPushResult> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/worksheet`, {
+  const res = await apiFetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/worksheet`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -150,7 +221,7 @@ export async function triggerWorksheetControl(
   value?: string | number | boolean,
   signal?: AbortSignal,
 ): Promise<Worksheet> {
-  const res = await fetch(`${API_BASE}/api/controls/trigger`, {
+  const res = await apiFetch(`${API_BASE}/api/controls/trigger`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -169,7 +240,7 @@ export async function exportExcelComponentXlsx(
   headers: string[] = [],
   sheetName = "Sheet1",
 ): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/api/excel-component/export-xlsx`, {
+  const res = await apiFetch(`${API_BASE}/api/excel-component/export-xlsx`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ rows, headers, sheet_name: sheetName, include_headers_row: false }),
@@ -190,7 +261,7 @@ export async function importExcelComponentXlsx(file: File): Promise<{
 }> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/excel-component/import-xlsx`, {
+  const res = await apiFetch(`${API_BASE}/api/excel-component/import-xlsx`, {
     method: "POST",
     body: fd,
   });
@@ -198,12 +269,12 @@ export async function importExcelComponentXlsx(file: File): Promise<{
 }
 
 export async function listExamples(): Promise<ExampleMeta[]> {
-  const res = await fetch(`${API_BASE}/api/examples`);
+  const res = await apiFetch(`${API_BASE}/api/examples`);
   return handleJson<ExampleMeta[]>(res);
 }
 
 export async function loadExample(id: string): Promise<Worksheet> {
-  const res = await fetch(`${API_BASE}/api/examples/${encodeURIComponent(id)}`);
+  const res = await apiFetch(`${API_BASE}/api/examples/${encodeURIComponent(id)}`);
   return handleJson<Worksheet>(res);
 }
 
@@ -212,13 +283,13 @@ export async function fetchInitialFile(): Promise<{
   filename?: string;
   worksheet?: Worksheet | null;
 }> {
-  const res = await fetch(`${API_BASE}/api/initial-file`);
+  const res = await apiFetch(`${API_BASE}/api/initial-file`);
   return handleJson(res);
 }
 
 export async function fetchServerVersion(): Promise<string | null> {
   try {
-    const res = await fetch(`${API_BASE}/api/health`);
+    const res = await apiFetch(`${API_BASE}/api/health`);
     if (!res.ok) return null;
     const data = (await res.json()) as { version?: string };
     return data.version || null;
@@ -230,7 +301,7 @@ export async function fetchServerVersion(): Promise<string | null> {
 export async function importMcdxFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/mcdx`, {
+  const res = await apiFetch(`${API_BASE}/api/import/mcdx`, {
     method: "POST",
     body: fd,
   });
@@ -240,7 +311,7 @@ export async function importMcdxFile(file: File): Promise<Worksheet> {
 export async function importXmcdFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/xmcd`, {
+  const res = await apiFetch(`${API_BASE}/api/import/xmcd`, {
     method: "POST",
     body: fd,
   });
@@ -250,7 +321,7 @@ export async function importXmcdFile(file: File): Promise<Worksheet> {
 export async function importIpynbFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/ipynb`, {
+  const res = await apiFetch(`${API_BASE}/api/import/ipynb`, {
     method: "POST",
     body: fd,
   });
@@ -259,14 +330,14 @@ export async function importIpynbFile(file: File): Promise<Worksheet> {
 
 export async function fetchScaffoldTemplates(): Promise<ScaffoldTemplateInfo[]> {
   try {
-    const res = await fetch(`${API_BASE}/api/scaffold/templates`);
+    const res = await apiFetch(`${API_BASE}/api/scaffold/templates`);
     if (res.ok) {
       return (await res.json()) as ScaffoldTemplateInfo[];
     }
   } catch {
     // fallback below
   }
-  const res2 = await fetch(`${API_BASE}/api/templates`);
+  const res2 = await apiFetch(`${API_BASE}/api/templates`);
   return handleJson<ScaffoldTemplateInfo[]>(res2);
 }
 
@@ -277,7 +348,7 @@ export async function createScaffoldSheet(payload: {
   organization?: string;
   document_code?: string;
 }): Promise<Worksheet> {
-  const res = await fetch(`${API_BASE}/api/scaffold/create`, {
+  const res = await apiFetch(`${API_BASE}/api/scaffold/create`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -285,7 +356,7 @@ export async function createScaffoldSheet(payload: {
   if (res.ok || payload.template === "blank") {
     return handleJson<Worksheet>(res);
   }
-  const res2 = await fetch(`${API_BASE}/api/templates/${encodeURIComponent(payload.template)}`, {
+  const res2 = await apiFetch(`${API_BASE}/api/templates/${encodeURIComponent(payload.template)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -301,7 +372,7 @@ export async function importTableFile(file: File): Promise<{
 }> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/table`, {
+  const res = await apiFetch(`${API_BASE}/api/import/table`, {
     method: "POST",
     body: fd,
   });
@@ -309,7 +380,7 @@ export async function importTableFile(file: File): Promise<{
 }
 
 export async function fetchPdfBlob(ws: Worksheet, signal?: AbortSignal): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/api/export/pdf`, {
+  const res = await apiFetch(`${API_BASE}/api/export/pdf`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -326,7 +397,7 @@ export async function diffWorksheetsApi(
   newWorksheet: Worksheet,
   includeUnchanged = false
 ): Promise<WorksheetDiffReport> {
-  const res = await fetch(`${API_BASE}/api/diff`, {
+  const res = await apiFetch(`${API_BASE}/api/diff`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -345,7 +416,7 @@ export async function downloadDiffReport(
   format: "html" | "md",
   includeUnchanged = false
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/diff`, {
+  const res = await apiFetch(`${API_BASE}/api/diff`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -377,7 +448,7 @@ export async function downloadDiffPdf(
   newWorksheet: Worksheet,
   includeUnchanged = false
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/diff/pdf`, {
+  const res = await apiFetch(`${API_BASE}/api/diff/pdf`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -414,7 +485,7 @@ export async function signWorksheetApi(
   role: string,
   comment = ""
 ): Promise<SignWorksheetResponse> {
-  const res = await fetch(`${API_BASE}/api/sign`, {
+  const res = await apiFetch(`${API_BASE}/api/sign`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ worksheet, author, role, comment }),
@@ -426,7 +497,7 @@ export async function verifyWorksheetApi(
   worksheet: Worksheet,
   strict = false
 ): Promise<VerifyReport> {
-  const res = await fetch(`${API_BASE}/api/verify`, {
+  const res = await apiFetch(`${API_BASE}/api/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ worksheet, strict }),
@@ -460,7 +531,7 @@ const EXPORT_EXT: Record<ExportFormat, string> = {
 };
 
 export async function downloadExport(ws: Worksheet, format: ExportFormat): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/export/${format}`, {
+  const res = await apiFetch(`${API_BASE}/api/export/${format}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -483,7 +554,7 @@ export async function downloadExport(ws: Worksheet, format: ExportFormat): Promi
 }
 
 export async function downloadIpynb(ws: Worksheet): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/export/ipynb`, {
+  const res = await apiFetch(`${API_BASE}/api/export/ipynb`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -514,7 +585,7 @@ export async function downloadLatexTemplate(
   ws: Worksheet,
   template: "article" | "gost" | "ieee"
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/export/latex?template=${encodeURIComponent(template)}`, {
+  const res = await apiFetch(`${API_BASE}/api/export/latex?template=${encodeURIComponent(template)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -538,7 +609,7 @@ export async function downloadLatexTemplate(
 }
 
 export async function downloadBomDocx(ws: Worksheet): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/export/bom?format=docx`, {
+  const res = await apiFetch(`${API_BASE}/api/export/bom?format=docx`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -566,7 +637,7 @@ export async function downloadBomDocx(ws: Worksheet): Promise<void> {
 }
 
 export async function downloadSignedPdf(ws: Worksheet): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/export/pdf?signed=true`, {
+  const res = await apiFetch(`${API_BASE}/api/export/pdf?signed=true`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -593,7 +664,7 @@ export async function previewBatch(
   variants: BatchVariantItem[],
   outputs?: string[]
 ): Promise<BatchSummaryRow[]> {
-  const res = await fetch(`${API_BASE}/api/batch/preview`, {
+  const res = await apiFetch(`${API_BASE}/api/batch/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ worksheet, variants, outputs: outputs?.length ? outputs : null, formats: [] }),
@@ -607,7 +678,7 @@ export async function downloadBatchZip(
   formats: string[],
   outputs?: string[]
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/batch/zip`, {
+  const res = await apiFetch(`${API_BASE}/api/batch/zip`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ worksheet, variants, outputs: outputs?.length ? outputs : null, formats }),
@@ -627,7 +698,7 @@ export async function downloadBatchZip(
 export async function inspectCadFile(file: File): Promise<CadInspectResponse> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/cad/inspect`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/inspect`, {
     method: "POST",
     body: fd,
   });
@@ -641,7 +712,7 @@ export async function exportWorksheetToCad(payload: {
   role?: "output" | "input" | "all";
   emit_macro?: boolean;
 }): Promise<CadExportResponse> {
-  const res = await fetch(`${API_BASE}/api/cad/export`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/export`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -657,7 +728,7 @@ export async function importCadToWorksheet(payload: {
   only_inputs?: boolean;
   recalculate?: boolean;
 }): Promise<CadImportResponse> {
-  const res = await fetch(`${API_BASE}/api/cad/import`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/import`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -666,7 +737,7 @@ export async function importCadToWorksheet(payload: {
 }
 
 export async function lintWorksheetApi(ws: Worksheet, strict = false): Promise<LintReport> {
-  const res = await fetch(`${API_BASE}/api/lint?strict=${strict ? "true" : "false"}`, {
+  const res = await apiFetch(`${API_BASE}/api/lint?strict=${strict ? "true" : "false"}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ws),
@@ -675,12 +746,12 @@ export async function lintWorksheetApi(ws: Worksheet, strict = false): Promise<L
 }
 
 export async function fetchCadDoctor(): Promise<CadDoctorReport> {
-  const res = await fetch(`${API_BASE}/api/cad/doctor`);
+  const res = await apiFetch(`${API_BASE}/api/cad/doctor`);
   return handleJson<CadDoctorReport>(res);
 }
 
 export async function fetchCadTemplates(): Promise<CadTemplateInfo[]> {
-  const res = await fetch(`${API_BASE}/api/cad/templates`);
+  const res = await apiFetch(`${API_BASE}/api/cad/templates`);
   const data = await handleJson<{ templates: CadTemplateInfo[] }>(res);
   return data.templates || [];
 }
@@ -690,7 +761,7 @@ export async function generateCadTemplate(
   overrides: Record<string, unknown>,
   emitMacro = true
 ): Promise<CadTemplateGenerateResponse> {
-  const res = await fetch(`${API_BASE}/api/cad/templates/${encodeURIComponent(kind)}`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/templates/${encodeURIComponent(kind)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -719,7 +790,7 @@ export async function downloadCadDxf(payload: {
   params?: Record<string, number> | null;
   include_gost_frame?: boolean;
 }): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/cad/dxf`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/dxf`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -759,7 +830,7 @@ export async function downloadCadOpenScad(
   worksheet: Worksheet,
   template: "generic" | "shaft" | "flange" | "ibeam" | "plate" = "generic"
 ): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/cad/openscad`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/openscad`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -927,7 +998,7 @@ export async function fetchCadStlPreview(
   kind: CadStlKind,
   worksheet: Worksheet
 ): Promise<CadStlPreviewResponse> {
-  const res = await fetch(`${API_BASE}/api/cad/stl`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/stl`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -949,7 +1020,7 @@ export async function downloadCadTable(
   format: "solidworks" | "inventor" | "tflex",
   fileFormat: "txt" | "xlsx" | "xml" | "auto" = "auto"
 ): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/cad/table`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/table`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -984,7 +1055,7 @@ export async function downloadKompasTable(
   worksheet: Worksheet,
   fileFormat: "csv" | "xlsx"
 ): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/cad/kompas/table/export`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/kompas/table/export`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1030,7 +1101,7 @@ export async function importKompasTable(
   fd.append("only_inputs", options?.onlyInputs ? "true" : "false");
   fd.append("add_missing", options?.addMissing ? "true" : "false");
   fd.append("recalculate", "true");
-  const res = await fetch(`${API_BASE}/api/cad/kompas/table/import`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/kompas/table/import`, {
     method: "POST",
     body: fd,
   });
@@ -1147,7 +1218,7 @@ export async function fetchDesignChecks(
   worksheet: Worksheet
 ): Promise<{ report: DesignChecksReport; fallback: boolean }> {
   try {
-    const res = await fetch(`${API_BASE}/api/checks`, {
+    const res = await apiFetch(`${API_BASE}/api/checks`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(worksheet),
@@ -1172,7 +1243,7 @@ const FALLBACK_UNITS_CATALOG: UnitCatalogCategory[] = [
 
 export async function fetchUnitsCatalog(): Promise<UnitCatalogCategory[]> {
   try {
-    const res = await fetch(`${API_BASE}/api/units/catalog`);
+    const res = await apiFetch(`${API_BASE}/api/units/catalog`);
     if (!res.ok) return FALLBACK_UNITS_CATALOG;
     const data = (await res.json()) as { catalog?: UnitCatalogCategory[] };
     return Array.isArray(data.catalog) && data.catalog.length > 0
@@ -1184,7 +1255,7 @@ export async function fetchUnitsCatalog(): Promise<UnitCatalogCategory[]> {
 }
 
 export async function convertUnitsApi(expr: string, to: string): Promise<UnitConvertResult> {
-  const res = await fetch(`${API_BASE}/api/units/convert`, {
+  const res = await apiFetch(`${API_BASE}/api/units/convert`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ expr, to }),
@@ -1195,7 +1266,7 @@ export async function convertUnitsApi(expr: string, to: string): Promise<UnitCon
 export async function importSmathFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/smath`, {
+  const res = await apiFetch(`${API_BASE}/api/import/smath`, {
     method: "POST",
     body: fd,
   });
@@ -1211,7 +1282,7 @@ export async function downloadPortfolioBundle(payload: {
   strict: boolean;
   project_title: string;
 }): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/portfolio/bundle`, {
+  const res = await apiFetch(`${API_BASE}/api/portfolio/bundle`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1238,7 +1309,7 @@ export async function downloadPortfolioBundle(payload: {
 export async function importMatlabFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/matlab`, {
+  const res = await apiFetch(`${API_BASE}/api/import/matlab`, {
     method: "POST",
     body: fd,
   });
@@ -1248,7 +1319,7 @@ export async function importMatlabFile(file: File): Promise<Worksheet> {
 export async function importXlsxFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/xlsx`, {
+  const res = await apiFetch(`${API_BASE}/api/import/xlsx`, {
     method: "POST",
     body: fd,
   });
@@ -1263,7 +1334,7 @@ export async function importXlsxFile(file: File): Promise<Worksheet> {
 export async function importCsvFile(file: File): Promise<Worksheet> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(`${API_BASE}/api/import/csv`, {
+  const res = await apiFetch(`${API_BASE}/api/import/csv`, {
     method: "POST",
     body: fd,
   });
@@ -1276,7 +1347,7 @@ export async function importCsvFile(file: File): Promise<Worksheet> {
 }
 
 export async function downloadGalleryHtml(): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/gallery/html`);
+  const res = await apiFetch(`${API_BASE}/api/gallery/html`);
   if (res.status === 404 || res.status === 405 || res.status === 501) {
     throw new Error(
       "Галерея расчётов (/api/gallery/html) доступна после обновления сервера (CLI: openmath gallery examples -o gallery.html)"
@@ -1295,7 +1366,7 @@ export async function downloadGalleryHtml(): Promise<void> {
 }
 
 export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<OptimizeResult> {
-  const res = await fetch(`${API_BASE}/api/optimize`, {
+  const res = await apiFetch(`${API_BASE}/api/optimize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1305,7 +1376,7 @@ export async function runOptimizeApi(payload: OptimizeRequestPayload): Promise<O
 
 export async function fetchDoctorReport(): Promise<DoctorReport> {
   try {
-    const res = await fetch(`${API_BASE}/api/doctor`);
+    const res = await apiFetch(`${API_BASE}/api/doctor`);
     if (res.ok) {
       const data = (await res.json()) as DoctorReport;
       return { ...data, fallback: false };
@@ -1313,11 +1384,11 @@ export async function fetchDoctorReport(): Promise<DoctorReport> {
   } catch {
     // fallback to /api/health
   }
-  const hRes = await fetch(`${API_BASE}/api/health`);
+  const hRes = await apiFetch(`${API_BASE}/api/health`);
   const health = (await hRes.json()) as { status?: string; version?: string };
   return {
     ok: health.status === "ok",
-    openmath_version: health.version || "0.9.5",
+    openmath_version: health.version || "0.9.6",
     packages: {
       numpy: "installed",
       scipy: "installed",
@@ -1337,7 +1408,7 @@ export async function fetchDoctorReport(): Promise<DoctorReport> {
 
 export async function runAuditApi(worksheet: Worksheet): Promise<AuditReport> {
   try {
-    const res = await fetch(`${API_BASE}/api/audit`, {
+    const res = await apiFetch(`${API_BASE}/api/audit`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(worksheet),
@@ -1438,7 +1509,7 @@ export async function downloadCadStepMacro(
   worksheet: Worksheet,
   kind: string
 ): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/cad/export/step-macro`, {
+  const res = await apiFetch(`${API_BASE}/api/cad/export/step-macro`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ worksheet, kind }),
@@ -1520,7 +1591,7 @@ function makeBenchRegion(id: string, y: number, expression: string, resultUnit =
 
 export async function fetchVerificationBenchmarks(): Promise<VerificationBookReport> {
   try {
-    const res = await fetch(`${API_BASE}/api/verify-benchmarks`);
+    const res = await apiFetch(`${API_BASE}/api/verify-benchmarks`);
     if (res.ok) {
       return (await res.json()) as VerificationBookReport;
     }
@@ -1632,7 +1703,7 @@ export async function fetchVerificationBenchmarks(): Promise<VerificationBookRep
   const maxErr = cases.reduce((acc, c) => Math.max(acc, c.rel_error_pct), 0);
   return {
     ok: passedCases === cases.length,
-    openmath_version: "0.9.5",
+    openmath_version: "0.9.6",
     python_version: "live",
     total_cases: cases.length,
     passed_cases: passedCases,
@@ -1683,7 +1754,7 @@ export async function fetchGostHandbook(params: {
     qs.set("nominal_mm", String(params.nominal_mm));
   }
   if (params.limit != null) qs.set("limit", String(params.limit));
-  const res = await fetch(`${API_BASE}/api/gost/handbook?${qs.toString()}`);
+  const res = await apiFetch(`${API_BASE}/api/gost/handbook?${qs.toString()}`);
   if (!res.ok) {
     throw new Error(`GOST handbook HTTP ${res.status}`);
   }

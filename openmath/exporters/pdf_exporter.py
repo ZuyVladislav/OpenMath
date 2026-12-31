@@ -2055,9 +2055,74 @@ def _render_pdf_pass(
             hdr_measured = _measure_tbl_row(hdr_cells, True) if hdr_cells is not None else None
             hdr_h = hdr_measured[0] if hdr_measured else 0.0
             first_rows_h = sum(_measure_tbl_row(r, False)[0] for r in region.rows[:2])
+            fresh_page_usable_h = (page_h - top_margin) - _page_bottom_limit(pages_drawn + 1) - 4.8 * mm
+            hdr_compact_measured: tuple[float, list[list[str]]] | None = None
+            if hdr_measured is not None:
+                compact_cols = [
+                    ([f"{col[0][: max(1, len(col[0]) - 1)]}…" if len(col) > 1 else col[0]] if col else [""])
+                    for col in hdr_measured[1]
+                ]
+                hdr_compact_measured = (max(6.4 * mm, line_h + 2.4 * mm), compact_cols)
+
+            # Repeat full header on continuation pages ONLY if it fits cleanly within <= 45% of printable height
+            repeat_hdr_full = hdr_measured is not None and hdr_h <= 0.45 * fresh_page_usable_h
+            cont_hdr_measured = hdr_measured if repeat_hdr_full else hdr_compact_measured
+            cont_hdr_h = cont_hdr_measured[0] if cont_hdr_measured is not None else 0.0
+
+            def _start_table_continuation(*, draw_hdr: bool = True) -> None:
+                nonlocal y
+                _new_page()
+                c.setFont(_FONT_ITALIC, 9.2)
+                c.setFillColor(colors.black)
+                c.drawString(left_margin, y, f"Продолжение таблицы {tbl_counter}")
+                y -= 4.8 * mm
+                if draw_hdr and cont_hdr_measured is not None:
+                    _draw_tbl_row(hdr_cells or [], is_hdr=True, precomputed=cont_hdr_measured)
+
+            def _draw_row_paginated(
+                row_vals: list[Any],
+                *,
+                is_hdr: bool,
+                measured: tuple[float, list[list[str]]],
+            ) -> None:
+                nonlocal y
+                rh_full, wrapped_full = measured
+                avail_now = y - _cur_bottom()
+                if rh_full <= avail_now:
+                    _draw_tbl_row(row_vals, is_hdr=is_hdr, precomputed=measured)
+                    return
+                fresh_avail = (page_h - top_margin) - _page_bottom_limit(pages_drawn + 1) - 4.8 * mm - (
+                    0.0 if is_hdr else cont_hdr_h
+                )
+                if rh_full <= fresh_avail:
+                    _start_table_continuation(draw_hdr=not is_hdr)
+                    _draw_tbl_row(row_vals, is_hdr=is_hdr, precomputed=measured)
+                    return
+                # Tall row/header exceeds printable height -> slice wrapped cell lines across pages safely
+                max_lines_total = max((len(col) for col in wrapped_full), default=1)
+                line_idx = 0
+                while line_idx < max_lines_total:
+                    avail_chunk = y - _cur_bottom()
+                    if avail_chunk < max(6.4 * mm, line_h + 2.4 * mm):
+                        _start_table_continuation(draw_hdr=not is_hdr)
+                        avail_chunk = y - _cur_bottom()
+                    fit_lines = max(1, int((avail_chunk - 2.4 * mm) // line_h))
+                    chunk_cols = [col[line_idx : line_idx + fit_lines] for col in wrapped_full]
+                    chunk_max = max((len(col) for col in chunk_cols), default=1)
+                    chunk_rh = max(6.4 * mm, chunk_max * line_h + 2.4 * mm)
+                    if y - chunk_rh < _cur_bottom() and y < (page_h - top_margin - 1.0 * mm):
+                        _start_table_continuation(draw_hdr=not is_hdr)
+                        avail_chunk = y - _cur_bottom()
+                        fit_lines = max(1, int((avail_chunk - 2.4 * mm) // line_h))
+                        chunk_cols = [col[line_idx : line_idx + fit_lines] for col in wrapped_full]
+                        chunk_max = max((len(col) for col in chunk_cols), default=1)
+                        chunk_rh = max(6.4 * mm, chunk_max * line_h + 2.4 * mm)
+                    _draw_tbl_row(row_vals, is_hdr=is_hdr, precomputed=(chunk_rh, chunk_cols))
+                    line_idx += fit_lines
+
             min_start_h = min(
-                (5.5 * mm) + hdr_h + first_rows_h + 4.0 * mm,
-                (5.5 * mm) + hdr_h + 12.0 * mm,
+                (5.5 * mm) + min(hdr_h, 24.0 * mm) + first_rows_h + 4.0 * mm,
+                (5.5 * mm) + min(hdr_h, 24.0 * mm) + 12.0 * mm,
             )
             _ensure_space(min_start_h)
 
@@ -2066,54 +2131,12 @@ def _render_pdf_pass(
             tbl_title = f"Таблица {tbl_counter} — {region.table_name}" if region.table_name else f"Таблица {tbl_counter}"
             c.drawString(left_margin, y, _truncate_pdf_text(c, tbl_title, _FONT_BOLD, 9.8, usable_w))
             y -= 5.2 * mm
-            if hdr_cells is not None:
-                _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
-
-            def _start_table_continuation() -> None:
-                nonlocal y
-                _new_page()
-                c.setFont(_FONT_ITALIC, 9.2)
-                c.setFillColor(colors.black)
-                c.drawString(left_margin, y, f"Продолжение таблицы {tbl_counter}")
-                y -= 4.8 * mm
-                if hdr_cells is not None:
-                    _draw_tbl_row(hdr_cells, is_hdr=True, precomputed=hdr_measured)
+            if hdr_cells is not None and hdr_measured is not None:
+                _draw_row_paginated(hdr_cells, is_hdr=True, measured=hdr_measured)
 
             for r in region.rows:
                 row_m = _measure_tbl_row(r, is_hdr=False)
-                rh_full, wrapped_full = row_m
-                avail_now = y - _cur_bottom()
-                # Check if row fits on current page
-                if rh_full <= avail_now:
-                    _draw_tbl_row(r, is_hdr=False, precomputed=row_m)
-                    continue
-                # Check if row fits intact on a fresh continuation page
-                fresh_avail = (page_h - top_margin) - _page_bottom_limit(pages_drawn + 1) - 4.8 * mm - hdr_h
-                if rh_full <= fresh_avail:
-                    _start_table_continuation()
-                    _draw_tbl_row(r, is_hdr=False, precomputed=row_m)
-                    continue
-                # Tall row exceeds a single printable page -> split wrapped cell lines across pages safely
-                max_lines_total = max(len(col) for col in wrapped_full) if wrapped_full else 1
-                line_idx = 0
-                while line_idx < max_lines_total:
-                    avail_chunk = y - _cur_bottom()
-                    if avail_chunk < max(6.4 * mm, line_h + 2.4 * mm):
-                        _start_table_continuation()
-                        avail_chunk = y - _cur_bottom()
-                    fit_lines = max(1, int((avail_chunk - 2.4 * mm) // line_h))
-                    chunk_cols = [col[line_idx : line_idx + fit_lines] for col in wrapped_full]
-                    chunk_max = max((len(col) for col in chunk_cols), default=1)
-                    chunk_rh = max(6.4 * mm, chunk_max * line_h + 2.4 * mm)
-                    if y - chunk_rh < _cur_bottom() and y < (page_h - top_margin - 1.0 * mm):
-                        _start_table_continuation()
-                        avail_chunk = y - _cur_bottom()
-                        fit_lines = max(1, int((avail_chunk - 2.4 * mm) // line_h))
-                        chunk_cols = [col[line_idx : line_idx + fit_lines] for col in wrapped_full]
-                        chunk_max = max((len(col) for col in chunk_cols), default=1)
-                        chunk_rh = max(6.4 * mm, chunk_max * line_h + 2.4 * mm)
-                    _draw_tbl_row(r, is_hdr=False, precomputed=(chunk_rh, chunk_cols))
-                    line_idx += fit_lines
+                _draw_row_paginated(r, is_hdr=False, measured=row_m)
             y -= 5 * mm
 
         elif region.kind == "solve":

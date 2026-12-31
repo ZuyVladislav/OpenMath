@@ -3,7 +3,7 @@
   <!-- OpenMath WiX v4 MSI installer blueprint (silent deploy: msiexec /i OpenMath.msi /qn) -->
   <Package Name="OpenMath"
            Manufacturer="Vladislav Zyuzin"
-           Version="0.9.5"
+           Version="0.9.6"
            UpgradeCode="7A9B4C2E-1F53-4E2A-9B7C-3D1E5F8A2026"
            Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of OpenMath is already installed." />

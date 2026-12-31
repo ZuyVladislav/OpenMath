@@ -107,13 +107,17 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "math_solve",
         "description": (
-            "Solve nonlinear equations, systems of equations, or constrained optimization problems "
-            "(Mathcad Solve Block: find / minimize / maximize) with full physical unit preservation."
+            "Solve nonlinear equations, systems of equations, constrained optimization, least-squares Minerr, "
+            "or ODE systems (Mathcad Solve Block: find / minimize / maximize / minerr / odesolve) with full physical unit preservation."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "mode": {"type": "string", "enum": ["find", "minimize", "maximize"], "default": "find"},
+                "mode": {
+                    "type": "string",
+                    "enum": ["find", "minimize", "maximize", "minerr", "odesolve"],
+                    "default": "find",
+                },
                 "variables": {
                     "type": "object",
                     "description": "Known parameters with units, e.g. {'M': '20 kN*m', 'b': '80 mm', 'sigma_adm': '160 MPa'}.",
