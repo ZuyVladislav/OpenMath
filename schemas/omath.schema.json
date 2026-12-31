@@ -745,6 +745,11 @@
           "title": "Solve Mode",
           "type": "string"
         },
+        "solve_target": {
+          "default": "",
+          "title": "Solve Target",
+          "type": "string"
+        },
         "solve_func_name": {
           "default": "",
           "title": "Solve Func Name",

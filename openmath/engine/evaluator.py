@@ -2388,8 +2388,78 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                 return acc_o
             raise ValueError(f"Unsupported boolean operator: {type(node.op).__name__}")
         if isinstance(node, ast.BinOp):
-            left = _visit(node.left)
-            right = _visit(node.right)
+            # Numerically stable linear solve for `(A)^(-1) * B` (avoids explicit matrix inversion
+            # catastrophic cancellation on ill-conditioned Vandermonde / normal-equation matrices).
+            _used_inv_solve_branch = False
+            if (
+                isinstance(node.op, (ast.Mult, ast.MatMult))
+                and not env.get("__vectorize_mode__")
+                and isinstance(node.left, ast.BinOp)
+                and isinstance(node.left.op, ast.Pow)
+            ):
+                _exp_n = node.left.right
+                _is_neg_one = (
+                    (isinstance(_exp_n, ast.Constant) and not isinstance(_exp_n.value, bool) and _exp_n.value == -1)
+                    or (
+                        isinstance(_exp_n, ast.UnaryOp)
+                        and isinstance(_exp_n.op, ast.USub)
+                        and isinstance(_exp_n.operand, ast.Constant)
+                        and not isinstance(_exp_n.operand.value, bool)
+                        and _exp_n.operand.value == 1
+                    )
+                )
+                if _is_neg_one:
+                    _used_inv_solve_branch = True
+                    _base_a = _visit(node.left.left)
+                    right = _visit(node.right)
+                    if callable(_base_a) and isinstance(node.left.left, ast.Name) and node.left.left.id in KNOWN_UNIT_SYMBOLS:
+                        try:
+                            _base_a = ureg.Quantity(1.0, parse_unit(node.left.left.id))
+                        except Exception:
+                            pass
+                    if callable(right) and isinstance(node.right, ast.Name) and node.right.id in KNOWN_UNIT_SYMBOLS:
+                        try:
+                            right = ureg.Quantity(1.0, parse_unit(node.right.id))
+                        except Exception:
+                            pass
+                    _a_is_q = isinstance(_base_a, pint.Quantity)
+                    _b_is_q = isinstance(right, pint.Quantity)
+                    _a_raw = _base_a.magnitude if _a_is_q else _base_a
+                    _b_raw = right.magnitude if _b_is_q else right
+                    _is_sq_2d = (
+                        isinstance(_a_raw, np.ndarray)
+                        and _a_raw.ndim == 2
+                        and _a_raw.shape[0] == _a_raw.shape[1] >= 2
+                    )
+                    if (
+                        _is_sq_2d
+                        and _a_raw.dtype != object
+                        and isinstance(_b_raw, np.ndarray)
+                        and _b_raw.ndim in (1, 2)
+                        and _b_raw.shape[0] == _a_raw.shape[0]
+                        and _b_raw.dtype != object
+                    ):
+                        try:
+                            _dt = complex if (np.iscomplexobj(_a_raw) or np.iscomplexobj(_b_raw)) else float
+                            _sol = np.linalg.solve(np.asarray(_a_raw, dtype=_dt), np.asarray(_b_raw, dtype=_dt))
+                            if np.all(np.isfinite(_sol)):
+                                if _a_is_q and _b_is_q:
+                                    return _snap_zero_imag(ureg.Quantity(_sol, right.units / _base_a.units))
+                                if _a_is_q:
+                                    return _snap_zero_imag(ureg.Quantity(_sol, ureg.dimensionless / _base_a.units))
+                                if _b_is_q:
+                                    return _snap_zero_imag(ureg.Quantity(_sol, right.units))
+                                return _snap_zero_imag(_sol)
+                        except np.linalg.LinAlgError:
+                            pass
+                        left = _inv_fn(_base_a)
+                    elif _is_sq_2d:
+                        left = _inv_fn(_base_a)
+                    else:
+                        left = _snap_zero_imag(_base_a ** (-1))
+            if not _used_inv_solve_branch:
+                left = _visit(node.left)
+                right = _visit(node.right)
             # Recover physical units (e.g. `kg`, `h`, `s`, `m`) when shadowed by a user function in arithmetic
             if callable(left) and isinstance(node.left, ast.Name) and node.left.id in KNOWN_UNIT_SYMBOLS:
                 try:
@@ -4965,7 +5035,9 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                         positions = rng_int - orig
                                         if np.all(positions >= 0):
                                             le_vec = dict(env)
-                                            le_vec[ivar] = rng_int
+                                            # Use IEEE-754 float64 for arithmetic (Mathcad has no int64 wrap-around);
+                                            # ast.Subscript converts ndarray indices back via rint().astype(int).
+                                            le_vec[ivar] = rng_int.astype(np.float64)
                                             le_vec["__vectorize_mode__"] = True
                                             if is_vec_sum:
                                                 sum_call = rhs_tree_i.body
@@ -4986,7 +5058,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                     if min_hi >= sum_lo and 0 <= (max_hi - sum_lo) <= 50_000:
                                                         sum_body_expr = ast.Expression(sum_call.args[0])
                                                         dv_sum = dv_i | {sum_idx_nm}
-                                                        k_span = np.arange(sum_lo, max_hi + 1, dtype=int)
+                                                        k_span = np.arange(sum_lo, max_hi + 1, dtype=np.float64)
                                                         le_pref = dict(env)
                                                         le_pref[sum_idx_nm] = k_span
                                                         le_pref["__vectorize_mode__"] = True
@@ -5751,11 +5823,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     if rng_eval.ndim == 1 and rng_eval.size >= 32 and np.issubdtype(rng_eval.dtype, np.number):
                         try:
                             le_vec_e = dict(env)
-                            le_vec_e[used_rvar] = (
-                                np.rint(rng_eval).astype(int)
-                                if np.all(np.isclose(rng_eval, np.rint(rng_eval)))
-                                else rng_eval.astype(float)
-                            )
+                            le_vec_e[used_rvar] = rng_eval.astype(np.float64)
                             le_vec_e["__vectorize_mode__"] = True
                             cand_v = _eval_ast_expr(pre, le_vec_e, defined_vars)
                             cand_m = cand_v.magnitude if isinstance(cand_v, pint.Quantity) else cand_v
@@ -5867,10 +5935,13 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     continue
 
                 solved_env, summary = execute_solve_block(region, _eval_helper, env, precision=precision)
-                for k, v in solved_env.items():
-                    env[k] = v
-                    defined_vars.add(k)
+                solve_lhs = (
+                    region.solve_target
+                    or (region.alias if region.alias_role not in ("input", "output") else "")
+                    or ""
+                ).strip()
                 if is_destructure and region.solve_func_params:
+                    published_ds = False
                     try:
                         ds_expr = f"matrix({', '.join(region.solve_func_params)})"
                         ds_ast = ast.parse(ds_expr, mode="eval").body
@@ -5887,14 +5958,36 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         for dst_name, dst_val in zip(ds_names, ordered_vals):
                             env[dst_name] = dst_val
                             defined_vars.add(dst_name)
+                            published_ds = True
                     except Exception:
                         pass
-                if region.alias and solved_env:
+                    if not published_ds:
+                        for k, v in solved_env.items():
+                            env[k] = v
+                            defined_vars.add(k)
+                elif solve_lhs and solved_env:
+                    # Named assignment (`c := Find(x)` or `x := Find(x1, x2, ...)`) binds `solve_lhs`
+                    # without overwriting already-defined external guess variables (Mathcad semantics).
                     vals = [solved_env[t] for t in region.targets if t in solved_env]
                     if not vals:
                         vals = list(solved_env.values())
-                    env[region.alias] = vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
-                    defined_vars.add(region.alias)
+                    env[solve_lhs] = vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
+                    defined_vars.add(solve_lhs)
+                    for k, v in solved_env.items():
+                        if k not in defined_vars:
+                            env[k] = v
+                            defined_vars.add(k)
+                elif region.operator == "eval":
+                    # Bare `<ml:eval>Find(x)=` does not clobber already-defined outer variables.
+                    for k, v in solved_env.items():
+                        if k not in defined_vars:
+                            env[k] = v
+                            defined_vars.add(k)
+                else:
+                    # Interactive OpenMath solve block without explicit LHS (`operator == "define"`): publish targets.
+                    for k, v in solved_env.items():
+                        env[k] = v
+                        defined_vars.add(k)
                 disp_parts = [
                     f"{k} = {info['display']} {info['unit']}".strip()
                     for k, info in summary.items()

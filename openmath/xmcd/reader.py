@@ -1116,6 +1116,15 @@ def _iter_xmcd_regions(
         if text_els:
             inline_regs = text_els[0].xpath(".//*[local-name()='region'][./*[local-name()='math']]")
             for k_in, ireg in enumerate(inline_regs):
+                itop_raw = ireg.get("top")
+                if itop_raw is not None:
+                    try:
+                        itop_pt = float(itop_raw)
+                        if itop_pt >= top_pt - 5.0:
+                            out.append((ireg, y_offset + itop_pt * y_scale))
+                            continue
+                    except ValueError:
+                        pass
                 out.append((ireg, eff_top + (k_in + 1) * 1e-4 * y_scale))
     def _sort_key(pair: tuple[etree._Element, float]) -> tuple[float, float]:
         el_s, eff_top = pair
@@ -1251,9 +1260,11 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                 se_core = se.split("->", 1)[0].strip() if "->" in se else se
                 mode, targets = _extract_target_list(se_core)
                 solve_alias: str | None = None
+                solve_op = "eval"
                 func_name = ""
                 func_params: list[str] = []
                 if ":=" in se_core:
+                    solve_op = "define"
                     lhs_s = se_core.split(":=", 1)[0].strip()
                     fm = re.match(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs_s)
                     if fm:
@@ -1278,8 +1289,10 @@ def _collapse_given_solve_blocks(regions: list[Region]) -> list[Region]:
                         x=solver_region.x,
                         y=solver_region.y,
                         width=max(r.width, solver_region.width),
+                        operator=solve_op,  # type: ignore[arg-type]
                         alias=solve_alias,
                         solve_mode=mode,  # type: ignore[arg-type]
+                        solve_target=solve_alias or "",
                         solve_func_name=func_name,
                         solve_func_params=func_params,
                         guesses=guesses,

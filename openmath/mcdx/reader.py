@@ -819,38 +819,52 @@ def _parse_cached_results(zf: zipfile.ZipFile) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _iter_regions(container: etree._Element, y_offset: float = 0.0) -> list[tuple[etree._Element, float]]:
+def _iter_regions(
+    container: etree._Element,
+    y_offset: float = 0.0,
+    parent_left: float = 0.0,
+) -> list[tuple[etree._Element, float, float]]:
     """Flatten top-level <region> elements, descending into collapsible <Area> containers."""
-    found: list[tuple[etree._Element, float]] = []
+    found: list[tuple[etree._Element, float, float]] = []
     for reg in container.xpath("./*[local-name()='region']"):
         reg_top = float(reg.get("top") or 0.0) + y_offset
+        raw_left = reg.get("left")
+        reg_left = float(raw_left) if raw_left is not None else parent_left
         area_els = reg.xpath("./*[local-name()='Area']")
         if area_els:
             a_el = area_els[0]
             area_regions = a_el.xpath("./*[local-name()='regions']")
-            sub = _iter_regions(area_regions[0], y_offset=0.0) if area_regions else []
+            sub = _iter_regions(area_regions[0], y_offset=0.0, parent_left=reg_left) if area_regions else []
             if sub:
                 # Keep collapsed/expanded Area children in strict internal order
                 # strictly before any top-level region below the Area bar.
                 area_h = float(reg.get("actualHeight") or reg.get("height") or 24.0)
                 span = max(1.0, min(area_h * 0.8, 18.0))
-                min_t = min(t for _, t in sub)
-                max_t = max(t for _, t in sub)
+                min_t = min(t for _, t, _ in sub)
+                max_t = max(t for _, t, _ in sub)
                 denom = max(1.0, max_t - min_t)
-                for s_el, s_top in sub:
+                for s_el, s_top, s_left in sub:
                     norm_top = reg_top + 0.05 + span * ((s_top - min_t) / denom)
-                    found.append((s_el, norm_top))
+                    found.append((s_el, norm_top, s_left))
             elif a_el.get("name") is not None or a_el.get("IsCollapsed") is not None or a_el.get("is-collapsed") is not None:
                 # Preserve standalone/section Area headers on round-trip
-                found.append((reg, reg_top))
+                found.append((reg, reg_top, reg_left))
         else:
-            found.append((reg, reg_top))
+            found.append((reg, reg_top, reg_left))
             # Extract math sub-regions embedded inside text FlowDocument blocks (<text>/<regions>)
             text_sub_regs = reg.xpath("./*[local-name()='text']/*[local-name()='regions']")
             for ts_idx, ts_cont in enumerate(text_sub_regs):
-                sub_t = _iter_regions(ts_cont, y_offset=0.0)
-                for s_i, (s_el, s_top) in enumerate(sub_t):
-                    found.append((s_el, reg_top + 0.01 * (ts_idx * 100 + s_i + 1) + 0.0001 * s_top))
+                sub_t = _iter_regions(ts_cont, y_offset=0.0, parent_left=reg_left)
+                for s_i, (s_el, s_top, s_left) in enumerate(sub_t):
+                    if s_el.get("left") is None:
+                        try:
+                            caret_pos = float(s_el.get("text-caret-position") or 0.0)
+                        except ValueError:
+                            caret_pos = 0.0
+                        eff_s_left = reg_left + min(caret_pos * 1.5, 240.0) + 0.25 * (s_i + 1)
+                    else:
+                        eff_s_left = s_left
+                    found.append((s_el, reg_top + 0.01 * (ts_idx * 100 + s_i + 1) + 0.0001 * s_top, eff_s_left))
     return found
 
 
@@ -1016,6 +1030,7 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
     targets: list[str] = []
     target_units: dict[str, str] = {}
     solve_alias: str | None = None
+    solve_op: str = "eval"
     mode = "find"
     func_name = ""
     func_params: list[str] = []
@@ -1058,6 +1073,7 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
                 mode = "minerr"
             uo = _extract_unit_override(math_els[0])
             if ":=" in expr_core:
+                solve_op = "define"
                 lhs_s = expr_core.split(":=", 1)[0].strip()
                 fm = _re.match(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]+)\)$", lhs_s)
                 if fm:
@@ -1116,8 +1132,10 @@ def _parse_solveblock(sb_el: etree._Element, reg_id: str, page_num: int, x_mm: f
         x=x_mm,
         y=y_mm,
         width=w_mm,
+        operator=solve_op,  # type: ignore[arg-type]
         alias=solve_alias,
         solve_mode=mode,  # type: ignore[arg-type]
+        solve_target=solve_alias or "",
         solve_func_name=func_name,
         solve_func_params=func_params,
         guesses=guesses,
@@ -1148,7 +1166,7 @@ def _extract_cached_include_regions(
     if not regs_containers:
         return out
     seq = 0
-    for reg_el, _top_px in _iter_regions(regs_containers[0]):
+    for reg_el, _top_px, _left_px in _iter_regions(regs_containers[0]):
         sub_spec = reg_el.xpath("./*[local-name()='spec-table']")
         if sub_spec:
             for m_col in sub_spec[0].xpath("./*[local-name()='math']"):
@@ -1315,9 +1333,8 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
         regs_containers = ws_root.xpath("./*[local-name()='regions']")
         region_els = _iter_regions(regs_containers[0]) if regs_containers else []
 
-        for idx, (reg_el, top_px) in enumerate(region_els):
+        for idx, (reg_el, top_px, left_px) in enumerate(region_els):
             rid_attr = reg_el.get("region-id") or str(idx)
-            left_px = float(reg_el.get("left") or 0.0)
             width_px = float(reg_el.get("actualWidth") or reg_el.get("width") or 400.0)
 
             page_num = max(1, int(top_px // A4_HEIGHT_PX) + 1)
@@ -2078,6 +2095,16 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     val_s, u_s = cached_results[res_ref]
                     cached = EvalResult(ok=True, display_value=val_s, unit=u_s)
 
+                # Non-evaluating inline math mentions inside text FlowDocument blocks (e.g. "Solve for k"
+                # with bare <ml:id>k</ml:id>, no define/eval/symEval and no cached result) are descriptive
+                # prose symbols in PTC Mathcad Prime rather than active evaluation regions.
+                if (
+                    reg_el.get("text-caret-position") is not None
+                    and root_tag not in ("define", "globalDefine", "eval", "symEval")
+                    and cached is None
+                ):
+                    continue
+
                 regions.append(
                     Region(
                         id=f"r{rid_attr}",
@@ -2140,6 +2167,8 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
         elif reg.kind == "solve":
             mcdx_user_defined.update(reg.guesses.keys())
             mcdx_user_defined.update(reg.targets)
+            if reg.solve_target:
+                mcdx_user_defined.add(reg.solve_target)
     if "g" not in mcdx_user_defined:
         _str_or_g_re = re.compile(r"""("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*')|(?<![\w."])g(?![\w("])""")
         _prog_local_g_re = re.compile(
