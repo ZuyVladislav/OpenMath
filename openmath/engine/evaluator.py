@@ -2031,17 +2031,19 @@ def _try_compile_scalar_fn(
             nid = n.id
             if nid in param_set:
                 return
+            if nid in base_env:
+                v = base_env[nid]
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    ns[nid] = float(v)
+                    return
+                valid = False
+                return
             if nid == "pi" or nid == "π":
                 ns[nid] = math.pi
                 return
             if nid == "e":
                 ns[nid] = math.e
                 return
-            if nid in base_env:
-                v = base_env[nid]
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    ns[nid] = float(v)
-                    return
             valid = False
         elif isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
             _check(n.operand)
@@ -2129,12 +2131,6 @@ def _try_compile_1d_range_loop(
             nid = n.id
             if nid == ivar or (not is_idx and nid == arr_name):
                 return
-            if nid in ("pi", "π"):
-                ns[nid] = math.pi
-                return
-            if nid == "e":
-                ns[nid] = math.e
-                return
             if nid in le:
                 v = le[nid]
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -2143,6 +2139,14 @@ def _try_compile_1d_range_loop(
                 if _is_clean_1d_num(v):
                     ns[nid] = v.ravel()
                     return
+                valid = False
+                return
+            if nid in ("pi", "π"):
+                ns[nid] = math.pi
+                return
+            if nid == "e":
+                ns[nid] = math.e
+                return
             valid = False
         elif isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
             _check(n.operand, is_idx)
@@ -4073,15 +4077,16 @@ def _matrix_to_text(rows: Any, precision: int) -> str:
     if not isinstance(rows, list):
         return _format_cell_text(rows, precision)
     if rows and not isinstance(rows[0], list):
-        if len(rows) > 1000:
+        if len(rows) > 25000:
             head = ", ".join(_format_cell_text(x, precision) for x in rows[:20])
             tail = ", ".join(_format_cell_text(x, precision) for x in rows[-5:])
             return f"[{head}, ... ({len(rows)} items) ..., {tail}]"
         return "[" + ", ".join(_format_cell_text(x, precision) for x in rows) + "]"
-    if len(rows) > 200 or (rows and len(rows[0]) > 100):
+    n_cols = len(rows[0]) if (rows and isinstance(rows[0], list)) else 0
+    if len(rows) * max(1, n_cols) > 25000:
         sample_rows = rows[:10]
         body = "; ".join(", ".join(_format_cell_text(x, precision) for x in r[:10]) for r in sample_rows)
-        return f"[{body}; ... ({len(rows)}×{len(rows[0]) if rows else 0})]"
+        return f"[{body}; ... ({len(rows)}×{n_cols})]"
     return "[" + "; ".join(", ".join(_format_cell_text(x, precision) for x in r) for r in rows) + "]"
 
 
@@ -4089,12 +4094,13 @@ def _matrix_to_latex(rows: Any, precision: int) -> str:
     if not isinstance(rows, list):
         return _format_cell_latex(rows, precision)
     if rows and not isinstance(rows[0], list):
-        if len(rows) > 1000:
+        if len(rows) > 25000:
             inner = r" \\ ".join(_format_cell_latex(x, precision) for x in rows[:15]) + r" \\ \vdots \\ " + _format_cell_latex(rows[-1], precision)
             return rf"\begin{{bmatrix}} {inner} \end{{bmatrix}}"
         inner = r" \\ ".join(_format_cell_latex(x, precision) for x in rows)
         return rf"\begin{{bmatrix}} {inner} \end{{bmatrix}}"
-    if len(rows) > 200 or (rows and len(rows[0]) > 100):
+    n_cols = len(rows[0]) if (rows and isinstance(rows[0], list)) else 0
+    if len(rows) * max(1, n_cols) > 25000:
         sample_rows = rows[:8]
         row_strs = [" & ".join(_format_cell_latex(x, precision) for x in r[:8]) for r in sample_rows]
         return r"\begin{bmatrix} " + r" \\ ".join(row_strs) + r" \\ \vdots \end{bmatrix}"

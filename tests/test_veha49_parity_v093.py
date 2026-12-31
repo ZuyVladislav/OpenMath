@@ -141,14 +141,27 @@ def test_maximize_matrix_guess_supported() -> None:
     assert arr[1] == pytest.approx(-3.0, abs=1e-3)
 
 
+def test_user_var_e_shadows_euler_in_fast_scalar_fn() -> None:
+    ws = _eval(
+        [
+            Region(id="e_def", kind="math", expression="e := 1.602176634e-19", operator="define"),
+            Region(id="fn", kind="math", expression="qratio(x) := x / e", operator="define"),
+            Region(id="ev", kind="math", expression="qratio(1)", operator="eval"),
+        ]
+    )
+    res = ws.regions[2].result
+    assert res is not None and res.ok
+    assert float(res.value) == pytest.approx(1.0 / 1.602176634e-19, rel=1e-9)
+
+
 def test_large_vector_display_truncation_keeps_full_value() -> None:
     ws = _eval(
         [
-            Region(id="i", kind="math", expression="i := mrange(0, 1500)", operator="define"),
+            Region(id="i", kind="math", expression="i := mrange(0, 26000)", operator="define"),
             Region(id="ev", kind="math", expression="i", operator="eval"),
         ]
     )
     res = ws.regions[1].result
     assert res is not None and res.ok
-    assert len(res.value) == 1501
-    assert "1501 items" in (res.display_value or "")
+    assert len(res.value) == 26001
+    assert "26001 items" in (res.display_value or "")
