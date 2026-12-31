@@ -182,8 +182,8 @@ def audit_worksheet(source: Worksheet | str | pathlib.Path) -> AuditReport:
         recommendations.append("Заполните шифр документа и автора в `page_settings.gost_stamp` перед экспортом в PDF/DOCX.")
 
     score = max(0, min(100, int(score)))
-    checks_blocking = chk_rep.failed > 0 or chk_rep.errors > 0
-    if score >= 90 and math_errors == 0 and not checks_blocking and chk_rep.unknown == 0:
+    checks_blocking = chk_rep.failed > 0 or chk_rep.errors > 0 or chk_rep.unknown > 0
+    if score >= 90 and math_errors == 0 and not checks_blocking:
         grade: Literal["A", "B", "C", "D"] = "A"
     elif score >= 75 and math_errors == 0 and not checks_blocking:
         grade = "B"

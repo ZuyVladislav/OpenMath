@@ -58,20 +58,45 @@ _VERDICT_NAMES = (
     "итог",
 )
 
+# Partial / caveat / zero-margin qualifiers that ALWAYS disqualify a positive-looking verdict
+_QUALIFIED_FAIL_RE = re.compile(
+    r"(?<!\w)("
+    r"частичн\w*|неполн\w*|не\s+в\s+полной\s+мере|лишь\s+частичн\w*|"
+    r"partially|partial|incomplete|"
+    r"запас\w*\s+(?:отсутств\w*|нет|равен\s+0|нулев\w*)|"
+    r"(?:отсутств\w*|нет|без)\s+запас\w*|"
+    r"no\s+(?:safety\s+)?margin|zero\s+margin|without\s+margin"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+_PARTIAL_PCT_RE = re.compile(
+    r"(?:(?:только|лишь|всего|only)\s+)?(?:на\s+)?(\d+(?:[.,]\d+)?)\s*%",
+    re.IGNORECASE,
+)
+
+# Safe double-negation phrases (e.g. "Нагрузка не превышает норму", "does not exceed limit")
+# stripped before _FAIL_VERDICT_RE so "превышает" inside "не превышает" never false-FAILs.
+_SAFE_NEGATED_FAIL_RE = re.compile(
+    r"(?<!\w)("
+    r"не\s+(?:превыш\w*|наруш\w*|разруш\w*|перегруж\w*|выход\w*\s+за\s+предел\w*)|"
+    r"без\s+(?:перегруз\w*|наруш\w*|разруш\w*|отказ\w*|превышен\w*)|"
+    r"(?:нет|отсутств\w*)\s+(?:перегруз\w*|наруш\w*|разруш\w*|отказ\w*|превышен\w*)|"
+    r"(?:перегруз\w*|нарушени\w*|превышен\w*|отказ\w*)\s+(?:нет|отсутств\w*)|"
+    r"(?:does|do)\s+not\s+exceed|not\s+exceeded|within\s+(?:the\s+)?limits?|"
+    r"no\s+(?:violation\w*|overload\w*|failure\w*|exceedance\w*)"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+
 # Priority FAIL patterns (checked strictly before any PASS tokens; word-bounded so negations always win)
 _FAIL_VERDICT_RE = re.compile(
     r"(?<!\w)("
-    r"не\s+обеспечен\w*|"
-    r"не\s+допустим\w*|недопустим\w*|"
-    r"не\s+год[ен]\w*|негод[ен]\w*|"
-    r"не\s+проход\w*|не\s+пройден\w*|"
-    r"не\s+выполнен\w*|"
-    r"не\s+удовлетвор\w*|неудовлетвор\w*|"
-    r"не\s+соответств\w*|несоответств\w*|"
-    r"не\s+подтвержден\w*|"
+    r"не\s+(?:(?:был[аои]?|будет|будут|может\s+быть|является|являются|вполне|полностью|совсем|до\s+конца)\s+)?"
+    r"(?:обеспечен\w*|допустим\w*|год[ен]\w*|проход\w*|пройден\w*|выполнен\w*|удовлетвор\w*|соответств\w*|подтвержден\w*)|"
+    r"недопустим\w*|негод[ен]\w*|неудовлетвор\w*|несоответств\w*|"
     r"недостаточн\w*|непрочн\w*|неустойчив\w*|непригод\w*|неработоспособ\w*|"
     r"не\s+хватает|"
-    r"not\s+ok|not\s+pass\w*|not\s+satisf\w*|not\s+met|not\s+allow\w*|not\s+acceptable|"
+    r"not\s+(?:(?:been|being)\s+)?(?:ok|pass\w*|satisf\w*|met|allow\w*|acceptable)|"
     r"unacceptable|inadequate|unsafe|exceeded|overload\w*|violat\w*|"
     r"fail(?:ed|ure)?|наруш\w*|перегруз\w*|превыш\w*|разруш\w*|аварийн\w*|запрещ[её]н\w*|брак\w*|"
     r"отказ\w*|ошибк\w*|error|invalid|rejected|false|ng"
@@ -180,7 +205,7 @@ def _is_verdict_name(name: str) -> bool:
 
 
 def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
-    """Strictly classify explicit engineering verdict strings without substring false positives."""
+    """Strictly classify explicit engineering verdict strings without substring or caveat false positives."""
     raw = text.strip()
     if not raw:
         return None
@@ -192,18 +217,38 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
     if not low_clean:
         return None
 
-    # 1. Priority FAIL detection (negated positive phrases, failure terms, exact "нет"/"no")
-    if low_clean in _EXACT_FAIL_WORDS or _FAIL_VERDICT_RE.search(low):
+    # 1. Partial / caveat / zero-margin disqualifiers (e.g. "выполнено частично", "запас отсутствует", "только на 70%")
+    if _QUALIFIED_FAIL_RE.search(low):
+        return "FAIL"
+    for m_pct in _PARTIAL_PCT_RE.finditer(low):
+        try:
+            pct_val = float(m_pct.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        if pct_val < 100.0 and (_PASS_VERDICT_RE.search(low) or "только" in low or "лишь" in low or "only" in low):
+            return "FAIL"
+
+    # 2. Detect safe double-negations ("Нагрузка не превышает норму", "does not exceed limit")
+    #    before running _FAIL_VERDICT_RE so "превышает" inside "не превышает" is not misread as FAIL.
+    safe_neg_matched = bool(_SAFE_NEGATED_FAIL_RE.search(low))
+    low_for_fail = _SAFE_NEGATED_FAIL_RE.sub(" ", low) if safe_neg_matched else low
+
+    # 3. Priority FAIL detection (negated positive phrases, failure terms, exact "нет"/"no")
+    if low_clean in _EXACT_FAIL_WORDS or _FAIL_VERDICT_RE.search(low_for_fail):
         return "FAIL"
 
-    # 2. Exact single-word / exact-token PASS verdicts (e.g. "OK", "ГОДЕН", "Да")
+    # 4. Safe negated-failure phrase with no remaining FAIL terms -> PASS
+    if safe_neg_matched and not _ANY_NEGATION_WORD_RE.search(low_for_fail):
+        return "PASS"
+
+    # 5. Exact single-word / exact-token PASS verdicts (e.g. "OK", "ГОДЕН", "Да")
     if low_clean in _EXACT_PASS_WORDS:
         return "PASS"
 
-    # 3. Multi-word PASS phrases ONLY when no negation particle ("не"/"not"/"no") is present
-    if _ANY_NEGATION_WORD_RE.search(low):
+    # 6. Multi-word PASS phrases ONLY when no negation particle ("не"/"not"/"no") is present
+    if _ANY_NEGATION_WORD_RE.search(low_for_fail):
         return None
-    if _PASS_VERDICT_RE.search(low):
+    if _PASS_VERDICT_RE.search(low_for_fail):
         return "PASS"
     return None
 
@@ -383,14 +428,57 @@ def extract_design_checks(
             continue
 
         num = _numeric_value(raw_val)
-        if num is None or res.unit:
+        is_explicit_norm = is_util or _is_explicit_safety_name(label)
+        if res.unit:
+            if is_explicit_norm:
+                checks.append(
+                    DesignCheck(
+                        id=r.id,
+                        label=label,
+                        expression=expr,
+                        kind="utilization" if is_util else "safety_factor",
+                        status="ERROR",
+                        value=raw_val,
+                        display_value=res.display_value,
+                        unit=res.unit,
+                        message=(
+                            f"Недопустимая размерность '{res.unit}' для безразмерного нормативного "
+                            f"коэффициента '{label}'"
+                        ),
+                    )
+                )
+            continue
+        if num is None:
+            if is_util or is_safety:
+                checks.append(
+                    DesignCheck(
+                        id=r.id,
+                        label=label,
+                        expression=expr,
+                        kind="utilization" if is_util else "safety_factor",
+                        status="ERROR",
+                        value=raw_val,
+                        display_value=res.display_value,
+                        unit=res.unit,
+                        message=(
+                            f"Недопустимое (комплексное, неконечное или нечисловое) значение для "
+                            f"нормативного коэффициента '{label}': {res.display_value or raw_val}"
+                        ),
+                    )
+                )
             continue
 
-        # 3. Utilization ratio (`util_* <= 1.0`) — evaluated strictly on unrounded machine float64
+        # 3. Utilization ratio (`0.0 <= util_* <= 1.0`) — strict float64 comparison with zero overshoot tolerance
         if is_util:
-            passed = 0.0 <= num <= 1.0 + 1e-9
+            passed = 0.0 <= num <= 1.0
             util_pct = round(num * 100.0, 2)
             margin = round(1.0 - num, 6)
+            if num < 0.0:
+                msg_u = f"Недопустимое отрицательное значение коэффициента использования {label} = {util_pct:.1f}% (< 0%)"
+            elif num > 1.0:
+                msg_u = f"Коэффициент использования {label} = {util_pct:.1f}% (> 100%, значение {num:.16g})"
+            else:
+                msg_u = f"Коэффициент использования {label} = {util_pct:.1f}% (<= 100%)"
             checks.append(
                 DesignCheck(
                     id=r.id,
@@ -403,14 +491,14 @@ def extract_design_checks(
                     unit="",
                     utilization_pct=util_pct,
                     margin=margin,
-                    message=f"Коэффициент использования {label} = {util_pct:.1f}% ({'<= 100%' if passed else '> 100%'})",
+                    message=msg_u,
                 )
             )
             continue
 
-        # 4. Safety factor (`k_safety >= 1.0`, `k_def >= 1.0`, `k_H >= 1.0`, etc.) — unrounded float64
+        # 4. Safety factor (`k_safety >= 1.0`, `k_def >= 1.0`, `k_H >= 1.0`, etc.) — strict float64 comparison
         if is_safety:
-            passed = num >= 1.0 - 1e-9
+            passed = num >= 1.0
             util_pct = round(100.0 / num, 2) if num > 1e-9 else None
             margin = round(num - 1.0, 6)
             checks.append(
@@ -425,7 +513,7 @@ def extract_design_checks(
                     unit="",
                     utilization_pct=util_pct,
                     margin=margin,
-                    message=f"Коэффициент запаса {label} = {num:.3g} ({'>= 1.0' if passed else '< 1.0'})",
+                    message=f"Коэффициент запаса {label} = {num:.3g} ({'>= 1.0' if passed else f'< 1.0 (значение {num:.16g})'})",
                 )
             )
 

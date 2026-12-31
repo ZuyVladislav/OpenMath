@@ -65,6 +65,20 @@ def _sort_regions(regions: list[Region]) -> list[Region]:
     ]
 
 
+def _clone_region_isolated(r: Region) -> Region:
+    """Fast shallow clone of `Region` with isolated `result` copy (prevents cache poisoning under 15ms/1600 regions)."""
+    r_new = copy.copy(r)
+    res = r.result
+    if res is not None:
+        res_new = copy.copy(res)
+        if isinstance(res_new.value, (list, dict)):
+            res_new.value = copy.deepcopy(res_new.value)
+        if isinstance(res_new.raw_value, (list, dict)):
+            res_new.raw_value = copy.deepcopy(res_new.raw_value)
+        r_new.result = res_new
+    return r_new
+
+
 def _region_signature(r: Region) -> tuple[Any, ...]:
     expr = r.expression or ""
     return (
@@ -78,6 +92,17 @@ def _region_signature(r: Region) -> tuple[Any, ...]:
         r.result_unit or "",
         r.operator or "",
         r.text or "",
+        r.alias or "",
+        r.alias_role or "",
+        r.comment or "",
+        r.text_style or "",
+        r.width,
+        r.height,
+        r.show_substitution,
+        r.area_title or "",
+        r.area_collapsed,
+        r.area_locked,
+        r.area_hide_on_export,
     )
 
 
@@ -275,7 +300,7 @@ class IncrementalEvaluator:
 
         if can_cache_fast:
             ws_out = copy.copy(ws)
-            ws_out.regions = [copy.copy(r) for r in ws.regions]
+            ws_out.regions = [_clone_region_isolated(r) for r in ws.regions]
             ordered_out = _sort_regions(ws_out.regions)
             base_env = _make_base_env(origin=origin)
             self._env_base = dict(base_env)
@@ -294,16 +319,16 @@ class IncrementalEvaluator:
                 if region.kind == "text":
                     region.result = EvalResult(ok=True, display_value=region.text)
                     self._signatures[region.id] = _region_signature(region)
-                    self._results[region.id] = region.result
-                    self._cached_regions[region.id] = copy.copy(region)
+                    self._results[region.id] = copy.copy(region.result)
+                    self._cached_regions[region.id] = _clone_region_isolated(region)
                     self._region_values[region.id] = {}
                     self._region_errors[region.id] = {}
                     continue
                 if region.kind == "area":
                     region.result = EvalResult(ok=True, display_value=region.area_title or "Area")
                     self._signatures[region.id] = _region_signature(region)
-                    self._results[region.id] = region.result
-                    self._cached_regions[region.id] = copy.copy(region)
+                    self._results[region.id] = copy.copy(region.result)
+                    self._cached_regions[region.id] = _clone_region_isolated(region)
                     self._region_values[region.id] = {}
                     self._region_errors[region.id] = {}
                     continue
@@ -318,8 +343,8 @@ class IncrementalEvaluator:
                     env.pop(k, None)
                     errored_vars[k] = err_info
                 self._signatures[region.id] = _region_signature(region)
-                self._results[region.id] = region.result if region.result else EvalResult(ok=True)
-                self._cached_regions[region.id] = region.model_copy(deep=True)
+                self._results[region.id] = copy.copy(region.result) if region.result else EvalResult(ok=True)
+                self._cached_regions[region.id] = _clone_region_isolated(region)
                 self._region_values[region.id] = prod_vals
                 self._region_errors[region.id] = prod_errs
 
@@ -338,8 +363,10 @@ class IncrementalEvaluator:
         ws_out = evaluate_worksheet(ws)
         ordered_out = _sort_regions(ws_out.regions)
         self._signatures = {r.id: _region_signature(r) for r in ordered_out}
-        self._results = {r.id: (r.result if r.result else EvalResult(ok=True)) for r in ordered_out}
-        self._cached_regions = {r.id: copy.copy(r) for r in ordered_out}
+        self._results = {
+            r.id: (copy.copy(r.result) if r.result else EvalResult(ok=True)) for r in ordered_out
+        }
+        self._cached_regions = {r.id: _clone_region_isolated(r) for r in ordered_out}
         self._ws_meta_sig = None  # force full path next time
         self.last_stats = {
             "mode": "full_fallback",
@@ -392,7 +419,7 @@ class IncrementalEvaluator:
             if not changed_ids:
                 ws_out = copy.copy(ws)
                 cached_map = self._cached_regions
-                ws_out.regions = [copy.copy(cached_map[rid]) for rid in self._input_ids]
+                ws_out.regions = [_clone_region_isolated(cached_map[rid]) for rid in self._input_ids]
                 self.last_stats = {
                     "mode": "cache_hit",
                     "evaluated_count": 0,
@@ -419,7 +446,7 @@ class IncrementalEvaluator:
             if not changed_ids:
                 ws_out = copy.copy(ws)
                 cached_map = self._cached_regions
-                ws_out.regions = [copy.copy(cached_map[r.id]) for r in regs_in]
+                ws_out.regions = [_clone_region_isolated(cached_map[r.id]) for r in regs_in]
                 self.last_stats = {
                     "mode": "cache_hit",
                     "evaluated_count": 0,
@@ -468,7 +495,7 @@ class IncrementalEvaluator:
 
         for rid in dirty_ordered:
             src_reg = region_by_id.get(rid) or cached_map[rid]
-            r_copy = copy.copy(src_reg)
+            r_copy = _clone_region_isolated(src_reg)
             pos = order_pos[rid]
             if r_copy.kind == "text":
                 r_copy.result = EvalResult(ok=True, display_value=r_copy.text)
@@ -486,13 +513,15 @@ class IncrementalEvaluator:
                 self._region_values[rid] = prod_vals
                 self._region_errors[rid] = prod_errs
             self._signatures[rid] = _region_signature(r_copy)
-            self._results[rid] = r_copy.result if r_copy.result else EvalResult(ok=True)
-            cached_map[rid] = copy.copy(r_copy)
+            self._results[rid] = copy.copy(r_copy.result) if r_copy.result else EvalResult(ok=True)
+            cached_map[rid] = _clone_region_isolated(r_copy)
             updated_regions[rid] = r_copy
 
         ws_out = copy.copy(ws)
         ws_out.regions = [
-            updated_regions[rid] if rid in updated_regions else copy.copy(cached_map[rid])
+            _clone_region_isolated(updated_regions[rid])
+            if rid in updated_regions
+            else _clone_region_isolated(cached_map[rid])
             for rid in self._input_ids
         ]
         self.last_stats = {

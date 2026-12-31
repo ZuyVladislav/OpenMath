@@ -31,6 +31,7 @@ P_CRIT = 22.064  # MPa
 RHO_CRIT = 322.0  # kg / m^3
 T_TRIP = 273.16  # K
 P_TRIP = 0.000611657  # MPa
+P_SAT_MIN = 0.0006112126774443484  # MPa (p_sat at 273.15 K lower bound of IF97 Eq. 30)
 MW_WATER = 18.015268  # g / mol
 IF97_VERSION = 1.0
 
@@ -400,11 +401,11 @@ def p_sat(T_K: float) -> float:
 
 
 def t_sat(p_MPa: float) -> float:
-    """Saturation temperature T_s(p) in K (IAPWS-IF97 Eq. 31, p_t..p_c)."""
+    """Saturation temperature T_s(p) in K (IAPWS-IF97 Eq. 31, p_sat(273.15 K)..p_c)."""
     p_in = float(p_MPa)
-    if not math.isfinite(p_in) or p_in < P_TRIP - 1e-9 or p_in > P_CRIT + 1e-9:
-        raise ValueError(f"IAPWS-IF97 saturation pressure out of range [{P_TRIP}, {P_CRIT}] MPa: p={p_in}")
-    p = max(P_TRIP, min(P_CRIT, p_in))
+    if not math.isfinite(p_in) or p_in < P_SAT_MIN - 1e-12 or p_in > P_CRIT + 1e-9:
+        raise ValueError(f"IAPWS-IF97 saturation pressure out of range [{P_SAT_MIN}, {P_CRIT}] MPa: p={p_in}")
+    p = max(P_SAT_MIN, min(P_CRIT, p_in))
     n = _R4_N
     beta = p ** 0.25
     E = beta * beta + n[3] * beta + n[6]
@@ -596,10 +597,21 @@ def _r3_props_trho(T_K: float, rho: float) -> dict[str, float]:
     cv = R_WATER * (-t2_phitt)  # kJ/(kg*K)
     denom_cp = 2.0 * d_phid + d2_phidd
     num_cp = (d_phid - dt_phidt) ** 2
-    cp = R_WATER * (-t2_phitt + num_cp / denom_cp) if abs(denom_cp) > 1e-15 else float("inf")
-    w2 = R_WATER * 1000.0 * T_K * (denom_cp - num_cp / t2_phitt) if abs(t2_phitt) > 1e-15 else 0.0
-    w = math.sqrt(max(0.0, w2))
     dp_drho_mpa = (R_WATER * T_K * denom_cp) / 1000.0
+    # Thermodynamic stability requires (dP/drho)_T > 0 (denom_cp > 0) and c_v > 0.
+    # Never divide by non-positive denom_cp (which would yield unphysical negative Cp near critical/spinodal).
+    if denom_cp > 1e-11 and dp_drho_mpa > 0.0 and cv > 0.0:
+        cp = R_WATER * (-t2_phitt + num_cp / denom_cp)
+        w2 = R_WATER * 1000.0 * T_K * (denom_cp - num_cp / t2_phitt) if abs(t2_phitt) > 1e-15 else float("nan")
+        w = math.sqrt(w2) if (math.isfinite(w2) and w2 > 0.0) else float("nan")
+        stable = math.isfinite(cp) and cp > 0.0
+        if not stable:
+            cp = float("nan")
+            w = float("nan")
+    else:
+        cp = float("nan")
+        w = float("nan")
+        stable = False
     return {
         "p": p_mpa,
         "v": 1.0 / rho,
@@ -611,6 +623,7 @@ def _r3_props_trho(T_K: float, rho: float) -> dict[str, float]:
         "cv": cv,
         "w": w,
         "dp_drho": dp_drho_mpa,
+        "stable": 1.0 if stable else 0.0,
     }
 
 
@@ -638,7 +651,7 @@ def _r3_p_and_dp(T_K: float, rho: float) -> tuple[float, float]:
 
 def _r3_solve_rho(T_K: float, p_MPa: float, *, phase: str | None = None) -> float:
     """Invert IAPWS-IF97 Region 3 p(T, rho) = p_MPa -> rho [kg/m^3] with guaranteed positive stable root."""
-    if abs(T_K - T_CRIT) <= 1e-6 and abs(p_MPa - P_CRIT) <= 1e-5:
+    if abs(T_K - T_CRIT) <= 1e-9 and abs(p_MPa - P_CRIT) <= 1e-9:
         return RHO_CRIT
 
     rho_min = 1.0
@@ -727,7 +740,11 @@ def _r3_props(T_K: float, p_MPa: float, *, phase: str | None = None) -> dict[str
     """Exact IAPWS-IF97 Region 3 properties at (T [K], p [MPa])."""
     rho = _r3_solve_rho(T_K, p_MPa, phase=phase)
     d = _r3_props_trho(T_K, rho)
-    return {k: d[k] for k in ("v", "rho", "u", "h", "s", "cp", "cv", "w")}
+    if d["dp_drho"] < -1e-9:
+        raise ValueError(
+            f"IAPWS-IF97 Region 3 state (T={T_K} K, p={p_MPa} MPa, rho={rho:.4f} kg/m^3) is mechanically unstable ((dP/drho)_T < 0)."
+        )
+    return {k: d[k] for k in ("v", "rho", "u", "h", "s", "cp", "cv", "w", "dp_drho", "stable")}
 
 
 def _r5_props(T_K: float, p_MPa: float) -> dict[str, float]:
@@ -816,7 +833,7 @@ def props_tp(T_K: float, p_MPa: float) -> dict[str, float]:
     lam = k_trho(T_K, d["rho"])
     d["mu"] = mu
     d["k"] = lam
-    d["pr"] = d["cp"] * 1000.0 * mu / lam if lam > 0 else float("nan")
+    d["pr"] = d["cp"] * 1000.0 * mu / lam if (lam > 0 and math.isfinite(d["cp"]) and d["cp"] > 0.0) else float("nan")
     d["region"] = float(reg)
     return d
 
@@ -1023,6 +1040,11 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
         ug = props_sat_v(pm)["u"]
         return max(0.0, min(1.0, (um - uf) / max(1e-12, ug - uf)))
 
+    def _pos_prop(val: float, name: str) -> float:
+        if not (math.isfinite(val) and val > 0.0):
+            raise ValueError(f"IAPWS-IF97 {name} is undefined or divergent at this thermodynamic state.")
+        return val
+
     return {
         "if97_getvers": lambda _=0: IF97_VERSION,
         "if97_ttrip": lambda _=0: T_TRIP,
@@ -1039,12 +1061,12 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
         "if97_htp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["h"]),
         "if97_utp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["u"]),
         "if97_stp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["s"]),
-        "if97_cptp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["cp"]),
-        "if97_cvtp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["cv"]),
-        "if97_wtp": lambda t, p: props_tp(_t_in(t), _p_in(p))["w"],
+        "if97_cptp": lambda t, p: _e_out(_pos_prop(props_tp(_t_in(t), _p_in(p))["cp"], "cp")),
+        "if97_cvtp": lambda t, p: _e_out(_pos_prop(props_tp(_t_in(t), _p_in(p))["cv"], "cv")),
+        "if97_wtp": lambda t, p: _pos_prop(props_tp(_t_in(t), _p_in(p))["w"], "w"),
         "if97_mutp": lambda t, p: props_tp(_t_in(t), _p_in(p))["mu"],
         "if97_ktp": lambda t, p: props_tp(_t_in(t), _p_in(p))["k"],
-        "if97_prtp": lambda t, p: props_tp(_t_in(t), _p_in(p))["pr"],
+        "if97_prtp": lambda t, p: _pos_prop(props_tp(_t_in(t), _p_in(p))["pr"], "pr"),
         "if97_mutrho": lambda t, rho: mu_trho(_t_in(t), _rho_in(rho)),
         # Saturated liquid (f)
         "if97_vf": lambda p: props_sat_l(_p_in(p))["v"],
@@ -1146,8 +1168,139 @@ def _props_si_extract(out: str, d: dict[str, float]) -> float:
     if "T" in d:
         mapping["T"] = d["T"]
     if out in mapping:
-        return mapping[out]
+        val = mapping[out]
+        if out in ("C", "CPMASS", "O", "CVMASS", "A", "SPEED_OF_SOUND", "PRANDTL"):
+            if not (math.isfinite(val) and val > 0.0):
+                raise ValueError(
+                    f"IAPWS-IF97 property '{out}' is undefined or divergent at this state (critical singularity or unstable phase)."
+                )
+        elif not math.isfinite(val):
+            raise ValueError(f"IAPWS-IF97 property '{out}' evaluated to non-finite value ({val}).")
+        return val
     raise ValueError(f"Unsupported PropsSI output property: '{out}'")
+
+
+def _solve_p_for_td(
+    T_K: float,
+    rho: float,
+    p_lo: float,
+    p_hi: float,
+    props_fn: Any,
+) -> float:
+    """Invert monotone single-phase rho(T, p) = rho on [p_lo, p_hi] with high precision."""
+    f_hi = props_fn(T_K, p_hi)["rho"] - rho
+    if abs(f_hi) <= 1e-12 * max(1.0, rho):
+        return p_hi
+    if f_hi < 0.0:
+        raise ValueError(
+            f"Density D={rho} kg/m^3 exceeds maximum single-phase density at T={T_K} K (p_max={p_hi} MPa)."
+        )
+    lo = p_lo
+    f_lo = props_fn(T_K, lo)["rho"] - rho
+    if abs(f_lo) <= 1e-12 * max(1.0, rho):
+        return lo
+    # Expand lower bound down toward 0 when vapor density is very small
+    while f_lo > 0.0 and lo > 1e-12:
+        lo *= 0.1
+        f_lo = props_fn(T_K, lo)["rho"] - rho
+    if f_lo > 0.0:
+        raise ValueError(
+            f"Density D={rho} kg/m^3 is below minimum single-phase density at T={T_K} K (p_min={lo} MPa)."
+        )
+    return float(optimize.brentq(lambda pm: props_fn(T_K, pm)["rho"] - rho, lo, p_hi, xtol=1e-13, rtol=1e-13, maxiter=200))
+
+
+def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
+    """Region-aware, thermodynamically consistent IAPWS-IF97 evaluator for Water given (T [K], D [kg/m^3])."""
+    if not (math.isfinite(t_k) and math.isfinite(rho) and rho > 0.0):
+        raise ValueError(f"Invalid (T, D) state for Water: T={t_k} K, D={rho} kg/m^3")
+    if t_k < 273.15 - 1e-9 or t_k > 2273.15 + 1e-9:
+        raise ValueError(f"Temperature T={t_k} K outside IAPWS-IF97 valid range [273.15, 2273.15] K.")
+
+    # Subcritical temperatures: check saturation dome (Region 4 two-phase vs single-phase liquid/vapor)
+    if t_k < T_CRIT - 1e-9:
+        p_s = p_sat(t_k)
+        dl = props_sat_l(p_s)
+        dv = props_sat_v(p_s)
+        rho_f = dl["rho"]
+        rho_g = dv["rho"]
+        if rho_g * (1.0 + 1e-9) < rho < rho_f * (1.0 - 1e-9):
+            # Inside the two-phase saturation dome (Region 4): never evaluate unstable single-phase Region 3 spinodal!
+            q = (1.0 / rho - dl["v"]) / (dv["v"] - dl["v"])
+            if out == "P":
+                return p_s * 1e6
+            if out == "Q":
+                return q
+            if out in ("D", "DMASS"):
+                return rho
+            if out in ("H", "HMASS"):
+                return (dl["h"] + q * (dv["h"] - dl["h"])) * 1000.0
+            if out in ("S", "SMASS"):
+                return (dl["s"] + q * (dv["s"] - dl["s"])) * 1000.0
+            if out in ("U", "UMASS"):
+                return (dl["u"] + q * (dv["u"] - dl["u"])) * 1000.0
+            raise ValueError(
+                f"State (T={t_k} K, D={rho} kg/m^3) lies in the two-phase saturation region "
+                f"(Region 4: rho_g={rho_g:.3f} < D < rho_f={rho_f:.3f} kg/m^3); single-phase property '{out}' is undefined."
+            )
+        if t_k <= 623.15:
+            if rho <= rho_g * (1.0 + 1e-9):
+                p_est = min(p_s * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
+                p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props)
+            else:
+                p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props)
+            d = props_tp(t_k, p_sol)
+            d["p"] = p_sol
+            d["T"] = t_k
+            return _props_si_extract(out, d)
+
+    # Region 5 (1073.15 < T <= 2273.15 K, 0 < p <= 50 MPa)
+    if t_k > 1073.15:
+        p_est = min(25.0, max(1e-10, rho * R_WATER * t_k / 1000.0))
+        p_sol = _solve_p_for_td(t_k, rho, p_est, 50.0, _r5_props)
+        d = props_tp(t_k, p_sol)
+        d["p"] = p_sol
+        d["T"] = t_k
+        return _props_si_extract(out, d)
+
+    # Pure Region 2 above 863.15 K (0 < p <= 100 MPa)
+    if t_k > 863.15:
+        p_est = min(50.0, max(1e-10, rho * R_WATER * t_k / 1000.0))
+        p_sol = _solve_p_for_td(t_k, rho, p_est, 100.0, _r2_props)
+        d = props_tp(t_k, p_sol)
+        d["p"] = p_sol
+        d["T"] = t_k
+        return _props_si_extract(out, d)
+
+    # 623.15 < T <= 863.15 K: split cleanly across the B23 boundary (Region 2 vs Region 3)
+    p_b = p23(t_k)
+    rho_b2 = _r2_props(t_k, p_b)["rho"]
+    if rho <= rho_b2 * (1.0 + 1e-12):
+        # Strictly inside Region 2 (consistent with props_tp -> Region 2)
+        p_est = min(p_b * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
+        p_sol = _solve_p_for_td(t_k, rho, p_est, p_b, _r2_props)
+        d = props_tp(t_k, p_sol)
+        d["p"] = p_sol
+        d["T"] = t_k
+        return _props_si_extract(out, d)
+
+    # Region 3 Helmholtz evaluation with strict pressure-bound & stability validation
+    d3 = _r3_props_trho(t_k, rho)
+    if d3["p"] < p_b - 1e-4 or d3["p"] > 100.0 + 1e-6:
+        raise ValueError(
+            f"PropsSI(T, D) state (T={t_k} K, D={rho} kg/m^3 -> p={d3['p']:.4f} MPa) is outside valid IAPWS-IF97 Region 3 bounds [{p_b:.4f}, 100] MPa."
+        )
+    if d3["dp_drho"] < -1e-9:
+        raise ValueError(
+            f"PropsSI(T, D) state (T={t_k} K, D={rho} kg/m^3) is mechanically unstable ((dP/drho)_T < 0)."
+        )
+    mu = mu_trho(t_k, rho)
+    lam = k_trho(t_k, rho)
+    d3["mu"] = mu
+    d3["k"] = lam
+    d3["pr"] = d3["cp"] * 1000.0 * mu / lam if (lam > 0 and math.isfinite(d3["cp"]) and d3["cp"] > 0.0) else float("nan")
+    d3["T"] = t_k
+    return _props_si_extract(out, d3)
 
 
 def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: str) -> float:
@@ -1262,20 +1415,7 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
         d = props_tp(pairs["T"], pairs["P"] / 1e6)
         return _props_si_extract(out, d)
     if "T" in pairs and "D" in pairs:
-        t_k = pairs["T"]
-        rho = pairs["D"]
-        if not (623.15 - 1e-9 <= t_k <= 863.15 + 1e-9 and rho > 0.0):
-            raise ValueError(f"PropsSI(T, D) outside supported IAPWS-IF97 Region 3 range: T={t_k} K, D={rho} kg/m^3")
-        d3 = _r3_props_trho(t_k, rho)
-        if d3["p"] <= 0.0 or d3["p"] > 100.0 + 1e-6:
-            raise ValueError(f"PropsSI(T, D) pressure p={d3['p']} MPa outside IAPWS-IF97 Region 3 bounds.")
-        mu = mu_trho(t_k, rho)
-        lam = k_trho(t_k, rho)
-        d3["mu"] = mu
-        d3["k"] = lam
-        d3["pr"] = d3["cp"] * 1000.0 * mu / lam if lam > 0 else float("nan")
-        d3["T"] = t_k
-        return _props_si_extract(out, d3)
+        return _props_si_td_water(out, pairs["T"], pairs["D"])
     if "P" in pairs and "H" in pairs:
         pm = pairs["P"] / 1e6
         t, x, reg = _solve_t_from_ph(pm, pairs["H"] / 1000.0)
