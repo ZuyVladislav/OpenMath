@@ -18,7 +18,9 @@ import contextvars
 import io
 import math
 import re
+import sys
 import time
+import weakref
 from contextlib import redirect_stdout
 from typing import Any
 
@@ -290,11 +292,15 @@ def _strip_dimless_int(val: Any) -> int:
     return int(round(float(val)))
 
 
-_OWNED_ARRS: contextvars.ContextVar[set[int] | None] = contextvars.ContextVar("_OWNED_ARRS", default=None)
+_OWNED_ARRS: contextvars.ContextVar[dict[int, weakref.ReferenceType[np.ndarray]] | None] = contextvars.ContextVar(
+    "_OWNED_ARRS", default=None
+)
 _Q_MUL_UNIT_CACHE: dict[tuple[Any, Any], Any] = {}
 _Q_DIV_UNIT_CACHE: dict[tuple[Any, Any], Any] = {}
 _Q_NON_OFFSET_CACHE: dict[Any, bool] = {}
 _UNIT_CACHE_MAX = 4096
+_MAX_PROG_ARRAY_INDEX = 2_000_000
+_MAX_PROG_MATRIX_CELLS = 4_000_000
 
 
 def _is_non_offset_unit(u: Any, ureg: Any) -> bool:
@@ -325,26 +331,22 @@ def _detach_owned(val: Any) -> Any:
     owned = _OWNED_ARRS.get()
     if owned is not None:
         if isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray):
-            owned.discard(id(val.magnitude))
+            owned.pop(id(val.magnitude), None)
         elif isinstance(val, np.ndarray):
-            owned.discard(id(val))
+            owned.pop(id(val), None)
     return val
 
 
 def _mark_owned(arr: np.ndarray) -> None:
     owned = _OWNED_ARRS.get()
-    if owned is not None:
-        owned.add(id(arr))
-
-
-def _is_owned(arr: np.ndarray) -> bool:
-    owned = _OWNED_ARRS.get()
-    return owned is not None and id(arr) in owned
+    if owned is not None and isinstance(arr, np.ndarray) and arr.base is None:
+        aid = id(arr)
+        owned[aid] = weakref.ref(arr, lambda _w, k=aid, d=owned: d.pop(k, None))
 
 
 @contextlib.contextmanager
 def _owned_arrays_context():
-    tok = _OWNED_ARRS.set(set())
+    tok = _OWNED_ARRS.set({})
     try:
         yield
     finally:
@@ -353,6 +355,29 @@ def _owned_arrays_context():
 
 def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     """Mathcad-compatible auto-growing 1D/2D array assignment preserving Pint units."""
+    # True copy-on-write check BEFORE binding extra local references to `arr` or `arr._magnitude`:
+    # in-place mutation is safe iff `arr` was allocated in the current program scope (`_OWNED_ARRS`),
+    # owns its buffer (`base is None`), and has no live aliases anywhere in Python (`refcount <= 3`).
+    _owned_map = _OWNED_ARRS.get()
+    _can_inplace = False
+    if _owned_map is not None:
+        if isinstance(arr, pint.Quantity):
+            _arr_rc = sys.getrefcount(arr)
+            _m_ref = arr._magnitude
+            if (
+                isinstance(_m_ref, np.ndarray)
+                and _m_ref.base is None
+                and _arr_rc <= 3
+                and sys.getrefcount(_m_ref) <= 3
+            ):
+                _w = _owned_map.get(id(_m_ref))
+                _can_inplace = _w is not None and _w() is _m_ref
+            del _m_ref
+        elif isinstance(arr, np.ndarray):
+            if arr.base is None and sys.getrefcount(arr) <= 3:
+                _w = _owned_map.get(id(arr))
+                _can_inplace = _w is not None and _w() is arr
+
     ureg = get_ureg()
     # Unwrap 1-element (e.g. 1x1 matrix dot-product) arrays before scalar insertion
     if isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size == 1:
@@ -367,6 +392,12 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         c = _strip_dimless_int(idx[1]) - origin
         if r < 0 or c < 0:
             raise IndexError(f"Negative index after ORIGIN={origin}: ({r}, {c})")
+        if r > _MAX_PROG_ARRAY_INDEX or c > _MAX_PROG_ARRAY_INDEX or (r + 1) * (c + 1) > _MAX_PROG_MATRIX_CELLS:
+            raise MemoryError(f"2D program matrix index ({r}, {c}) exceeds safety limit")
+        if isinstance(val, (np.ndarray, list, dict)) or (
+            isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray)
+        ):
+            _detach_owned(val)
         arr_u = arr.units if isinstance(arr, pint.Quantity) else None
         raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
         val_u = val.units if isinstance(val, pint.Quantity) else None
@@ -379,29 +410,35 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
             u_out = val_u
         else:
             mat = np.asarray(raw_arr)
+            mat_fresh = False
             if mat.ndim == 0:
                 mat = np.zeros((r + 1, c + 1), dtype=complex if val_is_complex else float)
                 _mark_owned(mat)
+                mat_fresh = True
             elif mat.ndim == 1:
                 mat = mat.reshape(-1, 1)
             if val_is_complex and mat.dtype != object and not np.iscomplexobj(mat):
                 mat = mat.astype(complex)
                 _mark_owned(mat)
+                mat_fresh = True
             elif np.issubdtype(mat.dtype, np.integer) and isinstance(
                 val_mag_raw, (float, np.floating)
             ):
                 mat = mat.astype(float)
                 _mark_owned(mat)
+                mat_fresh = True
             u_out = arr_u
             if mat.shape[0] <= r or mat.shape[1] <= c:
                 nr = max(mat.shape[0], r + 1)
                 nc = max(mat.shape[1], c + 1)
+                if nr * nc > _MAX_PROG_MATRIX_CELLS:
+                    raise MemoryError(f"2D program matrix shape ({nr}, {nc}) exceeds safety limit")
                 new_mat = np.zeros((nr, nc), dtype=mat.dtype)
                 new_mat[: mat.shape[0], : mat.shape[1]] = mat
                 _detach_owned(mat)
                 mat = new_mat
                 _mark_owned(mat)
-            elif not _is_owned(mat):
+            elif not mat_fresh and not (_can_inplace and mat is raw_arr):
                 mat = mat.copy()
                 _mark_owned(mat)
         if u_out is not None and val_u is not None:
@@ -438,6 +475,8 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
     i = _strip_dimless_int(idx) - origin
     if i < 0:
         raise IndexError(f"Negative index after ORIGIN={origin}: {i}")
+    if i > _MAX_PROG_ARRAY_INDEX:
+        raise MemoryError(f"1D program array index {i} exceeds safety limit")
     arr_u = arr.units if isinstance(arr, pint.Quantity) else None
     raw_arr = arr.magnitude if isinstance(arr, pint.Quantity) else arr
     val_u = val.units if isinstance(val, pint.Quantity) else None
@@ -460,10 +499,10 @@ def _om_prog_setitem(arr: Any, idx: Any, val: Any, origin: int = 0) -> Any:
         return vec
 
     if isinstance(raw_arr, np.ndarray) and raw_arr.ndim == 1:
-        vec = raw_arr if (len(raw_arr) <= i or _is_owned(raw_arr)) else raw_arr.copy()
+        vec = raw_arr if (len(raw_arr) <= i or _can_inplace) else raw_arr.copy()
     else:
         flat_raw = np.asarray(raw_arr).ravel()
-        vec = flat_raw if (len(flat_raw) <= i or _is_owned(flat_raw)) else flat_raw.copy()
+        vec = flat_raw if len(flat_raw) <= i else flat_raw.copy()
     val_is_nested_arr = isinstance(val, (str, np.ndarray, list, dict)) or (
         isinstance(val, pint.Quantity) and isinstance(val.magnitude, np.ndarray) and val.magnitude.size > 1
     )
@@ -691,6 +730,15 @@ def _om_prog_mul(left: Any, right: Any) -> Any:
 def _om_prog_pow(left: Any, right: Any) -> Any:
     """Mathcad-compatible `**` inside program blocks supporting matrix / array-of-matrix inversion."""
     if not isinstance(left, np.ndarray):
+        if (
+            isinstance(left, int)
+            and isinstance(right, int)
+            and not isinstance(left, bool)
+            and not isinstance(right, bool)
+            and right > 1024
+            and abs(left) > 1
+        ):
+            return float(left) ** float(right)
         return left**right
     exp_i: int | None = None
     if isinstance(right, (int, np.integer)) and not isinstance(right, bool):
@@ -890,8 +938,11 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
             return float(val.to(f_unit).magnitude)
         return float(val)
 
-    # Staged Gauss-Legendre quadrature (8 -> 16 -> 32 -> 4-panel GL16) for speed inside nested loops
+    # Staged Gauss-Legendre quadrature (8 -> 16 -> 32 -> 4-panel GL16 / adaptive GL8)
+    seq0 = _PROGRAM_CALL_SEQ
+    t_int0 = time.monotonic()
     i8 = half * float(sum(_GL8_W[k] * _f_scalar(mid + half * float(_GL8_X[k])) for k in range(8)))
+    nested_prog = _PROGRAM_CALL_SEQ != seq0
     i16 = half * float(sum(_GL16_W[k] * _f_scalar(mid + half * float(_GL16_X[k])) for k in range(16)))
     if abs(i16 - i8) / max(1e-12, abs(i16)) <= 2e-3:
         res_val = i16
@@ -900,7 +951,6 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
         if abs(i32 - i16) / max(1e-12, abs(i32)) <= 3e-3:
             res_val = i32
         else:
-            # Adaptive 2-level bisection with GL16 (avoids expensive quadpack overhead on piecewise beam integrands)
             def _gl16_seg(lo: float, hi: float) -> float:
                 h = 0.5 * (hi - lo)
                 m = 0.5 * (hi + lo)
@@ -909,9 +959,47 @@ def _om_prog_integrate(fn: Any, a: Any, b: Any) -> Any:
             sub_dl = get_active_deadline()
             if sub_dl is not None and (sub_dl - time.monotonic()) < 1.5:
                 res_val = i32
-            else:
+            elif nested_prog or (time.monotonic() - t_int0) > 0.002:
+                # Fast 4-panel GL16 for heavy nested program integrands inside loops
                 edges = np.linspace(a_val, b_val, 5)
                 res_val = sum(_gl16_seg(float(edges[s_i]), float(edges[s_i + 1])) for s_i in range(4))
+            else:
+                # Priority adaptive GL8 bisection for fast non-smooth/singular/oscillatory integrands
+                def _gl8_seg(lo: float, hi: float) -> float:
+                    h = 0.5 * (hi - lo)
+                    m = 0.5 * (hi + lo)
+                    return h * float(sum(_GL8_W[k] * _f_scalar(m + h * float(_GL8_X[k])) for k in range(8)))
+
+                edges = np.linspace(a_val, b_val, 5)
+                panels: list[tuple[float, float, float, float, float, float, int]] = []
+                for s_i in range(4):
+                    lo_s, hi_s = float(edges[s_i]), float(edges[s_i + 1])
+                    mid_s = 0.5 * (lo_s + hi_s)
+                    whole_s = _gl8_seg(lo_s, hi_s)
+                    il_s = _gl8_seg(lo_s, mid_s)
+                    ir_s = _gl8_seg(mid_s, hi_s)
+                    panels.append((abs(il_s + ir_s - whole_s), lo_s, hi_s, il_s + ir_s, il_s, ir_s, 1))
+                tol_s = 1e-4 * max(1e-12, abs(sum(p[3] for p in panels)))
+                for _ in range(12):
+                    best_idx = -1
+                    best_err = tol_s
+                    for p_idx, p_item in enumerate(panels):
+                        if p_item[0] > best_err and p_item[6] < 12:
+                            best_err = p_item[0]
+                            best_idx = p_idx
+                    if best_idx < 0:
+                        break
+                    _, lo_b, hi_b, _, il_b, ir_b, d_b = panels.pop(best_idx)
+                    m_b = 0.5 * (lo_b + hi_b)
+                    ml_b = 0.5 * (lo_b + m_b)
+                    ill_b = _gl8_seg(lo_b, ml_b)
+                    ilr_b = _gl8_seg(ml_b, m_b)
+                    mr_b = 0.5 * (m_b + hi_b)
+                    irl_b = _gl8_seg(m_b, mr_b)
+                    irr_b = _gl8_seg(mr_b, hi_b)
+                    panels.append((abs(ill_b + ilr_b - il_b), lo_b, m_b, ill_b + ilr_b, ill_b, ilr_b, d_b + 1))
+                    panels.append((abs(irl_b + irr_b - ir_b), m_b, hi_b, irl_b + irr_b, irl_b, irr_b, d_b + 1))
+                res_val = sum(p[3] for p in panels)
 
     if f_unit is not None and x_unit is not None:
         return ureg.Quantity(float(res_val), f_unit * x_unit)
@@ -1547,7 +1635,7 @@ class _MathcadProgramRewriter(ast.NodeTransformer):
                 isinstance(node.right, ast.Constant)
                 and isinstance(node.right.value, (int, float))
                 and not isinstance(node.right.value, bool)
-                and node.right.value >= 0
+                and 0 <= node.right.value <= 64
             )
             if not is_pos_const:
                 return ast.Call(
@@ -2211,7 +2299,11 @@ def execute_program_block(
             if (_PROGRAM_CALL_SEQ & 63) == 0:
                 _py_t0[0] = time.monotonic()
             if _ACTIVE_DEADLINE.get() is not None:
-                out = raw_fn(*args)
+                tok_own = _OWNED_ARRS.set({})
+                try:
+                    out = raw_fn(*args)
+                finally:
+                    _OWNED_ARRS.reset(tok_own)
             else:
                 with program_deadline_context(_MAX_PROGRAM_SECONDS), _owned_arrays_context():
                     out = raw_fn(*args)

@@ -20,8 +20,12 @@ While OpenMath is in active pre-1.0 engineering development and field validation
   - Added `rpois` and `rexp` (rate parameterization) and wired all `r*` random distribution generators to the worksheet's stateful `Seed` RNG (`openmath/engine/builtins_mathcad.py`).
   - Added 1D/2D matrix guess support to `Maximize` / `Minimize` (`openmath/engine/builtins_mathcad.py`).
   - Improved subscript diagnostics when indexing an undefined variable matching a Pint unit name (`Undefined variable or unit: '<name>'`, `openmath/engine/evaluator.py`).
+- **Pre-Release Security, CoW, Quadrature & PRNG Hardening:**
+  - Hardened `_OWNED_ARRS` copy-on-write tracking with `weakref` lifecycle cleanup, CPython reference-count alias detection, and per-call program isolation so conditional (`if`), nested 2D (`M[0, 0] ← A`), and cross-function (`f(A)`) array aliases never mutate shared buffers or leak stale `id()` entries (`openmath/engine/program.py`).
+  - Enforced IEEE-754 `float` evaluation, dunder/keyword identifier guards, bounded composition depth, huge-exponent DoS guards (`2 ** 10**9`), and user-function override precedence (`sin`, `log`) across fast AST compilers and range loops (`openmath/engine/evaluator.py`).
+  - Upgraded `_om_prog_integrate` fallback to priority adaptive `GL8` bisection for step/singular/oscillatory integrands, unwrapped `(1, 1)` NumPy 2.x quadratic-form outputs in `Maximize`/`Minimize`, wired `runif` to stateful `Seed`, and excluded all `r*` PRNG calls from function memoization and range vectorization.
 - **Verification & Manifest Sync:**
-  - Added 8 targeted regression tests (`tests/test_veha49_parity_v093.py`); **947** `pytest` checks (including **500/500** Verification Book and **40/40** examples) and **64/64** Playwright E2E green.
+  - Added 15 targeted regression and security audit tests (`tests/test_veha49_parity_v093.py`, `tests/test_veha50_audit_v093.py`); **954** `pytest` checks (including **500/500** Verification Book and **40/40** examples) and **64/64** Playwright E2E green.
   - Full 3,102-file real-world corpus improved to **`45,390 / 47,100 (96.37%)`** (`+42` matched vs `v0.9.2`), **`1,936` exact-100% files** (`+7`), **`0` timeouts** (`PRIOR_1923: 96.90%`, `NIGHT_NEW_1179: 95.17%`).
   - Offline Prime 10 reference verification improved to **`21,863 / 21,944 (99.63%)`** (**`99.67%`** excl. `Seed()`/`time()`).
   - Synchronized version `0.9.2 -> 0.9.3` across all project manifests, `Cargo.lock`, UI badges, OpenAPI, docs, and README benchmarks.
