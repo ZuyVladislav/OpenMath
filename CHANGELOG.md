@@ -5,6 +5,25 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.4] - 2026-12-31
+
+### PTC Mathcad Prime 10 Near-100% Parity (`99.93%` Strict Deterministic, `0` OpenMath Bugs)
+
+- **Systemic Engine Precision & Scoping (`openmath/engine/evaluator.py`, `openmath/models.py`):**
+  - Promoted vectorized 1D range loop arrays to IEEE-754 `float64` before power/polynomial evaluation, preventing signed `int64` wrap-around overflow on large range indices (`ZKZ[5000]`).
+  - Added dedicated `Region.solve_target` field (synced to `schemas/omath.schema.json` and `docs/OPENAPI.json`) and isolated `kind == "solve"` variable scope so named (`c := Find(x)`) and bare (`Find(x) =`) solve blocks never clobber outer worksheet variables while preserving matrix destructuring and new-variable publication.
+  - Replaced explicit inverse multiplication `(A)**(-1) * B` with numerically stable `np.linalg.solve(A, B)` (preserving Pint physical units and falling back to `_inv_fn` for heterogeneous/object-dtype square matrices and singular cases), eliminating Vandermonde ill-conditioning drift on degree-5/6 regression systems.
+- **Native `.mcdx` & `.xmcd` Reader/Writer Parity (`openmath/mcdx/writer.py`, `openmath/mcdx/reader.py`, `openmath/xmcd/reader.py`):**
+  - Serialized system variables (`ORIGIN`, `TOL`, `CTOL`, `PRNPRECISION`, `PRNCOLWIDTH`) with `labels="SYSTEM"` (non-contextual) and omitted illegal `<ml:eval>` wrappers on system definitions and `<ml:globalDefine>`.
+  - Fixed `<solveblock>` `.mcdx` export with non-contextual `KEYWORD` labels, matrix-LHS `<ml:define>`, parametric `<ml:function>` LHS, explicit `solve_target`, region height, and `>= 16 px` post-block spacing; preserved vertical evaluation order across collapsed `<area>` boundaries (`>= 30 px` row separation).
+  - Parsed indexed/function program LHS (`N[t, p]`, `M[m, n]`, `f(x)`) into native `<ml:indexer>` / `<ml:function>` and registered base symbols in `defined_vars` so `det(N)` resolves as a variable rather than Newton (`N`).
+  - Inherited parent `<text>` horizontal offset (`left`) for inline `<regions>` in `.mcdx`, skipped non-evaluating decorative inline symbols inside text blocks, preserved per-region `top` inside `.xmcd` `<text><p><region><math>`, and preserved `solve_target` / `operator` on solve blocks.
+- **Verification & Manifest Sync:**
+  - Added 8 targeted regression tests (`tests/test_veha51_prime10_100pct.py`); **962/962** `pytest` checks (including **500/500** Verification Book and **40/40** examples) and **64/64** Playwright E2E green.
+  - Full **2,931-file** PTC Mathcad Prime 10.0.0.0 verification improved from `21,863 / 21,936 (99.67%)` to **`21,911 / 21,936 (99.89%)`** excl. `Seed()`/`time()` (**`21,911 / 21,927 = 99.93%`** strict deterministic excl. 9 indexed PRNG calls; **`99.96%`** SI-equivalent; **`34/34` XSD valid**; **0 remaining OpenMath bugs**).
+  - Full **3,102-file** real-world corpus improved to **`45,334 / 47,000 (96.46%)`**, **`1,939` exact-100% files** (`PRIOR_1923: 97.01%`, `NIGHT_NEW_1179: 95.22%`, **`0` timeouts**), with `RC_col.mcdx` at **`0.80s` (`0` errors)**.
+  - Synchronized version `0.9.3 -> 0.9.4` across all 25 project manifests, `Cargo.lock`, UI badges, OpenAPI, docs, and README benchmarks.
+
 ## [0.9.3] - 2026-12-31
 
 ### Systemic Engine Speed, Program Copy-on-Write, PRNG & Parity Hardening

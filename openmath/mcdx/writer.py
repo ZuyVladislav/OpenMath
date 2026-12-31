@@ -319,7 +319,7 @@ def _ast_to_ml(node: ast.AST, defined_vars: set[str]) -> etree._Element:
     if isinstance(node, ast.Name):
         _SYS_VARS = {"ORIGIN", "TOL", "CTOL", "PRNPRECISION", "PRNCOLWIDTH"}
         if node.id in _SYS_VARS:
-            return _ml_id(node.id, label="SYSTEM", contextual=True)
+            return _ml_id(node.id, label="SYSTEM", contextual=False)
         _CONST_MAP = {
             "pi": "π",
             "e": "e",
@@ -966,9 +966,16 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
             if "←" in s or ":=" in s:
                 sep = "←" if "←" in s else ":="
                 lhs, rhs = s.split(sep, 1)
+                lhs_c = lhs.strip()
                 ld = etree.SubElement(container, f"{_ML}localDefine")
-                ld.append(_ml_id(lhs.strip(), label="VARIABLE"))
-                local_vars.add(lhs.strip())
+                if "[" in lhs_c:
+                    arr_nm = lhs_c.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+                    if arr_nm:
+                        local_vars.add(arr_nm)
+                    ld.append(_expr_to_ml(lhs_c, local_vars))
+                else:
+                    ld.append(_ml_id(lhs_c, label="VARIABLE"))
+                    local_vars.add(lhs_c)
                 ld.append(_expr_to_ml(rhs.strip(), local_vars))
                 idx += 1
                 continue
@@ -1008,6 +1015,27 @@ def _split_top_level_relation(expr: str) -> tuple[str, str, str] | None:
 _SIMPLE_IDENT_RE = re.compile(r"^[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*$")
 
 
+def _extract_destructure_names(solve_func_params: list[str]) -> list[str]:
+    """Extract ordered target variable names from `matrix([[x1], [x2], ...])` destructuring params."""
+    if not solve_func_params:
+        return []
+    try:
+        ds_expr = f"matrix({', '.join(solve_func_params)})"
+        ds_ast = ast.parse(ds_expr, mode="eval").body
+        names: list[str] = []
+        if isinstance(ds_ast, ast.Call) and ds_ast.args and isinstance(ds_ast.args[0], ast.List):
+            for r_node in ds_ast.args[0].elts:
+                if isinstance(r_node, ast.List):
+                    for c_node in r_node.elts:
+                        if isinstance(c_node, ast.Name):
+                            names.append(c_node.id)
+                elif isinstance(r_node, ast.Name):
+                    names.append(r_node.id)
+        return names
+    except Exception:
+        return []
+
+
 def _emit_solveblock_region(
     reg_el: etree._Element,
     region: Region,
@@ -1015,8 +1043,11 @@ def _emit_solveblock_region(
     start_res_id: int,
     res_root: etree._Element | None = None,
     start_sub_reg_id: int = 1000,
-) -> tuple[int, int]:
-    """Emit a native Mathcad Prime <solveblock> inside <region> with integer region-ids."""
+) -> tuple[int, int, float, list[str]]:
+    """Emit a native Mathcad Prime <solveblock> inside <region> with integer region-ids.
+
+    Returns `(next_res_id, next_sub_reg_id, block_height_px, published_var_names)`.
+    """
     sb = etree.SubElement(reg_el, f"{_WS}solveblock")
     sub_regs = etree.SubElement(sb, f"{_WS}regions")
     res_id = start_res_id
@@ -1077,8 +1108,8 @@ def _emit_solveblock_region(
     # Solver call: Find/Minimize/Maximize/Minerr/odesolve/pdesolve(...)
     sr = etree.SubElement(sub_regs, f"{_WS}region")
     sr.set("region-id", str(sub_reg_id))
-    sr.set("actualWidth", "120.00")
-    sr.set("actualHeight", "26.00")
+    sr.set("actualWidth", "140.00")
+    sr.set("actualHeight", "36.00")
     sr.set("top", f"{y_cur:.2f}")
     sr.set("left", "18.00")
     sr.set("solve-block-category", "solver")
@@ -1095,11 +1126,11 @@ def _emit_solveblock_region(
     def _target_to_ml(tok: str) -> etree._Element:
         t_clean = (tok or "").strip()
         if _SIMPLE_IDENT_RE.match(t_clean):
-            return _ml_id(t_clean, label="VARIABLE", contextual=True)
+            return _ml_id(t_clean, label="VARIABLE", contextual=False)
         return _expr_to_ml(t_clean, local_vars)
 
     app = etree.Element(f"{_ML}apply")
-    app.append(_ml_id(fn_label, label="FUNCTION", contextual=True))
+    app.append(_ml_id(fn_label, label="KEYWORD", contextual=False))
     tgts = [t for t in (region.targets or list(region.guesses.keys())) if (t or "").strip()]
     if len(tgts) == 0:
         # Never emit an empty <ml:sequence/> (rejected by Mathcad Prime XSD)
@@ -1114,16 +1145,46 @@ def _emit_solveblock_region(
             seq.append(_target_to_ml(t))
         t_unit = ""
 
-    if region.alias and _SIMPLE_IDENT_RE.match(region.alias.strip()):
+    published_vars: list[str] = []
+    sf_name = (region.solve_func_name or "").strip()
+    is_destructure = bool(sf_name and (sf_name == "matrix" or sf_name.startswith("matrix(")))
+    ds_names = _extract_destructure_names(region.solve_func_params) if is_destructure else []
+    solve_lhs = (
+        region.solve_target
+        or (region.alias if region.alias_role not in ("input", "output") else "")
+        or ""
+    ).strip()
+
+    if is_destructure and ds_names:
         d_sol = etree.SubElement(m_el, f"{_ML}define")
-        d_sol.append(_ml_id(region.alias.strip(), label="VARIABLE"))
+        mat_lhs = etree.SubElement(d_sol, f"{_ML}matrix", rows=str(len(ds_names)), cols="1")
+        for nm in ds_names:
+            mat_lhs.append(_ml_id(nm, label="VARIABLE"))
         d_sol.append(app)
+        published_vars.extend(ds_names)
+    elif sf_name and region.solve_func_params and not is_destructure and _SIMPLE_IDENT_RE.match(sf_name):
+        d_sol = etree.SubElement(m_el, f"{_ML}define")
+        fn_el = etree.SubElement(d_sol, f"{_ML}function")
+        fn_el.append(_ml_id(sf_name, label="FUNCTION"))
+        bvars = etree.SubElement(fn_el, f"{_ML}boundVars")
+        for param_s in region.solve_func_params:
+            p_clean = param_s.strip()
+            if p_clean:
+                bvars.append(_ml_id(p_clean, label="VARIABLE"))
+        d_sol.append(app)
+        published_vars.append(sf_name)
+    elif solve_lhs and _SIMPLE_IDENT_RE.match(solve_lhs):
+        d_sol = etree.SubElement(m_el, f"{_ML}define")
+        d_sol.append(_ml_id(solve_lhs, label="VARIABLE"))
+        d_sol.append(app)
+        published_vars.append(solve_lhs)
     else:
         ev = etree.SubElement(m_el, f"{_ML}eval")
         ev.append(app)
         ev.append(_build_unit_override(t_unit))
     _add_rd(str(res_id))
-    return res_id + 1, sub_reg_id + 1
+    block_h = max(140.0, y_cur + max(48.0, 22.0 * len(ds_names)))
+    return res_id + 1, sub_reg_id + 1, block_h, published_vars
 
 
 def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Path:
@@ -1167,14 +1228,35 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                     defined_vars.add(_g_lhs)
     math_res_counter = 0
     sub_reg_counter = 10000
+    prev_raw_top_px = -1.0
     prev_top_px = -1.0
+    prev_left_px = -1.0
+    prev_bottom_px = -1.0
+    prev_kind = ""
+    y_shift_px = 0.0
 
     for idx, region in enumerate(worksheet.sorted_regions()):
-        top_px = (region.page - 1) * A4_HEIGHT_PX + region.y * PX_PER_MM
-        if prev_top_px >= 0.0 and top_px < prev_top_px and (prev_top_px - top_px) < 1.0:
-            top_px = prev_top_px
-        prev_top_px = top_px
+        raw_top_px = (region.page - 1) * A4_HEIGHT_PX + region.y * PX_PER_MM
         left_px = region.x * PX_PER_MM
+        top_px = raw_top_px + y_shift_px
+        if prev_kind == "solve" and top_px < prev_bottom_px + 16.0:
+            y_shift_px += (prev_bottom_px + 16.0) - top_px
+            top_px = raw_top_px + y_shift_px
+        elif (
+            prev_raw_top_px >= 0.0
+            and raw_top_px > prev_raw_top_px + 1e-4
+            and left_px < prev_left_px - 1.0
+            and (top_px - prev_top_px) < 30.0
+        ):
+            y_shift_px += 30.0 - (top_px - prev_top_px)
+            top_px = raw_top_px + y_shift_px
+        elif prev_top_px >= 0.0 and top_px < prev_top_px and (prev_top_px - top_px) < 1.0:
+            top_px = prev_top_px
+        prev_raw_top_px = raw_top_px
+        prev_top_px = top_px
+        prev_left_px = left_px
+        prev_kind = region.kind
+        prev_bottom_px = top_px + 26.0
         width_px = max(60.0, region.width * PX_PER_MM)
 
         reg_el = etree.SubElement(regions_el, f"{_WS}region")
@@ -1222,11 +1304,16 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                         if lhs in {"ORIGIN", "TOL", "CTOL", "PRNPRECISION", "PRNCOLWIDTH"}
                         else "VARIABLE"
                     )
-                    def_el.append(_ml_id(lhs, label=_sys_lbl, contextual=(_sys_lbl == "SYSTEM")))
+                    def_el.append(_ml_id(lhs, label=_sys_lbl, contextual=False))
                     defined_vars.add(lhs)
 
                 rhs_ml = _expr_to_ml(rhs, rhs_defined)
-                if region.operator == "define_eval" or region.result_unit:
+                _is_sys_lhs = lhs in {"ORIGIN", "TOL", "CTOL", "PRNPRECISION", "PRNCOLWIDTH"}
+                if (
+                    (region.operator == "define_eval" or region.result_unit)
+                    and region.operator != "global_define"
+                    and not _is_sys_lhs
+                ):
                     ev_el = etree.SubElement(def_el, f"{_ML}eval")
                     ev_el.append(rhs_ml)
                     ev_el.append(_build_unit_override(region.result_unit))
@@ -1262,15 +1349,18 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 etree.SubElement(wrap, f"{{{INT_NS}}}alias").text = region.alias
 
         elif region.kind == "solve":
+            sb_w = max(width_px, 280.0)
             reg_el.set("left", "0")
-            reg_el.set("width", f"{max(width_px, 280.0):.2f}")
-            reg_el.set("actualWidth", f"{max(width_px, 280.0):.2f}")
-            reg_el.set("actualHeight", f"{max(120.0, 36.0 * (len(region.guesses) + len(region.constraints) + 2)):.2f}")
-            math_res_counter, sub_reg_counter = _emit_solveblock_region(
+            reg_el.set("width", f"{sb_w:.2f}")
+            reg_el.set("actualWidth", f"{sb_w:.2f}")
+            math_res_counter, sub_reg_counter, sb_h, pub_vars = _emit_solveblock_region(
                 reg_el, region, defined_vars, math_res_counter, res_root=res_root, start_sub_reg_id=sub_reg_counter
             )
-            for t in (region.targets or list(region.guesses.keys())):
-                defined_vars.add(t)
+            reg_el.set("height", f"{sb_h:.2f}")
+            reg_el.set("actualHeight", f"{sb_h:.2f}")
+            prev_bottom_px = top_px + sb_h
+            for pv in pub_vars:
+                defined_vars.add(pv)
 
         elif region.kind == "program" and region.program_lang == "mathcad":
             res_id = str(math_res_counter)
@@ -1279,9 +1369,28 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             math_el.set("resultRef", res_id)
             def_el = etree.SubElement(math_el, f"{_ML}define")
             tgt = (region.program_target or "prog_res").strip()
-            def_el.append(_ml_id(tgt, label="VARIABLE"))
-            defined_vars.add(tgt)
-            prog_ml = _build_ml_program(region.program_code, defined_vars)
+            prog_defined = set(defined_vars)
+            fn_p = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", tgt)
+            if fn_p:
+                fn_el = etree.SubElement(def_el, f"{_ML}function")
+                fn_el.append(_ml_id(fn_p.group(1), label="FUNCTION"))
+                bvars = etree.SubElement(fn_el, f"{_ML}boundVars")
+                fn_args = [a.strip() for a in fn_p.group(2).split(",") if a.strip()]
+                for arg in fn_args:
+                    bvars.append(_ml_id(arg, label="VARIABLE"))
+                defined_vars.add(fn_p.group(1))
+                prog_defined = defined_vars | set(fn_args)
+            elif "[" in tgt:
+                arr_nm = tgt.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+                if arr_nm:
+                    defined_vars.add(arr_nm)
+                    prog_defined.add(arr_nm)
+                def_el.append(_expr_to_ml(tgt, prog_defined))
+            else:
+                def_el.append(_ml_id(tgt, label="VARIABLE"))
+                defined_vars.add(tgt)
+                prog_defined.add(tgt)
+            prog_ml = _build_ml_program(region.program_code, prog_defined)
             if region.program_result_unit:
                 ev_el = etree.SubElement(def_el, f"{_ML}eval")
                 ev_el.append(prog_ml)
