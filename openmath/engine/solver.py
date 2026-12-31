@@ -160,24 +160,33 @@ def _split_top_level_comparison(expr: str) -> tuple[str, str, str] | None:
     return None
 
 
+def _extract_in_unit(val: Any, ref_unit: pint.Unit | None) -> float:
+    """Extract a finite real float in `ref_unit` when dimensional, otherwise in base units."""
+    if isinstance(val, pint.Quantity):
+        if ref_unit is not None:
+            return _extract_real_finite(val.to(ref_unit).magnitude)
+        return _extract_real_finite(val.to_base_units().magnitude)
+    return _extract_real_finite(val)
+
+
 def _verify_solve_constraints(
     constraints: list[str],
     eval_expr: Callable[[str, dict[str, Any]], Any],
     sol_env: dict[str, Any],
     *,
     eq_rel_tol: float = 1e-4,
-    eq_abs_tol: float = 1e-7,
+    eq_abs_tol: float = 1e-8,
     ineq_rel_tol: float = 1e-4,
-    ineq_abs_tol: float = 1e-6,
+    ineq_abs_tol: float = 1e-8,
 ) -> list[str]:
     """Independently verify EVERY original equality and inequality constraint at `sol_env`.
 
-    Uses actual unclipped magnitude scaling `max(|lhs|, |rhs|)` so small-scale infeasible
-    equations (e.g. `x^2 + 0.001 = 0`) and contradictory inequalities (`x >= 2; x <= 1`)
-    are strictly rejected.
+    Evaluates dimensional constraints in their native physical units (preventing SI base-unit
+    underflow on `um`, `mm^2`, `cm^4`, `uA`, etc.) and scales tolerances strictly around non-zero
+    bounds so small-scale infeasible equations and inequalities never false-PASS.
     """
     violations: list[str] = []
-    for raw in constraints:
+    for raw in _expand_chained_constraints(constraints):
         s = _strip_constraint_label(raw)
         if not s:
             continue
@@ -185,28 +194,48 @@ def _verify_solve_constraints(
             sp = _split_top_level_comparison(s)
             if sp is None:
                 v = eval_expr(s, sol_env)
-                diff_num = _extract_real_finite(v)
+                ref_u = v.units if isinstance(v, pint.Quantity) else None
+                diff_num = _extract_in_unit(v, ref_u)
                 if abs(diff_num) > eq_abs_tol:
                     violations.append(f"'{s}' residual={diff_num:.3g}")
                 continue
             lhs_s, op, rhs_s = sp
             lhs_v = eval_expr(lhs_s, sol_env)
             rhs_v = eval_expr(rhs_s, sol_env)
-            lhs_num = _extract_real_finite(lhs_v)
-            rhs_num = _extract_real_finite(rhs_v)
             diff_v = _safe_diff(lhs_v, rhs_v)
-            diff_num = _extract_real_finite(diff_v)
+            ref_u: pint.Unit | None = None
+            if isinstance(rhs_v, pint.Quantity) and (
+                not isinstance(lhs_v, pint.Quantity) or _extract_real_finite(rhs_v.magnitude) != 0.0
+            ):
+                ref_u = rhs_v.units
+            elif isinstance(lhs_v, pint.Quantity):
+                ref_u = lhs_v.units
+            elif isinstance(diff_v, pint.Quantity):
+                ref_u = diff_v.units
+            lhs_num = _extract_in_unit(lhs_v, ref_u)
+            rhs_num = _extract_in_unit(rhs_v, ref_u)
+            diff_num = _extract_in_unit(diff_v, ref_u)
             scale = max(abs(lhs_num), abs(rhs_num))
             if op in ("==", "="):
                 tol = eq_abs_tol + eq_rel_tol * scale
                 if abs(diff_num) > tol:
                     violations.append(f"'{s}' violated (|diff|={abs(diff_num):.3g} > tol={tol:.3g})")
             elif op in ("<=", "<"):
-                tol = ineq_abs_tol + ineq_rel_tol * scale
+                abs_floor = (
+                    ineq_abs_tol
+                    if rhs_num == 0.0
+                    else max(1e-13, min(ineq_abs_tol, ineq_rel_tol * abs(rhs_num)))
+                )
+                tol = abs_floor + ineq_rel_tol * scale
                 if diff_num > tol:
                     violations.append(f"'{s}' violated (lhs - rhs = {diff_num:.3g} > tol={tol:.3g})")
             elif op in (">=", ">"):
-                tol = ineq_abs_tol + ineq_rel_tol * scale
+                abs_floor = (
+                    ineq_abs_tol
+                    if rhs_num == 0.0
+                    else max(1e-13, min(ineq_abs_tol, ineq_rel_tol * abs(rhs_num)))
+                )
+                tol = abs_floor + ineq_rel_tol * scale
                 if -diff_num > tol:
                     violations.append(f"'{s}' violated (rhs - lhs = {-diff_num:.3g} > tol={tol:.3g})")
         except Exception as exc:

@@ -27,19 +27,21 @@ _LHS_RE = re.compile(r"^\s*([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*)\
 _FN_DEF_RE = re.compile(r"^\s*[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*\s*\([^)]*\)\s*:=")
 
 _UTIL_PREFIXES = ("util", "k_isp", "eta_load", "load_ratio")
-_SAFETY_PREFIXES = (
+_EXPLICIT_SAFETY_PREFIXES = (
     "k_safety",
-    "k_def",
+    "k_zap",
     "k_sf",
-    "k_st",
-    "k_z",
-    "k_h",
-    "k_f",
     "n_safety",
-    "sf_",
     "fos",
     "safety_factor",
 )
+_CONTEXT_SAFETY_PREFIXES = (
+    "k_def",
+    "k_st",
+    "k_z",
+    "sf_",
+)
+_EXACT_OR_UNDERSCORE_SAFETY = ("k_h", "k_f", "sf")
 _VERDICT_NAMES = (
     "verdict",
     "state",
@@ -64,14 +66,14 @@ _FAIL_VERDICT_RE = re.compile(
     r"не\s+год[ен]\w*|негод[ен]\w*|"
     r"не\s+проход\w*|не\s+пройден\w*|"
     r"не\s+выполнен\w*|"
-    r"не\s+удовлетвор\w*|"
-    r"не\s+соответств\w*|"
+    r"не\s+удовлетвор\w*|неудовлетвор\w*|"
+    r"не\s+соответств\w*|несоответств\w*|"
     r"не\s+подтвержден\w*|"
-    r"недостаточн\w*|"
+    r"недостаточн\w*|непрочн\w*|неустойчив\w*|непригод\w*|неработоспособ\w*|"
     r"не\s+хватает|"
     r"not\s+ok|not\s+pass\w*|not\s+satisf\w*|not\s+met|not\s+allow\w*|not\s+acceptable|"
-    r"unacceptable|inadequate|unsafe|exceeded|overload\w*|"
-    r"fail(?:ed|ure)?|перегруз\w*|превыш\w*|разруш\w*|аварийн\w*|запрещ[её]н\w*|"
+    r"unacceptable|inadequate|unsafe|exceeded|overload\w*|violat\w*|"
+    r"fail(?:ed|ure)?|наруш\w*|перегруз\w*|превыш\w*|разруш\w*|аварийн\w*|запрещ[её]н\w*|брак\w*|"
     r"отказ\w*|ошибк\w*|error|invalid|rejected|false|ng"
     r")(?!\w)",
     re.IGNORECASE,
@@ -158,11 +160,18 @@ def _is_utilization_name(name: str) -> bool:
     return any(low == p or low.startswith(f"{p}_") or low.startswith(p) for p in _UTIL_PREFIXES)
 
 
-def _is_safety_name(name: str) -> bool:
+def _is_explicit_safety_name(name: str) -> bool:
     low = name.strip().lower()
-    if low in ("sf", "fos", "k_h", "k_f", "k_z", "k_def", "k_sf", "k_safety"):
+    return any(low == p or low.startswith(f"{p}_") or (p == "k_zap" and low.startswith("k_zap")) for p in _EXPLICIT_SAFETY_PREFIXES)
+
+
+def _is_safety_name(name: str) -> bool:
+    if _is_explicit_safety_name(name):
         return True
-    return any(low.startswith(p) for p in _SAFETY_PREFIXES)
+    low = name.strip().lower()
+    if any(low == p or low.startswith(f"{p}_") for p in _EXACT_OR_UNDERSCORE_SAFETY):
+        return True
+    return any(low.startswith(p) for p in _CONTEXT_SAFETY_PREFIXES)
 
 
 def _is_verdict_name(name: str) -> bool:
@@ -347,12 +356,15 @@ def extract_design_checks(
                 )
                 continue
 
-        # Skip pure input definitions for ratio/safety-factor heuristics
-        if r.alias_role == "input" or r.operator == "define":
+        # Skip explicit input parameters; for bare `operator == "define"` only skip ambiguous short prefixes
+        # (like GOST load factors `K_H := 1.15`), while explicit `util*` / `k_safety*` / `fos*` are always checked.
+        if r.alias_role == "input":
             continue
 
         is_util = _is_utilization_name(label)
         is_safety = _is_safety_name(label)
+        if r.operator == "define" and not (is_util or _is_explicit_safety_name(label)):
+            continue
         if not res.ok:
             if is_util or is_safety:
                 checks.append(

@@ -65,7 +65,7 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
 | **Analytical Verification Book (`openmath verify-benchmarks`)** | **500/500** classical & standards benchmarks PASS through the live Pint engine (independent hardcoded IAPWS-IF97 Table 5/15/33/35/42 references; **max relative error `0.0252%` <= `0.05%`**) |
 | **Official Engineering Suite (40 `.omath.json`)** | **40/40** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **1 030 `pytest`** unit/integration/security/contract tests + **64 Playwright E2E** live-browser scenarios |
+| **Automated Test Suites** | **1 049 `pytest`** unit/integration/security/contract tests + **64 Playwright E2E** live-browser scenarios |
 | **Stress & Scale (`tools/stress_benchmark.py` / `IncrementalEvaluator`)** | **2,000 Pint formulas / 67 A4 pages**: **`< 15 ms` incremental** with exact positional scoping; **50 concurrent `/api/evaluate`** `p50=115 ms` / `p95=221 ms` (**0 errors**); PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**; permissive source & direct/transitive Python/npm dependencies (`MIT`/`BSD`/`Apache-2.0`/`ISC`/`PSF`), with binary NumPy/SciPy OpenBLAS wheels covered by **GCC Runtime Library Exception 3.1** (see `THIRD_PARTY_NOTICES.md`, enforced by `tests/test_licenses_and_hygiene.py`) |
 

@@ -179,6 +179,24 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         order = sorted(range(len(cleaned)), key=lambda i: (round(float(cleaned[i].real), 9), float(cleaned[i].imag)))
         return cleaned[order]
 
+    def _is_negligible_imag_arr(arr_c: np.ndarray) -> bool:
+        if not np.all(np.isfinite(arr_c)):
+            return False
+        im = np.abs(np.imag(arr_c))
+        if np.all(im == 0.0):
+            return True
+        re_p = np.abs(np.real(arr_c))
+        return bool(np.all((re_p > 0.0) & (im <= 1e-14 * re_p)))
+
+    def _origin_idx(raw_k: Any, upper: int | None = None) -> int:
+        k_val = int(round(float(_strip_dimless(raw_k))))
+        idx = k_val - origin
+        if idx < 0:
+            raise IndexError(f"Array index {k_val} is below ORIGIN ({origin}).")
+        if upper is not None and idx >= upper:
+            raise IndexError(f"Array index {k_val} is out of bounds for size {upper} (ORIGIN={origin}).")
+        return idx
+
     def root(fn: Callable[[Any], Any], x_or_a: Any, b: Any = None) -> Any:
         """Mathcad root(f, guess) or bracketed root(f, a, b), preserving Pint units."""
         u = _unit_of(x_or_a) or _unit_of(b)
@@ -190,16 +208,27 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 res = fn(ureg.Quantity(xv, u) if u is not None else xv)
                 return float(res.to_base_units().magnitude if isinstance(res, pint.Quantity) else res)
 
-            sol = sp_opt.brentq(_wrapped, a_f, b_f, xtol=1e-10)
-            return ureg.Quantity(float(sol), u) if u is not None else float(sol)
+            sol = float(sp_opt.brentq(_wrapped, a_f, b_f, xtol=1e-10))
+            f_res = abs(_wrapped(sol))
+            h_s = 1e-6 * max(1.0, abs(sol))
+            df_s = abs(_wrapped(sol + h_s) - _wrapped(sol - h_s)) / (2.0 * h_s)
+            if not math.isfinite(sol) or not math.isfinite(f_res) or f_res > 1e-7 + 1e-4 * df_s * max(1e-6, abs(sol)):
+                raise ValueError(f"root() found no real root in [{a_f:g}, {b_f:g}] (residual={f_res:.3g})")
+            return ureg.Quantity(sol, u) if u is not None else sol
         else:
             x0 = float(x_or_a.to(u).magnitude) if (u and isinstance(x_or_a, pint.Quantity)) else float(x_or_a)
 
-            def _wrapped_s(xv: float) -> float:
-                res = fn(ureg.Quantity(xv, u) if u is not None else xv)
+            def _wrapped_s(xv: Any) -> float:
+                xv_s = float(np.asarray(xv, dtype=float).ravel()[0])
+                res = fn(ureg.Quantity(xv_s, u) if u is not None else xv_s)
                 return float(res.to_base_units().magnitude if isinstance(res, pint.Quantity) else res)
 
-            sol = float(sp_opt.fsolve(_wrapped_s, x0, xtol=1e-10)[0])
+            sol = float(np.asarray(sp_opt.fsolve(_wrapped_s, x0, xtol=1e-10), dtype=float).ravel()[0])
+            f_res = abs(_wrapped_s(sol))
+            h_s = 1e-6 * max(1.0, abs(sol))
+            df_s = abs(_wrapped_s(sol + h_s) - _wrapped_s(sol - h_s)) / (2.0 * h_s)
+            if not math.isfinite(sol) or not math.isfinite(f_res) or f_res > 1e-7 + 1e-4 * df_s * max(1e-6, abs(sol)):
+                raise ValueError(f"root() did not converge to a real root (residual={f_res:.3g})")
             return ureg.Quantity(sol, u) if u is not None else sol
 
     def lsolve(A: Any, b: Any) -> Any:
@@ -331,7 +360,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                     x = x_cand
                 else:
                     raise
-        if np.iscomplexobj(x) and np.max(np.abs(np.imag(x))) < 1e-12 * max(1.0, float(np.max(np.abs(x)))):
+        if np.iscomplexobj(x) and _is_negligible_imag_arr(x):
             x = np.real(x)
         if ub is not None and uA is not None:
             return ureg.Quantity(x, ub / uA)
@@ -680,11 +709,13 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         was_1d = arr.ndim == 1
         if was_1d:
             arr = arr.reshape(-1, 1)
-        ir1 = int(_strip_dimless(r1)) - origin
-        ir2 = int(_strip_dimless(r2)) - origin + 1
-        ic1 = int(_strip_dimless(c1)) - origin
-        ic2 = int(_strip_dimless(c2)) - origin + 1
-        sub = arr[ir1:ir2, ic1:ic2]
+        ir1 = _origin_idx(r1, arr.shape[0])
+        ir2_idx = _origin_idx(r2, arr.shape[0])
+        ic1 = _origin_idx(c1, arr.shape[1])
+        ic2_idx = _origin_idx(c2, arr.shape[1])
+        if ir1 > ir2_idx or ic1 > ic2_idx:
+            raise IndexError("submatrix start index exceeds end index.")
+        sub = arr[ir1 : ir2_idx + 1, ic1 : ic2_idx + 1]
         if was_1d and sub.ndim == 2 and sub.shape[1] == 1:
             sub = sub.ravel()
         return ureg.Quantity(sub, u) if u is not None else sub
@@ -782,7 +813,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         u = _unit_of(M)
         raw = np.asarray(_mag(M))
         arr = raw.reshape(-1, 1) if raw.ndim == 1 else np.atleast_2d(raw)
-        j = int(_strip_dimless(col)) - origin
+        j = _origin_idx(col, arr.shape[1])
         res = arr[:, j]
         return ureg.Quantity(res, u) if u is not None else res
 
@@ -790,7 +821,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         u = _unit_of(M)
         raw = np.asarray(_mag(M))
         arr = raw.reshape(-1, 1) if raw.ndim == 1 else np.atleast_2d(raw)
-        i = int(_strip_dimless(row)) - origin
+        i = _origin_idx(row, arr.shape[0])
         res = arr[i : i + 1, :]
         return ureg.Quantity(res, u) if u is not None else res
 
@@ -840,7 +871,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         u = _unit_of(M)
         raw = np.asarray(_mag(M))
         arr = raw.reshape(-1, 1) if raw.ndim == 1 else np.atleast_2d(raw)
-        j = int(_strip_dimless(col)) - origin
+        j = _origin_idx(col, arr.shape[1])
         if arr.dtype == object:
             def _key(x: Any) -> float:
                 if isinstance(x, pint.Quantity):
@@ -860,7 +891,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def rsort(M: Any, row: Any) -> Any:
         u = _unit_of(M)
         arr = np.atleast_2d(np.asarray(_mag(M)))
-        i = int(_strip_dimless(row)) - origin
+        i = _origin_idx(row, arr.shape[0])
         if arr.dtype == object:
             def _key(x: Any) -> float:
                 if isinstance(x, pint.Quantity):
@@ -936,8 +967,8 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def vlookup(z: Any, M: Any, col: Any) -> Any:
         uM = _unit_of(M)
-        arr = np.asarray(_mag(M))
-        j = int(_strip_dimless(col)) - origin
+        arr = np.atleast_2d(np.asarray(_mag(M)))
+        j = _origin_idx(col, arr.shape[1])
         res = lookup(z, arr[:, 0], arr[:, j])
         return ureg.Quantity(res, uM) if uM is not None else res
 
@@ -1761,7 +1792,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         arr = np.asarray(_mag(M), dtype=object)
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
-        row_out = int(_strip_dimless(r_idx)) - origin
+        row_out = _origin_idx(r_idx, arr.shape[0])
         matches = []
         for c in range(arr.shape[1]):
             cell = arr[0, c]
