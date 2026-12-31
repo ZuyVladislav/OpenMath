@@ -180,13 +180,73 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return cleaned[order]
 
     def _is_negligible_imag_arr(arr_c: np.ndarray) -> bool:
+        """Return True ONLY when every imaginary entry is identically zero (never drop significant imag)."""
         if not np.all(np.isfinite(arr_c)):
             return False
-        im = np.abs(np.imag(arr_c))
-        if np.all(im == 0.0):
+        return bool(np.all(np.imag(arr_c) == 0.0))
+
+    def _verify_real_root_scalar(
+        f_fn: Callable[[float], float],
+        r_sol: float,
+        *,
+        bracket: tuple[float, float] | None = None,
+    ) -> bool:
+        """Scale-invariant verification that `r_sol` is an actual real root of `f_fn(x) = 0`.
+
+        Rejects positive-definite / non-zero-minimum functions such as `1e-9 * (x^2 + 1)` where
+        any fixed absolute tolerance (`1e-7`) would falsely accept a non-root minimum.
+        """
+        if not math.isfinite(r_sol):
+            return False
+        try:
+            y0 = float(f_fn(r_sol))
+        except Exception:
+            return False
+        if not math.isfinite(y0):
+            return False
+        if y0 == 0.0:
             return True
-        re_p = np.abs(np.real(arr_c))
-        return bool(np.all((re_p > 0.0) & (im <= 1e-14 * re_p)))
+        if bracket is not None:
+            a_b, b_b = min(bracket[0], bracket[1]), max(bracket[0], bracket[1])
+            span_b = abs(b_b - a_b)
+            if r_sol < a_b - 1e-12 * max(1.0, span_b) or r_sol > b_b + 1e-12 * max(1.0, span_b):
+                return False
+            x_sc = max(abs(r_sol), span_b) if (r_sol != 0.0 or span_b > 0.0) else 1.0
+        else:
+            x_sc = abs(r_sol) if r_sol != 0.0 else 1.0
+
+        h_s = 1e-6 * x_sc
+        try:
+            fp = float(f_fn(r_sol + h_s))
+            fm = float(f_fn(r_sol - h_s))
+            df = (fp - fm) / (2.0 * h_s)
+        except Exception:
+            df = 0.0
+
+        if math.isfinite(df) and abs(df) > 0.0:
+            dx = -y0 / df
+            if abs(dx) <= 1e-5 * x_sc:
+                for mult in (1.0, 2.0, 4.0):
+                    try:
+                        ft = float(f_fn(r_sol + mult * dx))
+                        if math.isfinite(ft) and (ft * y0 <= 0.0 or abs(ft) <= 0.1 * abs(y0)):
+                            return True
+                    except Exception:
+                        continue
+
+        # Tangent / even-multiplicity root check (e.g. c*(x - x0)^2 = 0):
+        # residual must vanish rapidly relative to local quadratic curvature across shrinking steps.
+        for rel_h in (1e-4, 1e-6):
+            h_t = rel_h * x_sc
+            try:
+                fp_t = float(f_fn(r_sol + h_t))
+                fm_t = float(f_fn(r_sol - h_t))
+                curv = max(abs(fp_t - y0), abs(fm_t - y0))
+                if not (math.isfinite(curv) and curv > 0.0 and abs(y0) <= 1e-6 * curv):
+                    return False
+            except Exception:
+                return False
+        return True
 
     def _origin_idx(raw_k: Any, upper: int | None = None) -> int:
         k_val = int(round(float(_strip_dimless(raw_k))))
@@ -208,11 +268,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 res = fn(ureg.Quantity(xv, u) if u is not None else xv)
                 return float(res.to_base_units().magnitude if isinstance(res, pint.Quantity) else res)
 
-            sol = float(sp_opt.brentq(_wrapped, a_f, b_f, xtol=1e-10))
-            f_res = abs(_wrapped(sol))
-            h_s = 1e-6 * max(1.0, abs(sol))
-            df_s = abs(_wrapped(sol + h_s) - _wrapped(sol - h_s)) / (2.0 * h_s)
-            if not math.isfinite(sol) or not math.isfinite(f_res) or f_res > 1e-7 + 1e-4 * df_s * max(1e-6, abs(sol)):
+            sol = float(sp_opt.brentq(_wrapped, a_f, b_f, xtol=1e-12, rtol=1e-12))
+            if not _verify_real_root_scalar(_wrapped, sol, bracket=(a_f, b_f)):
+                f_res = abs(_wrapped(sol))
                 raise ValueError(f"root() found no real root in [{a_f:g}, {b_f:g}] (residual={f_res:.3g})")
             return ureg.Quantity(sol, u) if u is not None else sol
         else:
@@ -223,11 +281,9 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 res = fn(ureg.Quantity(xv_s, u) if u is not None else xv_s)
                 return float(res.to_base_units().magnitude if isinstance(res, pint.Quantity) else res)
 
-            sol = float(np.asarray(sp_opt.fsolve(_wrapped_s, x0, xtol=1e-10), dtype=float).ravel()[0])
-            f_res = abs(_wrapped_s(sol))
-            h_s = 1e-6 * max(1.0, abs(sol))
-            df_s = abs(_wrapped_s(sol + h_s) - _wrapped_s(sol - h_s)) / (2.0 * h_s)
-            if not math.isfinite(sol) or not math.isfinite(f_res) or f_res > 1e-7 + 1e-4 * df_s * max(1e-6, abs(sol)):
+            sol = float(np.asarray(sp_opt.fsolve(_wrapped_s, x0, xtol=1e-12), dtype=float).ravel()[0])
+            if not _verify_real_root_scalar(lambda xv: _wrapped_s(xv), sol):
+                f_res = abs(_wrapped_s(sol))
                 raise ValueError(f"root() did not converge to a real root (residual={f_res:.3g})")
             return ureg.Quantity(sol, u) if u is not None else sol
 
@@ -348,18 +404,59 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         )
         arrA = np.asarray(rawA, dtype=complex if is_cplx_ab else float)
         arrb = np.asarray(rawb, dtype=complex if is_cplx_ab else float)
-        if arrA.ndim == 2 and arrA.shape[0] != arrA.shape[1]:
-            x, *_ = np.linalg.lstsq(arrA, arrb, rcond=None)
-        else:
+
+        def _solve_component(a_mat: np.ndarray, b_rhs: np.ndarray) -> np.ndarray:
+            if a_mat.ndim == 2 and a_mat.shape[0] != a_mat.shape[1]:
+                x_out, *_ = np.linalg.lstsq(a_mat, b_rhs, rcond=None)
+                return x_out
             try:
-                x = np.linalg.solve(arrA, arrb)
+                x_out = np.linalg.solve(a_mat, b_rhs)
+                if np.all(np.isfinite(x_out)):
+                    # One iterative refinement step when residual is non-zero to preserve small components
+                    res0 = b_rhs - a_mat @ x_out
+                    if np.any(res0 != 0):
+                        try:
+                            dx = np.linalg.solve(a_mat, res0)
+                            if np.all(np.isfinite(dx)):
+                                x_ref = x_out + dx
+                                if float(np.max(np.abs(b_rhs - a_mat @ x_ref))) < float(np.max(np.abs(res0))):
+                                    x_out = x_ref
+                        except np.linalg.LinAlgError:
+                            pass
+                return x_out
             except np.linalg.LinAlgError:
-                x_cand, *_ = np.linalg.lstsq(arrA, arrb, rcond=None)
-                res_norm = float(np.linalg.norm(arrA @ x_cand - arrb))
-                if res_norm <= 1e-6 * max(1.0, float(np.linalg.norm(arrb))):
-                    x = x_cand
-                else:
+                x_cand, *_ = np.linalg.lstsq(a_mat, b_rhs, rcond=None)
+                res_vec = a_mat @ x_cand - b_rhs
+                # Componentwise residual verification (real and imaginary separately)
+                if np.iscomplexobj(res_vec) or np.iscomplexobj(b_rhs):
+                    re_ok = float(np.linalg.norm(np.real(res_vec))) <= 1e-6 * max(
+                        1.0, float(np.linalg.norm(np.real(b_rhs)))
+                    )
+                    im_ok = float(np.linalg.norm(np.imag(res_vec))) <= 1e-6 * max(
+                        1.0, float(np.linalg.norm(np.imag(b_rhs)))
+                    )
+                    if re_ok and im_ok:
+                        return x_cand
                     raise
+                res_norm = float(np.linalg.norm(res_vec))
+                if res_norm <= 1e-6 * max(1.0, float(np.linalg.norm(b_rhs))):
+                    return x_cand
+                raise
+
+        if is_cplx_ab and not np.any(np.imag(arrA) != 0.0):
+            # Real coefficient matrix A with complex RHS B: solve Re and Im independently
+            # so large real entries (e.g. 1e14) never contaminate or cancel small imaginary entries (e.g. 1i).
+            a_re = np.real(arrA).astype(float)
+            x_re = _solve_component(a_re, np.real(arrb).astype(float))
+            x_im = _solve_component(a_re, np.imag(arrb).astype(float))
+            x = x_re + 1j * x_im
+        else:
+            x = _solve_component(arrA, arrb)
+            if is_cplx_ab and arrA.ndim == 2 and arrA.shape[0] == arrA.shape[1]:
+                # Verify per-component complex residual on square complex systems
+                r_chk = arrA @ x - arrb
+                if not np.all(np.isfinite(x)) or not np.all(np.isfinite(r_chk)):
+                    raise np.linalg.LinAlgError("Complex linear solve produced non-finite values.")
         if np.iscomplexobj(x) and _is_negligible_imag_arr(x):
             x = np.real(x)
         if ub is not None and uA is not None:

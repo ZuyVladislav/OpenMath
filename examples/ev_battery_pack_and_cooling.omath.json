@@ -273,7 +273,7 @@
       "x": 110,
       "y": 144,
       "width": 80,
-      "expression": "util_heat := P_heat / 250 W",
+      "expression": "util_heat := P_heat / (250 W)",
       "operator": "define_eval",
       "alias": "util_heat",
       "alias_role": "output",

@@ -317,18 +317,55 @@ class SessionManager:
                 ws_next = evaluate_worksheet(ws_next)
             elif not evaluate and ws_next.regions:
                 stale = True
-                # Preserve unchanged leading results only if identical to current worksheet, invalidate from first diff
-                old_by_id = {r.id: r for r in entry.worksheet.regions}
-                first_diff_id: str | None = None
-                for r in ws_next.sorted_regions():
-                    prev_r = old_by_id.get(r.id)
-                    if prev_r is None or prev_r.model_dump(exclude={"result"}) != r.model_dump(exclude={"result"}):
-                        first_diff_id = r.id
-                        break
-                if first_diff_id is not None or len(ws_next.regions) != len(entry.worksheet.regions):
-                    _invalidate_stale_results(ws_next, from_region_id=first_diff_id)
+                old_ps = entry.worksheet.page_settings
+                new_ps = ws_next.page_settings
+                old_meta = entry.worksheet.metadata or {}
+                new_meta = ws_next.metadata or {}
+                eval_settings_changed = (
+                    int(old_ps.origin or 0) != int(new_ps.origin or 0)
+                    or int(old_ps.precision or 4) != int(new_ps.precision or 4)
+                    or str(old_meta.get("unit_system") or "si").lower()
+                    != str(new_meta.get("unit_system") or "si").lower()
+                    or str(old_meta.get("source_format") or "") != str(new_meta.get("source_format") or "")
+                )
+                if eval_settings_changed:
+                    # Global worksheet parameter changed (e.g. ORIGIN 0 -> 1): invalidate ALL cached results
+                    _invalidate_stale_results(ws_next, from_region_id=None)
                 else:
-                    stale = entry.stale
+                    # Compare regions in Mathcad evaluation order AND reject tampered client-supplied results
+                    old_sorted = entry.worksheet.sorted_regions()
+                    new_sorted = ws_next.sorted_regions()
+                    first_diff_id: str | None = None
+                    min_len = min(len(old_sorted), len(new_sorted))
+                    for idx_r in range(min_len):
+                        prev_r = old_sorted[idx_r]
+                        cur_r = new_sorted[idx_r]
+                        if (
+                            prev_r.id != cur_r.id
+                            or prev_r.model_dump(exclude={"result"}) != cur_r.model_dump(exclude={"result"})
+                            or (
+                                cur_r.result is not None
+                                and (
+                                    prev_r.result is None
+                                    or cur_r.result.model_dump() != prev_r.result.model_dump()
+                                )
+                            )
+                            or (
+                                cur_r.result is None
+                                and prev_r.result is not None
+                                and cur_r.kind in ("math", "solve", "program", "plot", "table", "control")
+                            )
+                        ):
+                            first_diff_id = cur_r.id
+                            break
+                    if first_diff_id is not None:
+                        _invalidate_stale_results(ws_next, from_region_id=first_diff_id)
+                    elif len(new_sorted) > len(old_sorted):
+                        _invalidate_stale_results(ws_next, from_region_id=new_sorted[len(old_sorted)].id)
+                    elif len(new_sorted) < len(old_sorted):
+                        _invalidate_stale_results(ws_next, from_region_id=None)
+                    else:
+                        stale = entry.stale
             self._push_undo(entry)
             entry.worksheet = ws_next
             entry.stale = stale

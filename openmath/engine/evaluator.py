@@ -275,16 +275,24 @@ def _matrix_fn(*args):
 
 
 def _snap_zero_imag(val: Any) -> Any:
-    """Snap negligible complex imaginary noise from binary arithmetic (e.g. (a+bi)*(a-bi)) back to real float."""
+    """Snap exact zero or sub-1e-14 floating-point imaginary noise back to real float.
+
+    Never drops physically significant imaginary components (e.g. `5e13 + 0.5i` or `1e14 + 1i`)
+    even when `|Im| / |Re| < 1e-13`.
+    """
     if isinstance(val, (complex, np.complexfloating)):
         if math.isfinite(val.real) and math.isfinite(val.imag):
-            if val.imag == 0.0 or (val.real != 0.0 and abs(val.imag) <= 1e-13 * abs(val.real)):
+            if val.imag == 0.0 or (
+                val.real != 0.0 and abs(val.imag) <= 1e-15 * abs(val.real) and abs(val.imag) <= 1e-14
+            ):
                 return float(val.real)
         return complex(val)
     if isinstance(val, pint.Quantity) and isinstance(val.magnitude, (complex, np.complexfloating)):
         mag = val.magnitude
         if math.isfinite(mag.real) and math.isfinite(mag.imag):
-            if mag.imag == 0.0 or (mag.real != 0.0 and abs(mag.imag) <= 1e-13 * abs(mag.real)):
+            if mag.imag == 0.0 or (
+                mag.real != 0.0 and abs(mag.imag) <= 1e-15 * abs(mag.real) and abs(mag.imag) <= 1e-14
+            ):
                 return get_ureg().Quantity(float(mag.real), val.units)
     return val
 
@@ -655,9 +663,7 @@ def _inv_fn(m):
             for j in range(n):
                 u_ij = (col_u[i] * row_u[j]) ** (-1)
                 v_ij = complex(inv_mags[i, j]) if is_c else float(inv_mags[i, j])
-                if isinstance(v_ij, complex) and (
-                    v_ij.imag == 0.0 or (abs(v_ij.real) > 0.0 and abs(v_ij.imag) <= 1e-14 * abs(v_ij.real))
-                ):
+                if isinstance(v_ij, complex) and v_ij.imag == 0.0:
                     v_ij = float(v_ij.real)
                 q_ij = ureg.Quantity(v_ij, u_ij).to_reduced_units()
                 out[i, j] = (q_ij.magnitude if isinstance(q_ij.magnitude, complex) else float(q_ij.magnitude)) if q_ij.dimensionless else q_ij
@@ -1782,28 +1788,67 @@ def _eval_calculus_calls(
                         yv = yv.real
                     return float(yv)
 
+                def _verify_root_ev(f_cb, r_cand: float, brk: tuple[float, float] | None = None) -> bool:
+                    if not math.isfinite(r_cand):
+                        return False
+                    try:
+                        y_c = float(f_cb(r_cand))
+                    except Exception:
+                        return False
+                    if not math.isfinite(y_c):
+                        return False
+                    if y_c == 0.0:
+                        return True
+                    if brk is not None:
+                        a_b, b_b = min(brk[0], brk[1]), max(brk[0], brk[1])
+                        span_b = abs(b_b - a_b)
+                        if r_cand < a_b - 1e-12 * max(1.0, span_b) or r_cand > b_b + 1e-12 * max(1.0, span_b):
+                            return False
+                        x_sc = max(abs(r_cand), span_b) if (r_cand != 0.0 or span_b > 0.0) else 1.0
+                    else:
+                        x_sc = abs(r_cand) if r_cand != 0.0 else 1.0
+                    h_s = 1e-6 * x_sc
+                    try:
+                        df_c = (float(f_cb(r_cand + h_s)) - float(f_cb(r_cand - h_s))) / (2.0 * h_s)
+                    except Exception:
+                        df_c = 0.0
+                    if math.isfinite(df_c) and abs(df_c) > 0.0:
+                        dx_c = -y_c / df_c
+                        if abs(dx_c) <= 1e-5 * x_sc:
+                            for mult in (1.0, 2.0, 4.0):
+                                try:
+                                    ft_c = float(f_cb(r_cand + mult * dx_c))
+                                    if math.isfinite(ft_c) and (ft_c * y_c <= 0.0 or abs(ft_c) <= 0.1 * abs(y_c)):
+                                        return True
+                                except Exception:
+                                    continue
+                    for rel_h in (1e-4, 1e-6):
+                        h_t = rel_h * x_sc
+                        try:
+                            curv = max(abs(float(f_cb(r_cand + h_t)) - y_c), abs(float(f_cb(r_cand - h_t)) - y_c))
+                            if not (math.isfinite(curv) and curv > 0.0 and abs(y_c) <= 1e-6 * curv):
+                                return False
+                        except Exception:
+                            return False
+                    return True
+
                 tok_rl = _IN_ROOT_OR_LOOP.set(True)
                 try:
                     fa, fb = _f_root(a_num), _f_root(b_num)
-                    if abs(fa) < 1e-12:
+                    if fa == 0.0:
                         r_sol = a_num
-                    elif abs(fb) < 1e-12:
+                    elif fb == 0.0:
                         r_sol = b_num
                     elif fa * fb < 0.0:
-                        r_sol = float(sp_opt.brentq(_f_root, a_num, b_num, xtol=1e-10, maxiter=200))
+                        r_sol = float(sp_opt.brentq(_f_root, a_num, b_num, xtol=1e-12, rtol=1e-12, maxiter=200))
                     else:
                         res_opt = sp_opt.minimize_scalar(lambda xv: abs(_f_root(xv)), bounds=(min(a_num, b_num), max(a_num, b_num)), method="bounded")
                         r_sol = float(res_opt.x)
-                    f_res = abs(_f_root(r_sol))
-                    h_step = 1e-6 * max(1.0, abs(r_sol))
-                    try:
-                        df_est = abs(_f_root(r_sol + h_step) - _f_root(r_sol - h_step)) / (2.0 * h_step)
-                    except Exception:
-                        df_est = 0.0
-                    tol_r = 1e-7 + 1e-4 * df_est * max(1e-6, abs(r_sol))
+                    root_ok = _verify_root_ev(_f_root, r_sol, brk=(a_num, b_num))
+                    f_res = abs(_f_root(r_sol)) if math.isfinite(r_sol) else float("inf")
                 finally:
                     _IN_ROOT_OR_LOOP.reset(tok_rl)
-                if not math.isfinite(r_sol) or not math.isfinite(f_res) or f_res > tol_r:
+                if not root_ok:
                     raise ValueError(
                         f"root() found no real root in [{a_num:g}, {b_num:g}] (residual={f_res:.3g})"
                     )
@@ -1832,6 +1877,49 @@ def _eval_calculus_calls(
                     yv = yv.real
                 return float(yv)
 
+            def _verify_root2_ev(r_cand: float) -> bool:
+                if not math.isfinite(r_cand):
+                    return False
+                try:
+                    yv_c = _eval_raw_root2(r_cand)
+                except Exception:
+                    return False
+                if isinstance(yv_c, complex):
+                    if abs(yv_c.imag) > 1e-6 * max(1.0, abs(yv_c.real)):
+                        return False
+                    y_c = float(yv_c.real)
+                else:
+                    y_c = float(yv_c)
+                if not math.isfinite(y_c):
+                    return False
+                if y_c == 0.0:
+                    return True
+                x_sc = abs(r_cand) if r_cand != 0.0 else 1.0
+                h_s = 1e-6 * x_sc
+                try:
+                    df_c = (_f_root2(r_cand + h_s) - _f_root2(r_cand - h_s)) / (2.0 * h_s)
+                except Exception:
+                    df_c = 0.0
+                if math.isfinite(df_c) and abs(df_c) > 0.0:
+                    dx_c = -y_c / df_c
+                    if abs(dx_c) <= 1e-5 * x_sc:
+                        for mult in (1.0, 2.0, 4.0):
+                            try:
+                                ft_c = _f_root2(r_cand + mult * dx_c)
+                                if math.isfinite(ft_c) and (ft_c * y_c <= 0.0 or abs(ft_c) <= 0.1 * abs(y_c)):
+                                    return True
+                            except Exception:
+                                continue
+                for rel_h in (1e-4, 1e-6):
+                    h_t = rel_h * x_sc
+                    try:
+                        curv = max(abs(_f_root2(r_cand + h_t) - y_c), abs(_f_root2(r_cand - h_t) - y_c))
+                        if not (math.isfinite(curv) and curv > 0.0 and abs(y_c) <= 1e-6 * curv):
+                            return False
+                    except Exception:
+                        return False
+                return True
+
             tok_rl2 = _IN_ROOT_OR_LOOP.set(True)
             try:
                 r_arr = sp_opt.fsolve(_f_root2, x0_num, full_output=False)
@@ -1843,15 +1931,10 @@ def _eval_calculus_calls(
                     f_res = abs(float(yv_fin.real))
                 else:
                     f_res = abs(float(yv_fin))
-                h_step = 1e-6 * max(1.0, abs(r_sol))
-                try:
-                    df_est = abs(_f_root2(r_sol + h_step) - _f_root2(r_sol - h_step)) / (2.0 * h_step)
-                except Exception:
-                    df_est = 0.0
-                tol_r2 = 1e-7 + 1e-4 * df_est * max(1e-6, abs(r_sol))
+                root2_ok = _verify_root2_ev(r_sol)
             finally:
                 _IN_ROOT_OR_LOOP.reset(tok_rl2)
-            if not math.isfinite(r_sol) or not math.isfinite(f_res) or f_res > tol_r2:
+            if not root2_ok:
                 raise ValueError(f"root() did not converge to a real root (residual={f_res:.3g})")
             return ureg.Quantity(r_sol, x_unit) if x_unit is not None else r_sol
 
@@ -2121,14 +2204,10 @@ def _is_offset_unit(q: pint.Quantity) -> bool:
 
 
 def _is_negligible_complex_array(arr: np.ndarray) -> bool:
-    """Elementwise check whether imaginary parts are strictly zero or numerical noise relative to real part."""
+    """Return True ONLY when every imaginary entry is identically zero (never erase significant imag)."""
     if not np.all(np.isfinite(arr)):
         return False
-    im = np.abs(np.imag(arr))
-    if np.all(im == 0.0):
-        return True
-    re = np.abs(np.real(arr))
-    return bool(np.all((re > 0.0) & (im <= 1e-14 * re)))
+    return bool(np.all(np.imag(arr) == 0.0))
 
 
 def _complex_ndarray_to_nested(arr: np.ndarray) -> Any:
@@ -2589,9 +2668,27 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         _a_num = np.asarray(_a_raw, dtype=_dt)
                         _b_num = np.asarray(_b_raw, dtype=_dt)
                         if np.all(np.isfinite(_a_num)) and np.all(np.isfinite(_b_num)):
-                            _sol = np.linalg.solve(_a_num, _b_num)
+                            if _dt is complex and not np.any(np.imag(_a_num) != 0.0):
+                                # Real matrix A with complex RHS B: solve Re and Im independently
+                                _a_re = np.real(_a_num).astype(float)
+                                _sol_re = np.linalg.solve(_a_re, np.real(_b_num).astype(float))
+                                _sol_im = np.linalg.solve(_a_re, np.imag(_b_num).astype(float))
+                                _sol = _sol_re + 1j * _sol_im
+                            else:
+                                _sol = np.linalg.solve(_a_num, _b_num)
+                                if np.all(np.isfinite(_sol)):
+                                    _res0 = _b_num - _a_num @ _sol
+                                    if np.any(_res0 != 0):
+                                        try:
+                                            _dx = np.linalg.solve(_a_num, _res0)
+                                            if np.all(np.isfinite(_dx)):
+                                                _sol_ref = _sol + _dx
+                                                if float(np.max(np.abs(_b_num - _a_num @ _sol_ref))) < float(np.max(np.abs(_res0))):
+                                                    _sol = _sol_ref
+                                        except np.linalg.LinAlgError:
+                                            pass
                             if np.all(np.isfinite(_sol)):
-                                # Never drop significant imaginary components via global max comparison (P1-03)
+                                # Never drop significant imaginary components
                                 if np.iscomplexobj(_sol) and _is_negligible_complex_array(_sol):
                                     _sol = np.real(_sol)
                                 if _a_is_q and _b_is_q:
@@ -4367,7 +4464,7 @@ def _format_value(
             if isinstance(x, np.generic):
                 x = x.item()
             if isinstance(x, complex):
-                if abs(x.imag) <= 1e-12 * abs(x.real) and abs(x.imag) < 1e-12:
+                if x.imag == 0.0:
                     return float(x.real)
                 return {"real": float(x.real), "imag": float(x.imag)}
             return x
@@ -4391,7 +4488,7 @@ def _format_value(
             if isinstance(x, np.generic):
                 x = x.item()
             if isinstance(x, complex):
-                if abs(x.imag) <= 1e-12 * abs(x.real) and abs(x.imag) < 1e-12:
+                if x.imag == 0.0:
                     return float(x.real)
                 return {"real": float(x.real), "imag": float(x.imag)}
             return x
