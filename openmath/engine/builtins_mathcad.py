@@ -1143,8 +1143,14 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return ureg.Quantity(val, u) if u is not None else val
 
     def rnorm(m: Any, mu: Any = 0.0, sigma: Any = 1.0) -> np.ndarray:
-        rng = np.random.default_rng(42)
-        return rng.normal(loc=float(_mag(mu)), scale=float(_mag(sigma)), size=int(_strip_dimless(m)))
+        return _rng_state[0].normal(loc=float(_mag(mu)), scale=float(_mag(sigma)), size=int(_strip_dimless(m)))
+
+    def rpois_fn(m: Any, lam: Any) -> np.ndarray:
+        return _rng_state[0].poisson(lam=float(_strip_dimless(lam)), size=int(_strip_dimless(m))).astype(float)
+
+    def rexp_fn(m: Any, r: Any) -> np.ndarray:
+        rate = float(_strip_dimless(r))
+        return _rng_state[0].exponential(scale=1.0 / rate, size=int(_strip_dimless(m)))
 
     # --- Additional Mathcad Prime probability distributions & outlier tests ---
     def _dist_eval(fn_call: Callable[..., Any], x_or_p: Any, *params: Any) -> Any:
@@ -1163,7 +1169,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(sp_stats.beta.ppf, p, float(_strip_dimless(s1)), float(_strip_dimless(s2)))
 
     def rbeta_fn(m: Any, s1: Any, s2: Any) -> np.ndarray:
-        return np.random.default_rng(42).beta(float(_strip_dimless(s1)), float(_strip_dimless(s2)), size=int(_strip_dimless(m)))
+        return _rng_state[0].beta(float(_strip_dimless(s1)), float(_strip_dimless(s2)), size=int(_strip_dimless(m)))
 
     def dgamma_fn(x: Any, s: Any, scale: Any = 1.0) -> Any:
         return _dist_eval(lambda v, a, sc: sp_stats.gamma.pdf(v, a, scale=sc), x, float(_strip_dimless(s)), float(_strip_dimless(scale)))
@@ -1175,7 +1181,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, a, sc: sp_stats.gamma.ppf(v, a, scale=sc), p, float(_strip_dimless(s)), float(_strip_dimless(scale)))
 
     def rgamma_fn(m: Any, s: Any, scale: Any = 1.0) -> np.ndarray:
-        return np.random.default_rng(42).gamma(float(_strip_dimless(s)), scale=float(_strip_dimless(scale)), size=int(_strip_dimless(m)))
+        return _rng_state[0].gamma(float(_strip_dimless(s)), scale=float(_strip_dimless(scale)), size=int(_strip_dimless(m)))
 
     def dlogis_fn(x: Any, l: Any, s: Any) -> Any:
         return _dist_eval(lambda v, loc, sc: sp_stats.logistic.pdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
@@ -1187,7 +1193,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, loc, sc: sp_stats.logistic.ppf(v, loc=loc, scale=sc), p, float(_strip_dimless(l)), float(_strip_dimless(s)))
 
     def rlogis_fn(m: Any, l: Any, s: Any) -> np.ndarray:
-        return np.random.default_rng(42).logistic(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)))
+        return _rng_state[0].logistic(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)))
 
     def dgeom_fn(k: Any, p: Any) -> Any:
         # Mathcad Prime geometric distribution is 0-based: P(X=k) = p*(1-p)^k, k=0,1,2,...
@@ -1200,7 +1206,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, pr: sp_stats.geom.ppf(v, pr, loc=-1), q, float(_strip_dimless(p)))
 
     def rgeom_fn(m: Any, p: Any) -> np.ndarray:
-        return (np.random.default_rng(42).geometric(float(_strip_dimless(p)), size=int(_strip_dimless(m))) - 1).astype(float)
+        return (_rng_state[0].geometric(float(_strip_dimless(p)), size=int(_strip_dimless(m))) - 1).astype(float)
 
     def dnbinom_fn(k: Any, size: Any, p: Any) -> Any:
         return _dist_eval(sp_stats.nbinom.pmf, k, float(_strip_dimless(size)), float(_strip_dimless(p)))
@@ -1212,7 +1218,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(sp_stats.nbinom.ppf, q, float(_strip_dimless(size)), float(_strip_dimless(p)))
 
     def rnbinom_fn(m: Any, size: Any, p: Any) -> np.ndarray:
-        return np.random.default_rng(42).negative_binomial(float(_strip_dimless(size)), float(_strip_dimless(p)), size=int(_strip_dimless(m))).astype(float)
+        return _rng_state[0].negative_binomial(float(_strip_dimless(size)), float(_strip_dimless(p)), size=int(_strip_dimless(m))).astype(float)
 
     def dhypergeom_fn(m_k: Any, a: Any, b: Any, n: Any) -> Any:
         aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
@@ -1228,7 +1234,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
 
     def rhypergeom_fn(m: Any, a: Any, b: Any, n: Any) -> np.ndarray:
         aa, bb, nn = int(round(float(_strip_dimless(a)))), int(round(float(_strip_dimless(b)))), int(round(float(_strip_dimless(n))))
-        return np.random.default_rng(42).hypergeometric(aa, bb, nn, size=int(_strip_dimless(m))).astype(float)
+        return _rng_state[0].hypergeometric(aa, bb, nn, size=int(_strip_dimless(m))).astype(float)
 
     def dcauchy_fn(x: Any, l: Any, s: Any) -> Any:
         return _dist_eval(lambda v, loc, sc: sp_stats.cauchy.pdf(v, loc=loc, scale=sc), x, float(_strip_dimless(l)), float(_strip_dimless(s)))
@@ -1240,7 +1246,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, loc, sc: sp_stats.cauchy.ppf(v, loc=loc, scale=sc), p, float(_strip_dimless(l)), float(_strip_dimless(s)))
 
     def rcauchy_fn(m: Any, l: Any, s: Any) -> np.ndarray:
-        return sp_stats.cauchy.rvs(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)), random_state=42)
+        return sp_stats.cauchy.rvs(loc=float(_strip_dimless(l)), scale=float(_strip_dimless(s)), size=int(_strip_dimless(m)), random_state=_rng_state[0])
 
     def dlnorm_fn(x: Any, mu: Any, sigma: Any) -> Any:
         return _dist_eval(lambda v, s, sc: sp_stats.lognorm.pdf(v, s, scale=sc), x, float(_strip_dimless(sigma)), math.exp(float(_strip_dimless(mu))))
@@ -1252,7 +1258,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return _dist_eval(lambda v, s, sc: sp_stats.lognorm.ppf(v, s, scale=sc), p, float(_strip_dimless(sigma)), math.exp(float(_strip_dimless(mu))))
 
     def rlnorm_fn(m: Any, mu: Any, sigma: Any) -> np.ndarray:
-        return np.random.default_rng(42).lognormal(mean=float(_strip_dimless(mu)), sigma=float(_strip_dimless(sigma)), size=int(_strip_dimless(m)))
+        return _rng_state[0].lognormal(mean=float(_strip_dimless(mu)), sigma=float(_strip_dimless(sigma)), size=int(_strip_dimless(m)))
 
     def grubbs_fn(v: Any, p: Any = 0.95) -> Any:
         """Mathcad Grubbs(v, p): return [[idx, z_score, g_crit - g_stat]] using population stdev (ddof=0).
@@ -1808,12 +1814,10 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         return np.array([f_val, p_val], dtype=float)
 
     def rweibull_fn(m: Any, s: Any) -> np.ndarray:
-        rng = np.random.default_rng(42)
-        return rng.weibull(float(_strip_dimless(s)), size=int(_strip_dimless(m)))
+        return _rng_state[0].weibull(float(_strip_dimless(s)), size=int(_strip_dimless(m)))
 
     def rt_fn(m: Any, df: Any) -> np.ndarray:
-        rng = np.random.default_rng(42)
-        return rng.standard_t(float(_strip_dimless(df)), size=int(_strip_dimless(m)))
+        return _rng_state[0].standard_t(float(_strip_dimless(df)), size=int(_strip_dimless(m)))
 
     def hist_fn(intvls: Any, data: Any) -> np.ndarray:
         """Mathcad hist(intvls, data): returns a 1-column vector of bin counts."""
@@ -1887,6 +1891,28 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
     def _opt_direct(fn: Callable[..., Any], *guesses: Any, maximize: bool = False) -> Any:
         """Direct Mathcad Minimize(f, x1, ...) / Maximize(f, x1, ...) outside Solve Block."""
         sign = -1.0 if maximize else 1.0
+        # Handle single 1D/2D matrix guess (e.g. Maximize(f, X) where X is a matrix)
+        if len(guesses) == 1:
+            g0 = guesses[0]
+            g0_raw = _mag(g0)
+            if isinstance(g0_raw, np.ndarray) and g0_raw.size >= 1:
+                g0_u = _unit_of(g0)
+                shape0 = g0_raw.shape
+                x0_vec = np.asarray(g0_raw, dtype=float).ravel().copy()
+
+                def _obj_mat(xv: np.ndarray) -> float:
+                    mat = xv.reshape(shape0)
+                    arg = ureg.Quantity(mat, g0_u) if g0_u is not None else mat
+                    val = fn(arg)
+                    if isinstance(val, pint.Quantity):
+                        return sign * float(val.to_base_units().magnitude)
+                    return sign * float(val)
+
+                res_m = sp_opt.minimize(_obj_mat, x0_vec, method="L-BFGS-B", options={"maxiter": 500})
+                if not res_m.success or not np.all(np.isfinite(res_m.x)):
+                    res_m = sp_opt.minimize(_obj_mat, x0_vec, method="Nelder-Mead", options={"maxiter": 2000})
+                out_m = np.asarray(res_m.x, dtype=float).reshape(shape0)
+                return ureg.Quantity(out_m, g0_u) if g0_u is not None else out_m
         g_units = [_unit_of(g) for g in guesses]
         x0_all = np.array([float(_mag(g)) for g in guesses], dtype=float)
 
@@ -2255,9 +2281,11 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         "dweibull": lambda x, s: float(sp_stats.weibull_min.pdf(float(_strip_dimless(x)), float(_strip_dimless(s)))),
         "pweibull": lambda x, s: float(sp_stats.weibull_min.cdf(float(_strip_dimless(x)), float(_strip_dimless(s)))),
         "qweibull": lambda q, s: float(sp_stats.weibull_min.ppf(float(_strip_dimless(q)), float(_strip_dimless(s)))),
-        "rbinom": lambda m, n, p: np.random.default_rng(42).binomial(int(round(float(_strip_dimless(n)))), float(_strip_dimless(p)), size=int(_strip_dimless(m))).astype(float),
-        "rF": lambda m, d1, d2: np.random.default_rng(42).f(float(_strip_dimless(d1)), float(_strip_dimless(d2)), size=int(_strip_dimless(m))),
-        "rchisq": lambda m, d: np.random.default_rng(42).chisquare(float(_strip_dimless(d)), size=int(_strip_dimless(m))),
+        "rpois": rpois_fn,
+        "rexp": rexp_fn,
+        "rbinom": lambda m, n, p: _rng_state[0].binomial(int(round(float(_strip_dimless(n)))), float(_strip_dimless(p)), size=int(_strip_dimless(m))).astype(float),
+        "rF": lambda m, d1, d2: _rng_state[0].f(float(_strip_dimless(d1)), float(_strip_dimless(d2)), size=int(_strip_dimless(m))),
+        "rchisq": lambda m, d: _rng_state[0].chisquare(float(_strip_dimless(d)), size=int(_strip_dimless(m))),
         "g_0": ureg.Quantity(9.80665, "m / s**2"),
         "rt": rt_fn,
         "histogram": histogram_fn,
