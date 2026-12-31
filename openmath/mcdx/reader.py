@@ -2169,6 +2169,12 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
             mcdx_user_defined.update(reg.targets)
             if reg.solve_target:
                 mcdx_user_defined.add(reg.solve_target)
+            if reg.solve_func_name and reg.solve_func_name != "matrix" and not reg.solve_func_name.startswith("matrix("):
+                mcdx_user_defined.add(reg.solve_func_name)
+            for sfp in reg.solve_func_params:
+                for cell_nm in re.findall(r"[^\W\d_]\w*", sfp):
+                    if cell_nm != "matrix":
+                        mcdx_user_defined.add(cell_nm)
     if "g" not in mcdx_user_defined:
         _str_or_g_re = re.compile(r"""("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*')|(?<![\w."])g(?![\w("])""")
         _prog_local_g_re = re.compile(

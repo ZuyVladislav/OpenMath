@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import pathlib
+import re
 
 import latex2mathml.converter
 
@@ -20,6 +21,19 @@ from openmath.engine.latex_parser import expr_to_latex
 from openmath.exporters.latex_exporter import _format_math_equation_latex
 from openmath.models import Region, Worksheet
 from openmath.units import unit_to_latex
+
+def _sanitize_inline_svg(svg_raw: str) -> str:
+    """Strip executable tags, DOCTYPE/ENTITY declarations, and event handlers from inline SVG."""
+    s = svg_raw or ""
+    s = re.sub(r"<!DOCTYPE[^>]*>", "", s, flags=re.IGNORECASE | re.DOTALL)
+    s = re.sub(r"<!ENTITY[^>]*>", "", s, flags=re.IGNORECASE | re.DOTALL)
+    s = re.sub(r"<script[\s\S]*?>[\s\S]*?</script>", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"<foreignObject[\s\S]*?>[\s\S]*?</foreignObject>", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"<iframe[\s\S]*?>[\s\S]*?</iframe>", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"""\son[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"javascript\s*:", "", s, flags=re.IGNORECASE)
+    return s
+
 
 _CLASSIC_CSS = """
 @page { size: A4 portrait; margin: 15mm 10mm 15mm 20mm; }
@@ -336,7 +350,7 @@ def worksheet_to_html(
         elif region.kind == "plot":
             fig_idx += 1
             caption = region.plot_title or f"Рисунок {fig_idx}"
-            svg_data = region.result.plot_svg if (region.result and region.result.plot_svg) else ""
+            svg_data = _sanitize_inline_svg(region.result.plot_svg) if (region.result and region.result.plot_svg) else ""
             if svg_data:
                 body_parts.append(
                     f'<figure class="om-figure">{svg_data}'

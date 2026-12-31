@@ -968,7 +968,12 @@ def _build_ml_program(code: str, defined_vars: set[str]) -> etree._Element:
                 lhs, rhs = s.split(sep, 1)
                 lhs_c = lhs.strip()
                 ld = etree.SubElement(container, f"{_ML}localDefine")
-                if "[" in lhs_c:
+                if lhs_c.startswith("matrix(") and lhs_c.endswith(")"):
+                    for cell_nm in re.findall(r"[^\W\d_]\w*", lhs_c):
+                        if cell_nm != "matrix":
+                            local_vars.add(cell_nm)
+                    ld.append(_expr_to_ml(lhs_c, local_vars))
+                elif "[" in lhs_c:
                     arr_nm = lhs_c.split("[", 1)[0].strip().lstrip("(").rstrip(")")
                     if arr_nm:
                         local_vars.add(arr_nm)
@@ -1061,7 +1066,9 @@ def _emit_solveblock_region(
             rd.set("result-id", rid_str)
             rd.set("calculation-status", "Pending")
 
+    guess_fn_names: set[str] = set()
     for k, v in region.guesses.items():
+        k_c = (k or "").strip()
         sr = etree.SubElement(sub_regs, f"{_WS}region")
         sr.set("region-id", str(sub_reg_id))
         sr.set("actualWidth", "80.00")
@@ -1071,9 +1078,27 @@ def _emit_solveblock_region(
         sr.set("solve-block-category", "guess-value")
         m_el = etree.SubElement(sr, f"{_WS}math", resultRef=str(res_id))
         d_el = etree.SubElement(m_el, f"{_ML}define")
-        d_el.append(_ml_id(k, label="VARIABLE"))
-        local_vars.add(k)
-        d_el.append(_expr_to_ml(v, local_vars))
+        rhs_local_vars = local_vars
+        fn_g = None if (k_c.startswith("matrix(") and k_c.endswith(")")) else re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", k_c)
+        if fn_g:
+            fn_el = etree.SubElement(d_el, f"{_ML}function")
+            fn_el.append(_ml_id(fn_g.group(1), label="FUNCTION"))
+            bvars = etree.SubElement(fn_el, f"{_ML}boundVars")
+            g_args = [a.strip() for a in fn_g.group(2).split(",") if a.strip()]
+            for ga in g_args:
+                bvars.append(_ml_id(ga, label="VARIABLE"))
+            local_vars.add(fn_g.group(1))
+            guess_fn_names.add(fn_g.group(1))
+            rhs_local_vars = local_vars | set(g_args)
+        elif "[" in k_c:
+            arr_nm = k_c.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+            if arr_nm:
+                local_vars.add(arr_nm)
+            d_el.append(_expr_to_ml(k_c, local_vars))
+        else:
+            d_el.append(_ml_id(k_c, label="VARIABLE"))
+            local_vars.add(k_c)
+        d_el.append(_expr_to_ml(v, rhs_local_vars))
         _add_rd(str(res_id))
         res_id += 1
         sub_reg_id += 1
@@ -1126,7 +1151,8 @@ def _emit_solveblock_region(
     def _target_to_ml(tok: str) -> etree._Element:
         t_clean = (tok or "").strip()
         if _SIMPLE_IDENT_RE.match(t_clean):
-            return _ml_id(t_clean, label="VARIABLE", contextual=False)
+            t_lbl = "FUNCTION" if t_clean in guess_fn_names else "VARIABLE"
+            return _ml_id(t_clean, label=t_lbl, contextual=False)
         return _expr_to_ml(t_clean, local_vars)
 
     app = etree.Element(f"{_ML}apply")
@@ -1217,15 +1243,20 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             _g_raw = (_g_reg.expression or "").strip()
             if ":=" in _g_raw:
                 _g_lhs = _g_raw.split(":=", 1)[0].strip()
-                _g_fn = re.match(r"^([^\W\d_]\w*)\s*\(", _g_lhs)
-                if _g_fn:
-                    defined_vars.add(_g_fn.group(1))
-                elif "[" in _g_lhs:
-                    _g_arr = _g_lhs.split("[", 1)[0].strip().lstrip("(").rstrip(")")
-                    if _g_arr:
-                        defined_vars.add(_g_arr)
-                elif _g_lhs:
-                    defined_vars.add(_g_lhs)
+                if _g_lhs.startswith("matrix(") and _g_lhs.endswith(")"):
+                    for _g_cell in re.findall(r"[^\W\d_]\w*", _g_lhs):
+                        if _g_cell != "matrix":
+                            defined_vars.add(_g_cell)
+                else:
+                    _g_fn = re.match(r"^([^\W\d_]\w*)\s*\(", _g_lhs)
+                    if _g_fn:
+                        defined_vars.add(_g_fn.group(1))
+                    elif "[" in _g_lhs:
+                        _g_arr = _g_lhs.split("[", 1)[0].strip().lstrip("(").rstrip(")")
+                        if _g_arr:
+                            defined_vars.add(_g_arr)
+                    elif _g_lhs:
+                        defined_vars.add(_g_lhs)
     math_res_counter = 0
     sub_reg_counter = 10000
     prev_raw_top_px = -1.0
@@ -1279,12 +1310,18 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
                 rhs = rhs.strip()
                 if rhs.endswith("=") and not rhs.endswith("=="):
                     rhs = rhs[:-1].strip()
-                # Check function definition lhs
-                fn_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs)
+                # Check matrix destructuring vs function definition lhs
+                is_mat_lhs = lhs.startswith("matrix(") and lhs.endswith(")")
+                fn_m = None if is_mat_lhs else re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs)
                 def_tag = f"{_ML}globalDefine" if region.operator == "global_define" else f"{_ML}define"
                 def_el = etree.SubElement(math_el, def_tag)
                 rhs_defined = defined_vars
-                if fn_m:
+                if is_mat_lhs:
+                    for cell_nm in re.findall(r"[^\W\d_]\w*", lhs):
+                        if cell_nm != "matrix":
+                            defined_vars.add(cell_nm)
+                    def_el.append(_expr_to_ml(lhs, defined_vars))
+                elif fn_m:
                     fn_el = etree.SubElement(def_el, f"{_ML}function")
                     fn_el.append(_ml_id(fn_m.group(1), label="FUNCTION"))
                     bvars = etree.SubElement(fn_el, f"{_ML}boundVars")
@@ -1370,8 +1407,15 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
             def_el = etree.SubElement(math_el, f"{_ML}define")
             tgt = (region.program_target or "prog_res").strip()
             prog_defined = set(defined_vars)
-            fn_p = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", tgt)
-            if fn_p:
+            is_mat_tgt = tgt.startswith("matrix(") and tgt.endswith(")")
+            fn_p = None if is_mat_tgt else re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", tgt)
+            if is_mat_tgt:
+                for cell_nm in re.findall(r"[^\W\d_]\w*", tgt):
+                    if cell_nm != "matrix":
+                        defined_vars.add(cell_nm)
+                        prog_defined.add(cell_nm)
+                def_el.append(_expr_to_ml(tgt, prog_defined))
+            elif fn_p:
                 fn_el = etree.SubElement(def_el, f"{_ML}function")
                 fn_el.append(_ml_id(fn_p.group(1), label="FUNCTION"))
                 bvars = etree.SubElement(fn_el, f"{_ML}boundVars")

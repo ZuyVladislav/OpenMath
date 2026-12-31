@@ -1975,6 +1975,37 @@ def _eval_calculus_calls(
 
 _MAX_RANGE_ASSIGN_INDEX = 2_000_000
 _MAX_MATRIX_ASSIGN_CELLS = 4_000_000
+_FORBIDDEN_SOLVE_IDENTS = frozenset(
+    {
+        "eval",
+        "exec",
+        "compile",
+        "open",
+        "input",
+        "__import__",
+        "globals",
+        "locals",
+        "vars",
+        "dir",
+        "getattr",
+        "setattr",
+        "delattr",
+        "breakpoint",
+        "memoryview",
+    }
+)
+
+
+def _validate_published_ident(raw_name: str) -> str:
+    """Normalize and validate an identifier before binding into worksheet `env`."""
+    nm = unicodedata.normalize("NFKC", (raw_name or "").strip())
+    if not nm:
+        return ""
+    if nm.startswith("__") or nm.startswith("_om_") or nm in _FORBIDDEN_SOLVE_IDENTS:
+        raise SecurityError(f"Disallowed target identifier: '{nm}'")
+    if not nm.isidentifier():
+        raise ValueError(f"Invalid target identifier: '{nm}'")
+    return nm
 
 _RNG_CALL_RE = re.compile(
     r"\b(?:rnd|runif|rnorm|rpois|rexp|rbeta|rbinom|rgamma|rchisq|rF|rgeom|rlnorm|rlogis|rnbinom|rhypergeom|rcauchy|rweibull|rt)\s*\("
@@ -2393,7 +2424,7 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
             _used_inv_solve_branch = False
             if (
                 isinstance(node.op, (ast.Mult, ast.MatMult))
-                and not env.get("__vectorize_mode__")
+                and not (env.get("__vectorize_mode__") or _VECTORIZE_MODE.get())
                 and isinstance(node.left, ast.BinOp)
                 and isinstance(node.left.op, ast.Pow)
             ):
@@ -2412,12 +2443,20 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                     _used_inv_solve_branch = True
                     _base_a = _visit(node.left.left)
                     right = _visit(node.right)
-                    if callable(_base_a) and isinstance(node.left.left, ast.Name) and node.left.left.id in KNOWN_UNIT_SYMBOLS:
+                    if isinstance(node.left.left, ast.Name) and node.left.left.id == "sec" and callable(_base_a):
+                        _base_a = ureg.Quantity(1.0, "s")
+                    elif _base_a is _mc_min:
+                        _base_a = ureg.Quantity(1.0, "minute")
+                    elif callable(_base_a) and isinstance(node.left.left, ast.Name) and node.left.left.id in KNOWN_UNIT_SYMBOLS:
                         try:
                             _base_a = ureg.Quantity(1.0, parse_unit(node.left.left.id))
                         except Exception:
                             pass
-                    if callable(right) and isinstance(node.right, ast.Name) and node.right.id in KNOWN_UNIT_SYMBOLS:
+                    if isinstance(node.right, ast.Name) and node.right.id == "sec" and callable(right):
+                        right = ureg.Quantity(1.0, "s")
+                    elif right is _mc_min:
+                        right = ureg.Quantity(1.0, "minute")
+                    elif callable(right) and isinstance(node.right, ast.Name) and node.right.id in KNOWN_UNIT_SYMBOLS:
                         try:
                             right = ureg.Quantity(1.0, parse_unit(node.right.id))
                         except Exception:
@@ -2431,18 +2470,26 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                         and _a_raw.ndim == 2
                         and _a_raw.shape[0] == _a_raw.shape[1] >= 2
                     )
+                    if _is_sq_2d and _a_raw.size > _MAX_MATRIX_ASSIGN_CELLS:
+                        raise MemoryError(f"Matrix size {_a_raw.shape} exceeds linear solve safety limit")
                     if (
                         _is_sq_2d
-                        and _a_raw.dtype != object
+                        and (np.issubdtype(_a_raw.dtype, np.number) or _a_raw.dtype == bool)
                         and isinstance(_b_raw, np.ndarray)
                         and _b_raw.ndim in (1, 2)
                         and _b_raw.shape[0] == _a_raw.shape[0]
-                        and _b_raw.dtype != object
+                        and (np.issubdtype(_b_raw.dtype, np.number) or _b_raw.dtype == bool)
                     ):
-                        try:
-                            _dt = complex if (np.iscomplexobj(_a_raw) or np.iscomplexobj(_b_raw)) else float
-                            _sol = np.linalg.solve(np.asarray(_a_raw, dtype=_dt), np.asarray(_b_raw, dtype=_dt))
+                        _dt = complex if (np.iscomplexobj(_a_raw) or np.iscomplexobj(_b_raw)) else float
+                        _a_num = np.asarray(_a_raw, dtype=_dt)
+                        _b_num = np.asarray(_b_raw, dtype=_dt)
+                        if np.all(np.isfinite(_a_num)) and np.all(np.isfinite(_b_num)):
+                            _sol = np.linalg.solve(_a_num, _b_num)
                             if np.all(np.isfinite(_sol)):
+                                if np.iscomplexobj(_sol) and np.max(np.abs(np.imag(_sol))) < 1e-12 * max(
+                                    1.0, float(np.max(np.abs(_sol)))
+                                ):
+                                    _sol = np.real(_sol)
                                 if _a_is_q and _b_is_q:
                                     return _snap_zero_imag(ureg.Quantity(_sol, right.units / _base_a.units))
                                 if _a_is_q:
@@ -2450,8 +2497,6 @@ def _eval_parsed_ast(tree: ast.Expression, env: dict[str, Any], defined_vars: se
                                 if _b_is_q:
                                     return _snap_zero_imag(ureg.Quantity(_sol, right.units))
                                 return _snap_zero_imag(_sol)
-                        except np.linalg.LinAlgError:
-                            pass
                         left = _inv_fn(_base_a)
                     elif _is_sq_2d:
                         left = _inv_fn(_base_a)
@@ -5034,6 +5079,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                         rng_int = np.rint(rng_arr).astype(int)
                                         positions = rng_int - orig
                                         if np.all(positions >= 0):
+                                            if int(np.max(positions)) > _MAX_RANGE_ASSIGN_INDEX:
+                                                raise MemoryError("1D range assignment index exceeds safety limit")
                                             le_vec = dict(env)
                                             # Use IEEE-754 float64 for arithmetic (Mathcad has no int64 wrap-around);
                                             # ast.Subscript converts ndarray indices back via rint().astype(int).
@@ -5145,6 +5192,8 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 )
                                                 region.result = EvalResult(ok=True, value=jval, display_value=disp, unit=u_short, latex=res_tex)
                                                 continue
+                                    except MemoryError:
+                                        raise
                                     except Exception:
                                         pass
 
@@ -5892,9 +5941,10 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                 )
                 if region.solve_func_name and region.solve_func_params and not is_destructure:
                     # Parametric Solve Block function: e.g., f(a, b) := Find(x)
+                    fn_pub = _validate_published_ident(region.solve_func_name)
                     sb_reg = region
                     sb_base_env = dict(env)
-                    sb_params = list(region.solve_func_params)
+                    sb_params = [_validate_published_ident(p) for p in region.solve_func_params if (p or "").strip()]
 
                     def _make_solve_fn(reg_obj: Region, base_e: dict[str, Any], p_names: list[str]):
                         def _sb_fn(*call_args):
@@ -5926,45 +5976,65 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             return vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
                         return _sb_fn
 
-                    env[region.solve_func_name] = _make_solve_fn(sb_reg, sb_base_env, sb_params)
-                    defined_vars.add(region.solve_func_name)
+                    env[fn_pub] = _make_solve_fn(sb_reg, sb_base_env, sb_params)
+                    defined_vars.add(fn_pub)
                     region.result = EvalResult(
                         ok=True,
-                        display_value=f"{region.solve_func_name}({', '.join(sb_params)}) defined",
+                        display_value=f"{fn_pub}({', '.join(sb_params)}) defined",
                     )
                     continue
 
                 solved_env, summary = execute_solve_block(region, _eval_helper, env, precision=precision)
-                solve_lhs = (
+                raw_solve_lhs = (
                     region.solve_target
                     or (region.alias if region.alias_role not in ("input", "output") else "")
                     or ""
                 ).strip()
+                solve_lhs = _validate_published_ident(raw_solve_lhs) if raw_solve_lhs else ""
+
+                def _publish_solved_var(k_raw: str, val_v: Any, *, only_if_new: bool = False) -> None:
+                    kn = unicodedata.normalize("NFKC", str(k_raw).strip())
+                    if not kn:
+                        return
+                    if kn.startswith("__") or kn.startswith("_om_") or kn in _FORBIDDEN_SOLVE_IDENTS:
+                        raise SecurityError(f"Disallowed target identifier: '{kn}'")
+                    if not kn.isidentifier():
+                        return
+                    if only_if_new and kn in defined_vars:
+                        return
+                    env[kn] = val_v
+                    defined_vars.add(kn)
+
                 if is_destructure and region.solve_func_params:
                     published_ds = False
+                    ds_names: list[str] = []
                     try:
                         ds_expr = f"matrix({', '.join(region.solve_func_params)})"
                         ds_ast = ast.parse(ds_expr, mode="eval").body
-                        ds_names: list[str] = []
                         if isinstance(ds_ast, ast.Call) and ds_ast.args and isinstance(ds_ast.args[0], ast.List):
                             for r_node in ds_ast.args[0].elts:
                                 if isinstance(r_node, ast.List):
                                     for c_node in r_node.elts:
                                         if isinstance(c_node, ast.Name):
-                                            ds_names.append(unicodedata.normalize("NFKC", c_node.id))
+                                            ds_names.append(_validate_published_ident(c_node.id))
+                                elif isinstance(r_node, ast.Name):
+                                    ds_names.append(_validate_published_ident(r_node.id))
+                    except (SecurityError, ValueError):
+                        raise
+                    except Exception:
+                        ds_names = []
+                    if ds_names:
                         ordered_vals = [solved_env[t] for t in (region.targets or []) if t in solved_env]
                         if len(ordered_vals) != len(ds_names):
                             ordered_vals = list(solved_env.values())
                         for dst_name, dst_val in zip(ds_names, ordered_vals):
-                            env[dst_name] = dst_val
-                            defined_vars.add(dst_name)
-                            published_ds = True
-                    except Exception:
-                        pass
+                            if dst_name:
+                                env[dst_name] = dst_val
+                                defined_vars.add(dst_name)
+                                published_ds = True
                     if not published_ds:
                         for k, v in solved_env.items():
-                            env[k] = v
-                            defined_vars.add(k)
+                            _publish_solved_var(k, v)
                 elif solve_lhs and solved_env:
                     # Named assignment (`c := Find(x)` or `x := Find(x1, x2, ...)`) binds `solve_lhs`
                     # without overwriting already-defined external guess variables (Mathcad semantics).
@@ -5974,20 +6044,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     env[solve_lhs] = vals[0] if len(vals) == 1 else _matrix_fn([[v] for v in vals])
                     defined_vars.add(solve_lhs)
                     for k, v in solved_env.items():
-                        if k not in defined_vars:
-                            env[k] = v
-                            defined_vars.add(k)
+                        _publish_solved_var(k, v, only_if_new=True)
                 elif region.operator == "eval":
                     # Bare `<ml:eval>Find(x)=` does not clobber already-defined outer variables.
                     for k, v in solved_env.items():
-                        if k not in defined_vars:
-                            env[k] = v
-                            defined_vars.add(k)
+                        _publish_solved_var(k, v, only_if_new=True)
                 else:
                     # Interactive OpenMath solve block without explicit LHS (`operator == "define"`): publish targets.
                     for k, v in solved_env.items():
-                        env[k] = v
-                        defined_vars.add(k)
+                        _publish_solved_var(k, v)
                 disp_parts = [
                     f"{k} = {info['display']} {info['unit']}".strip()
                     for k, info in summary.items()

@@ -273,12 +273,16 @@ def _parse_svg_color(raw: str | None) -> tuple[int, int, int] | None:
     return named.get(s)
 
 
+_SAFE_DOCX_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+_MAX_RASTER_DIM_PX = 4096
+
+
 def _rasterize_plot_svg_png(svg_text: str, scale: float = 2.0) -> bytes | None:
     """Zero-GPL Pillow rasterizer for OpenMath SVG plots (mesh2d, truss3d, etc.) into crisp PNG bytes."""
     if not svg_text or "<svg" not in svg_text:
         return None
     try:
-        root = etree.fromstring(svg_text.encode("utf-8"))
+        root = etree.fromstring(svg_text.encode("utf-8"), parser=_SAFE_DOCX_XML_PARSER)
     except Exception:
         return None
 
@@ -289,11 +293,11 @@ def _rasterize_plot_svg_png(svg_text: str, scale: float = 2.0) -> bytes | None:
         vx, vy = 0.0, 0.0
         vw = float(re.sub(r"[^0-9.]", "", root.get("width") or "560") or 560)
         vh = float(re.sub(r"[^0-9.]", "", root.get("height") or "340") or 340)
-    if vw <= 0 or vh <= 0:
+    if vw <= 0 or vh <= 0 or not math.isfinite(vw) or not math.isfinite(vh):
         return None
 
-    w = max(160, int(round(vw * scale)))
-    h = max(120, int(round(vh * scale)))
+    w = min(_MAX_RASTER_DIM_PX, max(160, int(round(vw * scale))))
+    h = min(_MAX_RASTER_DIM_PX, max(120, int(round(vh * scale))))
     sx = w / vw
     sy = h / vh
     img = Image.new("RGB", (w, h), "white")
@@ -1252,7 +1256,7 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
             xml_parts += 1
             raw = zf.read(name)
             try:
-                root = etree.fromstring(raw)
+                root = etree.fromstring(raw, parser=_SAFE_DOCX_XML_PARSER)
             except Exception as exc:
                 errors.append(f"Invalid XML in {name}: {exc}")
                 continue

@@ -177,6 +177,9 @@ export interface Region {
   control_script?: string;
 
   solve_mode: "find" | "minimize" | "maximize" | "minerr" | "odesolve" | "pdesolve";
+  solve_target?: string;
+  solve_func_name?: string;
+  solve_func_params?: string[];
   guesses: Record<string, string>;
   constraints: string[];
   objective: string;

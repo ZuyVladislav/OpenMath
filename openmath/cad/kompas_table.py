@@ -691,6 +691,10 @@ def _col_letters_to_index(col_str: str) -> int:
     return max(0, idx - 1)
 
 
+_SAFE_XLSX_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+_MAX_KOMPAS_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+
+
 def parse_kompas_variables_xlsx(data: bytes) -> list[dict[str, Any]]:
     """Parse a KOMPAS-3D variables table `.xlsx` using pure stdlib `zipfile` + `lxml.etree`."""
     try:
@@ -699,9 +703,12 @@ def parse_kompas_variables_xlsx(data: bytes) -> list[dict[str, Any]]:
         raise CadBridgeError(f"Invalid .xlsx archive: {exc}") from exc
 
     with zf:
+        total_uncomp = sum(info.file_size for info in zf.infolist())
+        if total_uncomp > _MAX_KOMPAS_XLSX_UNCOMPRESSED_BYTES:
+            raise CadBridgeError("XLSX uncompressed size exceeds safety limit.")
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = etree.fromstring(zf.read("xl/sharedStrings.xml"))
+            ss_root = etree.fromstring(zf.read("xl/sharedStrings.xml"), parser=_SAFE_XLSX_XML_PARSER)
             for si in ss_root.findall(f"{{{_SS_NS}}}si"):
                 shared_strings.append("".join(t.text or "" for t in si.iter(f"{{{_SS_NS}}}t")))
 
@@ -711,7 +718,7 @@ def parse_kompas_variables_xlsx(data: bytes) -> list[dict[str, Any]]:
         if not sheet_candidates:
             raise CadBridgeError("No worksheet XML found inside .xlsx archive.")
 
-        ws_root = etree.fromstring(zf.read(sheet_candidates[0]))
+        ws_root = etree.fromstring(zf.read(sheet_candidates[0]), parser=_SAFE_XLSX_XML_PARSER)
         rows: list[list[Any]] = []
         for row_el in ws_root.iter(f"{{{_SS_NS}}}row"):
             cells: dict[int, Any] = {}

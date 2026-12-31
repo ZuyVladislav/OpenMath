@@ -321,15 +321,34 @@ def lint_worksheet(
             rhs_texts.extend([region.x_min, region.x_max, region.y_min, region.y_max])
 
         elif region.kind == "solve":
-            local_params.update(region.guesses.keys())
-            local_params.update(region.solve_func_params)
+            for gk in region.guesses.keys():
+                gk_base = gk.split("(", 1)[0].split("[", 1)[0].strip()
+                if gk_base:
+                    local_params.add(gk_base)
+            sf_nm = (region.solve_func_name or "").strip()
+            is_mat_ds = bool(sf_nm and (sf_nm == "matrix" or sf_nm.startswith("matrix(")))
+            if is_mat_ds:
+                for sfp in region.solve_func_params:
+                    for cell_nm in _extract_identifiers(sfp):
+                        if cell_nm != "matrix":
+                            defined_here.append(cell_nm)
+            else:
+                local_params.update(p.strip() for p in region.solve_func_params if p.strip())
+                if sf_nm:
+                    defined_here.append(sf_nm)
+            solve_lhs = (
+                region.solve_target
+                or (region.alias if region.alias_role not in ("input", "output") else "")
+                or ""
+            ).strip()
+            if solve_lhs:
+                defined_here.append(solve_lhs)
             rhs_texts.extend(region.guesses.values())
             rhs_texts.extend(region.constraints)
             if region.objective:
                 rhs_texts.append(region.objective)
-            if region.solve_func_name:
-                defined_here.append(region.solve_func_name.strip())
-            defined_here.extend(t.strip() for t in region.targets if t.strip())
+            if not is_mat_ds and not (sf_nm and region.solve_func_params):
+                defined_here.extend(t.strip() for t in region.targets if t.strip())
 
         elif region.kind == "program":
             code = region.program_code or ""
@@ -343,7 +362,25 @@ def lint_worksheet(
                     local_params.add(m_ass.group(1))
             rhs_texts.append(code)
             if region.program_target and region.program_target.strip():
-                defined_here.append(region.program_target.strip())
+                pt = region.program_target.strip()
+                if pt.startswith("matrix(") and pt.endswith(")"):
+                    for cell_nm in _extract_identifiers(pt):
+                        if cell_nm != "matrix":
+                            defined_here.append(cell_nm)
+                elif "(" in pt and not pt.startswith("("):
+                    fn_base, fn_rest = pt.split("(", 1)
+                    if fn_base.strip():
+                        defined_here.append(fn_base.strip())
+                    for arg_nm in _extract_identifiers(fn_rest):
+                        local_params.add(arg_nm)
+                elif "[" in pt:
+                    arr_base, idx_rest = pt.split("[", 1)
+                    arr_base_c = arr_base.strip().lstrip("(").rstrip(")")
+                    if arr_base_c:
+                        defined_here.append(arr_base_c)
+                    rhs_texts.append(idx_rest)
+                else:
+                    defined_here.append(pt)
 
         # Record identifier references
         undef_reported_here: set[str] = set()

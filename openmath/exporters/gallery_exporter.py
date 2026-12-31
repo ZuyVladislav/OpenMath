@@ -13,6 +13,8 @@ import html
 import pathlib
 from typing import Any
 
+from openmath.exporters.html_exporter import _sanitize_inline_svg
+
 
 def _pick_key_outputs(ws: Any, limit: int = 5) -> list[tuple[str, str]]:
     """Extract concise (name, formatted_value) pairs for a gallery card."""
@@ -90,7 +92,7 @@ def _render_gallery_html(title: str, summary: dict[str, Any], items: list[dict[s
             if rows_html
             else "<p class='muted'>No scalar outputs</p>"
         )
-        svg_block = f"<div class='svg-box'>{it['plot_svg']}</div>" if it.get("plot_svg") else ""
+        svg_block = f"<div class='svg-box'>{_sanitize_inline_svg(str(it['plot_svg']))}</div>" if it.get("plot_svg") else ""
         search_blob = html.escape(
             f"{it['title']} {it['filename']} {it.get('description', '')} {doc_code} {grade}".lower()
         )
