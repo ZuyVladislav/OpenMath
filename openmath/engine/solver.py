@@ -245,40 +245,110 @@ def _verify_solve_constraints(
             # Scaled Newton step to zero the linearized residual: delta_u = -diff_val * g_scaled / gn2
             du_norm = abs(diff_val) / math.sqrt(gn2)
             if du_norm <= 1e-5:
-                # Verify sign change across the Newton direction (or sharp residual drop >= 10x)
+                step_vec = -(diff_val / gn2) * (g_scaled * step_scales)
                 for mult in (1.0, 2.0, 4.0):
-                    x_try = sol_x - (mult * diff_val / gn2) * (g_scaled * step_scales)
+                    x_try = sol_x + mult * step_vec
                     try:
                         f_try = _eval_diff_in_ref(lhs_s, rhs_s, build_env(x_try), ref_u)
-                        if f_try * diff_val <= 0.0 or abs(f_try) <= 0.1 * abs(diff_val):
+                        if math.isfinite(f_try) and f_try * diff_val <= 0.0:
                             return sens_sum, True
                     except Exception:
                         continue
-        # Tangent / multiple root check (e.g. x^2 = 0 at x* = 1e-10):
-        # Verify residual vanishes rapidly relative to local quadratic curvature across shrinking steps.
+                # Quadratic Newton step contraction check (rejects non-vanishing asymptotes like exp(-k*x) = 0)
+                x1 = sol_x + step_vec
+                try:
+                    f1 = _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1), ref_u)
+                    if math.isfinite(f1) and abs(f1) <= 0.05 * abs(diff_val):
+                        dir_norm = float(np.linalg.norm(step_vec))
+                        if dir_norm > 0.0:
+                            u_dir = step_vec / dir_norm
+                            h_d = max(1e-7 * dir_norm, 64.0 * eps * max(1.0, float(np.linalg.norm(x1))))
+                            df_d = (
+                                _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1 + h_d * u_dir), ref_u)
+                                - _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1 - h_d * u_dir), ref_u)
+                            ) / (2.0 * h_d)
+                            if math.isfinite(df_d) and abs(df_d) > 0.0:
+                                step2 = -f1 / df_d
+                                if abs(step2) <= 0.1 * dir_norm:
+                                    f2 = _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1 + step2 * u_dir), ref_u)
+                                    if math.isfinite(f2) and (f2 * diff_val <= 0.0 or abs(f2) <= 0.05 * abs(f1)):
+                                        return sens_sum, True
+                except Exception:
+                    pass
+
+        # Even-multiplicity tangent root check (e.g. x^2 = 0, (x - 10^9)^2 = 0) in fine IEEE-754 ULP neighborhood:
+        # rejects shifted positive-definite minima such as `(x - 10^9)^2 + 1 = 0` or `(x - 10^8)^2 + 0.001 = 0`.
         if abs(diff_val) > 0.0:
             for i in range(n_v):
                 xi = float(sol_x[i])
-                sc_i = abs(xi) if xi != 0.0 else 1.0
-                ok_tangent = True
-                for rel_h in (1e-4, 1e-6):
-                    h_t = rel_h * sc_i
-                    xp = sol_x.copy()
-                    xm = sol_x.copy()
-                    xp[i] = xi + h_t
-                    xm[i] = xi - h_t
+                if not math.isfinite(xi) or abs(xi) > 1e150:
+                    continue
+                rad_i = 1e-4 * max(abs(xi), 1e-12)
+
+                def _f_coord(xv: float, _idx: int = i) -> float:
+                    xc_arr = sol_x.copy()
+                    xc_arr[_idx] = xv
+                    return _eval_diff_in_ref(lhs_s, rhs_s, build_env(xc_arr), ref_u)
+
+                x_min_i = xi
+                best_abs = abs(diff_val)
+                try:
+                    opt_c = optimize.minimize_scalar(
+                        lambda xv: abs(_f_coord(float(xv))),
+                        bounds=(xi - rad_i, xi + rad_i),
+                        method="bounded",
+                        options={"xatol": max(eps * abs(xi), 1e-15), "maxiter": 40},
+                    )
+                    xc_v = float(opt_c.x)
+                    if math.isfinite(xc_v):
+                        yc_v = _f_coord(xc_v)
+                        if math.isfinite(yc_v):
+                            if yc_v == 0.0 or yc_v * diff_val <= 0.0:
+                                return sens_sum, True
+                            if abs(yc_v) < best_abs:
+                                x_min_i = xc_v
+                                best_abs = abs(yc_v)
+                except Exception:
+                    pass
+
+                ulp_i = eps * max(abs(x_min_i), 1e-15)
+                for k_u in (-8.0, -4.0, -2.0, -1.0, 1.0, 2.0, 4.0, 8.0):
                     try:
-                        fp = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xp), ref_u)
-                        fm = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xm), ref_u)
-                        curv = max(abs(fp - diff_val), abs(fm - diff_val))
-                        if not (curv > 0.0 and abs(diff_val) <= 1e-6 * curv):
-                            ok_tangent = False
-                            break
+                        yu = _f_coord(x_min_i + k_u * ulp_i)
+                        if math.isfinite(yu):
+                            if yu == 0.0 or yu * diff_val <= 0.0:
+                                return sens_sum, True
+                            if abs(yu) < best_abs:
+                                best_abs = abs(yu)
                     except Exception:
-                        ok_tangent = False
-                        break
-                if ok_tangent:
-                    return sens_sum, True
+                        continue
+
+                if rhs_s is not None:
+                    try:
+                        xm_arr = sol_x.copy()
+                        xm_arr[i] = x_min_i
+                        env_m = build_env(xm_arr)
+                        sc_m = max(
+                            abs(_extract_in_unit(eval_expr(lhs_s, env_m), ref_u)),
+                            abs(_extract_in_unit(eval_expr(rhs_s, env_m), ref_u)),
+                        )
+                        if best_abs <= 4.0 * eps * sc_m:
+                            return sens_sum, True
+                    except Exception:
+                        pass
+
+                h_fine = max(1024.0 * eps * abs(x_min_i), 1e-11)
+                try:
+                    yp_f = _f_coord(x_min_i + h_fine)
+                    ym_f = _f_coord(x_min_i - h_fine)
+                    if math.isfinite(yp_f) and math.isfinite(ym_f):
+                        if yp_f * diff_val <= 0.0 or ym_f * diff_val <= 0.0:
+                            return sens_sum, True
+                        curv_fine = max(abs(yp_f) - best_abs, abs(ym_f) - best_abs)
+                        if curv_fine > 0.0 and best_abs <= 1e-5 * curv_fine:
+                            return sens_sum, True
+                except Exception:
+                    continue
         return sens_sum, False
 
     for raw in _expand_chained_constraints(constraints):
@@ -318,7 +388,7 @@ def _verify_solve_constraints(
             rhs_num = _extract_in_unit(rhs_v, ref_u)
             diff_num = _extract_in_unit(diff_v, ref_u)
             scale = max(abs(lhs_num), abs(rhs_num))
-            machine_tol = 128.0 * eps * scale
+            machine_tol = 4.0 * eps * scale
             if op in ("==", "="):
                 if diff_num == 0.0 or abs(diff_num) <= machine_tol:
                     continue
@@ -1091,15 +1161,57 @@ def execute_solve_block(
             probe_dirs.append(ej)
             probe_dirs.append(-ej)
 
+        eq_specs = [(c_str, c_sc) for kind, c_str, c_sc in cons_specs if kind == "eq"]
+
+        def _project_onto_equalities(u_cand: np.ndarray) -> np.ndarray:
+            """Project a tangent probe point back onto nonlinear equality constraints via Gauss-Newton steps."""
+            if not eq_specs:
+                return u_cand
+            u_cur = u_cand.copy()
+            m_eq = len(eq_specs)
+            for _ in range(4):
+                if not np.all(np.isfinite(u_cur)):
+                    break
+                r_vec = np.empty(m_eq, dtype=float)
+                env_c = _build_env(u_cur * scale_vec)
+                for idx_e, (cs_e, sc_e) in enumerate(eq_specs):
+                    r_vec[idx_e] = _eval_constraint_residual(cs_e, eval_expr, env_c)[1] / sc_e
+                if not np.all(np.isfinite(r_vec)) or float(np.max(np.abs(r_vec))) <= 1e-13:
+                    break
+                j_eq = np.zeros((m_eq, n_opt), dtype=float)
+                for j_col in range(n_opt):
+                    hj = 1e-6 * max(1.0, abs(float(u_cur[j_col])))
+                    up = u_cur.copy()
+                    um = u_cur.copy()
+                    up[j_col] += hj
+                    um[j_col] -= hj
+                    env_p = _build_env(up * scale_vec)
+                    env_m = _build_env(um * scale_vec)
+                    for idx_e, (cs_e, sc_e) in enumerate(eq_specs):
+                        rp = _eval_constraint_residual(cs_e, eval_expr, env_p)[1] / sc_e
+                        rm = _eval_constraint_residual(cs_e, eval_expr, env_m)[1] / sc_e
+                        j_eq[idx_e, j_col] = (rp - rm) / (2.0 * hj)
+                if not np.all(np.isfinite(j_eq)):
+                    break
+                du_eq, *_ = np.linalg.lstsq(j_eq, r_vec, rcond=1e-12)
+                if not np.all(np.isfinite(du_eq)) or float(np.linalg.norm(du_eq)) <= 1e-14:
+                    break
+                u_cur = u_cur - du_eq
+            return u_cur
+
         u_step_base = max(1.0, float(np.linalg.norm(u_star)))
         f_improve_tol = max(1e-7 * max(1.0, abs(f_star)), 1e-12)
+        alphas_probe = (1e-5, 1e-4, 1e-3, 1e-2) if not res.success else (1e-4, 1e-3, 1e-2)
         for d_vec in probe_dirs:
-            for alpha in (1e-4, 1e-3, 1e-2):
-                u_pr = u_star + (alpha * u_step_base) * d_vec
-                x_pr = u_pr * scale_vec
-                if not np.all(np.isfinite(x_pr)):
+            for alpha in alphas_probe:
+                u_pr_raw = u_star + (alpha * u_step_base) * d_vec
+                if not np.all(np.isfinite(u_pr_raw * scale_vec)):
                     continue
                 try:
+                    u_pr = _project_onto_equalities(u_pr_raw) if eq_specs else u_pr_raw
+                    x_pr = u_pr * scale_vec
+                    if not np.all(np.isfinite(x_pr)):
+                        continue
                     env_pr = _build_env(x_pr)
                     if expanded_constraints:
                         pr_viols = _verify_solve_constraints(
@@ -1114,8 +1226,9 @@ def execute_solve_block(
                             continue
                     f_pr = _obj_fn(u_pr)
                     if math.isfinite(f_pr) and f_pr < f_star - f_improve_tol:
-                        # Confirm this is a genuine feasible descent ray (not numerical jitter)
-                        u_pr2 = u_star + (2.0 * alpha * u_step_base) * d_vec
+                        # Confirm this is a genuine feasible descent curve/ray (not numerical jitter)
+                        u_pr2_raw = u_star + (2.0 * alpha * u_step_base) * d_vec
+                        u_pr2 = _project_onto_equalities(u_pr2_raw) if eq_specs else u_pr2_raw
                         x_pr2 = u_pr2 * scale_vec
                         f_pr2 = _obj_fn(u_pr2) if np.all(np.isfinite(x_pr2)) else f_pr
                         if not expanded_constraints or not _verify_solve_constraints(
@@ -1143,7 +1256,7 @@ def execute_solve_block(
             # Optimizer explicitly reported failure (e.g. maxiter / unbounded / line search failed)
             if not expanded_constraints and gn > 1e-4 * max(1.0, abs(f_star)):
                 raise RuntimeError(f"Unconstrained optimization failed to converge: {res.message}")
-            if float(np.linalg.norm(u_star)) > 1e10 * max(1.0, float(np.linalg.norm(u0))):
+            if float(np.linalg.norm(u_star)) > 1e8 * max(1.0, float(np.linalg.norm(u0))):
                 raise RuntimeError(f"Optimization diverged (unbounded problem): {res.message}")
 
     out_vars: dict[str, Any] = {}

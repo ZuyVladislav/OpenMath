@@ -60,12 +60,12 @@ All numerical parity, licensing, and performance checks are reproducible and aut
 | Benchmark | Result |
 | --- | --- |
 | **Live PTC Mathcad Prime 10.0.0.0 Oracle (`2 931` Real Worksheets)** | **2 931/2 931 (100.00%)** opened (`0` open fails), **2 827** verified `result.xml` archives, **21 911/21 927 (99.93%)** strict deterministic parity **`<= 1e-6`** (**99.89%** excl. `Seed()`/`time()`, **99.96%** SI-equivalent, **0 OpenMath bugs**), **CAS 105/105 (100%)**, **Chart 15/15 (100%)** |
-| **Real-World Corpus (`3 102` Cached `.mcdx` + `.xmcd`, `67 006` Formulas)** | **0 timeouts**, **3 101/3 102 readable**, **1 940 exact-100% files** (`v0.9.6`: **45 427/47 182 = 96.28%**, **56 819/67 006 = 84.80%** all) |
+| **Real-World Corpus (`3 102` Cached `.mcdx` + `.xmcd`, `67 006` Formulas)** | **0 timeouts**, **3 101/3 102 readable**, **1 942 exact-100% files** (`v0.9.6`: **45 451/47 182 = 96.33%**, **56 832/67 006 = 84.82%** all) |
 | **PTC Mathcad Prime Reference Fixtures (15 `.mcdx`)** | **334/357** numerical `result.xml` matches (**97.7%** deterministic parity) |
 | **Cross-Domain Holdout `.mcdx` Suite (8 complex sheets)** | **8/8 (100%, 28/28 checks)** direct accuracy, XSD validity & lossless round-trip |
 | **Analytical Verification Book (`openmath verify-benchmarks`)** | **500/500** classical & standards benchmarks PASS through the live Pint engine (independent hardcoded IAPWS-IF97 Table 5/15/33/35/42 references; **max relative error `0.0252%` <= `0.05%`**) |
 | **Official Engineering Suite (40 `.omath.json`)** | **40/40** pass `openmath lint --strict` (0 errors, 0 warnings), JSON Schema validation, `.mcdx` round-trip + XSD validation, and Playwright layout audit (**0 DOM overlaps**) |
-| **Automated Test Suites** | **1 123 `pytest`** unit/integration/invariance/security/contract tests + **64 Playwright E2E** live-browser scenarios |
+| **Automated Test Suites** | **1 140 `pytest`** unit/integration/invariance/security/contract tests + **64 Playwright E2E** live-browser scenarios |
 | **Stress & Scale (`tools/stress_benchmark.py` / `IncrementalEvaluator`)** | **2,000 Pint formulas / 67 A4 pages**: **`< 15 ms` incremental** with exact positional scoping & isolated cache cloning; **50 concurrent `/api/evaluate`** `p50=115 ms` / `p95=221 ms` (**0 errors**); PDF `0.30 s`, OMML DOCX `0.08 s` |
 | **License Compliance** | **Apache-2.0**; permissive source & direct/transitive Python/npm dependencies (`MIT`/`BSD`/`Apache-2.0`/`ISC`/`PSF`), with prebuilt NumPy/SciPy OpenBLAS wheels bundling `libgfortran`/`libgcc` (**GCC Runtime Library Exception 3.1**) and `libquadmath` (**LGPL-2.1-or-later**; see `THIRD_PARTY_NOTICES.md`, enforced by `tests/test_licenses_and_hygiene.py`) |
 

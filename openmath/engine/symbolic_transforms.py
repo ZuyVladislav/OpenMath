@@ -315,21 +315,30 @@ def _fourier_single_term(term: sp.Expr, t_sym: sp.Symbol, w_sym: sp.Symbol) -> s
                 if is_valid_decay:
                     return coeff * (2 * alpha) / (alpha**2 + w_sym**2)
 
-    # Lorentzian / even quadratic rational: 1 / (c2 * t^2 + c0) -> (pi / (c2 * a)) * exp(-a * Abs(w))
+    # Lorentzian / general positive-definite quadratic rational: (p1*t + p0) / (c2*t^2 + c1*t + c0)
     num_r, den_r = sp.fraction(sp.together(dep))
-    if not num_r.has(t_sym) and den_r.is_polynomial(t_sym):
+    if num_r.is_polynomial(t_sym) and den_r.is_polynomial(t_sym):
+        p_num = sp.Poly(num_r, t_sym)
         p_den = sp.Poly(den_r, t_sym)
-        if p_den.degree() == 2:
+        if p_den.degree() == 2 and p_num.degree() <= 1:
             c2, c1, c0 = p_den.all_coeffs()
-            if c1 == 0 and c2 != 0:
-                ratio = sp.simplify(c0 / c2)
-                is_pos_ratio = (
-                    ratio.is_positive is True
-                    or (ratio.is_number and complex(ratio.evalf()).real > 0 and abs(complex(ratio.evalf()).imag) < 1e-12)
+            if c2 != 0:
+                t0_shift = sp.simplify(-c1 / (2 * c2))
+                a_sq = sp.simplify(c0 / c2 - (c1**2) / (4 * c2**2))
+                is_pos_asq = (
+                    a_sq.is_positive is True
+                    or (a_sq.is_number and complex(a_sq.evalf()).real > 0 and abs(complex(a_sq.evalf()).imag) < 1e-12)
                 )
-                if is_pos_ratio:
-                    a_root = sp.simplify(sp.sqrt(ratio))
-                    return coeff * num_r * (sp.pi / (c2 * a_root)) * sp.exp(-a_root * sp.Abs(w_sym))
+                if is_pos_asq:
+                    a_root = sp.simplify(sp.sqrt(a_sq))
+                    if p_num.degree() == 1:
+                        p1_c, p0_c = p_num.all_coeffs()
+                    else:
+                        p1_c, p0_c = sp.Integer(0), num_r
+                    const_part = sp.simplify(p1_c * t0_shift + p0_c)
+                    bracket_ft = const_part * (sp.pi / a_root) - sp.I * sp.pi * p1_c * sp.sign(w_sym)
+                    phase_ft = sp.exp(-sp.I * w_sym * t0_shift) if t0_shift != 0 else sp.Integer(1)
+                    return sp.simplify(coeff * (phase_ft / c2) * sp.exp(-a_root * sp.Abs(w_sym)) * bracket_ft)
 
     # Causal exponential: exp(-a*t) * Heaviside(t) -> 1 / (a + I*w)
     if dep.has(sp.Heaviside(t_sym)):
@@ -415,17 +424,24 @@ def fourier_transform(
                 res = res.args[0][0]
             res = sp.simplify(res)
 
-        # Enforce parity consistency for even functions `f(-t) == f(t)`: SymPy's `fourier_transform`
-        # occasionally returns the `w > 0` branch (e.g. `pi*exp(-w)`) missing `Abs(w)`.
+        # Enforce parity consistency for even (`f(-t) == f(t)`) and odd (`f(-t) == -f(t)`) functions:
+        # SymPy's `fourier_transform` occasionally returns the `w > 0` branch missing `Abs(w)` / `sign(w)`.
         try:
-            is_even_t = sp.simplify(work.subs(t_sym, -t_sym) - work) == 0
-            if is_even_t and res.has(w_sym):
-                parity_diff = sp.simplify(res.subs(w_sym, -w_sym) - res)
-                if parity_diff != 0:
-                    w_pos = sp.Symbol("_om_wpos", positive=True)
-                    res_even = sp.simplify(res.subs(w_sym, w_pos)).subs(w_pos, sp.Abs(w_sym))
-                    if sp.simplify(res_even.subs(w_sym, -w_sym) - res_even) == 0:
-                        res = res_even
+            if res.has(w_sym):
+                is_even_t = sp.simplify(work.subs(t_sym, -t_sym) - work) == 0
+                if is_even_t:
+                    if sp.simplify(res.subs(w_sym, -w_sym) - res) != 0:
+                        w_pos = sp.Symbol("_om_wpos", positive=True)
+                        res_even = sp.simplify(res.subs(w_sym, w_pos)).subs(w_pos, sp.Abs(w_sym))
+                        if sp.simplify(res_even.subs(w_sym, -w_sym) - res_even) == 0:
+                            res = res_even
+                else:
+                    is_odd_t = sp.simplify(work.subs(t_sym, -t_sym) + work) == 0
+                    if is_odd_t and sp.simplify(res.subs(w_sym, -w_sym) + res) != 0:
+                        w_pos = sp.Symbol("_om_wpos", positive=True)
+                        res_odd = sp.sign(w_sym) * sp.simplify(res.subs(w_sym, w_pos)).subs(w_pos, sp.Abs(w_sym))
+                        if sp.simplify(res_odd.subs(w_sym, -w_sym) + res_odd) == 0:
+                            res = res_odd
         except Exception:
             pass
 

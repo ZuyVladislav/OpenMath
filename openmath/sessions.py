@@ -65,6 +65,14 @@ def _estimate_ws_bytes(ws: Worksheet) -> int:
         return max(1024, len(ws.regions) * 1024)
 
 
+def _is_global_scope_region(r: Region) -> bool:
+    """Return True if mutating or moving `r` can affect regions positioned ABOVE `r`."""
+    if r.operator == "global_define":
+        return True
+    expr = (r.expression or "").strip()
+    return bool(re.match(r"^ORIGIN\s*:=", expr))
+
+
 def _invalidate_stale_results(ws: Worksheet, from_region_id: str | None = None) -> None:
     """Clear stale cached results when a worksheet is mutated with `evaluate=False`."""
     ordered = ws.sorted_regions()
@@ -349,6 +357,19 @@ class SessionManager:
                     # Compare regions in Mathcad evaluation order AND reject tampered client-supplied results
                     old_sorted = entry.worksheet.sorted_regions()
                     new_sorted = ws_next.sorted_regions()
+                    global_changed = False
+                    old_globals = {
+                        r.id: r.model_dump(exclude={"result"})
+                        for r in old_sorted
+                        if _is_global_scope_region(r)
+                    }
+                    new_globals = {
+                        r.id: r.model_dump(exclude={"result"})
+                        for r in new_sorted
+                        if _is_global_scope_region(r)
+                    }
+                    if old_globals != new_globals:
+                        global_changed = True
                     first_diff_id: str | None = None
                     min_len = min(len(old_sorted), len(new_sorted))
                     for idx_r in range(min_len):
@@ -372,7 +393,9 @@ class SessionManager:
                         ):
                             first_diff_id = cur_r.id
                             break
-                    if first_diff_id is not None:
+                    if global_changed:
+                        _invalidate_stale_results(ws_next, from_region_id=None)
+                    elif first_diff_id is not None:
                         _invalidate_stale_results(ws_next, from_region_id=first_diff_id)
                     elif len(new_sorted) > len(old_sorted):
                         _invalidate_stale_results(ws_next, from_region_id=new_sorted[len(old_sorted)].id)
@@ -403,6 +426,8 @@ class SessionManager:
         with entry.lock:
             self._check_expected_version(entry, expected_version)
             self._push_undo(entry)
+            old_sorted_ids = [r.id for r in entry.worksheet.sorted_regions()]
+            old_reg_obj = next((r for r in entry.worksheet.regions if r.id == region.id), None)
             ws_next = copy.deepcopy(entry.worksheet)
             replaced = False
             for idx, existing in enumerate(ws_next.regions):
@@ -416,7 +441,15 @@ class SessionManager:
                 ws_next = evaluate_worksheet(ws_next)
                 entry.stale = False
             else:
-                _invalidate_stale_results(ws_next, from_region_id=region.id)
+                if _is_global_scope_region(region) or (old_reg_obj is not None and _is_global_scope_region(old_reg_obj)):
+                    _invalidate_stale_results(ws_next, from_region_id=None)
+                else:
+                    new_sorted = ws_next.sorted_regions()
+                    new_pos = next((i for i, r in enumerate(new_sorted) if r.id == region.id), 0)
+                    old_pos = old_sorted_ids.index(region.id) if region.id in old_sorted_ids else new_pos
+                    start_idx = min(old_pos, new_pos)
+                    from_id = new_sorted[start_idx].id if (new_sorted and start_idx < len(new_sorted)) else None
+                    _invalidate_stale_results(ws_next, from_region_id=from_id)
                 entry.stale = True
             entry.worksheet = ws_next
             entry.version += 1
