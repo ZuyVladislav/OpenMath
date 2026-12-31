@@ -162,7 +162,11 @@ def unlock_worksheet_area(
     area_id: str,
     password: str,
 ) -> Worksheet:
-    """Verify password and decrypt a protected `area`, restoring all enclosed child regions."""
+    """Verify password and transactionally decrypt a protected `area`, restoring all enclosed child regions.
+
+    Never drops child regions on ID collisions and only clears ciphertext metadata after
+    all decrypted children are verified and committed to the cloned worksheet.
+    """
     ws = copy.deepcopy(worksheet)
     area = next((r for r in ws.regions if r.id == area_id and r.kind == "area"), None)
     if area is None:
@@ -182,12 +186,31 @@ def unlock_worksheet_area(
         password=password,
         area_id=area.id,
     )
-    existing_ids = {r.id for r in ws.regions}
-    for ch in children:
-        if ch.id not in existing_ids:
-            ws.regions.append(ch)
-            existing_ids.add(ch.id)
+    expected_count = int(area.area_protected_count or 0)
+    if expected_count > 0 and len(children) != expected_count:
+        raise AreaDecryptionError(
+            f"Protected area integrity mismatch: expected {expected_count} regions, decrypted {len(children)}."
+        )
 
+    existing_ids = {r.id for r in ws.regions}
+    restored: list[Region] = []
+    for ch in children:
+        ch_copy = copy.deepcopy(ch)
+        if ch_copy.id in existing_ids:
+            base_id = ch_copy.id
+            suffix = 1
+            cand = f"{base_id}_restored"
+            while cand in existing_ids:
+                suffix += 1
+                cand = f"{base_id}_restored_{suffix}"
+            ch_copy.id = cand
+        existing_ids.add(ch_copy.id)
+        restored.append(ch_copy)
+
+    if len(restored) != len(children):
+        raise AreaDecryptionError("Transactional area unlock failed to stage all child regions.")
+
+    ws.regions.extend(restored)
     area.area_locked = False
     area.area_collapsed = False
     area.area_encrypted_payload = ""

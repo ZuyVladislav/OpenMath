@@ -106,6 +106,114 @@ def _strip_constraint_label(constraint: str) -> str:
     return s
 
 
+def _extract_real_finite(val: Any) -> float:
+    """Strictly convert an evaluated value to a finite real base-unit float (rejects complex/NaN/Inf)."""
+    if isinstance(val, pint.Quantity):
+        val = val.to_base_units().magnitude
+    if isinstance(val, np.ndarray) and val.size == 1:
+        val = val.item()
+    if isinstance(val, (complex, np.complexfloating)):
+        re_v = float(val.real)
+        im_v = float(val.imag)
+        if abs(im_v) > 1e-7 * max(1.0, abs(re_v)):
+            raise ValueError(f"Complex-valued constraint result ({re_v:g}{im_v:+g}i) in real Solve Block.")
+        val = re_v
+    fv = float(val)
+    if not math.isfinite(fv):
+        raise ValueError(f"Non-finite constraint result ({fv}) in Solve Block.")
+    return fv
+
+
+def _split_top_level_comparison(expr: str) -> tuple[str, str, str] | None:
+    """Split `expr` on the first top-level relational/equality operator outside parens/brackets/quotes."""
+    depth = 0
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch in ('"', "'"):
+            q = ch
+            i += 1
+            while i < n:
+                if expr[i] == "\\":
+                    i += 2
+                    continue
+                if expr[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch in ("(", "[", "{"):
+            depth += 1
+        elif ch in (")", "]", "}"):
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if expr.startswith((":=", "!="), i):
+                i += 2
+                continue
+            for op2 in ("<=", ">=", "=="):
+                if expr.startswith(op2, i):
+                    return expr[:i].strip(), op2, expr[i + 2 :].strip()
+            if ch in ("<", ">", "="):
+                return expr[:i].strip(), ch, expr[i + 1 :].strip()
+        i += 1
+    return None
+
+
+def _verify_solve_constraints(
+    constraints: list[str],
+    eval_expr: Callable[[str, dict[str, Any]], Any],
+    sol_env: dict[str, Any],
+    *,
+    eq_rel_tol: float = 1e-4,
+    eq_abs_tol: float = 1e-7,
+    ineq_rel_tol: float = 1e-4,
+    ineq_abs_tol: float = 1e-6,
+) -> list[str]:
+    """Independently verify EVERY original equality and inequality constraint at `sol_env`.
+
+    Uses actual unclipped magnitude scaling `max(|lhs|, |rhs|)` so small-scale infeasible
+    equations (e.g. `x^2 + 0.001 = 0`) and contradictory inequalities (`x >= 2; x <= 1`)
+    are strictly rejected.
+    """
+    violations: list[str] = []
+    for raw in constraints:
+        s = _strip_constraint_label(raw)
+        if not s:
+            continue
+        try:
+            sp = _split_top_level_comparison(s)
+            if sp is None:
+                v = eval_expr(s, sol_env)
+                diff_num = _extract_real_finite(v)
+                if abs(diff_num) > eq_abs_tol:
+                    violations.append(f"'{s}' residual={diff_num:.3g}")
+                continue
+            lhs_s, op, rhs_s = sp
+            lhs_v = eval_expr(lhs_s, sol_env)
+            rhs_v = eval_expr(rhs_s, sol_env)
+            lhs_num = _extract_real_finite(lhs_v)
+            rhs_num = _extract_real_finite(rhs_v)
+            diff_v = _safe_diff(lhs_v, rhs_v)
+            diff_num = _extract_real_finite(diff_v)
+            scale = max(abs(lhs_num), abs(rhs_num))
+            if op in ("==", "="):
+                tol = eq_abs_tol + eq_rel_tol * scale
+                if abs(diff_num) > tol:
+                    violations.append(f"'{s}' violated (|diff|={abs(diff_num):.3g} > tol={tol:.3g})")
+            elif op in ("<=", "<"):
+                tol = ineq_abs_tol + ineq_rel_tol * scale
+                if diff_num > tol:
+                    violations.append(f"'{s}' violated (lhs - rhs = {diff_num:.3g} > tol={tol:.3g})")
+            elif op in (">=", ">"):
+                tol = ineq_abs_tol + ineq_rel_tol * scale
+                if -diff_num > tol:
+                    violations.append(f"'{s}' violated (rhs - lhs = {-diff_num:.3g} > tol={tol:.3g})")
+        except Exception as exc:
+            violations.append(f"'{s}' evaluation failed ({exc})")
+    return violations
+
+
 def _eval_constraint_residual(
     constraint: str,
     eval_expr: Callable[[str, dict[str, Any]], Any],
@@ -114,27 +222,19 @@ def _eval_constraint_residual(
 ) -> tuple[str, float]:
     """Evaluate a constraint 'lhs = rhs', 'lhs <= rhs', 'lhs >= rhs', 'lhs < rhs', or 'lhs > rhs'."""
     s = _strip_constraint_label(constraint)
-    for op in ("<=", ">=", "==", "<", ">"):
-        if op in s:
-            lhs_s, rhs_s = s.split(op, 1)
-            lhs_v = eval_expr(lhs_s.strip(), env)
-            rhs_v = eval_expr(rhs_s.strip(), env)
-            diff = _safe_diff(lhs_v, rhs_v)
-            scale = fixed_scale if (fixed_scale is not None and fixed_scale > 0) else max(1.0, abs(_strip_quantity(rhs_v)))
-            val = _strip_quantity(diff) / scale
-            if op in ("<=", "<"):
-                return ("ineq", -val)  # scipy SLSQP expects >= 0
-            if op in (">=", ">"):
-                return ("ineq", val)
-            return ("eq", val)
-
-    if "=" in s and ":=" not in s:
-        lhs_s, rhs_s = s.split("=", 1)
-        lhs_v = eval_expr(lhs_s.strip(), env)
-        rhs_v = eval_expr(rhs_s.strip(), env)
+    sp = _split_top_level_comparison(s)
+    if sp is not None:
+        lhs_s, op, rhs_s = sp
+        lhs_v = eval_expr(lhs_s, env)
+        rhs_v = eval_expr(rhs_s, env)
         diff = _safe_diff(lhs_v, rhs_v)
         scale = fixed_scale if (fixed_scale is not None and fixed_scale > 0) else max(1.0, abs(_strip_quantity(rhs_v)))
-        return ("eq", _strip_quantity(diff) / scale)
+        val = _strip_quantity(diff) / scale
+        if op in ("<=", "<"):
+            return ("ineq", -val)  # scipy SLSQP expects >= 0
+        if op in (">=", ">"):
+            return ("ineq", val)
+        return ("eq", val)
 
     v = eval_expr(s, env)
     return ("eq", _strip_quantity(v))
@@ -299,15 +399,13 @@ def execute_solve_block(
             best_x = x0_arr
             best_norm = float("inf")
             sol_msg = "time budget exceeded"
-            tol_accept = 1e-2
             try:
                 r0_vec = _res_vec(x0_arr)
                 init_norm = float(np.linalg.norm(r0_vec)) if np.all(np.isfinite(r0_vec)) else 1.0
-                tol_ok = max(1e-3, 1e-5 * init_norm)
-                tol_accept = max(1e-2, 1e-4 * init_norm)
+                tol_ok = min(1e-6, max(1e-9, 1e-7 * init_norm))
 
                 if len(expanded_constraints) == len(targets):
-                    sol = optimize.root(_res_vec, x0_arr, method="hybr", tol=1e-7, options={"maxfev": 150})
+                    sol = optimize.root(_res_vec, x0_arr, method="hybr", tol=1e-9, options={"maxfev": 200})
                     sol_msg = str(sol.message)
                     best_x = sol.x if np.all(np.isfinite(sol.x)) else x0_arr
                     best_norm = float(np.linalg.norm(_res_vec(best_x)))
@@ -331,11 +429,11 @@ def execute_solve_block(
                     sol_ls = optimize.least_squares(
                         _res_vec,
                         best_x,
-                        xtol=1e-7,
-                        ftol=1e-7,
+                        xtol=1e-9,
+                        ftol=1e-9,
                         x_scale="jac",
-                        diff_step=1e-3,
-                        max_nfev=160,
+                        diff_step=1e-4,
+                        max_nfev=200,
                     )
                     if np.all(np.isfinite(sol_ls.x)):
                         n_ls = float(np.linalg.norm(_res_vec(sol_ls.x)))
@@ -354,7 +452,7 @@ def execute_solve_block(
                         _df_obj,
                         best_x / scale_vec,
                         method="Powell",
-                        options={"maxiter": 80, "maxfev": 600, "xtol": 1e-4, "ftol": 1e-8},
+                        options={"maxiter": 100, "maxfev": 800, "xtol": 1e-6, "ftol": 1e-10},
                     )
                     cand_x = res_pw.x * scale_vec
                     if np.all(np.isfinite(cand_x)):
@@ -365,11 +463,11 @@ def execute_solve_block(
                         sol_ls2 = optimize.least_squares(
                             _res_vec,
                             best_x,
-                            xtol=1e-6,
-                            ftol=1e-6,
+                            xtol=1e-8,
+                            ftol=1e-8,
                             x_scale="jac",
                             diff_step=0.05,
-                            max_nfev=120,
+                            max_nfev=160,
                         )
                         if np.all(np.isfinite(sol_ls2.x)):
                             n_ls2 = float(np.linalg.norm(_res_vec(sol_ls2.x)))
@@ -377,13 +475,21 @@ def execute_solve_block(
                                 best_x, best_norm = sol_ls2.x, n_ls2
             except _SolveBudgetExceeded:
                 pass
-            if best_norm > tol_accept:
-                raise RuntimeError(f"Solve block did not converge (residual={best_norm:.3g}): {sol_msg}")
+            if not np.all(np.isfinite(best_x)):
+                raise RuntimeError(f"Solve block failed to find a finite solution: {sol_msg}")
+            violations = _verify_solve_constraints(expanded_constraints, eval_expr, _build_env(best_x))
+            if violations:
+                raise RuntimeError(
+                    f"Solve block did not find a valid solution (residual={best_norm:.3g}): {'; '.join(violations)}"
+                )
             sol_x = best_x
         else:
-            # Constrained feasibility / least squares via SLSQP
-            def _feasibility_obj(vec: np.ndarray) -> float:
-                le = _build_env(vec)
+            # Constrained feasibility / underdetermined solve via SLSQP + fallback + mandatory strict verification
+            scale_vec = np.where(np.abs(x0_arr) > 1e-12, np.abs(x0_arr), 1.0)
+            u0 = x0_arr / scale_vec
+
+            def _feasibility_obj(u_vec: np.ndarray) -> float:
+                le = _build_env(u_vec * scale_vec)
                 pen = 0.0
                 for c in expanded_constraints:
                     kind, r = _eval_constraint_residual(c, eval_expr, le)
@@ -399,11 +505,54 @@ def execute_solve_block(
                 scipy_cons.append(
                     {
                         "type": kind,
-                        "fun": (lambda vec, cs=c_str: _eval_constraint_residual(cs, eval_expr, _build_env(vec))[1]),
+                        "fun": (
+                            lambda u_vec, cs=c_str: _eval_constraint_residual(
+                                cs, eval_expr, _build_env(u_vec * scale_vec)
+                            )[1]
+                        ),
                     }
                 )
-            res = optimize.minimize(_feasibility_obj, x0_arr, method="SLSQP", constraints=scipy_cons, tol=1e-9)
-            sol_x = res.x
+            res = optimize.minimize(
+                _feasibility_obj, u0, method="SLSQP", constraints=scipy_cons, tol=1e-10, options={"maxiter": 600}
+            )
+            cand_x = res.x * scale_vec if np.all(np.isfinite(res.x)) else x0_arr
+            violations = _verify_solve_constraints(expanded_constraints, eval_expr, _build_env(cand_x))
+            if violations:
+                try:
+                    res_tc = optimize.minimize(
+                        _feasibility_obj,
+                        u0,
+                        method="trust-constr",
+                        constraints=scipy_cons,
+                        options={"maxiter": 600},
+                    )
+                    if np.all(np.isfinite(res_tc.x)):
+                        tc_x = res_tc.x * scale_vec
+                        tc_viol = _verify_solve_constraints(expanded_constraints, eval_expr, _build_env(tc_x))
+                        if not tc_viol:
+                            cand_x, violations = tc_x, []
+                except Exception:
+                    pass
+            if violations:
+                try:
+                    res_pw = optimize.minimize(
+                        _feasibility_obj,
+                        u0,
+                        method="Powell",
+                        options={"maxiter": 400, "xtol": 1e-8, "ftol": 1e-12},
+                    )
+                    if np.all(np.isfinite(res_pw.x)):
+                        pw_x = res_pw.x * scale_vec
+                        pw_viol = _verify_solve_constraints(expanded_constraints, eval_expr, _build_env(pw_x))
+                        if not pw_viol:
+                            cand_x, violations = pw_x, []
+                except Exception:
+                    pass
+            if not np.all(np.isfinite(cand_x)) or violations:
+                raise RuntimeError(
+                    f"Solve block constraints are infeasible: {'; '.join(violations) if violations else res.message}"
+                )
+            sol_x = cand_x
     elif mode == "minerr":
         # Mathcad Minerr: nonlinear least-squares minimization of constraint residuals (eq + violated ineq)
         # preserving Pint physical units and variable scaling.
@@ -561,6 +710,15 @@ def execute_solve_block(
         if not np.all(np.isfinite(res.x)):
             raise RuntimeError(f"Optimization failed: {res.message}")
         sol_x = res.x * scale_vec
+        sol_env_opt = _build_env(sol_x)
+        # Verify objective is finite real and EVERY original constraint is strictly satisfied
+        _extract_real_finite(eval_expr(objective, sol_env_opt))
+        if expanded_constraints:
+            opt_violations = _verify_solve_constraints(expanded_constraints, eval_expr, sol_env_opt)
+            if opt_violations:
+                raise RuntimeError(
+                    f"Optimization problem has no feasible solution: {'; '.join(opt_violations)}"
+                )
 
     out_vars: dict[str, Any] = {}
     summary: dict[str, dict[str, Any]] = {}
@@ -589,6 +747,138 @@ def execute_solve_block(
     return out_vars, summary
 
 
+def _parse_odesolve_targets(
+    targets: list[str],
+    alias: str,
+) -> tuple[list[str], list[str], str, str]:
+    """Parse Odesolve target specification into `(out_names, ode_fn_syms, t_var, t_end_expr)`.
+
+    Supports scalar ODEs and coupled ODE systems:
+    - `h := odesolve(h(t), t_end[, nsteps])`
+    - `h := Odesolve(t, t_end[, nsteps])`
+    - `odesolve(h, t, t_end)`
+    - `odesolve(matrix([[x(t)], [y(t)]]), t_end)` / `odesolve([x(t), y(t)], t_end)`
+    - `odesolve(x(t), y(t), t_end)`
+    - `odesolve(matrix([[x], [y]]), t, t_end)` / `odesolve([x, y], t, t_end)`
+    """
+    if not targets:
+        raise ValueError("Odesolve block requires target function(s) and upper integration bound.")
+
+    ident_re = re.compile(r"^[^\W\d_]\w*$")
+    ft_re = re.compile(r"^([^\W\d_]\w*)\s*\(\s*([^\W\d_]\w*)\s*\)$")
+
+    def _extract_list_items(raw: str) -> list[str] | None:
+        s = raw.strip()
+        if s.startswith("matrix(") and s.endswith(")"):
+            inner = s[len("matrix(") : -1].strip()
+        elif s.startswith("[") and s.endswith("]"):
+            inner = s
+        else:
+            return None
+        # Extract `f(t)` or bare identifiers from nested brackets
+        items = re.findall(r"[^\W\d_]\w*\s*\(\s*[^\W\d_]\w*\s*\)|[^\W\d_]\w*", inner)
+        return items if items else None
+
+    alias_clean = (alias or "").strip()
+    alias_list = _extract_list_items(alias_clean) if alias_clean else None
+
+    t_var = "t"
+    ode_fn_syms: list[str] = []
+    t_end_expr = ""
+
+    first_list = _extract_list_items(targets[0])
+    if first_list is not None:
+        all_ft = all(ft_re.match(it.strip()) for it in first_list)
+        if all_ft:
+            t_vars_seen: set[str] = set()
+            for it in first_list:
+                m = ft_re.match(it.strip())
+                assert m is not None
+                ode_fn_syms.append(m.group(1))
+                t_vars_seen.add(m.group(2))
+            if len(t_vars_seen) > 1:
+                raise ValueError(f"All Odesolve functions must share the same independent variable, got {sorted(t_vars_seen)}.")
+            t_var = next(iter(t_vars_seen))
+            if len(targets) < 2:
+                raise ValueError("Odesolve block requires upper integration bound `t_end`.")
+            t_end_expr = targets[1].strip()
+        else:
+            ode_fn_syms = [it.strip() for it in first_list if ident_re.match(it.strip())]
+            if not ode_fn_syms:
+                raise ValueError(f"Invalid Odesolve function vector: {targets[0]}")
+            if len(targets) >= 3 and ident_re.match(targets[1].strip()):
+                t_var = targets[1].strip()
+                t_end_expr = targets[2].strip()
+            elif len(targets) >= 2:
+                t_end_expr = targets[1].strip()
+            else:
+                raise ValueError("Odesolve block requires independent variable and upper bound.")
+    else:
+        # Check if multiple leading targets are `f_i(t)` (e.g. `odesolve(x(t), y(t), t_end)`)
+        ft_leading: list[tuple[str, str]] = []
+        for tok in targets:
+            m = ft_re.match(tok.strip())
+            if m:
+                ft_leading.append((m.group(1), m.group(2)))
+            else:
+                break
+        if ft_leading:
+            t_vars_seen = {tv for _, tv in ft_leading}
+            if len(t_vars_seen) > 1:
+                raise ValueError(f"All Odesolve functions must share the same independent variable, got {sorted(t_vars_seen)}.")
+            ode_fn_syms = [fn for fn, _ in ft_leading]
+            t_var = next(iter(t_vars_seen))
+            rem = targets[len(ft_leading) :]
+            if not rem:
+                raise ValueError("Odesolve block requires upper integration bound `t_end`.")
+            t_end_expr = rem[0].strip()
+        elif len(targets) >= 3 and ident_re.match(targets[0].strip()) and ident_re.match(targets[1].strip()):
+            # Either `odesolve(y, t, t_end)` or `odesolve(x, y, t, t_end)`
+            # Detect whether targets[-2] is t_var and targets[-1] is t_end (or targets[-2] is t_end and targets[-1] is nsteps)
+            if len(targets) == 3:
+                ode_fn_syms = [targets[0].strip()]
+                t_var = targets[1].strip()
+                t_end_expr = targets[2].strip()
+            else:
+                # Try `odesolve(f1, f2, ..., t_var, t_end)` when leading tokens are bare identifiers
+                # vs `odesolve(f, t_var, t_end, nsteps)` when targets[2] is numeric/expr and alias has 1 name
+                if alias_list and len(alias_list) >= 2:
+                    n_f = len(alias_list)
+                    ode_fn_syms = [t.strip() for t in targets[:n_f]]
+                    t_var = targets[n_f].strip()
+                    t_end_expr = targets[n_f + 1].strip()
+                elif all(ident_re.match(t.strip()) for t in targets[:-1]):
+                    ode_fn_syms = [t.strip() for t in targets[:-2]]
+                    t_var = targets[-2].strip()
+                    t_end_expr = targets[-1].strip()
+                else:
+                    ode_fn_syms = [targets[0].strip()]
+                    t_var = targets[1].strip()
+                    t_end_expr = targets[2].strip()
+        elif len(targets) >= 2:
+            if alias_list:
+                ode_fn_syms = [it.strip() for it in alias_list]
+            else:
+                ode_fn_syms = [alias_clean or "y"]
+            t_var = targets[0].strip()
+            t_end_expr = targets[1].strip()
+        else:
+            ode_fn_syms = [alias_clean or "y"]
+            t_end_expr = targets[0].strip()
+
+    if len(set(ode_fn_syms)) != len(ode_fn_syms):
+        raise ValueError(f"Duplicate target function names in Odesolve: {ode_fn_syms}")
+
+    if alias_list and len(alias_list) == len(ode_fn_syms):
+        out_names = [it.strip() for it in alias_list]
+    elif len(ode_fn_syms) == 1 and alias_clean and ident_re.match(alias_clean):
+        out_names = [alias_clean]
+    else:
+        out_names = list(ode_fn_syms)
+
+    return out_names, ode_fn_syms, t_var, t_end_expr
+
+
 def _execute_odesolve_block(
     region: Region,
     targets: list[str],
@@ -597,177 +887,357 @@ def _execute_odesolve_block(
     local_base: dict[str, Any],
     ureg: pint.UnitRegistry,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """Solve 1st or 2nd order scalar ODE inside a Mathcad Solve Block (`odesolve(...)`)."""
+    """Solve a scalar ODE or coupled system of ODEs inside a Mathcad Solve Block (`odesolve(...)`).
+
+    Enforces strict structural checks:
+    - Exact match between number of differential equations and unknown functions (no silent ignoring).
+    - Mandatory complete set of initial conditions for every function up to `(order - 1)` (no silent `0`).
+    - Rejection of conflicting initial conditions and degenerate/unsolvable highest derivatives.
+    - Strict domain checking on the returned callable(s) (no silent `np.clip` outside `[t0, t_end]`).
+    """
     import re as _re
 
-    # Parse solver call arguments:
-    # - Mathcad Prime: `h := odesolve(h(t), t_end[, nsteps])` -> targets=['h(t)', 't_end']
-    # - Mathcad 15: `h := Odesolve(t, t_end[, nsteps])` -> targets=['t', 't_end'], alias='h'
-    # - Explicit 3-arg: `odesolve(h, t, t_end)` -> targets=['h', 't', 't_end']
-    fn_name = (region.alias or "").strip()
-    t_var = "t"
-    t_end_expr = ""
-    if targets:
-        m_ft = _re.match(r"^([^\W\d_]\w*)\s*\(\s*([^\W\d_]\w*)\s*\)$", targets[0].strip())
-        if m_ft:
-            fn_name = fn_name or m_ft.group(1)
-            ode_fn_sym = m_ft.group(1)
-            t_var = m_ft.group(2)
-            t_end_expr = targets[1].strip() if len(targets) >= 2 else "1"
-        elif len(targets) >= 3 and _re.match(r"^[^\W\d_]\w*$", targets[0].strip()) and _re.match(r"^[^\W\d_]\w*$", targets[1].strip()):
-            ode_fn_sym = targets[0].strip()
-            fn_name = fn_name or ode_fn_sym
-            t_var = targets[1].strip()
-            t_end_expr = targets[2].strip()
-        elif len(targets) >= 2:
-            ode_fn_sym = fn_name or "y"
-            t_var = targets[0].strip()
-            t_end_expr = targets[1].strip()
-        else:
-            ode_fn_sym = fn_name or "y"
-            t_end_expr = targets[0].strip()
-    else:
-        raise ValueError("Odesolve block requires target function and upper integration bound.")
-
-    if not fn_name:
-        fn_name = ode_fn_sym
+    out_names, ode_fn_syms, t_var, t_end_expr = _parse_odesolve_targets(targets, region.alias or "")
+    n_funcs = len(ode_fn_syms)
 
     t_end_raw = eval_expr(t_end_expr, local_base)
     t_unit = t_end_raw.units if isinstance(t_end_raw, pint.Quantity) else None
-    t_end_val = float(t_end_raw.magnitude) if isinstance(t_end_raw, pint.Quantity) else float(t_end_raw)
+    t_end_val = _extract_real_finite(t_end_raw.magnitude if isinstance(t_end_raw, pint.Quantity) else t_end_raw)
 
-    # Classify constraints into initial conditions (IC0, IC1) and ODE equation(s)
-    ic0_t0: float | None = None
-    ic0_val: Any = None
-    ic1_t0: float | None = None
-    ic1_val: Any = None
-    ode_eqs: list[tuple[str, str]] = []
-
-    fn_esc = _re.escape(ode_fn_sym)
-    tv_esc = _re.escape(t_var)
-    ic0_pat = _re.compile(rf"^{fn_esc}\s*\(([^)]+)\)$")
-    ic1_fderiv_pat = _re.compile(rf"^\(?\s*fderiv\s*\(\s*{fn_esc}\s*,\s*1\s*\)\s*\)?\s*\(([^)]+)\)$")
-    ic1_diff_pat = _re.compile(rf"^diff\s*\(\s*{fn_esc}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*([^,)]+?)(?:\s*,\s*1)?\s*\)$")
-
-    def _split_eq(cs: str) -> tuple[str, str] | None:
-        s = cs.replace("==", "=")
-        depth = 0
-        for idx_c, ch in enumerate(s):
-            if ch in "([":
-                depth += 1
-            elif ch in ")]":
-                depth = max(0, depth - 1)
-            elif ch == "=" and depth == 0:
-                if idx_c > 0 and s[idx_c - 1] in "<>!":
-                    continue
-                return s[:idx_c].strip(), s[idx_c + 1 :].strip()
-        return None
-
-    for c_str in constraints:
-        sp = _split_eq(c_str)
-        if not sp:
-            continue
-        lhs_s, rhs_s = sp
-        m0 = ic0_pat.match(lhs_s)
-        m1f = ic1_fderiv_pat.match(lhs_s)
-        m1d = ic1_diff_pat.match(lhs_s)
-        if m0 and not _re.search(rf"\b{tv_esc}\b", m0.group(1)):
-            t0_q = eval_expr(m0.group(1).strip(), local_base)
-            ic0_t0 = float(t0_q.to(t_unit).magnitude) if (t_unit is not None and isinstance(t0_q, pint.Quantity)) else float(t0_q.magnitude if isinstance(t0_q, pint.Quantity) else t0_q)
-            ic0_val = eval_expr(rhs_s, local_base)
-            continue
-        if m1f and not _re.search(rf"\b{tv_esc}\b", m1f.group(1)):
-            t0_q = eval_expr(m1f.group(1).strip(), local_base)
-            ic1_t0 = float(t0_q.to(t_unit).magnitude) if (t_unit is not None and isinstance(t0_q, pint.Quantity)) else float(t0_q.magnitude if isinstance(t0_q, pint.Quantity) else t0_q)
-            ic1_val = eval_expr(rhs_s, local_base)
-            continue
-        if m1d and not _re.search(rf"\b{tv_esc}\b", m1d.group(1)):
-            t0_q = eval_expr(m1d.group(1).strip(), local_base)
-            ic1_t0 = float(t0_q.to(t_unit).magnitude) if (t_unit is not None and isinstance(t0_q, pint.Quantity)) else float(t0_q.magnitude if isinstance(t0_q, pint.Quantity) else t0_q)
-            ic1_val = eval_expr(rhs_s, local_base)
-            continue
-        ode_eqs.append((lhs_s, rhs_s))
-
-    if not ode_eqs:
-        raise ValueError("Odesolve block requires an ODE equation constraint.")
-
-    lhs_ode, rhs_ode = ode_eqs[0]
-
-    def _subst_ode(expr_s: str) -> str:
-        s = expr_s
-        s = _re.sub(rf"diff\s*\(\s*{fn_esc}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{tv_esc}\s*,\s*2\s*\)", "__om_ode_d2__", s)
-        s = _re.sub(rf"\(?\s*fderiv\s*\(\s*{fn_esc}\s*,\s*2\s*\)\s*\)?\s*\(\s*{tv_esc}\s*\)", "__om_ode_d2__", s)
-        s = _re.sub(rf"diff\s*\(\s*{fn_esc}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{tv_esc}(?:\s*,\s*1)?\s*\)", "__om_ode_d1__", s)
-        s = _re.sub(rf"\(?\s*fderiv\s*\(\s*{fn_esc}\s*,\s*1\s*\)\s*\)?\s*\(\s*{tv_esc}\s*\)", "__om_ode_d1__", s)
-        s = _re.sub(rf"\b{fn_esc}\s*\(\s*{tv_esc}\s*\)", "__om_ode_y__", s)
+    def _normalize_prime_notation(expr_s: str) -> str:
+        """Convert prime derivative notation `y'(arg)`, `y''(arg)`, `y'''(arg)` for target functions."""
+        s = expr_s.replace("\u2034", "'''").replace("\u2033", "''").replace("\u2032", "'")
+        for fn_sym in ode_fn_syms:
+            fe = _re.escape(fn_sym)
+            s = _re.sub(rf"\b{fe}'''\s*\(", f"(fderiv({fn_sym}, 3))(", s)
+            s = _re.sub(rf"\b{fe}''\s*\(", f"(fderiv({fn_sym}, 2))(", s)
+            s = _re.sub(rf"\b{fe}'\s*\(", f"(fderiv({fn_sym}, 1))(", s)
         return s
 
-    lhs_sub = _subst_ode(lhs_ode)
-    rhs_sub = _subst_ode(rhs_ode)
-    ode_order = 2 if ("__om_ode_d2__" in lhs_sub or "__om_ode_d2__" in rhs_sub) else 1
+    def _split_eq(cs: str) -> tuple[str, str] | None:
+        sp = _split_top_level_comparison(_strip_constraint_label(cs))
+        if sp is None:
+            return None
+        lhs_s, op, rhs_s = sp
+        if op not in ("=", "=="):
+            raise ValueError(f"Odesolve does not support inequality constraint '{cs}'.")
+        return lhs_s, rhs_s
 
-    t0_val = ic0_t0 if ic0_t0 is not None else (ic1_t0 if ic1_t0 is not None else 0.0)
-    y_unit = ic0_val.units if isinstance(ic0_val, pint.Quantity) else None
-    y0_mag = float(ic0_val.magnitude) if isinstance(ic0_val, pint.Quantity) else (float(ic0_val) if ic0_val is not None else 0.0)
-    if ode_order == 2:
-        v_unit = (y_unit / t_unit) if (y_unit is not None and t_unit is not None) else (ic1_val.units if isinstance(ic1_val, pint.Quantity) else y_unit)
-        if isinstance(ic1_val, pint.Quantity) and v_unit is not None:
-            v0_mag = float(ic1_val.to(v_unit).magnitude)
-        elif isinstance(ic1_val, pint.Quantity):
-            v0_mag = float(ic1_val.magnitude)
-        else:
-            v0_mag = float(ic1_val) if ic1_val is not None else 0.0
-        d2_unit = (v_unit / t_unit) if (v_unit is not None and t_unit is not None) else v_unit
-        y0_vec = np.array([y0_mag, v0_mag], dtype=float)
-    else:
-        v_unit = (y_unit / t_unit) if (y_unit is not None and t_unit is not None) else y_unit
-        d2_unit = None
-        y0_vec = np.array([y0_mag], dtype=float)
+    tv_esc = _re.escape(t_var)
+    ic_patterns: list[tuple[str, int, _re.Pattern[str]]] = []
+    for fn_sym in ode_fn_syms:
+        fe = _re.escape(fn_sym)
+        ic_patterns.append((fn_sym, 0, _re.compile(rf"^{fe}\s*\(([^)]+)\)$")))
+        for k in (1, 2, 3):
+            ic_patterns.append(
+                (fn_sym, k, _re.compile(rf"^\(?\s*fderiv\s*\(\s*{fe}\s*,\s*{k}\s*\)\s*\)?\s*\(([^)]+)\)$"))
+            )
+            if k == 1:
+                ic_patterns.append(
+                    (fn_sym, 1, _re.compile(rf"^diff\s*\(\s*{fe}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*([^,)]+?)(?:\s*,\s*1)?\s*\)$"))
+                )
+            else:
+                ic_patterns.append(
+                    (fn_sym, k, _re.compile(rf"^diff\s*\(\s*{fe}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*([^,)]+?)\s*,\s*{k}\s*\)$"))
+                )
 
+    def _to_t_num(t_raw: Any) -> float:
+        if t_unit is not None and isinstance(t_raw, pint.Quantity):
+            return _extract_real_finite(t_raw.to(t_unit).magnitude)
+        if t_unit is not None and not isinstance(t_raw, pint.Quantity):
+            v0 = _extract_real_finite(t_raw)
+            if v0 == 0.0:
+                return 0.0
+            raise ValueError(f"Initial condition time '{t_raw}' is missing physical units compatible with '{t_unit}'.")
+        if isinstance(t_raw, pint.Quantity):
+            return _extract_real_finite(t_raw.magnitude)
+        return _extract_real_finite(t_raw)
+
+    # Map (fn_sym, deriv_order) -> (t0_val, ic_value)
+    ics: dict[tuple[str, int], tuple[float, Any]] = {}
+    ode_eqs: list[tuple[str, str]] = []
+
+    for c_str in constraints:
+        norm_c = _normalize_prime_notation(c_str)
+        sp = _split_eq(norm_c)
+        if sp is None:
+            raise ValueError(f"Odesolve constraint must be an equation: '{c_str}'")
+        lhs_s, rhs_s = sp
+        matched_ic = False
+        for fn_sym, order_k, pat in ic_patterns:
+            m_ic = pat.match(lhs_s)
+            if m_ic and not _re.search(rf"\b{tv_esc}\b", m_ic.group(1)):
+                t_ic_raw = eval_expr(m_ic.group(1).strip(), local_base)
+                t_ic_num = _to_t_num(t_ic_raw)
+                ic_val = eval_expr(rhs_s, local_base)
+                # Ensure IC value is real finite
+                _extract_real_finite(ic_val)
+                key = (fn_sym, order_k)
+                if key in ics:
+                    prev_t, prev_v = ics[key]
+                    same_t = abs(prev_t - t_ic_num) <= 1e-9 * max(1.0, abs(prev_t), abs(t_ic_num))
+                    same_v = False
+                    try:
+                        diff_ic = abs(_extract_real_finite(_safe_diff(prev_v, ic_val)))
+                        scale_ic = max(1.0, abs(_extract_real_finite(prev_v)), abs(_extract_real_finite(ic_val)))
+                        same_v = diff_ic <= 1e-7 * scale_ic
+                    except Exception:
+                        same_v = False
+                    if not (same_t and same_v):
+                        raise ValueError(
+                            f"Conflicting initial conditions for {fn_sym} (order {order_k}) in Odesolve block."
+                        )
+                ics[key] = (t_ic_num, ic_val)
+                matched_ic = True
+                break
+        if not matched_ic:
+            ode_eqs.append((lhs_s, rhs_s))
+
+    if not ode_eqs:
+        raise ValueError("Odesolve block requires at least one ODE equation constraint.")
+    if len(ode_eqs) != n_funcs:
+        raise ValueError(
+            f"Odesolve system mismatch: expected {n_funcs} differential equation(s) for "
+            f"{', '.join(ode_fn_syms)}, got {len(ode_eqs)}."
+        )
+
+    def _subst_ode_all(expr_s: str) -> str:
+        s = expr_s
+        for fi, fn_sym in enumerate(ode_fn_syms):
+            fe = _re.escape(fn_sym)
+            for k in (3, 2, 1):
+                tok = f"__om_ode_f{fi}_d{k}__"
+                if k == 1:
+                    s = _re.sub(
+                        rf"diff\s*\(\s*{fe}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{tv_esc}(?:\s*,\s*1)?\s*\)",
+                        tok,
+                        s,
+                    )
+                    s = _re.sub(rf"diff\s*\(\s*{fe}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*\)", tok, s)
+                else:
+                    s = _re.sub(
+                        rf"diff\s*\(\s*{fe}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{tv_esc}\s*,\s*{k}\s*\)",
+                        tok,
+                        s,
+                    )
+                    s = _re.sub(
+                        rf"diff\s*\(\s*{fe}\s*\(\s*{tv_esc}\s*\)\s*,\s*{tv_esc}\s*,\s*{k}\s*\)",
+                        tok,
+                        s,
+                    )
+                s = _re.sub(rf"\(?\s*fderiv\s*\(\s*{fe}\s*,\s*{k}\s*\)\s*\)?\s*\(\s*{tv_esc}\s*\)", tok, s)
+            s = _re.sub(rf"\b{fe}\s*\(\s*{tv_esc}\s*\)", f"__om_ode_f{fi}_d0__", s)
+        return s
+
+    sub_eqs = [(_subst_ode_all(lh), _subst_ode_all(rh)) for lh, rh in ode_eqs]
+    all_sub_text = " ".join(f"{lh} {rh}" for lh, rh in sub_eqs)
+
+    fn_orders: list[int] = []
+    for fi, fn_sym in enumerate(ode_fn_syms):
+        max_ord = 0
+        for k in (3, 2, 1):
+            if f"__om_ode_f{fi}_d{k}__" in all_sub_text:
+                max_ord = k
+                break
+        if max_ord == 0:
+            raise ValueError(f"Odesolve equation(s) contain no derivative for unknown function '{fn_sym}'.")
+        fn_orders.append(max_ord)
+
+    # Validate complete and consistent initial conditions (NEVER silently default to 0.0)
+    if not ics:
+        raise ValueError("Odesolve block requires explicit initial condition(s).")
+
+    t0_candidates = [t_ic for (t_ic, _) in ics.values()]
+    t0_val = t0_candidates[0]
+    for t_ic in t0_candidates[1:]:
+        if abs(t_ic - t0_val) > 1e-9 * max(1.0, abs(t0_val), abs(t_ic)):
+            raise ValueError(
+                f"Odesolve initial conditions must be specified at a single initial point (got {t0_val:g} and {t_ic:g})."
+            )
+    if abs(t_end_val - t0_val) <= 1e-15:
+        raise ValueError(f"Odesolve integration interval [{t0_val:g}, {t_end_val:g}] is degenerate.")
+
+    state_offsets: list[int] = []
+    y0_list: list[float] = []
+    state_units: list[pint.Unit | None] = []
+    highest_units: list[pint.Unit | None] = []
+    fn_y_units: list[pint.Unit | None] = []
+
+    offset = 0
+    for fi, (fn_sym, ord_i) in enumerate(zip(ode_fn_syms, fn_orders)):
+        state_offsets.append(offset)
+        # Check every required initial condition k = 0 .. ord_i - 1
+        ic0_entry = ics.get((fn_sym, 0))
+        if ic0_entry is None:
+            raise ValueError(f"Odesolve block is missing required initial condition '{fn_sym}({t0_val:g}) = ...'.")
+        _, ic0_val = ic0_entry
+        y_u = ic0_val.units if isinstance(ic0_val, pint.Quantity) else None
+        fn_y_units.append(y_u)
+
+        cur_u = y_u
+        for k in range(ord_i):
+            ic_entry = ics.get((fn_sym, k))
+            if ic_entry is None:
+                raise ValueError(
+                    f"Odesolve block is missing required initial condition for derivative order {k} of '{fn_sym}'."
+                )
+            _, ic_v = ic_entry
+            if k > 0:
+                if y_u is not None and t_unit is not None:
+                    cur_u = y_u / (t_unit ** k)
+                elif isinstance(ic_v, pint.Quantity):
+                    cur_u = ic_v.units
+                else:
+                    cur_u = None
+            if cur_u is not None and isinstance(ic_v, pint.Quantity):
+                mag_k = _extract_real_finite(ic_v.to(cur_u).magnitude)
+            elif cur_u is not None and not isinstance(ic_v, pint.Quantity):
+                v_raw = _extract_real_finite(ic_v)
+                if v_raw == 0.0:
+                    mag_k = 0.0
+                else:
+                    raise ValueError(
+                        f"Initial condition for {fn_sym} (order {k}) is missing physical units compatible with '{cur_u}'."
+                    )
+            elif isinstance(ic_v, pint.Quantity):
+                mag_k = _extract_real_finite(ic_v.magnitude)
+            else:
+                mag_k = _extract_real_finite(ic_v)
+            y0_list.append(mag_k)
+            state_units.append(cur_u)
+
+        hi_u = (y_u / (t_unit ** ord_i)) if (y_u is not None and t_unit is not None) else cur_u
+        highest_units.append(hi_u)
+        offset += ord_i
+
+    # Reject extra unused initial conditions (e.g. y'(0) supplied for a 1st-order ODE)
+    for (ic_fn, ic_ord) in ics:
+        fi = ode_fn_syms.index(ic_fn)
+        if ic_ord >= fn_orders[fi]:
+            raise ValueError(
+                f"Over-specified initial condition for {ic_fn} (order {ic_ord}) exceeds ODE order {fn_orders[fi]}."
+            )
+
+    y0_vec = np.array(y0_list, dtype=float)
     t_start_ode = time.monotonic()
     ode_budget = 4.0
 
-    def _eval_res(tv: float, st: np.ndarray, highest_val: float) -> float:
+    def _eval_res_vec(tv: float, st: np.ndarray, highest_vec: np.ndarray) -> np.ndarray:
         le = dict(local_base)
         le[t_var] = ureg.Quantity(tv, t_unit) if t_unit is not None else tv
-        le["__om_ode_y__"] = ureg.Quantity(float(st[0]), y_unit) if y_unit is not None else float(st[0])
-        if ode_order == 2:
-            le["__om_ode_d1__"] = ureg.Quantity(float(st[1]), v_unit) if v_unit is not None else float(st[1])
-            le["__om_ode_d2__"] = ureg.Quantity(highest_val, d2_unit) if d2_unit is not None else highest_val
+        for fi, ord_i in enumerate(fn_orders):
+            off = state_offsets[fi]
+            for k in range(ord_i):
+                u_k = state_units[off + k]
+                val_k = float(st[off + k])
+                le[f"__om_ode_f{fi}_d{k}__"] = ureg.Quantity(val_k, u_k) if u_k is not None else val_k
+            hi_u = highest_units[fi]
+            hi_v = float(highest_vec[fi])
+            le[f"__om_ode_f{fi}_d{ord_i}__"] = ureg.Quantity(hi_v, hi_u) if hi_u is not None else hi_v
+
+        res_vals = np.empty(n_funcs, dtype=float)
+        for eq_i, (lh_s, rh_s) in enumerate(sub_eqs):
+            lv = eval_expr(lh_s, le)
+            rv = eval_expr(rh_s, le)
+            res_vals[eq_i] = _extract_real_finite(_safe_diff(lv, rv))
+        return res_vals
+
+    def _solve_highest(tv: float, st: np.ndarray) -> np.ndarray:
+        z0 = np.zeros(n_funcs, dtype=float)
+        r0 = _eval_res_vec(tv, st, z0)
+        r0_norm = float(np.linalg.norm(r0))
+        jac = np.empty((n_funcs, n_funcs), dtype=float)
+        for j in range(n_funcs):
+            ej = np.zeros(n_funcs, dtype=float)
+            ej[j] = 1.0
+            jac[:, j] = _eval_res_vec(tv, st, ej) - r0
+
+        d_est: np.ndarray | None = None
+        if n_funcs == 1:
+            slope = float(jac[0, 0])
+            if abs(slope) > 1e-14:
+                cand = np.array([-r0[0] / slope], dtype=float)
+                r_chk = abs(float(_eval_res_vec(tv, st, cand)[0]))
+                if r_chk <= 1e-6 * max(1.0, r0_norm):
+                    d_est = cand
+                else:
+                    try:
+                        sol_r = optimize.root_scalar(
+                            lambda dv: float(_eval_res_vec(tv, st, np.array([dv], dtype=float))[0]),
+                            x0=float(cand[0]),
+                            x1=float(cand[0]) + 0.1 * max(1.0, abs(float(cand[0]))),
+                            method="secant",
+                            xtol=1e-9,
+                            maxiter=40,
+                        )
+                        if sol_r.converged and math.isfinite(float(sol_r.root)):
+                            cand2 = np.array([float(sol_r.root)], dtype=float)
+                            if abs(float(_eval_res_vec(tv, st, cand2)[0])) <= 1e-5 * max(1.0, r0_norm):
+                                d_est = cand2
+                    except Exception:
+                        pass
+            else:
+                # Non-linear highest derivative (e.g. (y')^2 - y' = c where R(1)-R(0)=0): probe multiple starts
+                for x0_try, x1_try in ((0.5, 1.5), (-0.5, -1.5), (2.0, 3.0)):
+                    try:
+                        sol_r = optimize.root_scalar(
+                            lambda dv: float(_eval_res_vec(tv, st, np.array([dv], dtype=float))[0]),
+                            x0=x0_try,
+                            x1=x1_try,
+                            method="secant",
+                            xtol=1e-9,
+                            maxiter=40,
+                        )
+                        if sol_r.converged and math.isfinite(float(sol_r.root)):
+                            cand2 = np.array([float(sol_r.root)], dtype=float)
+                            if abs(float(_eval_res_vec(tv, st, cand2)[0])) <= 1e-5 * max(1.0, r0_norm):
+                                d_est = cand2
+                                break
+                    except Exception:
+                        continue
         else:
-            le["__om_ode_d1__"] = ureg.Quantity(highest_val, v_unit) if v_unit is not None else highest_val
-        lv = eval_expr(lhs_sub, le)
-        rv = eval_expr(rhs_sub, le)
-        return _strip_quantity(_safe_diff(lv, rv))
+            try:
+                if abs(float(np.linalg.det(jac))) > 1e-18:
+                    cand = np.linalg.solve(jac, -r0)
+                    if np.all(np.isfinite(cand)):
+                        r_chk = float(np.linalg.norm(_eval_res_vec(tv, st, cand)))
+                        if r_chk <= 1e-6 * max(1.0, r0_norm):
+                            d_est = cand
+                        else:
+                            sol_nl = optimize.root(lambda dv: _eval_res_vec(tv, st, dv), cand, method="hybr", tol=1e-9)
+                            if sol_nl.success and np.all(np.isfinite(sol_nl.x)):
+                                if float(np.linalg.norm(_eval_res_vec(tv, st, sol_nl.x))) <= 1e-5 * max(1.0, r0_norm):
+                                    d_est = sol_nl.x
+            except np.linalg.LinAlgError:
+                pass
+            if d_est is None:
+                sol_nl = optimize.root(
+                    lambda dv: _eval_res_vec(tv, st, dv),
+                    np.full(n_funcs, 0.5, dtype=float),
+                    method="hybr",
+                    tol=1e-9,
+                )
+                if sol_nl.success and np.all(np.isfinite(sol_nl.x)):
+                    if float(np.linalg.norm(_eval_res_vec(tv, st, sol_nl.x))) <= 1e-5 * max(1.0, r0_norm):
+                        d_est = sol_nl.x
+
+        if d_est is None or not np.all(np.isfinite(d_est)):
+            raise RuntimeError(
+                f"Degenerate or unsolvable ODE highest derivative at {t_var}={tv:g} (cannot resolve equations)."
+            )
+        return d_est
 
     def _ode_rhs(tv: float, st: np.ndarray) -> np.ndarray:
         if (time.monotonic() - t_start_ode) > ode_budget:
             raise RuntimeError("Odesolve exceeded time budget")
-        r0 = _eval_res(tv, st, 0.0)
-        r1 = _eval_res(tv, st, 1.0)
-        slope = r1 - r0
-        if abs(slope) > 1e-14:
-            d_est = -r0 / slope
-            r_chk = _eval_res(tv, st, d_est)
-            if abs(r_chk) > 1e-5 * max(1.0, abs(r0)):
-                try:
-                    sol_r = optimize.root_scalar(
-                        lambda dv: _eval_res(tv, st, dv),
-                        x0=d_est,
-                        x1=d_est + 0.1 * max(1.0, abs(d_est)),
-                        method="secant",
-                        xtol=1e-8,
-                        maxiter=30,
-                    )
-                    if sol_r.converged and math.isfinite(float(sol_r.root)):
-                        d_est = float(sol_r.root)
-                except Exception:
-                    pass
-        else:
-            d_est = 0.0
-        if ode_order == 2:
-            return np.array([float(st[1]), float(d_est)], dtype=float)
-        return np.array([float(d_est)], dtype=float)
+        d_hi = _solve_highest(tv, st)
+        dst = np.empty_like(st, dtype=float)
+        for fi, ord_i in enumerate(fn_orders):
+            off = state_offsets[fi]
+            for k in range(ord_i - 1):
+                dst[off + k] = float(st[off + k + 1])
+            dst[off + ord_i - 1] = float(d_hi[fi])
+        return dst
 
     sol = integrate.solve_ivp(
         _ode_rhs,
@@ -794,23 +1264,65 @@ def _execute_odesolve_block(
     sol_dense = sol.sol
     t_lo = min(t0_val, t_end_val)
     t_hi = max(t0_val, t_end_val)
+    t_eps = 1e-9 * max(1.0, abs(t_hi - t_lo))
 
-    def _ode_callable(tq: Any) -> Any:
-        if isinstance(tq, pint.Quantity) and t_unit is not None:
-            t_num = tq.to(t_unit).magnitude
-        elif isinstance(tq, pint.Quantity):
-            t_num = tq.magnitude
-        else:
-            t_num = tq
-        if isinstance(t_num, np.ndarray):
-            arr_t = np.clip(np.asarray(t_num, dtype=float), t_lo, t_hi)
-            res_y = np.asarray(sol_dense(arr_t)[0], dtype=float)
-            return ureg.Quantity(res_y, y_unit) if y_unit is not None else res_y
-        tf = float(np.clip(float(t_num), t_lo, t_hi))
-        yv = float(sol_dense(tf)[0])
-        return ureg.Quantity(yv, y_unit) if y_unit is not None else yv
+    # Post-integration residual verification across sample points in [t0, t_end]
+    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+        t_chk = t0_val + frac * (t_end_val - t0_val)
+        st_chk = np.asarray(sol_dense(t_chk), dtype=float).ravel()
+        if not np.all(np.isfinite(st_chk)):
+            raise RuntimeError(f"Odesolve produced non-finite state at {t_var}={t_chk:g}.")
+        _solve_highest(t_chk, st_chk)
 
-    out_vars = {fn_name: _ode_callable}
-    summary = {fn_name: {"value": f"{fn_name}({t_var})", "display": f"Odesolve({fn_name}, [{t0_val:g}, {t_end_val:g}])", "unit": format_unit_short(y_unit) if y_unit is not None else ""}}
+    def _make_ode_callable(state_idx: int, y_u_item: pint.Unit | None) -> Callable[[Any], Any]:
+        def _ode_callable(tq: Any) -> Any:
+            if isinstance(tq, pint.Quantity) and t_unit is not None:
+                t_num = tq.to(t_unit).magnitude
+            elif isinstance(tq, pint.Quantity):
+                t_num = tq.magnitude
+            elif t_unit is not None:
+                if isinstance(tq, np.ndarray):
+                    arr_raw = np.asarray(tq, dtype=float)
+                    if not np.all(arr_raw == 0.0):
+                        raise ValueError(f"Odesolve argument requires physical units compatible with '{t_unit}'.")
+                    t_num = arr_raw
+                else:
+                    if float(tq) != 0.0:
+                        raise ValueError(f"Odesolve argument requires physical units compatible with '{t_unit}'.")
+                    t_num = 0.0
+            else:
+                t_num = tq
+
+            if isinstance(t_num, np.ndarray):
+                arr_t = np.asarray(t_num, dtype=float)
+                if not np.all(np.isfinite(arr_t)) or np.any(arr_t < t_lo - t_eps) or np.any(arr_t > t_hi + t_eps):
+                    raise ValueError(
+                        f"Odesolve evaluation point(s) outside integration interval [{t_lo:g}, {t_hi:g}]."
+                    )
+                arr_safe = np.clip(arr_t, t_lo, t_hi)
+                res_y = np.asarray(sol_dense(arr_safe)[state_idx], dtype=float)
+                return ureg.Quantity(res_y, y_u_item) if y_u_item is not None else res_y
+
+            tf = float(t_num)
+            if not math.isfinite(tf) or tf < t_lo - t_eps or tf > t_hi + t_eps:
+                raise ValueError(
+                    f"Odesolve evaluation point {tf:g} is outside integration interval [{t_lo:g}, {t_hi:g}]."
+                )
+            tf_safe = min(t_hi, max(t_lo, tf))
+            yv = float(sol_dense(tf_safe)[state_idx])
+            return ureg.Quantity(yv, y_u_item) if y_u_item is not None else yv
+
+        return _ode_callable
+
+    out_vars: dict[str, Any] = {}
+    summary: dict[str, dict[str, Any]] = {}
+    for fi, out_nm in enumerate(out_names):
+        y_u_i = fn_y_units[fi]
+        out_vars[out_nm] = _make_ode_callable(state_offsets[fi], y_u_i)
+        summary[out_nm] = {
+            "value": f"{out_nm}({t_var})",
+            "display": f"Odesolve({out_nm}, [{t0_val:g}, {t_end_val:g}])",
+            "unit": format_unit_short(y_u_i) if y_u_i is not None else "",
+        }
     return out_vars, summary
 

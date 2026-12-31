@@ -3750,6 +3750,16 @@
             "type": "integer",
             "title": "Checks Failed"
           },
+          "checks_unknown": {
+            "type": "integer",
+            "title": "Checks Unknown",
+            "default": 0
+          },
+          "checks_errors": {
+            "type": "integer",
+            "title": "Checks Errors",
+            "default": 0
+          },
           "has_text_notes": {
             "type": "boolean",
             "title": "Has Text Notes"
@@ -4942,7 +4952,9 @@
             "type": "string",
             "enum": [
               "PASS",
-              "FAIL"
+              "FAIL",
+              "UNKNOWN",
+              "ERROR"
             ],
             "title": "Status"
           },
@@ -5018,6 +5030,16 @@
           "failed": {
             "type": "integer",
             "title": "Failed",
+            "default": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "default": 0
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors",
             "default": 0
           },
           "ok": {
@@ -5260,6 +5282,9 @@
           },
           "value": {
             "title": "Value"
+          },
+          "raw_value": {
+            "title": "Raw Value"
           },
           "display_value": {
             "type": "string",

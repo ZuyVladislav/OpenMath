@@ -49,6 +49,7 @@ class EvalResult(BaseModel):
 
     ok: bool = True
     value: Any = None
+    raw_value: Any = None
     display_value: str = ""
     unit: str = ""
     latex: str = ""
@@ -60,6 +61,12 @@ class EvalResult(BaseModel):
     plot_grid: dict[str, Any] | None = None
     stdout: str | None = None
     solved_variables: dict[str, dict[str, Any]] | None = None
+
+    @model_validator(mode="after")
+    def _sync_raw_value(self) -> EvalResult:
+        if self.raw_value is None and self.value is not None:
+            self.raw_value = self.value
+        return self
 
 
 class Region(BaseModel):

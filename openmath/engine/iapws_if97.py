@@ -2,15 +2,16 @@
 
 Implements the public International Association for the Properties of Water and Steam
 (IAPWS) formulations:
-- IAPWS-IF97 (2007 revision): Regions 1 (liquid), 2 (vapor), 4 (saturation), and
-  Region 2-3 boundary equation.
+- IAPWS-IF97 (2007 revision): Regions 1 (liquid), 2 (vapor), 3 (critical & supercritical
+  Helmholtz free energy), 4 (saturation), 5 (high-temperature steam up to 2273.15 K),
+  and Region 2-3 boundary equation.
 - IAPWS Release on the Viscosity of Ordinary Water Substance (2008): mu(T, rho).
 - IAPWS Release on the Thermal Conductivity of Ordinary Water Substance (2011): lambda(T, rho).
 - IAPWS Release on Surface Tension of Ordinary Water Substance (1976/1994): sigma(T).
 
-Also exposes Mathcad `if97_*` function wrappers (supporting both IAPWS units: MPa, K,
-kJ/kg, kJ/(kg*K) and SI units: Pa, K, J/kg, J/(kg*K)) and a basic CoolProp-compatible
-`PropsSI` / `Props1SI` dispatcher for `Water`/`Steam` and dry `Air`.
+Also exposes Mathcad `if97_*` function wrappers (supporting explicit Pint unit conversion
+as well as IAPWS units: MPa, K, kJ/kg, kJ/(kg*K) and SI units: Pa, K, J/kg, J/(kg*K))
+and a CoolProp-compatible `PropsSI` / `Props1SI` dispatcher for `Water`/`Steam` and dry `Air`.
 
 Zero GPL/LGPL or external thermodynamic library dependencies.
 """
@@ -21,6 +22,7 @@ import math
 from typing import Any
 
 import pint
+from scipy import optimize
 
 # Physical constants (IAPWS-IF97)
 R_WATER = 0.461526  # kJ / (kg * K)
@@ -138,6 +140,76 @@ _R2_RESIDUAL: tuple[tuple[int, int, float], ...] = (
     (24, 58, -0.94369707241210e-6),
 )
 
+# ---------------------------------------------------------------------------
+# Region 3 (Critical & Supercritical fluid: Helmholtz free energy phi(delta, tau))
+# IAPWS-IF97 Table 30 (40 coefficients): n_1 * ln(delta) + sum_{i=2..40} n_i * delta^I_i * tau^J_i
+# ---------------------------------------------------------------------------
+_R3_N1 = 0.10658070028513e1
+_R3_COEFFS: tuple[tuple[int, int, float], ...] = (
+    (0, 0, -0.15732845290239e2),
+    (0, 1, 0.20944396974307e2),
+    (0, 2, -0.76867707878716e1),
+    (0, 7, 0.26185947787954e1),
+    (0, 10, -0.28080781148620e1),
+    (0, 12, 0.12053369696517e1),
+    (0, 23, -0.84566812812502e-2),
+    (1, 2, -0.12654315477714e1),
+    (1, 6, -0.11524407806681e1),
+    (1, 15, 0.88521043984318),
+    (1, 17, -0.64207765181607),
+    (2, 0, 0.38493460186671),
+    (2, 2, -0.85214708824206),
+    (2, 6, 0.48972281541877e1),
+    (2, 7, -0.30502617256965e1),
+    (2, 22, 0.39420536879154e-1),
+    (2, 26, 0.12558408424308),
+    (3, 0, -0.27999329698710),
+    (3, 2, 0.13899799569460e1),
+    (3, 4, -0.20189915023570e1),
+    (3, 16, -0.82147637173963e-2),
+    (3, 26, -0.47596035734923),
+    (4, 0, 0.43984074473500e-1),
+    (4, 2, -0.44476435428739),
+    (4, 4, 0.90572070719733),
+    (4, 26, 0.70522450087967),
+    (5, 1, 0.10770512626332),
+    (5, 3, -0.32913623258954),
+    (5, 26, -0.50871062041158),
+    (6, 0, -0.22175400873096e-1),
+    (6, 2, 0.94260751665092e-1),
+    (6, 26, 0.16436278447961),
+    (7, 2, -0.13503372241348e-1),
+    (8, 26, -0.14834345352472e-1),
+    (9, 2, 0.57922953628084e-3),
+    (9, 26, 0.32308904703711e-2),
+    (10, 0, 0.80964802996215e-4),
+    (10, 1, -0.16557679795037e-3),
+    (11, 26, -0.44923899061815e-4),
+)
+
+# ---------------------------------------------------------------------------
+# Region 5 (High-temperature steam: 1073.15 K < T <= 2273.15 K, 0 < p <= 50 MPa)
+# IAPWS-IF97 Table 37 (ideal part, 6 coeffs) & Table 38 (residual part, 6 coeffs)
+# ---------------------------------------------------------------------------
+_R5_P_STAR = 1.0  # MPa
+_R5_T_STAR = 1000.0  # K
+_R5_IDEAL: tuple[tuple[int, float], ...] = (
+    (0, -0.13179983674201e2),
+    (1, 0.68540841634434e1),
+    (-3, -0.24805148933466e-1),
+    (-2, 0.36901534980333),
+    (-1, -0.31161318213925e1),
+    (2, -0.32961626538917),
+)
+_R5_RESIDUAL: tuple[tuple[int, int, float], ...] = (
+    (1, 1, 0.15736404855259e-2),
+    (1, 2, 0.90153761673944e-3),
+    (1, 3, -0.50270077677648e-2),
+    (2, 3, 0.22440037409485e-5),
+    (2, 9, -0.41163275453471e-5),
+    (3, 7, 0.37919454822955e-7),
+)
+
 # Region 4 saturation line (IAPWS-IF97 Table 34)
 _R4_N: tuple[float, ...] = (
     0.0,
@@ -243,13 +315,81 @@ def _scalar(val: Any) -> float:
     if isinstance(val, pint.Quantity):
         if val.dimensionless:
             return float(val.to("dimensionless").magnitude)
-        return float(val.magnitude)
-    return float(val)
+        raise ValueError(
+            f"Dimensional quantity ({val.units}) cannot be stripped without explicit target unit."
+        )
+    out = float(val)
+    if not math.isfinite(out):
+        raise ValueError(f"Non-finite thermodynamic input value: {val}")
+    return out
+
+
+def _convert_quantity(val: Any, target_unit: str, param_name: str, *, scale_if_bare: float = 1.0) -> float:
+    """Explicitly convert Pint Quantity to `target_unit` (failing on wrong dimension), or scale bare float."""
+    if isinstance(val, pint.Quantity):
+        if val.dimensionless:
+            # Bare dimensionless Quantity (e.g. `101325 * Pa / Pa`) preserves bare-number convention
+            out = float(val.to("dimensionless").magnitude) * scale_if_bare
+        else:
+            try:
+                out = float(val.to(target_unit).magnitude)
+            except pint.DimensionalityError as exc:
+                raise ValueError(
+                    f"Incompatible units for thermodynamic argument '{param_name}': "
+                    f"got '{val.units}', expected compatible with '{target_unit}'."
+                ) from exc
+    else:
+        out = float(val) * scale_if_bare
+    if not math.isfinite(out):
+        raise ValueError(f"Non-finite value for thermodynamic argument '{param_name}': {val}")
+    return out
+
+
+def _to_temp_K(val: Any) -> float:
+    return _convert_quantity(val, "kelvin", "T")
+
+
+def _to_pressure_Pa(val: Any) -> float:
+    return _convert_quantity(val, "Pa", "P")
+
+
+def _to_pressure_MPa(val: Any, *, si_default: bool = False) -> float:
+    return _convert_quantity(val, "MPa", "P", scale_if_bare=(1.0e-6 if si_default else 1.0))
+
+
+def _to_energy_Jkg(val: Any) -> float:
+    return _convert_quantity(val, "J / kg", "H")
+
+
+def _to_energy_kJkg(val: Any, *, si_default: bool = False) -> float:
+    return _convert_quantity(val, "kJ / kg", "H", scale_if_bare=(1.0e-3 if si_default else 1.0))
+
+
+def _to_entropy_JkgK(val: Any) -> float:
+    return _convert_quantity(val, "J / (kg * K)", "S")
+
+
+def _to_entropy_kJkgK(val: Any, *, si_default: bool = False) -> float:
+    return _convert_quantity(val, "kJ / (kg * K)", "S", scale_if_bare=(1.0e-3 if si_default else 1.0))
+
+
+def _to_density_kgm3(val: Any) -> float:
+    return _convert_quantity(val, "kg / m**3", "D")
+
+
+def _to_quality(val: Any) -> float:
+    q = _convert_quantity(val, "dimensionless", "Q")
+    if q < -1e-9 or q > 1.0 + 1e-9:
+        raise ValueError(f"Vapor quality Q must be in [0, 1], got {q}")
+    return max(0.0, min(1.0, q))
 
 
 def p_sat(T_K: float) -> float:
     """Saturation pressure p_s(T) in MPa (IAPWS-IF97 Eq. 30, 273.15..647.096 K)."""
-    t = max(273.15, min(T_CRIT, float(T_K)))
+    t_in = float(T_K)
+    if not math.isfinite(t_in) or t_in < 273.15 - 1e-9 or t_in > T_CRIT + 1e-9:
+        raise ValueError(f"IAPWS-IF97 saturation temperature out of range [273.15, {T_CRIT}] K: T={t_in}")
+    t = max(273.15, min(T_CRIT, t_in))
     n = _R4_N
     theta = t + n[9] / (t - n[10])
     A = theta * theta + n[1] * theta + n[2]
@@ -261,7 +401,10 @@ def p_sat(T_K: float) -> float:
 
 def t_sat(p_MPa: float) -> float:
     """Saturation temperature T_s(p) in K (IAPWS-IF97 Eq. 31, p_t..p_c)."""
-    p = max(P_TRIP, min(P_CRIT, float(p_MPa)))
+    p_in = float(p_MPa)
+    if not math.isfinite(p_in) or p_in < P_TRIP - 1e-9 or p_in > P_CRIT + 1e-9:
+        raise ValueError(f"IAPWS-IF97 saturation pressure out of range [{P_TRIP}, {P_CRIT}] MPa: p={p_in}")
+    p = max(P_TRIP, min(P_CRIT, p_in))
     n = _R4_N
     beta = p ** 0.25
     E = beta * beta + n[3] * beta + n[6]
@@ -408,7 +551,242 @@ def sigma_t(T_K: float) -> float:
     return 0.2358 * (tau ** 1.256) * (1.0 - 0.625 * tau)
 
 
+def _r3_props_trho(T_K: float, rho: float) -> dict[str, float]:
+    """Exact IAPWS-IF97 Region 3 properties from Helmholtz free energy phi(delta, tau) (T in K, rho in kg/m^3)."""
+    if not (math.isfinite(T_K) and math.isfinite(rho) and T_K > 0.0 and rho > 0.0):
+        raise ValueError(f"Invalid Region 3 state: T={T_K}, rho={rho}")
+    delta = rho / RHO_CRIT
+    tau = T_CRIT / T_K
+    phi = _R3_N1 * math.log(delta)
+    phi_d = _R3_N1 / delta
+    phi_dd = -_R3_N1 / (delta * delta)
+    phi_t = 0.0
+    phi_tt = 0.0
+    phi_dt = 0.0
+    for I_i, J_i, n_i in _R3_COEFFS:
+        d_pow = delta ** I_i if I_i != 0 else 1.0
+        t_pow = tau ** J_i if J_i != 0 else 1.0
+        phi += n_i * d_pow * t_pow
+        if I_i != 0:
+            d_m1 = delta ** (I_i - 1) if I_i > 1 else 1.0
+            phi_d += n_i * I_i * d_m1 * t_pow
+            if I_i >= 2:
+                d_m2 = delta ** (I_i - 2) if I_i > 2 else 1.0
+                phi_dd += n_i * I_i * (I_i - 1) * d_m2 * t_pow
+            if J_i != 0:
+                t_m1 = tau ** (J_i - 1) if J_i > 1 else 1.0
+                phi_dt += n_i * I_i * d_m1 * J_i * t_m1
+        if J_i != 0:
+            t_m1 = tau ** (J_i - 1) if J_i > 1 else 1.0
+            phi_t += n_i * d_pow * J_i * t_m1
+            if J_i >= 2:
+                t_m2 = tau ** (J_i - 2) if J_i > 2 else 1.0
+                phi_tt += n_i * d_pow * J_i * (J_i - 1) * t_m2
+
+    d_phid = delta * phi_d
+    d2_phidd = delta * delta * phi_dd
+    t_phit = tau * phi_t
+    t2_phitt = tau * tau * phi_tt
+    dt_phidt = delta * tau * phi_dt
+
+    p_mpa = (rho * R_WATER * T_K * d_phid) / 1000.0  # kPa -> MPa
+    u = R_WATER * T_K * t_phit  # kJ/kg
+    s = R_WATER * (t_phit - phi)  # kJ/(kg*K)
+    h = R_WATER * T_K * (t_phit + d_phid)  # kJ/kg
+    cv = R_WATER * (-t2_phitt)  # kJ/(kg*K)
+    denom_cp = 2.0 * d_phid + d2_phidd
+    num_cp = (d_phid - dt_phidt) ** 2
+    cp = R_WATER * (-t2_phitt + num_cp / denom_cp) if abs(denom_cp) > 1e-15 else float("inf")
+    w2 = R_WATER * 1000.0 * T_K * (denom_cp - num_cp / t2_phitt) if abs(t2_phitt) > 1e-15 else 0.0
+    w = math.sqrt(max(0.0, w2))
+    dp_drho_mpa = (R_WATER * T_K * denom_cp) / 1000.0
+    return {
+        "p": p_mpa,
+        "v": 1.0 / rho,
+        "rho": rho,
+        "u": u,
+        "h": h,
+        "s": s,
+        "cp": cp,
+        "cv": cv,
+        "w": w,
+        "dp_drho": dp_drho_mpa,
+    }
+
+
+def _r3_p_and_dp(T_K: float, rho: float) -> tuple[float, float]:
+    """Fast Region 3 pressure p(T, rho) [MPa] and derivative dp/drho [MPa/(kg/m^3)]."""
+    delta = rho / RHO_CRIT
+    tau = T_CRIT / T_K
+    phi_d = _R3_N1 / delta
+    phi_dd = -_R3_N1 / (delta * delta)
+    for I_i, J_i, n_i in _R3_COEFFS:
+        if I_i == 0:
+            continue
+        t_pow = tau ** J_i if J_i != 0 else 1.0
+        d_m1 = delta ** (I_i - 1) if I_i > 1 else 1.0
+        phi_d += n_i * I_i * d_m1 * t_pow
+        if I_i >= 2:
+            d_m2 = delta ** (I_i - 2) if I_i > 2 else 1.0
+            phi_dd += n_i * I_i * (I_i - 1) * d_m2 * t_pow
+    d_phid = delta * phi_d
+    denom = 2.0 * d_phid + delta * delta * phi_dd
+    p_mpa = (rho * R_WATER * T_K * d_phid) / 1000.0
+    dp_drho = (R_WATER * T_K * denom) / 1000.0
+    return p_mpa, dp_drho
+
+
+def _r3_solve_rho(T_K: float, p_MPa: float, *, phase: str | None = None) -> float:
+    """Invert IAPWS-IF97 Region 3 p(T, rho) = p_MPa -> rho [kg/m^3] with guaranteed positive stable root."""
+    if abs(T_K - T_CRIT) <= 1e-6 and abs(p_MPa - P_CRIT) <= 1e-5:
+        return RHO_CRIT
+
+    rho_min = 1.0
+    rho_max = 820.0
+
+    # Determine subcritical phase branch when 623.15 <= T <= T_CRIT
+    if T_K < T_CRIT:
+        ps = p_sat(T_K)
+        branch = phase
+        if branch is None:
+            branch = "liquid" if p_MPa >= ps - 1e-9 else "vapor"
+        if branch == "liquid":
+            # Locate liquid spinodal (dp/drho = 0) in (rho_crit, rho_max)
+            grid = [RHO_CRIT + (rho_max - RHO_CRIT) * k / 160.0 for k in range(1, 161)]
+            lo = RHO_CRIT
+            for r_val in grid:
+                _, dp = _r3_p_and_dp(T_K, r_val)
+                if dp > 0.0:
+                    lo = r_val
+                    break
+            if lo > RHO_CRIT:
+                a_s, b_s = max(RHO_CRIT, lo - 4.0), lo
+                for _ in range(25):
+                    mid = 0.5 * (a_s + b_s)
+                    if _r3_p_and_dp(T_K, mid)[1] > 0.0:
+                        b_s = mid
+                    else:
+                        a_s = mid
+                lo = b_s
+            hi = rho_max
+        else:
+            # Vapor branch: locate vapor spinodal (dp/drho = 0) in (rho_min, rho_crit)
+            grid = [RHO_CRIT - (RHO_CRIT - rho_min) * k / 160.0 for k in range(1, 161)]
+            hi = RHO_CRIT
+            for r_val in grid:
+                _, dp = _r3_p_and_dp(T_K, r_val)
+                if dp > 0.0:
+                    hi = r_val
+                    break
+            if hi < RHO_CRIT:
+                a_s, b_s = hi, min(RHO_CRIT, hi + 4.0)
+                for _ in range(25):
+                    mid = 0.5 * (a_s + b_s)
+                    if _r3_p_and_dp(T_K, mid)[1] > 0.0:
+                        a_s = mid
+                    else:
+                        b_s = mid
+                hi = a_s
+            lo = rho_min
+    else:
+        lo, hi = rho_min, rho_max
+
+    def _f(r_val: float) -> float:
+        return _r3_p_and_dp(T_K, r_val)[0] - p_MPa
+
+    f_lo = _f(lo)
+    f_hi = _f(hi)
+    if f_lo * f_hi > 0.0:
+        while f_hi < 0.0 and hi < 1200.0:
+            hi += 100.0
+            f_hi = _f(hi)
+        if f_lo * f_hi > 0.0:
+            pts = [lo + (hi - lo) * k / 200.0 for k in range(201)]
+            bracket: tuple[float, float] | None = None
+            prev_r = pts[0]
+            prev_f = _f(prev_r)
+            for cur_r in pts[1:]:
+                cur_f = _f(cur_r)
+                if prev_f * cur_f <= 0.0:
+                    bracket = (prev_r, cur_r)
+                    break
+                prev_r, prev_f = cur_r, cur_f
+            if bracket is None:
+                raise ValueError(
+                    f"IAPWS-IF97 Region 3 density solver could not bracket state (T={T_K} K, p={p_MPa} MPa)."
+                )
+            lo, hi = bracket
+
+    rho_sol = float(optimize.brentq(_f, lo, hi, xtol=1e-12, rtol=1e-12, maxiter=200))
+    if not (math.isfinite(rho_sol) and rho_sol > 0.0):
+        raise ValueError(f"IAPWS-IF97 Region 3 returned invalid density {rho_sol} at (T={T_K} K, p={p_MPa} MPa).")
+    return rho_sol
+
+
+def _r3_props(T_K: float, p_MPa: float, *, phase: str | None = None) -> dict[str, float]:
+    """Exact IAPWS-IF97 Region 3 properties at (T [K], p [MPa])."""
+    rho = _r3_solve_rho(T_K, p_MPa, phase=phase)
+    d = _r3_props_trho(T_K, rho)
+    return {k: d[k] for k in ("v", "rho", "u", "h", "s", "cp", "cv", "w")}
+
+
+def _r5_props(T_K: float, p_MPa: float) -> dict[str, float]:
+    """Exact IAPWS-IF97 Region 5 properties (1073.15 K < T <= 2273.15 K, 0 < p <= 50 MPa)."""
+    pi = p_MPa / _R5_P_STAR
+    tau = _R5_T_STAR / T_K
+    g0 = math.log(pi)
+    g0t = 0.0
+    g0tt = 0.0
+    for J_i, n_i in _R5_IDEAL:
+        tp = tau ** J_i if J_i != 0 else 1.0
+        g0 += n_i * tp
+        if J_i != 0:
+            g0t += n_i * J_i * (tau ** (J_i - 1))
+            if J_i != 1:
+                g0tt += n_i * J_i * (J_i - 1) * (tau ** (J_i - 2))
+    g0p = 1.0 / pi
+
+    gr = grp = grpp = grt = grtt = grpt = 0.0
+    for I_i, J_i, n_i in _R5_RESIDUAL:
+        pp = pi ** I_i
+        tp = tau ** J_i
+        gr += n_i * pp * tp
+        grp += n_i * I_i * (pi ** (I_i - 1)) * tp
+        if I_i >= 2:
+            grpp += n_i * I_i * (I_i - 1) * (pi ** (I_i - 2)) * tp
+        if J_i != 0:
+            grt += n_i * pp * J_i * (tau ** (J_i - 1))
+            grpt += n_i * I_i * (pi ** (I_i - 1)) * J_i * (tau ** (J_i - 1))
+            if J_i != 1:
+                grtt += n_i * pp * J_i * (J_i - 1) * (tau ** (J_i - 2))
+
+    v = R_WATER * T_K * pi * (g0p + grp) / (p_MPa * 1000.0)
+    u = R_WATER * T_K * (tau * (g0t + grt) - pi * (g0p + grp))
+    h = R_WATER * T_K * tau * (g0t + grt)
+    s = R_WATER * (tau * (g0t + grt) - (g0 + gr))
+    cp = -R_WATER * tau * tau * (g0tt + grtt)
+    denom_cv = 1.0 - pi * pi * grpp
+    num_cv = (1.0 + pi * grp - tau * pi * grpt) ** 2
+    cv = R_WATER * (-tau * tau * (g0tt + grtt) - num_cv / denom_cv)
+    denom_w = (num_cv / (tau * tau * (g0tt + grtt))) + denom_cv
+    w2 = R_WATER * 1000.0 * T_K * (1.0 + 2.0 * pi * grp + pi * pi * grp * grp) / denom_w
+    w = math.sqrt(max(0.0, w2))
+    return {"v": v, "rho": 1.0 / v, "u": u, "h": h, "s": s, "cp": cp, "cv": cv, "w": w}
+
+
 def _region_tp(T_K: float, p_MPa: float) -> int:
+    if not (math.isfinite(T_K) and math.isfinite(p_MPa)):
+        raise ValueError(f"Non-finite state inputs for IAPWS-IF97: T={T_K}, p={p_MPa}")
+    if T_K < 273.15 - 1e-9 or T_K > 2273.15 + 1e-9:
+        raise ValueError(f"Temperature T={T_K} K is outside IAPWS-IF97 valid range [273.15, 2273.15] K.")
+    if p_MPa <= 0.0 or p_MPa > 100.0 + 1e-9:
+        raise ValueError(f"Pressure p={p_MPa} MPa is outside IAPWS-IF97 valid range (0, 100] MPa.")
+    if T_K > 1073.15:
+        if p_MPa > 50.0 + 1e-9:
+            raise ValueError(
+                f"State (T={T_K} K, p={p_MPa} MPa) is outside IAPWS-IF97 Region 5 valid pressure range (0, 50] MPa."
+            )
+        return 5
     if T_K <= 623.15:
         ps = p_sat(T_K)
         return 1 if p_MPa >= ps else 2
@@ -418,26 +796,37 @@ def _region_tp(T_K: float, p_MPa: float) -> int:
 
 
 def props_tp(T_K: float, p_MPa: float) -> dict[str, float]:
-    """Compute water/steam properties at (T [K], p [MPa]) across Regions 1, 2 (and boundary fallback)."""
+    """Compute water/steam properties at (T [K], p [MPa]) across IAPWS-IF97 Regions 1, 2, 3, and 5."""
     reg = _region_tp(T_K, p_MPa)
     if reg == 1:
         d = _r1_props(T_K, p_MPa)
     elif reg == 2:
         d = _r2_props(T_K, p_MPa)
+    elif reg == 3:
+        d = _r3_props(T_K, p_MPa)
+    elif reg == 5:
+        d = _r5_props(T_K, p_MPa)
     else:
-        # Smooth fallback at T <= 623.15 clamp for Region 3 edge
-        d = _r2_props(T_K, p_MPa) if T_K > 647.096 else _r1_props(min(T_K, 623.15), p_MPa)
+        raise ValueError(f"Unsupported IAPWS-IF97 region {reg} for (T={T_K} K, p={p_MPa} MPa).")
+    if not (math.isfinite(d["rho"]) and d["rho"] > 0.0 and math.isfinite(d["v"]) and d["v"] > 0.0):
+        raise ValueError(
+            f"IAPWS-IF97 produced non-physical density ({d['rho']}) at (T={T_K} K, p={p_MPa} MPa, region={reg})."
+        )
     mu = mu_trho(T_K, d["rho"])
     lam = k_trho(T_K, d["rho"])
     d["mu"] = mu
     d["k"] = lam
     d["pr"] = d["cp"] * 1000.0 * mu / lam if lam > 0 else float("nan")
+    d["region"] = float(reg)
     return d
 
 
 def props_sat_l(p_MPa: float) -> dict[str, float]:
     ts = t_sat(p_MPa)
-    d = _r1_props(min(ts, 623.15), p_MPa)
+    if ts <= 623.15:
+        d = _r1_props(ts, p_MPa)
+    else:
+        d = _r3_props(ts, p_MPa, phase="liquid")
     mu = mu_trho(ts, d["rho"])
     lam = k_trho(ts, d["rho"])
     d["mu"] = mu
@@ -449,7 +838,10 @@ def props_sat_l(p_MPa: float) -> dict[str, float]:
 
 def props_sat_v(p_MPa: float) -> dict[str, float]:
     ts = t_sat(p_MPa)
-    d = _r2_props(ts, p_MPa)
+    if ts <= 623.15:
+        d = _r2_props(ts, p_MPa)
+    else:
+        d = _r3_props(ts, p_MPa, phase="vapor")
     mu = mu_trho(ts, d["rho"])
     lam = k_trho(ts, d["rho"])
     d["mu"] = mu
@@ -460,73 +852,114 @@ def props_sat_v(p_MPa: float) -> dict[str, float]:
 
 
 def _solve_t_from_ph(p_MPa: float, h_kJkg: float) -> tuple[float, float, int]:
-    """Invert (p [MPa], h [kJ/kg]) -> (T [K], quality x, region)."""
-    ts = t_sat(p_MPa)
-    hf = props_sat_l(p_MPa)["h"]
-    hg = props_sat_v(p_MPa)["h"]
-    if hf <= h_kJkg <= hg and p_MPa < P_CRIT:
-        x = (h_kJkg - hf) / max(1e-12, hg - hf)
-        return ts, x, 4
-    if h_kJkg < hf:
-        lo, hi = 273.15, min(ts, 623.15)
-        for _ in range(60):
-            mid = 0.5 * (lo + hi)
-            if _r1_props(mid, p_MPa)["h"] < h_kJkg:
-                lo = mid
-            else:
-                hi = mid
-        return 0.5 * (lo + hi), 0.0, 1
-    lo, hi = ts, 1073.15
-    for _ in range(60):
+    """Invert (p [MPa], h [kJ/kg]) -> (T [K], quality x, region) across Regions 1, 2, 3, 4, 5."""
+    if not (math.isfinite(p_MPa) and math.isfinite(h_kJkg)) or p_MPa <= 0.0 or p_MPa > 100.0 + 1e-9:
+        raise ValueError(f"Invalid (p, h) inputs for IAPWS-IF97: p={p_MPa} MPa, h={h_kJkg} kJ/kg")
+    t_max = 2273.15 if p_MPa <= 50.0 else 1073.15
+    h_min = props_tp(273.15, p_MPa)["h"]
+    h_max = props_tp(t_max, p_MPa)["h"]
+    if h_kJkg < h_min - 1e-6 or h_kJkg > h_max + 1e-6:
+        raise ValueError(
+            f"Enthalpy h={h_kJkg} kJ/kg is outside IAPWS-IF97 bounds [{h_min:.2f}, {h_max:.2f}] kJ/kg at p={p_MPa} MPa."
+        )
+    if p_MPa < P_CRIT:
+        ts = t_sat(p_MPa)
+        hf = props_sat_l(p_MPa)["h"]
+        hg = props_sat_v(p_MPa)["h"]
+        if hf <= h_kJkg <= hg:
+            x = (h_kJkg - hf) / max(1e-12, hg - hf)
+            return ts, x, 4
+        if h_kJkg < hf:
+            lo, hi = 273.15, ts
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                if props_tp(mid, p_MPa)["h"] < h_kJkg:
+                    lo = mid
+                else:
+                    hi = mid
+            t_sol = 0.5 * (lo + hi)
+            return t_sol, 0.0, _region_tp(t_sol, p_MPa)
+        lo, hi = ts, t_max
+    else:
+        lo, hi = 273.15, t_max
+    for _ in range(65):
         mid = 0.5 * (lo + hi)
-        if _r2_props(mid, p_MPa)["h"] < h_kJkg:
+        if props_tp(mid, p_MPa)["h"] < h_kJkg:
             lo = mid
         else:
             hi = mid
-    return 0.5 * (lo + hi), 1.0, 2
+    t_sol = 0.5 * (lo + hi)
+    return t_sol, (1.0 if p_MPa < P_CRIT else 0.0), _region_tp(t_sol, p_MPa)
 
 
 def _solve_t_from_ps(p_MPa: float, s_kJkgK: float) -> tuple[float, float, int]:
-    """Invert (p [MPa], s [kJ/(kg*K)]) -> (T [K], quality x, region)."""
-    ts = t_sat(p_MPa)
-    sf = props_sat_l(p_MPa)["s"]
-    sg = props_sat_v(p_MPa)["s"]
-    if sf <= s_kJkgK <= sg and p_MPa < P_CRIT:
-        x = (s_kJkgK - sf) / max(1e-12, sg - sf)
-        return ts, x, 4
-    if s_kJkgK < sf:
-        lo, hi = 273.15, min(ts, 623.15)
-        for _ in range(60):
-            mid = 0.5 * (lo + hi)
-            if _r1_props(mid, p_MPa)["s"] < s_kJkgK:
-                lo = mid
-            else:
-                hi = mid
-        return 0.5 * (lo + hi), 0.0, 1
-    lo, hi = ts, 1073.15
-    for _ in range(60):
+    """Invert (p [MPa], s [kJ/(kg*K)]) -> (T [K], quality x, region) across Regions 1, 2, 3, 4, 5."""
+    if not (math.isfinite(p_MPa) and math.isfinite(s_kJkgK)) or p_MPa <= 0.0 or p_MPa > 100.0 + 1e-9:
+        raise ValueError(f"Invalid (p, s) inputs for IAPWS-IF97: p={p_MPa} MPa, s={s_kJkgK} kJ/(kg*K)")
+    t_max = 2273.15 if p_MPa <= 50.0 else 1073.15
+    s_min = props_tp(273.15, p_MPa)["s"]
+    s_max = props_tp(t_max, p_MPa)["s"]
+    if s_kJkgK < s_min - 1e-6 or s_kJkgK > s_max + 1e-6:
+        raise ValueError(
+            f"Entropy s={s_kJkgK} kJ/(kg*K) is outside IAPWS-IF97 bounds [{s_min:.3f}, {s_max:.3f}] at p={p_MPa} MPa."
+        )
+    if p_MPa < P_CRIT:
+        ts = t_sat(p_MPa)
+        sf = props_sat_l(p_MPa)["s"]
+        sg = props_sat_v(p_MPa)["s"]
+        if sf <= s_kJkgK <= sg:
+            x = (s_kJkgK - sf) / max(1e-12, sg - sf)
+            return ts, x, 4
+        if s_kJkgK < sf:
+            lo, hi = 273.15, ts
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                if props_tp(mid, p_MPa)["s"] < s_kJkgK:
+                    lo = mid
+                else:
+                    hi = mid
+            t_sol = 0.5 * (lo + hi)
+            return t_sol, 0.0, _region_tp(t_sol, p_MPa)
+        lo, hi = ts, t_max
+    else:
+        lo, hi = 273.15, t_max
+    for _ in range(65):
         mid = 0.5 * (lo + hi)
-        if _r2_props(mid, p_MPa)["s"] < s_kJkgK:
+        if props_tp(mid, p_MPa)["s"] < s_kJkgK:
             lo = mid
         else:
             hi = mid
-    return 0.5 * (lo + hi), 1.0, 2
+    t_sol = 0.5 * (lo + hi)
+    return t_sol, (1.0 if p_MPa < P_CRIT else 0.0), _region_tp(t_sol, p_MPa)
 
 
 def make_if97_env(si_units: bool = False) -> dict[str, Any]:
-    """Build Mathcad `if97_*` callable dict.
+    """Build Mathcad `if97_*` callable dict with explicit Pint unit conversion.
 
-    When `si_units=True`, inputs/outputs use Pa, K, J/kg, J/(kg*K) (matching `if97_Units_SI.mcdx`).
-    When `si_units=False`, inputs/outputs use IAPWS units MPa, K, kJ/kg, kJ/(kg*K).
+    When `si_units=True`, bare numeric inputs/outputs use Pa, K, J/kg, J/(kg*K) (matching `if97_Units_SI.mcdx`).
+    When `si_units=False`, bare numeric inputs/outputs use IAPWS units MPa, K, kJ/kg, kJ/(kg*K).
+    Dimensional Pint quantities are always explicitly converted to the expected physical unit.
     """
     p_scale = 1.0e6 if si_units else 1.0
     e_scale = 1.0e3 if si_units else 1.0
 
+    def _t_in(t: Any) -> float:
+        return _to_temp_K(t)
+
     def _p_in(p: Any) -> float:
-        return _scalar(p) / p_scale
+        return _to_pressure_MPa(p, si_default=si_units)
 
     def _e_in(e: Any) -> float:
-        return _scalar(e) / e_scale
+        return _to_energy_kJkg(e, si_default=si_units)
+
+    def _s_in(s: Any) -> float:
+        return _to_entropy_kJkgK(s, si_default=si_units)
+
+    def _rho_in(rho: Any) -> float:
+        return _to_density_kgm3(rho)
+
+    def _x_in(x: Any) -> float:
+        return _to_quality(x)
 
     def _p_out(p_mpa: float) -> float:
         return p_mpa * p_scale
@@ -544,7 +977,7 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
         return props_tp(t, pm)["rho"]
 
     def _rho_ps(p: Any, s: Any) -> float:
-        pm, sm = _p_in(p), _e_in(s)
+        pm, sm = _p_in(p), _s_in(s)
         t, x, reg = _solve_t_from_ps(pm, sm)
         if reg == 4:
             vf = props_sat_l(pm)["v"]
@@ -553,7 +986,7 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
         return props_tp(t, pm)["rho"]
 
     def _h_ps(p: Any, s: Any) -> float:
-        pm, sm = _p_in(p), _e_in(s)
+        pm, sm = _p_in(p), _s_in(s)
         t, x, reg = _solve_t_from_ps(pm, sm)
         if reg == 4:
             hf = props_sat_l(pm)["h"]
@@ -572,10 +1005,16 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
 
     def _x_pv(p: Any, v_or_rho: Any) -> float:
         pm = _p_in(p)
-        val = _scalar(v_or_rho)
+        if isinstance(v_or_rho, pint.Quantity) and not v_or_rho.dimensionless:
+            try:
+                v = float(v_or_rho.to("m**3 / kg").magnitude)
+            except pint.DimensionalityError:
+                v = 1.0 / _to_density_kgm3(v_or_rho)
+        else:
+            val = _scalar(v_or_rho)
+            v = val if val < 1.0 else (1.0 / val)
         vf = props_sat_l(pm)["v"]
         vg = props_sat_v(pm)["v"]
-        v = val if val < 1.0 else (1.0 / val)
         return max(0.0, min(1.0, (v - vf) / max(1e-12, vg - vf)))
 
     def _x_pu(p: Any, u: Any) -> float:
@@ -590,22 +1029,23 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
         "if97_ptrip": lambda _=0: _p_out(P_TRIP),
         "if97_tcrit": lambda _=0: T_CRIT,
         "if97_pcrit": lambda _=0: _p_out(P_CRIT),
-        "if97_psatt": lambda t: _p_out(p_sat(_scalar(t))),
+        "if97_psatt": lambda t: _p_out(p_sat(_t_in(t))),
         "if97_tsatp": lambda p: t_sat(_p_in(p)),
-        "if97_p23": lambda t: _p_out(p23(_scalar(t))),
+        "if97_p23": lambda t: _p_out(p23(_t_in(t))),
         "if97_t23": lambda p: t23(_p_in(p)),
         # (T, P)
-        "if97_vtp": lambda t, p: props_tp(_scalar(t), _p_in(p))["v"],
-        "if97_htp": lambda t, p: _e_out(props_tp(_scalar(t), _p_in(p))["h"]),
-        "if97_utp": lambda t, p: _e_out(props_tp(_scalar(t), _p_in(p))["u"]),
-        "if97_stp": lambda t, p: _e_out(props_tp(_scalar(t), _p_in(p))["s"]),
-        "if97_cptp": lambda t, p: _e_out(props_tp(_scalar(t), _p_in(p))["cp"]),
-        "if97_cvtp": lambda t, p: _e_out(props_tp(_scalar(t), _p_in(p))["cv"]),
-        "if97_wtp": lambda t, p: props_tp(_scalar(t), _p_in(p))["w"],
-        "if97_mutp": lambda t, p: props_tp(_scalar(t), _p_in(p))["mu"],
-        "if97_ktp": lambda t, p: props_tp(_scalar(t), _p_in(p))["k"],
-        "if97_prtp": lambda t, p: props_tp(_scalar(t), _p_in(p))["pr"],
-        "if97_mutrho": lambda t, rho: mu_trho(_scalar(t), _scalar(rho)),
+        "if97_vtp": lambda t, p: props_tp(_t_in(t), _p_in(p))["v"],
+        "if97_rhotp": lambda t, p: props_tp(_t_in(t), _p_in(p))["rho"],
+        "if97_htp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["h"]),
+        "if97_utp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["u"]),
+        "if97_stp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["s"]),
+        "if97_cptp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["cp"]),
+        "if97_cvtp": lambda t, p: _e_out(props_tp(_t_in(t), _p_in(p))["cv"]),
+        "if97_wtp": lambda t, p: props_tp(_t_in(t), _p_in(p))["w"],
+        "if97_mutp": lambda t, p: props_tp(_t_in(t), _p_in(p))["mu"],
+        "if97_ktp": lambda t, p: props_tp(_t_in(t), _p_in(p))["k"],
+        "if97_prtp": lambda t, p: props_tp(_t_in(t), _p_in(p))["pr"],
+        "if97_mutrho": lambda t, rho: mu_trho(_t_in(t), _rho_in(rho)),
         # Saturated liquid (f)
         "if97_vf": lambda p: props_sat_l(_p_in(p))["v"],
         "if97_hf": lambda p: _e_out(props_sat_l(_p_in(p))["h"]),
@@ -632,18 +1072,18 @@ def make_if97_env(si_units: bool = False) -> dict[str, Any]:
         "if97_rhoph": _rho_ph,
         "if97_rhops": _rho_ps,
         "if97_tph": lambda p, h: _solve_t_from_ph(_p_in(p), _e_in(h))[0],
-        "if97_tps": lambda p, s: _solve_t_from_ps(_p_in(p), _e_in(s))[0],
+        "if97_tps": lambda p, s: _solve_t_from_ps(_p_in(p), _s_in(s))[0],
         "if97_hps": _h_ps,
         "if97_sph": _s_ph,
         "if97_regionph": lambda p, h: float(_solve_t_from_ph(_p_in(p), _e_in(h))[2]),
-        "if97_regionps": lambda p, s: float(_solve_t_from_ps(_p_in(p), _e_in(s))[2]),
-        "if97_sigma": lambda t: sigma_t(_scalar(t)),
-        "if97_hpx": lambda p, x: _e_out(props_sat_l(_p_in(p))["h"] + _scalar(x) * (props_sat_v(_p_in(p))["h"] - props_sat_l(_p_in(p))["h"])),
-        "if97_upx": lambda p, x: _e_out(props_sat_l(_p_in(p))["u"] + _scalar(x) * (props_sat_v(_p_in(p))["u"] - props_sat_l(_p_in(p))["u"])),
-        "if97_spx": lambda p, x: _e_out(props_sat_l(_p_in(p))["s"] + _scalar(x) * (props_sat_v(_p_in(p))["s"] - props_sat_l(_p_in(p))["s"])),
-        "if97_vpx": lambda p, x: props_sat_l(_p_in(p))["v"] + _scalar(x) * (props_sat_v(_p_in(p))["v"] - props_sat_l(_p_in(p))["v"]),
+        "if97_regionps": lambda p, s: float(_solve_t_from_ps(_p_in(p), _s_in(s))[2]),
+        "if97_sigma": lambda t: sigma_t(_t_in(t)),
+        "if97_hpx": lambda p, x: _e_out(props_sat_l(_p_in(p))["h"] + _x_in(x) * (props_sat_v(_p_in(p))["h"] - props_sat_l(_p_in(p))["h"])),
+        "if97_upx": lambda p, x: _e_out(props_sat_l(_p_in(p))["u"] + _x_in(x) * (props_sat_v(_p_in(p))["u"] - props_sat_l(_p_in(p))["u"])),
+        "if97_spx": lambda p, x: _e_out(props_sat_l(_p_in(p))["s"] + _x_in(x) * (props_sat_v(_p_in(p))["s"] - props_sat_l(_p_in(p))["s"])),
+        "if97_vpx": lambda p, x: props_sat_l(_p_in(p))["v"] + _x_in(x) * (props_sat_v(_p_in(p))["v"] - props_sat_l(_p_in(p))["v"]),
         "if97_xph": lambda p, h: _solve_t_from_ph(_p_in(p), _e_in(h))[1],
-        "if97_xps": lambda p, s: _solve_t_from_ps(_p_in(p), _e_in(s))[1],
+        "if97_xps": lambda p, s: _solve_t_from_ps(_p_in(p), _s_in(s))[1],
         "if97_xpu": _x_pu,
         "if97_xpv": _x_pv,
         "if97_hmaxs": lambda s: _e_out(props_tp(1073.15, 0.000611657)["h"]),
@@ -668,27 +1108,97 @@ def _norm_fluid(fluid: str) -> str:
     return f
 
 
+def _convert_props_si_input(name: str, val: Any) -> float:
+    """Convert a `PropsSI` input argument into canonical SI units based on its CoolProp key."""
+    key = name.strip().upper()
+    if not key:
+        return 0.0
+    if key == "T":
+        return _to_temp_K(val)
+    if key == "P":
+        return _to_pressure_Pa(val)
+    if key in ("H", "HMASS", "U", "UMASS"):
+        return _to_energy_Jkg(val)
+    if key in ("S", "SMASS"):
+        return _to_entropy_JkgK(val)
+    if key in ("D", "DMASS"):
+        return _to_density_kgm3(val)
+    if key == "Q":
+        return _to_quality(val)
+    raise ValueError(f"Unsupported PropsSI input key: '{name}'")
+
+
+def _props_si_extract(out: str, d: dict[str, float]) -> float:
+    mapping = {
+        "D": d["rho"], "DMASS": d["rho"],
+        "H": d["h"] * 1000.0, "HMASS": d["h"] * 1000.0,
+        "U": d["u"] * 1000.0, "UMASS": d["u"] * 1000.0,
+        "S": d["s"] * 1000.0, "SMASS": d["s"] * 1000.0,
+        "C": d["cp"] * 1000.0, "CPMASS": d["cp"] * 1000.0,
+        "O": d["cv"] * 1000.0, "CVMASS": d["cv"] * 1000.0,
+        "A": d["w"], "SPEED_OF_SOUND": d["w"],
+        "V": d["mu"], "VISCOSITY": d["mu"],
+        "L": d["k"], "CONDUCTIVITY": d["k"],
+        "PRANDTL": d["pr"],
+    }
+    if "p" in d:
+        mapping["P"] = d["p"] * 1e6
+    if "T" in d:
+        mapping["T"] = d["T"]
+    if out in mapping:
+        return mapping[out]
+    raise ValueError(f"Unsupported PropsSI output property: '{out}'")
+
+
 def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: str) -> float:
-    """CoolProp-compatible `PropsSI` for `Water`/`Steam` (IAPWS-IF97) and dry `Air` (SI units)."""
+    """CoolProp-compatible `PropsSI` for `Water`/`Steam` (IAPWS-IF97) and dry `Air` (SI units).
+
+    Explicitly converts Pint Quantity inputs to expected SI units (`T -> K`, `P -> Pa`,
+    `H/U -> J/kg`, `S -> J/(kg*K)`, `D -> kg/m^3`, `Q -> dimensionless`).
+    """
     fl = _norm_fluid(fluid)
     out = str(output).strip().upper()
-    n1, n2 = str(name1).strip().upper(), str(name2).strip().upper()
-    v1, v2 = _scalar(val1), _scalar(val2)
     if out in ("TCRIT", "T_CRITICAL"):
-        return T_CRIT if fl == "water" else (132.53 if fl == "air" else float("nan"))
+        if fl == "water":
+            return T_CRIT
+        if fl == "air":
+            return 132.53
+        raise ValueError(f"Unsupported fluid for built-in IAPWS-IF97 PropsSI: {fluid}")
     if out in ("PCRIT", "P_CRITICAL"):
-        return P_CRIT * 1e6 if fl == "water" else (3.786e6 if fl == "air" else float("nan"))
+        if fl == "water":
+            return P_CRIT * 1e6
+        if fl == "air":
+            return 3.786e6
+        raise ValueError(f"Unsupported fluid for built-in IAPWS-IF97 PropsSI: {fluid}")
     if out in ("PTRIPLE", "P_TRIPLE"):
-        return P_TRIP * 1e6 if fl == "water" else float("nan")
+        if fl == "water":
+            return P_TRIP * 1e6
+        raise ValueError(f"Unsupported fluid for built-in IAPWS-IF97 PropsSI: {fluid}")
     if out in ("RHOCRIT", "RHOMASS_CRITICAL"):
-        return RHO_CRIT if fl == "water" else float("nan")
+        if fl == "water":
+            return RHO_CRIT
+        raise ValueError(f"Unsupported fluid for built-in IAPWS-IF97 PropsSI: {fluid}")
     if out in ("MOLEMASS", "M"):
-        return MW_WATER * 1e-3 if fl == "water" else (0.028965 if fl == "air" else float("nan"))
+        if fl == "water":
+            return MW_WATER * 1e-3
+        if fl == "air":
+            return 0.028965
+        raise ValueError(f"Unsupported fluid for built-in IAPWS-IF97 PropsSI: {fluid}")
 
-    pairs = {n1: v1, n2: v2}
+    n1, n2 = str(name1).strip().upper(), str(name2).strip().upper()
+    # Canonicalize aliases like HMASS -> H, DMASS -> D, SMASS -> S
+    canon = {"HMASS": "H", "UMASS": "U", "SMASS": "S", "DMASS": "D"}
+    k1 = canon.get(n1, n1)
+    k2 = canon.get(n2, n2)
+    v1 = _convert_props_si_input(k1, val1)
+    v2 = _convert_props_si_input(k2, val2)
+    pairs = {k1: v1, k2: v2}
+
     if fl == "air":
         T = pairs.get("T", 288.15)
         P = pairs.get("P", 101325.0)
+        if T <= 0.0 or P <= 0.0:
+            raise ValueError(f"Invalid Air state: T={T} K, P={P} Pa")
         R_air = 287.05287
         rho = P / (R_air * T)
         cp = 1005.0
@@ -750,24 +1260,54 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
             return dl["k"] + q * (dv["k"] - dl["k"])
     if "T" in pairs and "P" in pairs:
         d = props_tp(pairs["T"], pairs["P"] / 1e6)
-        mapping = {
-            "D": d["rho"], "DMASS": d["rho"],
-            "H": d["h"] * 1000.0, "HMASS": d["h"] * 1000.0,
-            "U": d["u"] * 1000.0, "UMASS": d["u"] * 1000.0,
-            "S": d["s"] * 1000.0, "SMASS": d["s"] * 1000.0,
-            "C": d["cp"] * 1000.0, "CPMASS": d["cp"] * 1000.0,
-            "O": d["cv"] * 1000.0, "CVMASS": d["cv"] * 1000.0,
-            "A": d["w"], "SPEED_OF_SOUND": d["w"],
-            "V": d["mu"], "VISCOSITY": d["mu"],
-            "L": d["k"], "CONDUCTIVITY": d["k"],
-            "PRANDTL": d["pr"],
-        }
-        if out in mapping:
-            return mapping[out]
+        return _props_si_extract(out, d)
+    if "T" in pairs and "D" in pairs:
+        t_k = pairs["T"]
+        rho = pairs["D"]
+        if not (623.15 - 1e-9 <= t_k <= 863.15 + 1e-9 and rho > 0.0):
+            raise ValueError(f"PropsSI(T, D) outside supported IAPWS-IF97 Region 3 range: T={t_k} K, D={rho} kg/m^3")
+        d3 = _r3_props_trho(t_k, rho)
+        if d3["p"] <= 0.0 or d3["p"] > 100.0 + 1e-6:
+            raise ValueError(f"PropsSI(T, D) pressure p={d3['p']} MPa outside IAPWS-IF97 Region 3 bounds.")
+        mu = mu_trho(t_k, rho)
+        lam = k_trho(t_k, rho)
+        d3["mu"] = mu
+        d3["k"] = lam
+        d3["pr"] = d3["cp"] * 1000.0 * mu / lam if lam > 0 else float("nan")
+        d3["T"] = t_k
+        return _props_si_extract(out, d3)
     if "P" in pairs and "H" in pairs:
-        t, _x, _reg = _solve_t_from_ph(pairs["P"] / 1e6, pairs["H"] / 1000.0)
+        pm = pairs["P"] / 1e6
+        t, x, reg = _solve_t_from_ph(pm, pairs["H"] / 1000.0)
         if out == "T":
             return t
+        if out == "Q":
+            return x
+        if reg == 4:
+            dl = props_sat_l(pm)
+            dv = props_sat_v(pm)
+            if out in ("D", "DMASS"):
+                return 1.0 / (dl["v"] + x * (dv["v"] - dl["v"]))
+            if out in ("S", "SMASS"):
+                return (dl["s"] + x * (dv["s"] - dl["s"])) * 1000.0
+        else:
+            return _props_si_extract(out, props_tp(t, pm))
+    if "P" in pairs and "S" in pairs:
+        pm = pairs["P"] / 1e6
+        t, x, reg = _solve_t_from_ps(pm, pairs["S"] / 1000.0)
+        if out == "T":
+            return t
+        if out == "Q":
+            return x
+        if reg == 4:
+            dl = props_sat_l(pm)
+            dv = props_sat_v(pm)
+            if out in ("D", "DMASS"):
+                return 1.0 / (dl["v"] + x * (dv["v"] - dl["v"]))
+            if out in ("H", "HMASS"):
+                return (dl["h"] + x * (dv["h"] - dl["h"])) * 1000.0
+        else:
+            return _props_si_extract(out, props_tp(t, pm))
     raise ValueError(f"Unsupported PropsSI call: {output}({name1}, {name2}) for {fluid}")
 
 

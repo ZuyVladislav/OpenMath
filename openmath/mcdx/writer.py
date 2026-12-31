@@ -1296,6 +1296,7 @@ def write_mcdx(worksheet: Worksheet, out_path: str | pathlib.Path) -> pathlib.Pa
         reg_el.set("actualHeight", "26.0")
         reg_el.set("top", f"{top_px:.2f}")
         reg_el.set("left", f"{left_px:.2f}")
+        reg_el.append(_safe_xml_comment("openmath-region", {"id": region.id}))
 
         if region.kind == "math":
             res_id = str(math_res_counter)

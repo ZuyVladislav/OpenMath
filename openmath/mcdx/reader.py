@@ -1332,9 +1332,38 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
         _COLLIDING_SUB_IDS = plain_ids & sub_ids
         regs_containers = ws_root.xpath("./*[local-name()='regions']")
         region_els = _iter_regions(regs_containers[0]) if regs_containers else []
+        used_rids: set[str] = set()
+
+        def _pick_rid(preferred: str | None, fallback: str) -> str:
+            cand = (preferred or "").strip()
+            if cand and cand not in used_rids:
+                used_rids.add(cand)
+                return cand
+            if fallback not in used_rids:
+                used_rids.add(fallback)
+                return fallback
+            suffix = 2
+            while f"{fallback}_{suffix}" in used_rids:
+                suffix += 1
+            chosen = f"{fallback}_{suffix}"
+            used_rids.add(chosen)
+            return chosen
 
         for idx, (reg_el, top_px, left_px) in enumerate(region_els):
             rid_attr = reg_el.get("region-id") or str(idx)
+            stable_rid = ""
+            for c_node in reg_el:
+                if isinstance(c_node, etree._Comment):
+                    ct = (c_node.text or "").strip()
+                    if ct.startswith("openmath-region:"):
+                        try:
+                            rm = json.loads(ct.split("openmath-region:", 1)[1].strip())
+                            if isinstance(rm, dict) and rm.get("id"):
+                                stable_rid = str(rm["id"]).strip()
+                        except Exception:
+                            pass
+                        break
+            resolved_rid = _pick_rid(stable_rid, f"r{rid_attr}")
             width_px = float(reg_el.get("actualWidth") or reg_el.get("width") or 400.0)
 
             page_num = max(1, int(top_px // A4_HEIGHT_PX) + 1)
@@ -1359,7 +1388,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                 tm = _json.loads(ct.split("openmath-table:", 1)[1].strip())
                                 if isinstance(tm, dict):
                                     restored_table = Region(
-                                        id=f"r{rid_attr}",
+                                        id=resolved_rid,
                                         kind="table",
                                         page=page_num,
                                         x=x_mm,
@@ -1384,7 +1413,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                     c_type_raw = str(cm.get("control_type") or "slider")
                                     c_type = c_type_raw if c_type_raw in ("slider", "checkbox", "combobox", "button", "textbox") else "slider"
                                     restored_table = Region(
-                                        id=f"r{rid_attr}",
+                                        id=resolved_rid,
                                         kind="control",
                                         page=page_num,
                                         x=x_mm,
@@ -1414,7 +1443,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     txt = "".join(t_el.itertext()).strip()
                 regions.append(
                     Region(
-                        id=f"r{rid_attr}",
+                        id=resolved_rid,
                         kind="text",
                         page=page_num,
                         x=x_mm,
@@ -1445,7 +1474,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         caption = pathlib.Path(tgt).name
                 regions.append(
                     Region(
-                        id=f"r{rid_attr}",
+                        id=resolved_rid,
                         kind="text",
                         page=page_num,
                         x=x_mm,
@@ -1605,7 +1634,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
                         regions.append(
                             Region(
-                                id=f"r{rid_attr}",
+                                id=resolved_rid,
                                 kind="table",
                                 page=page_num,
                                 x=x_mm,
@@ -1699,7 +1728,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     body_rows = [[str(c) for c in r] for r in rows_xl[1:]] if len(rows_xl) > 1 else []
                     regions.append(
                         Region(
-                            id=f"r{rid_attr}",
+                            id=resolved_rid,
                             kind="table",
                             page=page_num,
                             x=x_mm,
@@ -1789,7 +1818,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     t_hdrs = [f"C{i+1}" for i in range(len(t_rows[0]))]
                 regions.append(
                     Region(
-                        id=f"r{rid_attr}",
+                        id=resolved_rid,
                         kind="table",
                         page=page_num,
                         x=x_mm,
@@ -1806,7 +1835,9 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
             # Solve block region (<ws:solveblock>)
             sb_els = reg_el.xpath("./*[local-name()='solveblock']")
             if sb_els:
-                regions.append(_parse_solveblock(sb_els[0], rid_attr, page_num, x_mm, y_mm, w_mm))
+                sb_reg = _parse_solveblock(sb_els[0], rid_attr, page_num, x_mm, y_mm, w_mm)
+                sb_reg.id = resolved_rid
+                regions.append(sb_reg)
                 continue
 
             # Collapsible Area section (<ws:Area>)
@@ -1851,7 +1882,11 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                 pass
                 a_coll_raw = a_el.get("IsCollapsed") if a_el.get("IsCollapsed") is not None else a_el.get("is-collapsed")
                 existing_rids = {r.id for r in regions}
-                resolved_area_id = a_orig_id if (a_orig_id and a_orig_id not in existing_rids) else f"r{rid_attr}"
+                if a_orig_id and a_orig_id != resolved_rid and a_orig_id not in existing_rids:
+                    used_rids.discard(resolved_rid)
+                    resolved_area_id = _pick_rid(a_orig_id, resolved_rid)
+                else:
+                    resolved_area_id = resolved_rid
                 regions.append(
                     Region(
                         id=resolved_area_id,
@@ -1937,7 +1972,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                             p_styles.append(st_rec)
                 regions.append(
                     Region(
-                        id=f"r{rid_attr}",
+                        id=resolved_rid,
                         kind="plot",
                         page=page_num,
                         x=x_mm,
@@ -1992,7 +2027,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                                     c_type_raw = str(cm.get("control_type") or "slider")
                                     c_type = c_type_raw if c_type_raw in ("slider", "checkbox", "combobox", "button", "textbox") else "slider"
                                     restored_ctrl_math = Region(
-                                        id=f"r{rid_attr}",
+                                        id=resolved_rid,
                                         kind="control",
                                         page=page_num,
                                         x=x_mm,
@@ -2026,7 +2061,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                     if d_txt:
                         regions.append(
                             Region(
-                                id=f"r{rid_attr}",
+                                id=resolved_rid,
                                 kind="text",
                                 page=page_num,
                                 x=x_mm,
@@ -2062,7 +2097,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
                         prog_lines = _parse_program_node(prog_node)
                         regions.append(
                             Region(
-                                id=f"r{rid_attr}",
+                                id=resolved_rid,
                                 kind="program",
                                 page=page_num,
                                 x=x_mm,
@@ -2107,7 +2142,7 @@ def _read_mcdx_impl(path: str | pathlib.Path) -> Worksheet:
 
                 regions.append(
                     Region(
-                        id=f"r{rid_attr}",
+                        id=resolved_rid,
                         kind="math",
                         show_substitution=False,
                         page=page_num,
