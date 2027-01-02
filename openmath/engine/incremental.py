@@ -18,6 +18,7 @@ from __future__ import annotations
 import ast
 import bisect
 import copy
+import gc
 import re
 import time
 import unicodedata
@@ -483,6 +484,16 @@ class IncrementalEvaluator:
 
     def evaluate(self, ws: Worksheet) -> Worksheet:
         """Evaluate `ws`, using incremental dirty-subgraph recomputation when possible."""
+        gc_guard = self._ws_meta_sig is not None and len(ws.regions) >= 256 and gc.isenabled()
+        if gc_guard:
+            gc.disable()
+        try:
+            return self._evaluate_inner(ws)
+        finally:
+            if gc_guard:
+                gc.enable()
+
+    def _evaluate_inner(self, ws: Worksheet) -> Worksheet:
         t0 = time.perf_counter()
         ordered: list[Region] | None = None
         precision = ws.page_settings.precision or 4

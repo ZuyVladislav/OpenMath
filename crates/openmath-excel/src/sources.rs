@@ -356,6 +356,15 @@ impl<'a> Sources<'a> {
         self.expression_for_name(Some(scope), name)
     }
 
+    pub(crate) fn has_any_name(&self, name: &str) -> bool {
+        if self.names.is_empty() && self.direct.is_empty() {
+            return false;
+        }
+        let upper = name.to_uppercase();
+        self.names.keys().any(|(_, n)| n == &upper)
+            || self.direct.keys().any(|(_, n)| n == &upper)
+    }
+
     fn expression_for_name(&self, scope: Option<usize>, name: &str) -> Option<&str> {
         if self.names.is_empty() {
             return None;

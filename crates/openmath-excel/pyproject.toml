@@ -14,3 +14,6 @@ module-name = "openmath_excel"
 bindings = "pyo3"
 features = ["extension-module"]
 strip = true
+
+[tool.maturin.sbom]
+rust = false
