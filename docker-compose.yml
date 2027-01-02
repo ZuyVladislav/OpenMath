@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: openmath-studio:0.9.8
+    image: openmath-studio:0.9.9
     container_name: openmath-studio
     init: true
     restart: unless-stopped

@@ -30,6 +30,7 @@ from scipy import interpolate as sp_interp
 from scipy import linalg as sp_linalg
 from scipy import signal as sp_signal
 
+from openmath.engine import num_rust as _num_rust
 from openmath.units import get_ureg, simplify_quantity
 
 
@@ -83,12 +84,17 @@ def cholesky(A: Any) -> np.ndarray:
     arr, _ = _as_2d_float(A)
     if arr.shape[0] != arr.shape[1]:
         raise ValueError(f"cholesky requires a square matrix, got shape {arr.shape}.")
+    if _num_rust.should_use_rust_num("auto"):
+        return _num_rust.cholesky(arr, backend="rust")
     return np.asarray(sp_linalg.cholesky(arr, lower=True), dtype=float)
 
 
 def svd_decomp(A: Any) -> list[np.ndarray]:
     """Compute full/economy Singular Value Decomposition returning `[U, s, Vt]` (`A = U @ diag(s) @ Vt`)."""
     arr, _ = _as_2d_float(A)
+    if _num_rust.should_use_rust_num("auto"):
+        U, s, Vt = _num_rust.svd(arr, full_matrices=False, backend="rust")
+        return [U, s, Vt]
     U, s, Vt = sp_linalg.svd(arr, full_matrices=False)
     return [np.asarray(U, dtype=float), np.asarray(s, dtype=float), np.asarray(Vt, dtype=float)]
 
@@ -96,7 +102,10 @@ def svd_decomp(A: Any) -> list[np.ndarray]:
 def pinv(A: Any) -> Any:
     """Compute Moore-Penrose pseudoinverse `A+` (inverts Pint units if present)."""
     arr, u = _as_2d_float(A)
-    res = np.asarray(sp_linalg.pinv(arr), dtype=float)
+    if _num_rust.should_use_rust_num("auto"):
+        res = _num_rust.pinv(arr, backend="rust")
+    else:
+        res = np.asarray(sp_linalg.pinv(arr), dtype=float)
     if u is not None:
         return simplify_quantity(get_ureg().Quantity(res, 1 / u))
     return res
@@ -115,9 +124,12 @@ def nullspace(A: Any, tol: Any = None) -> np.ndarray:
 def rank_mat(A: Any, tol: Any = None) -> int:
     """Compute numerical rank of matrix `A`."""
     arr, _ = _as_2d_float(A)
-    if tol is None:
+    tol_f = None if tol is None else float(_as_float(tol))
+    if _num_rust.should_use_rust_num("auto"):
+        return _num_rust.rank(arr, tol=tol_f, backend="rust")
+    if tol_f is None:
         return int(np.linalg.matrix_rank(arr))
-    return int(np.linalg.matrix_rank(arr, tol=float(_as_float(tol))))
+    return int(np.linalg.matrix_rank(arr, tol=tol_f))
 
 
 def cond_num(A: Any, p: Any = 2) -> float:
@@ -129,6 +141,10 @@ def cond_num(A: Any, p: Any = 2) -> float:
         p_arg = np.inf if p_l in ("inf", "infinity") else p_l
     elif isinstance(p, pint.Quantity):
         p_arg = _as_float(p)
+    if _num_rust.should_use_rust_num("auto"):
+        rust_kind = {2: "2", 1: "1", "fro": "fro", np.inf: "inf"}.get(p_arg)
+        if rust_kind is not None:
+            return _num_rust.cond(arr, kind=rust_kind, backend="rust")
     return float(np.linalg.cond(arr, p=p_arg))
 
 

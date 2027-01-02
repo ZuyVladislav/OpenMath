@@ -41,17 +41,24 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: crates/openmath-excel
+          workspaces: |
+            crates/openmath-excel
+            crates/openmath-fem
+            crates/openmath-units
+            crates/openmath-cas
+            crates/openmath-num
 
-      - name: Install OpenMath, native openmath-excel, PyInstaller and Python build tools
+      - name: Install OpenMath, all 5 native Rust extensions, PyInstaller and Python build tools
         env:
-          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=${{ runner.temp }}=/tmp"
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=${{ runner.temp }}=/tmp -C strip=symbols"
         run: |
           python -m pip install --upgrade pip
           pip install -e . pyinstaller build "maturin>=1.10,<2"
-          maturin build --manifest-path crates/openmath-excel/Cargo.toml --release --locked --out dist/rust-wheels -i "$(which python)"
-          pip install --force-reinstall --no-deps dist/rust-wheels/openmath_excel-*.whl
-          python -c "import openmath_excel; print(openmath_excel.engine_info())"
+          for crate in openmath-excel openmath-fem openmath-units openmath-cas openmath-num; do
+            maturin build --manifest-path "crates/${crate}/Cargo.toml" --release --locked --out dist/rust-wheels -i "$(which python)"
+          done
+          pip install --force-reinstall --no-deps dist/rust-wheels/openmath_*.whl
+          python -c "import openmath_excel, openmath_fem, openmath_units, openmath_cas, openmath_num; print('All 5 native Rust modules OK')"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

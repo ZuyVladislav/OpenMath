@@ -5,6 +5,22 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.9] - 2027-01-02
+
+### Five Pure-Rust Native Computational Cores (Units, CAS, Numerical, FEM, Excel) & Full Metamorphic Invariance
+
+- **Three New Safe Pure-Rust/PyO3/WASM Engines (`crates/openmath-units`, `crates/openmath-cas`, `crates/openmath-num`):**
+  - `crates/openmath-units` (`openmath/engine/units_rust.py`): `#![forbid(unsafe_code)]`, `Apache-2.0` dynamic physical units engine with rational exponents, affine temperature conversions, GOST/Russian + SI + Imperial unit registries, vectorized conversions, and full 1-to-1 parity with Pint fallback (including NIST international `acre = 43560 ft^2`).
+  - `crates/openmath-cas` (`openmath/engine/cas_rust.py`): `#![forbid(unsafe_code)]`, `Apache-2.0` exact BigRational symbolic algebra engine (`simplify`, `expand`, `factor`, `collect`, `coeffs`, `cancel`, `parfrac`, `diff`, `integrate`, `limit`, `series`, `solve`, `solve_system` preserving requested variable ordering, `laplace`/`invlaplace`, `fourier`/`invfourier`, `ztrans`/`invztrans`, symbolic matrices) with 105/105 1-to-1 SymPy parity and transparent SymPy fallback.
+  - `crates/openmath-num` (`openmath/engine/num_rust.py`): `#![forbid(unsafe_code)]`, `Apache-2.0` engineering numerical core (`faer` dense linear algebra, `RK45`/`DOP853`/`Radau`/`BDF` ODE integrators, root finding, `Nelder-Mead`/`L-BFGS-B`/`SLSQP` optimization, adaptive quadrature, 1D/2D spline interpolation, FFT/DCT, special functions, probability distributions & statistics) with transparent SciPy/NumPy fallback.
+  - Exposed all 5 native Rust backends (`excel_backend`, `fem_backend`, `units_backend`, `cas_backend`, `num_backend`) in `/api/health`, unified CI (`9/9` jobs with `wasm32-unknown-unknown` & PyO3 checks), multi-stage `Dockerfile`, Linux `.deb`/AppImage, and Windows Portable/NSIS packaging.
+- **Metamorphic Mathematical Invariance & Fail-Closed Core Hardening (`crates/openmath-fem`, `crates/openmath-excel`, `openmath/engine/*`, `checks.py`, `docx_exporter.py`, `server*.py`, `sbom.py`):**
+  - Implemented exact Schur-Guyan static condensation for small and sparse `rho=0 + added_masses` modal FEM systems, hard `max_eigen_residual <= 1e-6` rejection in `finalize_modal_output()`, overflow-safe scaled von Mises stress calculation (`1e160` N loads), finite output verification, and strict input/mode/index validation across Rust and SciPy paths.
+  - Hardened `root()`, `Find()`, `Minimize`/`Maximize`, and `Odesolve` against poles, discontinuities, removable singularities, silent `.real` truncation, float64 underflow/plateau masking, user-definition shadowing in `highprec.py`, scientific literal tokenization (`1e25` vs variable `e25`), narrow algebraic ODE discontinuities, and inconsistent linear systems beyond `n = 16` via Skeel scaling + exact rank checks.
+  - Enforced closed unconditional engineering `PASS` whitelist in `checks.py`, shared UAX-31/PEP-3131 Unicode identifier scanning between `evaluator.py` and `incremental.py` (with fast ASCII path keeping 1600-formula incremental updates `< 15 ms`), and IAPWS-IF97 saturation phase consistency around `T = 623.15 K`.
+  - Unified Rust & Python Excel engine semantics: typed `ExcelError`/`#CIRC!`/limit errors immune to `IFERROR`/`IFNA`, multi-pass `SEQUENCE` spill dependencies, exact SCC-only `circular_cells`, identical byte/token/depth/range limits, and full `NumberFormat` parity.
+  - Extended `IsolatedEvalWorkerPool` to `stdio` MCP mode with end-to-end semaphore+execution deadlines, aligned GOST 2.104 DOCX frame (`20/5/5/5 mm`, `0.7 mm`) & Form 2 (`55 mm`) / Form 2a (`15 mm`) geometry, excluded dev/test packages from standalone bundles, and upgraded CycloneDX 1.5 SBOM to inventory actual PYZ/DLL/Cargo.lock artifacts (including `desktop/src-tauri/Cargo.lock`) with SHA-256 hashes and dependency graph.
+
 ## [0.9.8] - 2027-01-02
 
 ### Mathematical Invariance, Native Rust 2D/3D Sparse FEM Engine (`openmath-fem`), Full Server Isolation & Transitive SBOM

@@ -16,7 +16,10 @@ RUN apt-get update -qq \
     && pip3 install --no-cache-dir --break-system-packages "maturin>=1.10,<2"
 COPY crates/openmath-excel ./crates/openmath-excel
 COPY crates/openmath-fem ./crates/openmath-fem
-ENV RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
+COPY crates/openmath-units ./crates/openmath-units
+COPY crates/openmath-cas ./crates/openmath-cas
+COPY crates/openmath-num ./crates/openmath-num
+ENV RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo -C strip=symbols"
 RUN maturin build \
         --manifest-path crates/openmath-excel/Cargo.toml \
         --release \
@@ -26,11 +29,26 @@ RUN maturin build \
         --manifest-path crates/openmath-fem/Cargo.toml \
         --release \
         --locked \
+        --out /wheels \
+    && maturin build \
+        --manifest-path crates/openmath-units/Cargo.toml \
+        --release \
+        --locked \
+        --out /wheels \
+    && maturin build \
+        --manifest-path crates/openmath-cas/Cargo.toml \
+        --release \
+        --locked \
+        --out /wheels \
+    && maturin build \
+        --manifest-path crates/openmath-num/Cargo.toml \
+        --release \
+        --locked \
         --out /wheels
 
 FROM python:3.12-slim AS runtime
 
-ARG OPENMATH_VERSION=0.9.8
+ARG OPENMATH_VERSION=0.9.9
 
 LABEL org.opencontainers.image.title="OpenMath Studio" \
       org.opencontainers.image.description="Open-source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx)" \
@@ -71,7 +89,13 @@ COPY examples/ ./examples/
 COPY --from=frontend-builder /app/web/dist ./web/dist
 COPY --from=rust-builder /wheels /tmp/wheels
 
-RUN python -m pip install --no-cache-dir /tmp/wheels/openmath_excel-*.whl /tmp/wheels/openmath_fem-*.whl . \
+RUN python -m pip install --no-cache-dir \
+        /tmp/wheels/openmath_excel-*.whl \
+        /tmp/wheels/openmath_fem-*.whl \
+        /tmp/wheels/openmath_units-*.whl \
+        /tmp/wheels/openmath_cas-*.whl \
+        /tmp/wheels/openmath_num-*.whl \
+        . \
     && rm -rf /tmp/wheels \
     && mkdir -p /data \
     && chown -R openmath:openmath /app /data

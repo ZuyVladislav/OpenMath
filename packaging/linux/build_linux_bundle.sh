@@ -48,7 +48,7 @@ done
 
 if [ -z "${VERSION}" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${REPO_ROOT}/pyproject.toml" | head -n 1)"
-  VERSION="${VERSION:-0.9.8}"
+  VERSION="${VERSION:-0.9.9}"
 fi
 
 UNAME_ARCH="$(uname -m)"
@@ -92,14 +92,12 @@ rm -rf "${BUILD_ROOT}"
 mkdir -p "${BUILD_ROOT}" "${OUT_DIR}"
 
 EXTRA_PYI_ARGS=()
-if "${PYTHON_BIN}" -c "import openmath_excel" >/dev/null 2>&1; then
-  echo "==> Including native openmath_excel Rust extension in bundle"
-  EXTRA_PYI_ARGS+=(--collect-all openmath_excel)
-fi
-if "${PYTHON_BIN}" -c "import openmath_fem" >/dev/null 2>&1; then
-  echo "==> Including native openmath_fem Rust extension in bundle"
-  EXTRA_PYI_ARGS+=(--collect-all openmath_fem)
-fi
+for rust_mod in openmath_excel openmath_fem openmath_units openmath_cas openmath_num; do
+  if "${PYTHON_BIN}" -c "import ${rust_mod}" >/dev/null 2>&1; then
+    echo "==> Including native ${rust_mod} Rust extension in bundle"
+    EXTRA_PYI_ARGS+=(--collect-all "${rust_mod}")
+  fi
+done
 
 echo "==> Freezing standalone openmath-backend with PyInstaller (--onedir)"
 "${PYTHON_BIN}" -m PyInstaller \
@@ -112,6 +110,13 @@ echo "==> Freezing standalone openmath-backend with PyInstaller (--onedir)"
   --specpath "${BUILD_ROOT}" \
   --paths "${REPO_ROOT}" \
   --exclude-module pytest \
+  --exclude-module _pytest \
+  --exclude-module pygments \
+  --exclude-module iniconfig \
+  --exclude-module pluggy \
+  --exclude-module playwright \
+  --exclude-module mypy \
+  --exclude-module ruff \
   --collect-submodules openmath \
   "${EXTRA_PYI_ARGS[@]}" \
   --collect-submodules uvicorn \

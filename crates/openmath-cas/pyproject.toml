@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "openmath-cas"
+requires-python = ">=3.10"
+dynamic = ["version"]
+description = "Native Rust engineering Computer Algebra System (CAS) for OpenMath Studio"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "openmath_cas"
+bindings = "pyo3"
+features = ["extension-module"]
+strip = true
