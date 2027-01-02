@@ -1,0 +1,73 @@
+[package]
+name = "openmath-core"
+version = "0.9.8"
+edition = "2024"
+license = "Apache-2.0"
+description = "Pure Rust + WASM core engine for OpenMath Studio v2.0 (MCDX/XMCD, DAG evaluator, Solve Blocks, Excel, FEM, IF97, Design Checks, GOST 2.104 PDF/DOCX, Axum HTTP/WS/MCP server)"
+repository = "https://github.com/ZuyVladislav/OpenMath"
+
+[lib]
+name = "openmath_core"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "openmath-server"
+path = "src/bin/openmath_server.rs"
+required-features = ["server"]
+
+[features]
+default = []
+server = [
+    "dep:axum",
+    "dep:tokio",
+    "dep:tower-http",
+    "dep:subtle",
+]
+wasm = [
+    "dep:wasm-bindgen",
+    "getrandom/js",
+]
+
+[dependencies]
+# Existing native Rust engines in workspace
+openmath-excel = { path = "../openmath-excel" }
+openmath-fem = { path = "../openmath-fem" }
+
+# Serialization & errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# Unicode identifier canonicalization (NFKC + math symbol folding)
+unicode-normalization = "0.1"
+
+# Pure Rust MCDX / XMCD / DOCX ZIP + XML (no unsafe, XXE-safe)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+# Protect Area: AES-256-GCM + PBKDF2-HMAC-SHA256
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+
+# Native HTTP + WebSocket + MCP server (feature = "server")
+axum = { version = "0.8", optional = true, features = ["ws", "multipart"] }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros", "net", "signal", "fs", "sync"] }
+tower-http = { version = "0.6", optional = true, features = ["cors", "fs"] }
+subtle = { version = "2", optional = true }
+
+# Browser WASM bindings (feature = "wasm")
+wasm-bindgen = { version = "0.2", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
+[profile.release]
+opt-level = "s"
+debug = 0
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
