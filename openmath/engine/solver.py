@@ -2251,11 +2251,13 @@ def _execute_odesolve_block(
 
     if span_t > 0.0 and n_funcs <= 4:
         # Fast probe at t0 to ensure RHS is well-defined and measure per-eval cost before grid scan
+        # Warm up first evaluation (AST cache/setup), then measure steady-state per-eval cost
+        _ = _ode_rhs(t0_val, y0_vec)
         t_probe0 = time.monotonic()
         _ = _ode_rhs(t0_val, y0_vec)
         dt_one = time.monotonic() - t_probe0
         if dt_one < 0.005:
-            n_scan = 2049 if dt_one < 0.0004 else (513 if dt_one < 0.0015 else 128)
+            n_scan = 2049 if dt_one < 0.0012 else (513 if dt_one < 0.0025 else 128)
             scan_ts = np.linspace(t_lo, t_hi, n_scan)
             scan_mags = np.zeros(n_scan, dtype=float)
             for idx_s, ts_val in enumerate(scan_ts):
@@ -2482,36 +2484,51 @@ def _execute_odesolve_block(
         # Independent integral-balance verification across ALL segments (unconditional conservation law:
         # y(b) - y(a) == integral_a^b RHS(t, y(t)) dt; catches any missed pulse even when active_feats is empty!)
         gl_nodes, gl_weights = np.polynomial.legendre.leggauss(16)
+
+        def _gl16_panel(pa_v: float, pb_v: float) -> np.ndarray:
+            mid_v = 0.5 * (pa_v + pb_v)
+            half_v = 0.5 * (pb_v - pa_v)
+            acc_v = np.zeros_like(y0_vec, dtype=float)
+            for gn_x, gw_w in zip(gl_nodes, gl_weights):
+                tq_i = mid_v + half_v * float(gn_x)
+                st_q = np.asarray(seg_d(tq_i), dtype=float).ravel()
+                acc_v += (half_v * float(gw_w)) * _ode_rhs(tq_i, st_q)
+            return acc_v
+
         for sa, sb, seg_d, ms in ode_segments:
             if not math.isfinite(ms) and (time.monotonic() - t_start_ode) > 0.85 * ode_budget:
                 continue
-            n_panels = 8 if math.isfinite(ms) else (16 if (span_t > 0 and (time.monotonic() - t_start_ode) < 0.5 * ode_budget) else 4)
+            n_panels = 16 if math.isfinite(ms) else (16 if (span_t > 0 and (time.monotonic() - t_start_ode) < 0.5 * ode_budget) else 4)
             ya = np.asarray(seg_d(sa), dtype=float).ravel()
             yb = np.asarray(seg_d(sb), dtype=float).ravel()
             panels = np.linspace(sa, sb, n_panels + 1)
+            panel_ints: list[tuple[float, float, np.ndarray]] = []
             rhs_int = np.zeros_like(ya)
             for p_i in range(n_panels):
                 pa, pb = float(panels[p_i]), float(panels[p_i + 1])
-                mid = 0.5 * (pa + pb)
-                half = 0.5 * (pb - pa)
-                for gn_x, gw_w in zip(gl_nodes, gl_weights):
-                    tq_i = mid + half * float(gn_x)
-                    st_q = np.asarray(seg_d(tq_i), dtype=float).ravel()
-                    rhs_int += (half * float(gw_w)) * _ode_rhs(tq_i, st_q)
+                q_p = _gl16_panel(pa, pb)
+                panel_ints.append((pa, pb, q_p))
+                rhs_int += q_p
             diff_int = (yb - ya) - rhs_int
             sc_int = np.maximum(np.maximum(np.abs(yb - ya), np.abs(rhs_int)), 1e-12)
             if np.any(np.abs(diff_int) > 1e-2 * sc_int + 1e-6):
-                # Refine reference quadrature to 64 panels before rejecting (avoids Gibbs quadrature noise on sharp step edges)
-                panels_fine = np.linspace(sa, sb, 65)
+                # Adaptively bisect ONLY panels where local trajectory increment disagrees with GL16
+                # (eliminates Gibbs quadrature error right across jump discontinuities in O(depth) panels,
+                # while keeping genuine missed-pulse residuals unattenuated).
+                panel_tol = 1e-3 * sc_int / max(n_panels, 1) + 1e-8
+
+                def _refine_panel(pa_r: float, pb_r: float, q_cur: np.ndarray, depth: int) -> np.ndarray:
+                    dy_loc = np.asarray(seg_d(pb_r), dtype=float).ravel() - np.asarray(seg_d(pa_r), dtype=float).ravel()
+                    if depth >= 7 or np.all(np.abs(dy_loc - q_cur) <= panel_tol):
+                        return q_cur
+                    pm = 0.5 * (pa_r + pb_r)
+                    ql = _gl16_panel(pa_r, pm)
+                    qr = _gl16_panel(pm, pb_r)
+                    return _refine_panel(pa_r, pm, ql, depth + 1) + _refine_panel(pm, pb_r, qr, depth + 1)
+
                 rhs_int_fine = np.zeros_like(ya)
-                for p_i in range(64):
-                    pa, pb = float(panels_fine[p_i]), float(panels_fine[p_i + 1])
-                    mid = 0.5 * (pa + pb)
-                    half = 0.5 * (pb - pa)
-                    for gn_x, gw_w in zip(gl_nodes, gl_weights):
-                        tq_i = mid + half * float(gn_x)
-                        st_q = np.asarray(seg_d(tq_i), dtype=float).ravel()
-                        rhs_int_fine += (half * float(gw_w)) * _ode_rhs(tq_i, st_q)
+                for pa, pb, q_p in panel_ints:
+                    rhs_int_fine += _refine_panel(pa, pb, q_p, 0)
                 diff_int = (yb - ya) - rhs_int_fine
                 sc_int = np.maximum(np.maximum(np.abs(yb - ya), np.abs(rhs_int_fine)), 1e-12)
                 if np.any(np.abs(diff_int) > 1e-2 * sc_int + 1e-6):
