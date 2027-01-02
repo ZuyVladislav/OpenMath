@@ -150,6 +150,58 @@ jobs:
             tests/test_fem_structural.py \
             tests/test_fem_frame_and_modal.py
 
+  rust-num:
+    name: Rust Engineering Numerical Core (openmath-num)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain (native + wasm32 + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/openmath-num
+
+      - name: Run Cargo tests, clippy (pure Rust & wasm32)
+        working-directory: crates/openmath-num
+        run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo check --locked --target wasm32-unknown-unknown --features wasm
+          cargo clippy --locked --target wasm32-unknown-unknown --features wasm -- -D warnings
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Build and install openmath-num PyO3 wheel
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=${{ runner.temp }}=/tmp --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME=/home"
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" "maturin>=1.10,<2"
+          cargo clippy --manifest-path crates/openmath-num/Cargo.toml --locked --features extension-module -- -D warnings
+          maturin build --manifest-path crates/openmath-num/Cargo.toml --release --locked --out dist/rust-wheels -i "$(which python)"
+          pip install --force-reinstall --no-deps dist/rust-wheels/openmath_num-*.whl
+
+      - name: Run native Rust Numerical Core test suite vs SciPy
+        env:
+          OPENMATH_REQUIRE_RUST_NUM: "1"
+        run: |
+          pytest -v --tb=short \
+            tests/test_veha64_rust_num.py \
+            tests/test_linalg_advanced_and_interp2d.py
+
   web-build:
     name: Web 2D WYSIWYG Canvas (TypeScript + Vite)
     runs-on: ubuntu-latest
