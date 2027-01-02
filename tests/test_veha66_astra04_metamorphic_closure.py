@@ -484,6 +484,12 @@ def test_p0_11_inconsistent_lsolve_beyond_16_rejected(n: int) -> None:
 
 @pytest.mark.parametrize("bk", ["rust_ironcalc", "python"])
 def test_excel_spill_circ_ifna_limits_and_scc_parity(bk: str) -> None:
+    from openmath.engine.excel_component import is_rust_excel_available
+
+    if bk == "rust_ironcalc" and not is_rust_excel_available():
+        if os.environ.get("OPENMATH_REQUIRE_RUST_EXCEL", "").strip().lower() in ("1", "true", "yes"):
+            pytest.fail("OPENMATH_REQUIRE_RUST_EXCEL=1 but openmath_excel is not installed")
+        pytest.skip("openmath_excel extension not installed in this environment")
     # V098-NEW-P0-06: dependent cell reads spilled SEQUENCE value
     r_sp = evaluate_grid_excel_component(
         [["=B2", "=SEQUENCE(2,2)"]], outputs=[{"name": "coeff", "cell": "A1"}], backend=bk
