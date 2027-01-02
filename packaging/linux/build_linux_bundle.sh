@@ -91,6 +91,12 @@ PYI_WORK="${BUILD_ROOT}/pyinstaller-work"
 rm -rf "${BUILD_ROOT}"
 mkdir -p "${BUILD_ROOT}" "${OUT_DIR}"
 
+EXTRA_PYI_ARGS=()
+if "${PYTHON_BIN}" -c "import openmath_excel" >/dev/null 2>&1; then
+  echo "==> Including native openmath_excel Rust extension in bundle"
+  EXTRA_PYI_ARGS+=(--collect-all openmath_excel)
+fi
+
 echo "==> Freezing standalone openmath-backend with PyInstaller (--onedir)"
 "${PYTHON_BIN}" -m PyInstaller \
   --noconfirm \
@@ -103,6 +109,7 @@ echo "==> Freezing standalone openmath-backend with PyInstaller (--onedir)"
   --paths "${REPO_ROOT}" \
   --exclude-module pytest \
   --collect-submodules openmath \
+  "${EXTRA_PYI_ARGS[@]}" \
   --collect-submodules uvicorn \
   --collect-submodules cryptography \
   --hidden-import websockets \

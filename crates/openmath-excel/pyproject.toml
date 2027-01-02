@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "openmath-excel"
+requires-python = ">=3.10"
+dynamic = ["version"]
+description = "Native Rust multi-sheet Excel formula engine for OpenMath Studio"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "openmath_excel"
+bindings = "pyo3"
+features = ["extension-module"]
+strip = true
