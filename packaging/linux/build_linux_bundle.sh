@@ -132,6 +132,9 @@ if [ ! -x "${BACKEND_DIR}/openmath-backend" ]; then
   echo "Error: PyInstaller did not produce ${BACKEND_DIR}/openmath-backend" >&2
   exit 1
 fi
+# Strip pip/maturin local build machine file:/// paths from bundled *.dist-info directories
+find "${BACKEND_DIR}" -name "direct_url.json" -type f -delete || true
+find "${BACKEND_DIR}" -path "*.dist-info/sboms" -type d -exec rm -rf {} + || true
 
 # Verify bundled assets inside PyInstaller output (_internal or root depending on PyInstaller version)
 ASSET_ROOT="${BACKEND_DIR}"

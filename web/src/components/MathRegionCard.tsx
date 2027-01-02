@@ -117,12 +117,26 @@ function extractSymbolicModifierLabel(expression: string): string {
   return mod.replace(/\\/g, "").replace(/[{}]/g, "");
 }
 
+function escapeHtmlFallback(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderKatexHtml(tex: string): string {
   if (!tex) return "";
   try {
-    return katex.renderToString(tex, { throwOnError: false, displayMode: false });
+    return katex.renderToString(tex, {
+      throwOnError: false,
+      displayMode: false,
+      trust: false,
+      maxExpand: 1000,
+    });
   } catch {
-    return tex;
+    return escapeHtmlFallback(tex);
   }
 }
 
@@ -979,6 +993,15 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   );
 };
 
+function sameVarsList(a?: string[], b?: string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export const MathRegionCard = React.memo(
   MathRegionCardInner,
   (prev, next) =>
@@ -987,5 +1010,6 @@ export const MathRegionCard = React.memo(
     prev.autoFocus === next.autoFocus &&
     prev.sliderEnabled === next.sliderEnabled &&
     prev.numberFormat === next.numberFormat &&
-    prev.precision === next.precision
+    prev.precision === next.precision &&
+    sameVarsList(prev.worksheetVars, next.worksheetVars)
 );

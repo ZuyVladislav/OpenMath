@@ -90,6 +90,10 @@ jobs:
             --collect-all pint `
             --collect-all latex2mathml `
             desktop/backend_entry.py
+          Get-ChildItem -Path dist/openmath-backend -Recurse -Include "direct_url.json" -File -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -Path dist/openmath-backend -Recurse -Directory -Filter "sboms" -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Build Tauri v2 release binary
         working-directory: desktop/src-tauri

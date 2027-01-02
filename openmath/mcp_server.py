@@ -1198,7 +1198,16 @@ def create_http_mcp_app():
     from fastapi.responses import JSONResponse, Response
 
     from openmath.engine.excel_io import excel_sandbox_context
-    from openmath.server import _check_request_auth, _resolve_cors_origins
+    from openmath.server import (
+        _SlidingWindowRateLimiter,
+        _check_request_auth,
+        _effective_rate_limit_rpm,
+        _enforce_streaming_body_limit,
+        _is_protected_api_path,
+        _normalize_api_path,
+        _rate_limit_key,
+        _resolve_cors_origins,
+    )
 
     mcp_app = FastAPI(title="openmath-mcp", version=__version__)
     mcp_app.add_middleware(
@@ -1211,6 +1220,9 @@ def create_http_mcp_app():
 
     max_conc = max(1, int(os.environ.get("OPENMATH_MAX_CONCURRENT_EVALS", "16") or "16"))
     mcp_semaphore = asyncio.Semaphore(max_conc)
+    rate_window_sec = float(os.environ.get("OPENMATH_RATE_LIMIT_WINDOW_SEC", "60") or "60")
+    rate_max_buckets = int(os.environ.get("OPENMATH_RATE_LIMIT_MAX_BUCKETS", "4096") or "4096")
+    rate_limiter = _SlidingWindowRateLimiter(window_sec=rate_window_sec, max_buckets=rate_max_buckets)
 
     def _sandbox_root() -> pathlib.Path:
         env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
@@ -1218,26 +1230,36 @@ def create_http_mcp_app():
 
     @mcp_app.middleware("http")
     async def _mcp_security_middleware(request: Request, call_next: Any) -> Response:
-        max_body = max(
-            65536,
-            int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)),
-        )
-        cl_hdr = request.headers.get("content-length")
-        if cl_hdr:
-            try:
-                if int(cl_hdr) > max_body:
-                    return JSONResponse(
-                        status_code=413,
-                        content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
-                    )
-            except ValueError:
-                pass
-
+        norm_path = _normalize_api_path(request.url.path)
         if request.method != "OPTIONS":
-            auth_err = _check_request_auth(request.url.path, request.headers, request.query_params)
+            auth_err = _check_request_auth(norm_path, request.headers, request.query_params)
             if auth_err is not None:
                 code, msg = auth_err
                 return JSONResponse(status_code=code, content={"detail": msg})
+
+        max_body = max(
+            256,
+            int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)),
+        )
+        body_err = await _enforce_streaming_body_limit(request, max_body)
+        if body_err is not None:
+            return body_err
+
+        rl_limit = _effective_rate_limit_rpm()
+        rl_remaining: int | None = None
+        if rl_limit > 0 and request.method != "OPTIONS" and _is_protected_api_path(norm_path):
+            allowed, remaining, retry_after = rate_limiter.check(_rate_limit_key(request), rl_limit)
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": f"Rate limit exceeded ({rl_limit} requests per window). Retry later."},
+                    headers={
+                        "Retry-After": str(retry_after),
+                        "X-RateLimit-Limit": str(rl_limit),
+                        "X-RateLimit-Remaining": "0",
+                    },
+                )
+            rl_remaining = remaining
 
         async with mcp_semaphore:
             with excel_sandbox_context(_sandbox_root()):
@@ -1245,6 +1267,9 @@ def create_http_mcp_app():
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if rl_remaining is not None:
+            resp.headers["X-RateLimit-Limit"] = str(rl_limit)
+            resp.headers["X-RateLimit-Remaining"] = str(rl_remaining)
         return resp
 
     @mcp_app.get("/api/health")

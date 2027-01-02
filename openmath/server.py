@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
@@ -11,6 +11,8 @@ import json
 import math
 import os
 import pathlib
+import posixpath
+import re
 import sys
 import tempfile
 import threading
@@ -280,9 +282,30 @@ def _extract_auth_token(headers: Any, query_params: Any) -> str:
     return ""
 
 
+def _normalize_api_path(path: str) -> str:
+    """Collapse duplicate slashes and normalize dot segments before auth / rate-limit checks."""
+    collapsed = re.sub(r"/+", "/", path or "/")
+    norm = posixpath.normpath(collapsed)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    return norm
+
+
+def _is_protected_api_path(norm_path: str) -> bool:
+    if norm_path == "/api/health":
+        return False
+    return (
+        norm_path == "/api"
+        or norm_path.startswith("/api/")
+        or norm_path == "/mcp"
+        or norm_path.startswith("/mcp/")
+    )
+
+
 def _check_request_auth(path: str, headers: Any, query_params: Any) -> tuple[int, str] | None:
     """Enforce bearer/API-key auth when `OPENMATH_API_TOKEN` is set or in `OPENMATH_PROFILE=server`."""
-    if path == "/api/health" or not (path.startswith("/api/") or path == "/mcp"):
+    norm_path = _normalize_api_path(path)
+    if not _is_protected_api_path(norm_path):
         return None
     profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower()
     expected_token = os.environ.get("OPENMATH_API_TOKEN", "").strip()
@@ -300,13 +323,52 @@ def _check_request_auth(path: str, headers: Any, query_params: Any) -> tuple[int
     return None
 
 
-class _SlidingWindowRateLimiter:
-    """Thread-safe per-IP / per-token sliding-window rate limiter returning Retry-After seconds."""
+async def _enforce_streaming_body_limit(request: Request, max_body: int) -> JSONResponse | None:
+    """Stream-validate request payload size chunk-by-chunk without buffering unbounded streams."""
+    cl_hdr = request.headers.get("content-length")
+    if cl_hdr is not None:
+        try:
+            cl_val = int(cl_hdr.strip())
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+        if cl_val < 0:
+            return JSONResponse(status_code=400, content={"detail": "Invalid negative Content-Length header."})
+        if cl_val > max_body:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
+            )
 
-    def __init__(self, window_sec: float = 60.0) -> None:
+    has_body = (
+        request.method in ("POST", "PUT", "PATCH", "DELETE")
+        or cl_hdr is not None
+        or request.headers.get("transfer-encoding") is not None
+    )
+    if has_body:
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_body:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
+                )
+            chunks.append(chunk)
+        request._body = b"".join(chunks)
+    return None
+
+
+class _SlidingWindowRateLimiter:
+    """Thread-safe per-IP / per-token sliding-window rate limiter with O(1) TTL & bounded LRU memory."""
+
+    def __init__(self, window_sec: float = 60.0, max_buckets: int = 4096) -> None:
         self._window_sec = max(1.0, float(window_sec))
+        self._max_buckets = max(16, int(max_buckets))
         self._lock = threading.Lock()
-        self._buckets: dict[str, deque[float]] = {}
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
 
     def check(self, key: str, limit: int) -> tuple[bool, int, int]:
         """Return `(allowed, remaining, retry_after_sec)` for `key` under `limit` reqs/window."""
@@ -315,21 +377,32 @@ class _SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - self._window_sec
         with self._lock:
+            # 1. Amortized O(1) TTL eviction from oldest OrderedDict head
+            while self._buckets:
+                _oldest_k, oldest_dq = next(iter(self._buckets.items()))
+                if not oldest_dq or oldest_dq[-1] <= cutoff:
+                    self._buckets.popitem(last=False)
+                else:
+                    break
+
             q = self._buckets.get(key)
-            if q is None:
-                if len(self._buckets) > 4096:
-                    stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
-                    for k in stale:
-                        self._buckets.pop(k, None)
-                q = deque()
-                self._buckets[key] = q
-            while q and q[0] <= cutoff:
-                q.popleft()
-            if len(q) >= limit:
-                retry_after = max(1, int(math.ceil((q[0] + self._window_sec) - now)))
-                return False, 0, retry_after
-            q.append(now)
-            remaining = max(0, limit - len(q))
+            if q is not None:
+                while q and q[0] <= cutoff:
+                    q.popleft()
+                if len(q) >= limit:
+                    retry_after = max(1, int(math.ceil((q[0] + self._window_sec) - now)))
+                    return False, 0, retry_after
+                q.append(now)
+                self._buckets.move_to_end(key)
+                remaining = max(0, limit - len(q))
+                return True, remaining, 0
+
+            # 2. Hard O(1) LRU cap so million-IP floods never grow memory unboundedly
+            while len(self._buckets) >= self._max_buckets:
+                self._buckets.popitem(last=False)
+            q = deque([now])
+            self._buckets[key] = q
+            remaining = max(0, limit - 1)
             return True, remaining, 0
 
 
@@ -415,49 +488,34 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     max_conc = max(1, int(os.environ.get("OPENMATH_MAX_CONCURRENT_EVALS", "16") or "16"))
     eval_semaphore = asyncio.Semaphore(max_conc)
     rate_window_sec = float(os.environ.get("OPENMATH_RATE_LIMIT_WINDOW_SEC", "60") or "60")
-    rate_limiter = _SlidingWindowRateLimiter(window_sec=rate_window_sec)
+    rate_max_buckets = int(os.environ.get("OPENMATH_RATE_LIMIT_MAX_BUCKETS", "4096") or "4096")
+    rate_limiter = _SlidingWindowRateLimiter(window_sec=rate_window_sec, max_buckets=rate_max_buckets)
 
     @app.middleware("http")
     async def _security_and_sandbox_middleware(request: Request, call_next: Any) -> Response:
-        # 1. Request body size guard (default 32 MiB; validates both Content-Length and chunked bodies)
-        max_body = max(
-            256,
-            int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)),
-        )
-        cl_hdr = request.headers.get("content-length")
-        if cl_hdr:
-            try:
-                if int(cl_hdr) > max_body:
-                    return JSONResponse(
-                        status_code=413,
-                        content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
-                    )
-            except ValueError:
-                pass
-        elif request.method in ("POST", "PUT", "PATCH"):
-            raw_body = await request.body()
-            if len(raw_body) > max_body:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
-                )
+        norm_path = _normalize_api_path(request.url.path)
 
-        # 2. Authentication check (skip CORS preflight OPTIONS)
+        # 1. Authentication check first (skip CORS preflight OPTIONS) so unauthenticated clients
+        # cannot probe or stream large bodies before failing auth
         if request.method != "OPTIONS":
-            auth_err = _check_request_auth(request.url.path, request.headers, request.query_params)
+            auth_err = _check_request_auth(norm_path, request.headers, request.query_params)
             if auth_err is not None:
                 code, msg = auth_err
                 return JSONResponse(status_code=code, content={"detail": msg})
 
+        # 2. Streaming request body size guard (default 32 MiB; validates both Content-Length and chunked streams)
+        max_body = max(
+            256,
+            int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)),
+        )
+        body_err = await _enforce_streaming_body_limit(request, max_body)
+        if body_err is not None:
+            return body_err
+
         # 3. Per-IP / per-token rate limiting (skip OPTIONS and /api/health)
         rl_limit = _effective_rate_limit_rpm()
         rl_remaining: int | None = None
-        if (
-            rl_limit > 0
-            and request.method != "OPTIONS"
-            and request.url.path != "/api/health"
-            and (request.url.path.startswith("/api/") or request.url.path == "/mcp")
-        ):
+        if rl_limit > 0 and request.method != "OPTIONS" and _is_protected_api_path(norm_path):
             allowed, remaining, retry_after = rate_limiter.check(_rate_limit_key(request), rl_limit)
             if not allowed:
                 return JSONResponse(
@@ -472,7 +530,7 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             rl_remaining = remaining
 
         # 4. Concurrency cap for compute-heavy endpoints + sandbox context
-        is_heavy = request.method == "POST" and any(request.url.path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
+        is_heavy = request.method == "POST" and any(norm_path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
         if is_heavy:
             async with eval_semaphore:
                 with excel_sandbox_context(_effective_sandbox_root()):

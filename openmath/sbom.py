@@ -15,6 +15,7 @@ from importlib import metadata as _imeta
 import json
 import pathlib
 import re
+import sys
 import tomllib
 from typing import Any
 import uuid
@@ -48,6 +49,28 @@ _RUST_CORE_LICENSES: dict[str, str] = {
     "serde": "MIT OR Apache-2.0",
     "serde_json": "MIT OR Apache-2.0",
     "anyhow": "MIT OR Apache-2.0",
+}
+
+_RUST_TRANSITIVE_LICENSES: dict[str, str] = {
+    "aho-corasick": "Unlicense OR MIT",
+    "approx": "Apache-2.0",
+    "bytemuck": "Zlib OR Apache-2.0 OR MIT",
+    "csv": "Unlicense OR MIT",
+    "csv-core": "Unlicense OR MIT",
+    "foldhash": "Zlib",
+    "libm": "MIT",
+    "lru": "MIT",
+    "memchr": "Unlicense OR MIT",
+    "phf": "MIT",
+    "phf_shared": "MIT",
+    "r-efi": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+    "ryu": "Apache-2.0 OR BSL-1.0",
+    "slab": "MIT",
+    "statrs": "MIT",
+    "target-lexicon": "Apache-2.0 WITH LLVM-exception",
+    "tokio": "MIT",
+    "unicode-ident": "(MIT OR Apache-2.0) AND Unicode-3.0",
+    "zmij": "MIT",
 }
 
 _WEB_KNOWN_LICENSES: dict[str, str] = {
@@ -154,6 +177,8 @@ def _extract_license_str(component: dict[str, Any]) -> str:
 def _repo_root(root_dir: pathlib.Path | None = None) -> pathlib.Path:
     if root_dir is not None:
         return pathlib.Path(root_dir).resolve()
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return pathlib.Path(getattr(sys, "_MEIPASS")).resolve()
     return pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -225,7 +250,7 @@ def _collect_rust_components(root: pathlib.Path, *, include_transitive: bool = T
             if key in seen:
                 continue
             seen.add(key)
-            spdx = _RUST_CORE_LICENSES.get(name, "MIT OR Apache-2.0")
+            spdx = _RUST_CORE_LICENSES.get(name) or _RUST_TRANSITIVE_LICENSES.get(name, "MIT OR Apache-2.0")
             components.append(
                 {
                     "type": "library",
@@ -278,6 +303,32 @@ def _collect_rust_components(root: pathlib.Path, *, include_transitive: bool = T
                     ],
                 }
             )
+    else:
+        try:
+            import openmath_excel as _rust_mod  # type: ignore[import-not-found]
+
+            info = json.loads(_rust_mod.engine_info())
+            eng_ver = str(info.get("engine_version") or "0.9.1")
+            own_ver = str(info.get("version") or __version__)
+            for name, spdx in _RUST_CORE_LICENSES.items():
+                ver = own_ver if name == "openmath-excel" else (eng_ver if name == "ironcalc_base" else "bundled")
+                components.append(
+                    {
+                        "type": "library",
+                        "name": name,
+                        "version": ver,
+                        "scope": "required",
+                        "purl": f"pkg:cargo/{name}@{ver}",
+                        "licenses": _license_entry(spdx),
+                        "properties": [
+                            {"name": "openmath:ecosystem", "value": "rust"},
+                            {"name": "openmath:crate", "value": "openmath-excel"},
+                            {"name": "openmath:direct", "value": "true"},
+                        ],
+                    }
+                )
+        except Exception:
+            pass
 
     return components
 

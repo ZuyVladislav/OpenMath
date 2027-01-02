@@ -149,6 +149,11 @@ if (-not $SkipBackend) {
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller failed with exit code $LASTEXITCODE"
     }
+    # Strip pip/maturin local build machine file:/// paths from bundled *.dist-info directories
+    Get-ChildItem -Path $backendDir -Recurse -Include "direct_url.json" -File -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -Path $backendDir -Recurse -Directory -Filter "sboms" -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $backendExe = Join-Path $backendDir "openmath-backend.exe"

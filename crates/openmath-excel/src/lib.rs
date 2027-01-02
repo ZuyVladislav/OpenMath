@@ -463,8 +463,9 @@ pub fn evaluate_with_limits(
                     let original = formula;
                     let normalized = invariant_formula(formula);
                     let expanded = reference::expand_3d(&normalized, sheets)?;
+                    let sanitized = sanitize_out_of_bounds_refs(&expanded, &sources);
                     let (formula, pending) = compat::prepare(
-                        &expanded,
+                        &sanitized,
                         settings,
                         limits,
                         index,
@@ -473,7 +474,7 @@ pub fn evaluate_with_limits(
                         None,
                     )?;
                     if cell.array.is_none() && pending {
-                        deferred.push((index, cell.address, expanded, formula.clone()));
+                        deferred.push((index, cell.address, sanitized, formula.clone()));
                     }
                     if let Some(array) = cell.array {
                         ensure!(
@@ -504,9 +505,15 @@ pub fn evaluate_with_limits(
                         evaluated.push((index, cell.address));
                         continue;
                     }
-                    Err(error) => result
-                        .skipped
-                        .push((index, cell.address, error.to_string())),
+                    Err(error) => {
+                        result
+                            .skipped
+                            .push((index, cell.address, error.to_string()));
+                        let err_val = Value::Error("#VALUE!".to_owned());
+                        write_scalar(&mut model, index as u32, row, col, &err_val)?;
+                        result.cells[index].insert(cell.address, err_val);
+                        continue;
+                    }
                 }
             }
 
@@ -574,8 +581,7 @@ pub fn evaluate_with_limits(
                     CellType::ErrorValue
                 ) {
                     if text.starts_with("#N/IMPL") || text == "#ERROR!" {
-                        result.skipped.push((index, address, text));
-                        continue;
+                        result.skipped.push((index, address, text.clone()));
                     }
                     if text == "#CIRC!" {
                         result.circular_cells += 1;
@@ -589,6 +595,169 @@ pub fn evaluate_with_limits(
         result.cells[index].insert(address, value);
     }
     Ok(result)
+}
+
+fn sanitize_cell_like_segment(seg: &str) -> Option<bool> {
+    let s = seg.strip_prefix('$').unwrap_or(seg);
+    let alpha = s.bytes().take_while(u8::is_ascii_alphabetic).count();
+    if alpha == 0 {
+        return None;
+    }
+    let rest = &s[alpha..];
+    let digits = rest.strip_prefix('$').unwrap_or(rest);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(seg.parse::<Address>().is_ok())
+}
+
+fn parse_cell_or_range_after_bang(tail: &str) -> Option<(usize, bool, &str)> {
+    let is_tail_ident = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '(' | '[');
+    let take_seg = |s: &str| -> Option<usize> {
+        let mut idx = 0;
+        if s.as_bytes().get(idx) == Some(&b'$') {
+            idx += 1;
+        }
+        let a_start = idx;
+        while s.as_bytes().get(idx).is_some_and(u8::is_ascii_alphabetic) {
+            idx += 1;
+        }
+        if idx == a_start {
+            return None;
+        }
+        if s.as_bytes().get(idx) == Some(&b'$') {
+            idx += 1;
+        }
+        let d_start = idx;
+        while s.as_bytes().get(idx).is_some_and(u8::is_ascii_digit) {
+            idx += 1;
+        }
+        if idx == d_start {
+            return None;
+        }
+        Some(idx)
+    };
+
+    let len1 = take_seg(tail)?;
+    let seg1 = &tail[..len1];
+    let after1 = &tail[len1..];
+    if let Some(rest2) = after1.strip_prefix(':')
+        && let Some(len2) = take_seg(rest2)
+    {
+        let after2 = &rest2[len2..];
+        if after2.chars().next().is_some_and(is_tail_ident) {
+            return None;
+        }
+        let seg2 = &rest2[..len2];
+        let ok1 = sanitize_cell_like_segment(seg1)?;
+        let ok2 = sanitize_cell_like_segment(seg2)?;
+        return Some((len1 + 1 + len2, ok1 && ok2, &tail[..len1 + 1 + len2]));
+    }
+    if after1.chars().next().is_some_and(is_tail_ident) {
+        return None;
+    }
+    let ok1 = sanitize_cell_like_segment(seg1)?;
+    Some((len1, ok1, seg1))
+}
+
+fn sanitize_out_of_bounds_refs(formula: &str, sources: &sources::Sources<'_>) -> String {
+    if !formula.contains('!') {
+        return formula.to_owned();
+    }
+    let is_ident = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\');
+    let mut it = formula.char_indices().peekable();
+    let mut out = String::with_capacity(formula.len());
+    let mut cursor = 0_usize;
+    let mut brackets = 0_usize;
+
+    while let Some((i, c)) = it.next() {
+        if c == '[' {
+            brackets += 1;
+            continue;
+        }
+        if c == ']' {
+            brackets = brackets.saturating_sub(1);
+            continue;
+        }
+        if brackets != 0 {
+            continue;
+        }
+        if c == '"' {
+            while let Some((_, ch)) = it.next() {
+                if ch == '"' {
+                    if it.peek().is_some_and(|p| p.1 == '"') {
+                        it.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if c == '\'' {
+            while let Some((_, ch)) = it.next() {
+                if ch == '\'' {
+                    if it.peek().is_some_and(|p| p.1 == '\'') {
+                        it.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let Some(&(bang, '!')) = it.peek() else {
+                continue;
+            };
+            it.next();
+            let tail = &formula[bang + 1..];
+            if let Some((consumed, valid_addr, raw_seg)) = parse_cell_or_range_after_bang(tail)
+                && !valid_addr
+                && !sources.has_any_name(raw_seg)
+            {
+                let end = bang + 1 + consumed;
+                while it.peek().is_some_and(|p| p.0 < end) {
+                    it.next();
+                }
+                out.push_str(&formula[cursor..i]);
+                out.push_str("#REF!");
+                cursor = end;
+            }
+            continue;
+        }
+        if is_ident(c) {
+            if formula[..i].ends_with(['!', ']', '\'']) {
+                while it.peek().is_some_and(|p| is_ident(p.1)) {
+                    it.next();
+                }
+                continue;
+            }
+            while it.peek().is_some_and(|p| is_ident(p.1)) {
+                it.next();
+            }
+            let Some(&(bang, '!')) = it.peek() else {
+                continue;
+            };
+            it.next();
+            let tail = &formula[bang + 1..];
+            if let Some((consumed, valid_addr, raw_seg)) = parse_cell_or_range_after_bang(tail)
+                && !valid_addr
+                && !sources.has_any_name(raw_seg)
+            {
+                let end = bang + 1 + consumed;
+                while it.peek().is_some_and(|p| p.0 < end) {
+                    it.next();
+                }
+                out.push_str(&formula[cursor..i]);
+                out.push_str("#REF!");
+                cursor = end;
+            }
+        }
+    }
+
+    if cursor == 0 {
+        return formula.to_owned();
+    }
+    out.push_str(&formula[cursor..]);
+    out
 }
 
 fn write_scalar(
@@ -829,5 +998,57 @@ mod tests {
         )
         .unwrap();
         assert!(fmt.contains("234,50"));
+    }
+
+    #[test]
+    fn out_of_bounds_sheet_refs_and_skipped_error_propagation() {
+        let blank = Value::Blank;
+        let sheets = [Sheet {
+            name: "Sheet1",
+            cells: vec![
+                Input {
+                    address: "A1".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("Sheet99!Z9999999"),
+                    array: None,
+                },
+                Input {
+                    address: "A2".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("Sheet1!Z9999999 + 10"),
+                    array: None,
+                },
+                Input {
+                    address: "A3".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("ЕСЛИОШИБКА(Sheet99!Z9999999; 42)"),
+                    array: None,
+                },
+                Input {
+                    address: "A4".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("A1 + 5"),
+                    array: None,
+                },
+            ],
+            tables: &[],
+        }];
+        let eval = evaluate(&sheets, &[]).unwrap();
+        assert_eq!(
+            eval.cells[0].get(&"A1".parse().unwrap()),
+            Some(&Value::Error("#REF!".into()))
+        );
+        assert_eq!(
+            eval.cells[0].get(&"A2".parse().unwrap()),
+            Some(&Value::Error("#REF!".into()))
+        );
+        assert_eq!(
+            eval.cells[0].get(&"A3".parse().unwrap()),
+            Some(&Value::Number(42.0))
+        );
+        assert_eq!(
+            eval.cells[0].get(&"A4".parse().unwrap()),
+            Some(&Value::Error("#REF!".into()))
+        );
     }
 }

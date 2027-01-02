@@ -145,6 +145,7 @@ class IsolatedEvalWorker:
         env["OPENMATH_MAX_ITERATIONS"] = str(self.config.max_iterations)
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
         proc = subprocess.Popen(
             _worker_command(),
             stdin=subprocess.PIPE,
@@ -335,9 +336,24 @@ def run_worker_stdio_loop() -> int:
     allow_test_ops = os.environ.get("OPENMATH_WORKER_TEST_OPS", "").strip() == "1"
     _apply_child_limits(mem_mb, max_iter)
 
-    stdin = sys.stdin
-    stdout = sys.stdout
-    for raw_line in stdin:
+    stdin_buf = getattr(sys.stdin, "buffer", None)
+    ipc_stdout_buf = getattr(sys.stdout, "buffer", None)
+    if stdin_buf is None and hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+    if ipc_stdout_buf is None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="strict")
+    ipc_stdout_txt = sys.stdout
+    sys.stdout = sys.stderr
+
+    def _iter_utf8_lines():
+        if stdin_buf is not None:
+            for raw_b in stdin_buf:
+                yield raw_b.decode("utf-8", errors="strict")
+        else:
+            for raw_s in sys.stdin:
+                yield raw_s
+
+    for raw_line in _iter_utf8_lines():
         line = raw_line.strip()
         if not line:
             continue
@@ -367,8 +383,13 @@ def run_worker_stdio_loop() -> int:
         except Exception as exc:
             resp = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-        stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-        stdout.flush()
+        out_str = json.dumps(resp, ensure_ascii=False) + "\n"
+        if ipc_stdout_buf is not None:
+            ipc_stdout_buf.write(out_str.encode("utf-8"))
+            ipc_stdout_buf.flush()
+        else:
+            ipc_stdout_txt.write(out_str)
+            ipc_stdout_txt.flush()
     return 0
 
 

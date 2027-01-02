@@ -369,6 +369,7 @@ def normalize_unit_expr(unit_str: str) -> str:
     return s
 
 
+@lru_cache(maxsize=1024)
 def parse_unit(unit_str: str) -> pint.Unit:
     """Parse an engineering unit string into a Pint Unit object."""
     ureg = get_ureg()
@@ -387,6 +388,7 @@ def make_quantity(value: Any, unit_str: str = "") -> pint.Quantity:
     return ureg.Quantity(value, unit)
 
 
+@lru_cache(maxsize=1024)
 def format_unit_short(unit: pint.Unit | str) -> str:
     """Format a Pint unit cleanly for engineering display (e.g. 'MPa', 'kN·m', 'mm⁴')."""
     if isinstance(unit, str):

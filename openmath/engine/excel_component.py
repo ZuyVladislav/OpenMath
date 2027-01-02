@@ -55,7 +55,20 @@ from openmath.engine.excel_io import (
 )
 
 _EXCEL_ERROR_CODES = frozenset(
-    {"#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!", "#CIRC!", "#SPILL!", "#CALC!"}
+    {
+        "#DIV/0!",
+        "#N/A",
+        "#NAME?",
+        "#NULL!",
+        "#NUM!",
+        "#REF!",
+        "#VALUE!",
+        "#CIRC!",
+        "#SPILL!",
+        "#CALC!",
+        "#ERROR!",
+        "#N/IMPL!",
+    }
 )
 
 
@@ -213,6 +226,11 @@ def _evaluate_with_rust_ironcalc(
         resp = json.loads(resp_raw)
     except Exception as exc:
         errors.append(str(exc))
+        for sh_name, f_map in formulas.items():
+            t_grid = sheets.setdefault(sh_name, {})
+            for r_idx, c_idx in f_map:
+                t_grid[(r_idx, c_idx)] = "#VALUE!"
+                updated_cells.add((sh_name, r_idx, c_idx))
         return updated_cells, spills_out, errors, circular_cells
 
     circular_cells = int(resp.get("circular_cells", 0))
@@ -232,7 +250,20 @@ def _evaluate_with_rust_ironcalc(
     for sk in resp.get("skipped", []):
         sh_idx = int(sk.get("sheet", 0))
         sh_name = sheet_names[sh_idx] if 0 <= sh_idx < len(sheet_names) else f"Sheet{sh_idx + 1}"
-        errors.append(f"{sh_name}!{sk.get('address', '')}: {sk.get('reason', 'skipped')}")
+        addr_s = str(sk.get("address", ""))
+        reason_s = str(sk.get("reason", "skipped"))
+        err_msg = f"{sh_name}!{addr_s}: {reason_s}"
+        if err_msg not in errors:
+            errors.append(err_msg)
+        if addr_s and sh_name in sheets:
+            try:
+                r_sk, c_sk = _parse_cell_ref(addr_s)
+                cur_v = sheets[sh_name].get((r_sk, c_sk))
+                if not (isinstance(cur_v, str) and cur_v in _EXCEL_ERROR_CODES):
+                    sheets[sh_name][(r_sk, c_sk)] = reason_s if reason_s in _EXCEL_ERROR_CODES else "#VALUE!"
+                    updated_cells.add((sh_name, r_sk, c_sk))
+            except ValueError:
+                pass
 
     for sp in resp.get("spills", []):
         sh_idx = int(sp.get("sheet", 0))
@@ -248,7 +279,7 @@ def _evaluate_with_rust_ironcalc(
     return updated_cells, spills_out, errors, circular_cells
 
 _CELL_TOKEN_RE = re.compile(
-    r"(?:(?:'([^']+)'|([A-Za-zА-Яа-я0-9_]+))!)?\$?([A-Za-z]+)\$?([0-9]+)"
+    r"(?:(?:'([^']+)'|([A-Za-zА-Яа-яЁё0-9_]+))!)?\$?([A-Za-z]+)\$?([0-9]+)"
     r"(?::\$?([A-Za-z]+)\$?([0-9]+))?"
 )
 _UNIT_HEADER_RE = re.compile(r"^(.*?)\s*[\[\(]\s*([^\[\]\(\)]+?)\s*[\]\)]\s*$")
@@ -305,6 +336,73 @@ class _FormulaError(ValueError):
     pass
 
 
+_EXCEL_MAX_ROW = 1_048_576
+_EXCEL_MAX_COL = 16_384
+
+
+def _extract_rust_cell_or_raise(
+    sheets: dict[str, dict[tuple[int, int], Any]],
+    sh_name: str,
+    r: int,
+    c: int,
+) -> Any:
+    if not (0 <= r < _EXCEL_MAX_ROW and 0 <= c < _EXCEL_MAX_COL):
+        raise _FormulaError(f"#REF!: cell {sh_name}!{_index_to_col(c)}{r + 1} outside worksheet bounds")
+    val = sheets[sh_name].get((r, c), 0.0)
+    if isinstance(val, str) and val in _EXCEL_ERROR_CODES:
+        raise _FormulaError(f"Excel error {val} at {sh_name}!{_index_to_col(c)}{r + 1}")
+    return val
+
+
+def _normalize_semicolon_decimal_formula(src: str) -> str:
+    """Convert Russian `;` separator + `0,126` decimal comma to `,` and `0.126` outside quotes/brackets."""
+    out: list[str] = []
+    semis: list[int] = []
+    commas: list[int] = []
+    i = 0
+    n = len(src)
+    brackets = 0
+    braces = 0
+    while i < n:
+        ch = src[i]
+        if ch in ('"', "'"):
+            q = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c2 = src[i]
+                out.append(c2)
+                i += 1
+                if c2 == q:
+                    if i < n and src[i] == q:
+                        out.append(src[i])
+                        i += 1
+                    else:
+                        break
+            continue
+        if ch == "[":
+            brackets += 1
+        elif ch == "]":
+            brackets = max(0, brackets - 1)
+        elif ch == "{":
+            braces += 1
+        elif ch == "}":
+            braces = max(0, braces - 1)
+        elif brackets == 0 and braces == 0:
+            if ch == ";":
+                semis.append(len(out))
+            elif ch == "," and i > 0 and i + 1 < n and src[i - 1].isdigit() and src[i + 1].isdigit():
+                commas.append(len(out))
+        out.append(ch)
+        i += 1
+    if semis:
+        for idx in semis:
+            out[idx] = ","
+        for idx in commas:
+            out[idx] = "."
+    return "".join(out)
+
+
 class _ExcelFormulaEvaluator:
     """Safe recursive-descent evaluator for Excel formulas over a multi-sheet workbook."""
 
@@ -313,61 +411,231 @@ class _ExcelFormulaEvaluator:
         sheets: dict[str, dict[tuple[int, int], Any]],
         formulas: dict[str, dict[tuple[int, int], str]],
         default_sheet: str,
+        *,
+        defined_names: list[dict[str, Any]] | None = None,
+        tables: dict[str, list[dict[str, Any]]] | None = None,
+        sheet_names: list[str] | None = None,
     ) -> None:
         self.sheets = sheets
         self.formulas = formulas
         self.sheet_lookup = {k.lower(): k for k in sheets}
         self.default_sheet = default_sheet
+        self._sheet_names = list(sheet_names or sheets.keys())
         self._visiting: set[tuple[str, int, int]] = set()
+        self._visiting_names: set[tuple[str | None, str]] = set()
         self._cache: dict[tuple[str, int, int], Any] = {}
+        self._current_row: int | None = None
+        self._defined_names: dict[tuple[str | None, str], str] = {}
+        for dn in defined_names or []:
+            nm = str(dn.get("name") or "").strip()
+            expr = str(dn.get("expression") or "").strip()
+            if not nm or not expr:
+                continue
+            scope = dn.get("scope")
+            sh_key: str | None = None
+            if isinstance(scope, int) and 0 <= scope < len(self._sheet_names):
+                sh_key = self._sheet_names[scope].lower()
+            elif isinstance(scope, str) and scope.strip():
+                sh_key = scope.strip().lower()
+            self._defined_names[(sh_key, nm.upper().replace("Ё", "Е"))] = expr
+
+        self._tables: dict[str, dict[str, Any]] = {}
+        for sh_name, tbl_list in (tables or {}).items():
+            for tbl in tbl_list or []:
+                t_name = str(tbl.get("name") or "").strip()
+                t_rng = str(tbl.get("range") or "").strip()
+                t_cols = [str(c).strip() for c in (tbl.get("columns") or [])]
+                if not t_name or not t_rng or not t_cols:
+                    continue
+                try:
+                    r0, c0, r1, c1 = _parse_range(t_rng)
+                except ValueError:
+                    continue
+                self._tables[t_name.lower()] = {
+                    "sheet": sh_name,
+                    "r0": r0,
+                    "c0": c0,
+                    "r1": r1,
+                    "c1": c1,
+                    "cols": {cn.lower(): c0 + idx for idx, cn in enumerate(t_cols)},
+                    "header_rows": int(tbl.get("header_rows", 1)),
+                    "totals_rows": int(tbl.get("totals_rows", 0)),
+                }
+
+    def _expand_structured_tables(self, src: str, current_sheet: str, current_row: int | None) -> str:
+        if "[" not in src or not self._tables:
+            return src
+
+        def _fmt_sheet_prefix(sh: str) -> str:
+            if sh.lower() == current_sheet.lower():
+                return ""
+            if re.match(r"^[A-Za-zА-Яа-яЁё0-9_]+$", sh):
+                return f"{sh}!"
+            escaped = sh.replace("'", "''")
+            return f"'{escaped}'!"
+
+        def _resolve_tbl_col(t_info: dict[str, Any], raw_spec: str) -> str:
+            spec = raw_spec.strip()
+            this_row = False
+            if spec.startswith("@"):
+                this_row = True
+                spec = spec[1:].strip()
+                if spec.startswith("[") and spec.endswith("]"):
+                    spec = spec[1:-1].strip()
+            elif spec.lower().startswith("[#this row],"):
+                this_row = True
+                spec = spec.split(",", 1)[1].strip()
+                if spec.startswith("[") and spec.endswith("]"):
+                    spec = spec[1:-1].strip()
+            c_idx = t_info["cols"].get(spec.lower())
+            if c_idx is None:
+                raise _FormulaError(f"Unknown table column '{spec}'")
+            first_data = t_info["r0"] + t_info["header_rows"]
+            last_data = t_info["r1"] - t_info["totals_rows"]
+            if first_data > last_data:
+                raise _FormulaError("Structured table has no data rows")
+            pref = _fmt_sheet_prefix(t_info["sheet"])
+            col_let = _index_to_col(c_idx)
+            if this_row:
+                if current_row is None or not (first_data <= current_row <= last_data):
+                    raise _FormulaError("#VALUE!: [@column] outside table data rows")
+                return f"{pref}{col_let}{current_row + 1}"
+            return f"{pref}${col_let}${first_data + 1}:${col_let}${last_data + 1}"
+
+        # Expand explicit `TableName[...]` outside quotes
+        out: list[str] = []
+        i = 0
+        n = len(src)
+        while i < n:
+            ch = src[i]
+            if ch in ('"', "'"):
+                q = ch
+                out.append(ch)
+                i += 1
+                while i < n:
+                    c2 = src[i]
+                    out.append(c2)
+                    i += 1
+                    if c2 == q:
+                        if i < n and src[i] == q:
+                            out.append(src[i])
+                            i += 1
+                        else:
+                            break
+                continue
+            m_tbl = re.match(r"([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_\.]*)\[", src[i:])
+            if m_tbl and m_tbl.group(1).lower() in self._tables:
+                t_info = self._tables[m_tbl.group(1).lower()]
+                j = i + m_tbl.end()
+                depth = 1
+                while j < n and depth > 0:
+                    if src[j] == "[":
+                        depth += 1
+                    elif src[j] == "]":
+                        depth -= 1
+                    j += 1
+                if depth == 0:
+                    inner = src[i + m_tbl.end() : j - 1]
+                    out.append(_resolve_tbl_col(t_info, inner))
+                    i = j
+                    continue
+            if ch == "[" and i + 1 < n and src[i + 1] == "@" and current_row is not None:
+                # Implicit table `[@Col]` for the table enclosing `(current_sheet, current_row)`
+                enclosing = next(
+                    (
+                        ti
+                        for ti in self._tables.values()
+                        if ti["sheet"].lower() == current_sheet.lower()
+                        and ti["r0"] <= current_row <= ti["r1"]
+                    ),
+                    None,
+                )
+                if enclosing is not None:
+                    j = i + 1
+                    depth = 1
+                    while j < n and depth > 0:
+                        if src[j] == "[":
+                            depth += 1
+                        elif src[j] == "]":
+                            depth -= 1
+                        j += 1
+                    if depth == 0:
+                        inner = src[i + 1 : j - 1]
+                        out.append(_resolve_tbl_col(enclosing, inner))
+                        i = j
+                        continue
+            out.append(ch)
+            i += 1
+        return "".join(out)
 
     def _resolve_sheet(self, name: str | None) -> str:
         if not name:
             return self.default_sheet
         key = self.sheet_lookup.get(name.strip().lower())
         if key is None:
-            raise _FormulaError(f"Unknown sheet '{name}'")
+            raise _FormulaError(f"#REF!: Unknown sheet '{name}'")
         return key
 
     def get_cell(self, sheet: str, r: int, c: int) -> Any:
+        if not (0 <= r < _EXCEL_MAX_ROW and 0 <= c < _EXCEL_MAX_COL):
+            raise _FormulaError(f"#REF!: Cell {sheet}!{_index_to_col(c)}{r + 1} outside worksheet bounds")
         key = (sheet, r, c)
         if key in self._cache:
             return self._cache[key]
         if key in self._visiting:
-            raise _FormulaError(f"Circular reference at {sheet}!{_index_to_col(c)}{r + 1}")
+            raise _FormulaError(f"#CIRC!: Circular reference at {sheet}!{_index_to_col(c)}{r + 1}")
         formula = self.formulas.get(sheet, {}).get((r, c))
         if formula is not None:
             self._visiting.add(key)
             try:
-                val = self.eval_formula(formula, sheet)
+                val = self.eval_formula(formula, sheet, current_row=r)
             finally:
                 self._visiting.discard(key)
             self._cache[key] = val
             self.sheets.setdefault(sheet, {})[(r, c)] = val
             return val
-        return self.sheets.get(sheet, {}).get((r, c), 0.0)
+        raw_v = self.sheets.get(sheet, {}).get((r, c), 0.0)
+        if isinstance(raw_v, str) and raw_v in _EXCEL_ERROR_CODES:
+            raise _FormulaError(f"Excel error {raw_v} at {sheet}!{_index_to_col(c)}{r + 1}")
+        return raw_v
 
     def get_range(self, sheet: str, r0: int, c0: int, r1: int, c1: int) -> list[list[Any]]:
         ra, rb = min(r0, r1), max(r0, r1)
         ca, cb = min(c0, c1), max(c0, c1)
+        if ra < 0 or rb >= _EXCEL_MAX_ROW or ca < 0 or cb >= _EXCEL_MAX_COL:
+            raise _FormulaError("#REF!: Excel range outside worksheet bounds")
         if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
             raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
         return [[self.get_cell(sheet, r, c) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
 
-    def eval_formula(self, formula: str, current_sheet: str) -> Any:
+    def eval_formula(self, formula: str, current_sheet: str, current_row: int | None = None) -> Any:
         src = formula.strip()
         if src.startswith("="):
             src = src[1:].strip()
         if not src:
             return 0.0
-        tokens = self._tokenize(src)
-        self._tokens = tokens
-        self._pos = 0
-        self._sheet = current_sheet
-        val = self._parse_comparison()
-        if self._pos < len(self._tokens):
-            raise _FormulaError(f"Unexpected token '{self._tokens[self._pos][1]}' in '{formula}'")
-        return val
+        src = _normalize_semicolon_decimal_formula(src)
+        src = self._expand_structured_tables(src, current_sheet, current_row)
+        saved_tokens = getattr(self, "_tokens", None)
+        saved_pos = getattr(self, "_pos", 0)
+        saved_sheet = getattr(self, "_sheet", current_sheet)
+        saved_row = self._current_row
+        try:
+            tokens = self._tokenize(src)
+            self._tokens = tokens
+            self._pos = 0
+            self._sheet = current_sheet
+            self._current_row = current_row
+            val = self._parse_comparison()
+            if self._pos < len(self._tokens):
+                raise _FormulaError(f"Unexpected token '{self._tokens[self._pos][1]}' in '{formula}'")
+            return val
+        finally:
+            if saved_tokens is not None:
+                self._tokens = saved_tokens
+                self._pos = saved_pos
+                self._sheet = saved_sheet
+            self._current_row = saved_row
 
     def _tokenize(self, src: str) -> list[tuple[str, str]]:
         tokens: list[tuple[str, str]] = []
@@ -425,7 +693,7 @@ class _ExcelFormulaEvaluator:
                     tokens.append(("REF", m_ref.group(0)))
                     i = m_ref.end()
                     continue
-            m_id = re.match(r"[A-Za-zА-Яа-я_][A-Za-zА-Яа-я0-9_\.]*", src[i:])
+            m_id = re.match(r"[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_\.]*", src[i:])
             if m_id:
                 tokens.append(("ID", m_id.group(0)))
                 i += m_id.end()
@@ -541,13 +809,16 @@ class _ExcelFormulaEvaluator:
                 return self.get_range(sh, r0, c0, r1, c1)
             return self.get_cell(sh, r0, c0)
         if tok[0] == "ID":
-            name = self._eat()[1].upper()
-            if name == "TRUE":
-                return True
-            if name == "FALSE":
-                return False
+            raw_id = self._eat()[1]
+            name = raw_id.upper().replace("Ё", "Е")
             if (nxt := self._peek()) is not None and nxt[0] == "OP" and nxt[1] == "(":
                 self._eat("OP", "(")
+                if name in ("TRUE", "ИСТИНА"):
+                    self._eat("OP", ")")
+                    return True
+                if name in ("FALSE", "ЛОЖЬ"):
+                    self._eat("OP", ")")
+                    return False
                 if name in ("IF", "ЕСЛИ"):
                     # Lazy (short-circuit) Excel IF: only evaluate the selected branch!
                     cond_val = bool(self._parse_comparison())
@@ -573,7 +844,7 @@ class _ExcelFormulaEvaluator:
                         return False
                     self._eat("OP", ")")
                     return cond_val
-                if name in ("IFERROR", "ЕСЛИОШИБКА"):
+                if name in ("IFERROR", "ЕСЛИОШИБКА", "IFNA", "ЕСЛИНД"):
                     first_val: Any = None
                     first_err = False
                     try:
@@ -599,11 +870,25 @@ class _ExcelFormulaEvaluator:
                         break
                 self._eat("OP", ")")
                 return self._call_func(name, args)
-            raise _FormulaError(f"Unknown Excel identifier '{name}'")
+            if name in ("TRUE", "ИСТИНА"):
+                return True
+            if name in ("FALSE", "ЛОЖЬ"):
+                return False
+            sh_low = self._sheet.lower()
+            dn_key = (sh_low, name) if (sh_low, name) in self._defined_names else (None, name)
+            if dn_key in self._defined_names:
+                if dn_key in self._visiting_names:
+                    raise _FormulaError(f"#CIRC!: Circular DefinedName '{raw_id}'")
+                self._visiting_names.add(dn_key)
+                try:
+                    return self.eval_formula(self._defined_names[dn_key], self._sheet, current_row=self._current_row)
+                finally:
+                    self._visiting_names.discard(dn_key)
+            raise _FormulaError(f"#NAME?: Unknown Excel identifier '{raw_id}'")
         raise _FormulaError(f"Unexpected token {tok}")
 
     def _call_func(self, name: str, args: list[Any]) -> Any:
-        if name == "PI":
+        if name in ("PI", "ПИ"):
             return math.pi
         if name in ("IF", "ЕСЛИ"):
             cond = bool(args[0]) if args else False
@@ -768,7 +1053,7 @@ class _ExcelFormulaEvaluator:
             if best_idx > 0:
                 return float(best_idx)
             raise _FormulaError(f"MATCH value '{key}' not found")
-        if name in ("SUMIF", "СУММЕСЛИ", "COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ"):
+        if name in ("SUMIF", "СУММЕСЛИ", "COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ", "AVERAGEIF", "СРЗНАЧЕСЛИ"):
             if len(args) < 2 or not isinstance(args[0], list):
                 raise _FormulaError(f"{name} requires (range, criteria, [sum_range])")
             rng_flat = _flatten_raw(args[0])
@@ -776,6 +1061,7 @@ class _ExcelFormulaEvaluator:
             sum_flat = _flatten_raw(args[2]) if len(args) >= 3 and isinstance(args[2], list) else rng_flat
             total = 0.0
             cnt_m = 0
+            cnt_num = 0
             for i_c, val_c in enumerate(rng_flat):
                 if _match_excel_criteria(val_c, crit):
                     cnt_m += 1
@@ -783,7 +1069,39 @@ class _ExcelFormulaEvaluator:
                         sn = _try_excel_num(sum_flat[i_c])
                         if sn is not None:
                             total += sn
-            return float(cnt_m) if name in ("COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ") else float(total)
+                            cnt_num += 1
+            if name in ("COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ"):
+                return float(cnt_m)
+            if name in ("AVERAGEIF", "СРЗНАЧЕСЛИ"):
+                if cnt_num == 0:
+                    raise _FormulaError("#DIV/0!: AVERAGEIF matched zero numeric cells")
+                return float(total / cnt_num)
+            return float(total)
+        if name in ("SUMIFS", "СУММЕСЛИМН", "COUNTIFS", "СЧЕТЕСЛИМН"):
+            is_sumifs = name in ("SUMIFS", "СУММЕСЛИМН")
+            if is_sumifs:
+                if len(args) < 3 or (len(args) - 1) % 2 != 0:
+                    raise _FormulaError("SUMIFS requires (sum_range, criteria_range1, criteria1, ...)")
+                sum_flat = _flatten_raw(args[0])
+                pairs = [( _flatten_raw(args[i]), args[i + 1] ) for i in range(1, len(args), 2)]
+            else:
+                if len(args) < 2 or len(args) % 2 != 0:
+                    raise _FormulaError("COUNTIFS requires (criteria_range1, criteria1, ...)")
+                sum_flat = []
+                pairs = [( _flatten_raw(args[i]), args[i + 1] ) for i in range(0, len(args), 2)]
+            n_cells = len(pairs[0][0])
+            if any(len(r_p) != n_cells for r_p, _ in pairs) or (is_sumifs and len(sum_flat) != n_cells):
+                raise _FormulaError("#VALUE!: mismatched criteria range sizes")
+            total = 0.0
+            cnt_m = 0
+            for idx_c in range(n_cells):
+                if all(_match_excel_criteria(r_p[idx_c], cr_p) for r_p, cr_p in pairs):
+                    cnt_m += 1
+                    if is_sumifs:
+                        sn = _try_excel_num(sum_flat[idx_c])
+                        if sn is not None:
+                            total += sn
+            return float(total) if is_sumifs else float(cnt_m)
 
         nums = _flatten_args(args)
         if name in ("SUM", "СУММ"):
@@ -800,21 +1118,31 @@ class _ExcelFormulaEvaluator:
             return float(math.prod(nums)) if nums else 0.0
         if name in ("MEDIAN", "МЕДИАНА"):
             return float(statistics.median(nums)) if nums else 0.0
-        if name in ("STDEV", "STDEV.S"):
+        if name in ("STDEV", "STDEV.S", "СТАНДОТКЛОН.В"):
             return float(statistics.stdev(nums)) if len(nums) >= 2 else 0.0
-        if name in ("STDEVP", "STDEV.P"):
+        if name in ("STDEVP", "STDEV.P", "СТАНДОТКЛОН.Г"):
             return float(statistics.pstdev(nums)) if nums else 0.0
         if name in ("SQRT", "КОРЕНЬ"):
             return math.sqrt(_to_number(args[0]))
-        if name == "ABS":
+        if name in ("ABS", "АБС"):
             return abs(_to_number(args[0]))
+        if name in ("SIGN", "ЗНАК"):
+            xv = _to_number(args[0])
+            return 1.0 if xv > 0 else (-1.0 if xv < 0 else 0.0)
+        if name in ("VALUE", "ЗНАЧЕН"):
+            if not args:
+                raise _FormulaError("#VALUE!")
+            vn = _try_excel_num(args[0])
+            if vn is None:
+                raise _FormulaError(f"#VALUE!: Cannot convert '{args[0]}' to number")
+            return vn
         if name == "EXP":
             return math.exp(_to_number(args[0]))
         if name == "LN":
             return math.log(_to_number(args[0]))
-        if name == "LOG10":
+        if name in ("LOG10", "ЛОГ10"):
             return math.log10(_to_number(args[0]))
-        if name == "LOG":
+        if name in ("LOG", "ЛОГ"):
             x = _to_number(args[0])
             base = _to_number(args[1]) if len(args) > 1 else 10.0
             return math.log(x, base)
@@ -830,31 +1158,46 @@ class _ExcelFormulaEvaluator:
             return math.acos(_to_number(args[0]))
         if name == "ATAN":
             return math.atan(_to_number(args[0]))
-        if name == "POWER":
+        if name in ("POWER", "СТЕПЕНЬ"):
             return _to_number(args[0]) ** _to_number(args[1])
-        if name == "MOD":
-            return _to_number(args[0]) % _to_number(args[1])
-        if name in ("ROUND", "ОКРУГЛ"):
-            from decimal import Decimal, ROUND_HALF_UP
+        if name in ("MOD", "ОСТАТ"):
+            divisor = _to_number(args[1])
+            if divisor == 0.0:
+                raise _FormulaError("#DIV/0!: MOD by zero")
+            return _to_number(args[0]) % divisor
+        if name in ("ROUND", "ОКРУГЛ", "ROUNDUP", "ОКРУГЛВВЕРХ", "ROUNDDOWN", "ОКРУГЛВНИЗ"):
+            from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
 
             x_val = _to_number(args[0])
             digits = int(_to_number(args[1])) if len(args) > 1 else 0
             d_val = Decimal(repr(float(x_val)))
-            # Use explicit exponent `1e{-digits}` so negative digits (e.g. ROUND(125, -1) -> 130)
-            # quantize to the 10^1 / 10^2 place instead of `Decimal(10)**1` (exponent 0).
             q_step = Decimal(f"1e{-digits}")
-            return float(d_val.quantize(q_step, rounding=ROUND_HALF_UP))
-        if name == "INT":
+            rmode = (
+                ROUND_UP
+                if name in ("ROUNDUP", "ОКРУГЛВВЕРХ")
+                else ROUND_DOWN
+                if name in ("ROUNDDOWN", "ОКРУГЛВНИЗ")
+                else ROUND_HALF_UP
+            )
+            return float(d_val.quantize(q_step, rounding=rmode))
+        if name in ("TRUNC", "ОТБР"):
+            from decimal import Decimal, ROUND_DOWN
+
+            x_val = _to_number(args[0])
+            digits = int(_to_number(args[1])) if len(args) > 1 else 0
+            d_val = Decimal(repr(float(x_val)))
+            return float(d_val.quantize(Decimal(f"1e{-digits}"), rounding=ROUND_DOWN))
+        if name in ("INT", "ЦЕЛОЕ"):
             return float(math.floor(_to_number(args[0])))
-        if name == "FLOOR":
+        if name in ("FLOOR", "ОКРВНИЗ"):
             x = _to_number(args[0])
             sig = _to_number(args[1]) if len(args) > 1 else 1.0
             return float(math.floor(x / sig) * sig) if sig != 0 else 0.0
-        if name == "CEILING":
+        if name in ("CEILING", "ОКРВВЕРХ"):
             x = _to_number(args[0])
             sig = _to_number(args[1]) if len(args) > 1 else 1.0
             return float(math.ceil(x / sig) * sig) if sig != 0 else 0.0
-        raise _FormulaError(f"Unsupported Excel function '{name}'")
+        raise _FormulaError(f"#NAME?: Unsupported Excel function '{name}'")
 
 
 def _load_workbook_full(xlsx_bytes: bytes) -> dict[str, Any]:
@@ -1200,7 +1543,14 @@ def recalculate_embedded_xlsx(
         updated_cells.update(rust_updated)
         errors.extend(rust_errors)
     else:
-        evaluator = _ExcelFormulaEvaluator(sheets, formulas, default_sheet)
+        evaluator = _ExcelFormulaEvaluator(
+            sheets,
+            formulas,
+            default_sheet,
+            defined_names=defined_names,
+            tables=tables,
+            sheet_names=sheet_names,
+        )
         for sh_name, f_map in formulas.items():
             for (r, c) in list(f_map.keys()):
                 try:
@@ -1235,15 +1585,18 @@ def recalculate_embedded_xlsx(
                         out_values[out_name] = np.array(mat, dtype=object)
             else:
                 if sh_name not in sheets:
-                    raise _FormulaError(f"Unknown sheet '{sh_name}'")
+                    raise _FormulaError(f"#REF!: Unknown sheet '{sh_name}'")
                 ra, rb = min(r0, r1), max(r0, r1)
                 ca, cb = min(c0, c1), max(c0, c1)
                 if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
                     raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
                 if ra == rb and ca == cb:
-                    out_values[out_name] = sheets[sh_name].get((ra, ca), 0.0)
+                    out_values[out_name] = _extract_rust_cell_or_raise(sheets, sh_name, ra, ca)
                 else:
-                    mat = [[sheets[sh_name].get((r, c), 0.0) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
+                    mat = [
+                        [_extract_rust_cell_or_raise(sheets, sh_name, r, c) for c in range(ca, cb + 1)]
+                        for r in range(ra, rb + 1)
+                    ]
                     if all(isinstance(v, (int, float, np.number)) and not isinstance(v, bool) for row in mat for v in row):
                         out_values[out_name] = np.array(mat, dtype=float)
                     else:
@@ -1579,7 +1932,14 @@ def evaluate_workbook_excel(
                 dims[sh_name][0] = max(dims[sh_name][0], r_idx + 1)
                 dims[sh_name][1] = max(dims[sh_name][1], c_idx + 1)
     else:
-        evaluator = _ExcelFormulaEvaluator(sheets, formulas, default_sheet)
+        evaluator = _ExcelFormulaEvaluator(
+            sheets,
+            formulas,
+            default_sheet,
+            defined_names=defined_names,
+            tables=tables,
+            sheet_names=sheet_names,
+        )
         for sh_name, f_map in formulas.items():
             for (r, c) in list(f_map.keys()):
                 try:
@@ -1615,15 +1975,18 @@ def evaluate_workbook_excel(
                         out_values[out_name] = mat
             else:
                 if sh_name not in sheets:
-                    raise _FormulaError(f"Unknown sheet '{sh_name}'")
+                    raise _FormulaError(f"#REF!: Unknown sheet '{sh_name}'")
                 ra, rb = min(r0, r1), max(r0, r1)
                 ca, cb = min(c0, c1), max(c0, c1)
                 if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
                     raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
                 if ra == rb and ca == cb:
-                    out_values[out_name] = sheets[sh_name].get((ra, ca), 0.0)
+                    out_values[out_name] = _extract_rust_cell_or_raise(sheets, sh_name, ra, ca)
                 else:
-                    mat = [[sheets[sh_name].get((r, c), 0.0) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
+                    mat = [
+                        [_extract_rust_cell_or_raise(sheets, sh_name, r, c) for c in range(ca, cb + 1)]
+                        for r in range(ra, rb + 1)
+                    ]
                     try:
                         num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
                         out_values[out_name] = (
@@ -1895,6 +2258,9 @@ def grid_to_xlsx_bytes(
                     v_el.text = "1" if cval else "0"
                 elif isinstance(cval, (int, float, np.number)):
                     v_el.text = repr(float(cval))
+                elif isinstance(cval, str) and cval in _EXCEL_ERROR_CODES:
+                    c_el.set("t", "e")
+                    v_el.text = cval
                 else:
                     c_el.set("t", "str")
                     v_el.text = str(cval)

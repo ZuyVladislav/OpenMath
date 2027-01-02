@@ -4797,6 +4797,17 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
             continue
 
         if region.kind == "table":
+            def _poison_excel_outputs(err_msg: str) -> None:
+                for spec_p in region.excel_outputs:
+                    nm_p = (spec_p.get("name") or "").strip()
+                    base_p = nm_p.split("[", 1)[0].strip() if "[" in nm_p else nm_p
+                    if base_p:
+                        env.pop(base_p, None)
+                        errored_vars[base_p] = (region.id, err_msg)
+                if region.table_name and region.table_name.isidentifier():
+                    env.pop(region.table_name, None)
+                    errored_vars[region.table_name] = (region.id, err_msg)
+
             try:
                 computed_grid_rows: list[list[Any]] | None = None
                 has_grid_formulas = any(
@@ -4827,6 +4838,17 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         in_map[key] = val_in
 
                     xl_res = recalculate_embedded_xlsx(raw_xlsx, inputs=in_map, outputs=region.excel_outputs)
+                    if xl_res["preview_rows"]:
+                        computed_grid_rows = xl_res["preview_rows"]
+                        if not has_grid_formulas:
+                            region.rows = [[str(c) for c in r] for r in xl_res["preview_rows"]]
+                    if xl_res.get("xlsx_b64"):
+                        region.excel_xlsx_b64 = xl_res["xlsx_b64"]
+                    if xl_res["errors"]:
+                        err_joined = "; ".join(xl_res["errors"])
+                        _poison_excel_outputs(err_joined)
+                        region.result = EvalResult(ok=False, error=err_joined)
+                        continue
                     for spec in region.excel_outputs:
                         out_name = (spec.get("name") or "").strip()
                         out_unit = (spec.get("unit") or "").strip()
@@ -4835,7 +4857,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             if out_unit and isinstance(out_v, (int, float, np.number, np.ndarray)):
                                 out_v = make_quantity(out_v, out_unit)
                             m_idx_out = re.match(
-                                r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\[\s*([^\]]+)\s*\]$",
+                                r"^([A-Za-zА-Яа-яЁёΑ-Ωα-ω_][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_]*)\s*\[\s*([^\]]+)\s*\]$",
                                 out_name,
                             )
                             if m_idx_out:
@@ -4843,18 +4865,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 idx_val = _eval_ast_expr(m_idx_out.group(2), env, defined_vars)
                                 env[arr_nm] = _om_prog_setitem(env.get(arr_nm), idx_val, out_v, origin)
                                 defined_vars.add(arr_nm)
+                                errored_vars.pop(arr_nm, None)
                             else:
                                 env[out_name] = out_v
                                 defined_vars.add(out_name)
-                    if xl_res["preview_rows"]:
-                        computed_grid_rows = xl_res["preview_rows"]
-                        if not has_grid_formulas:
-                            region.rows = [[str(c) for c in r] for r in xl_res["preview_rows"]]
-                    if xl_res.get("xlsx_b64"):
-                        region.excel_xlsx_b64 = xl_res["xlsx_b64"]
-                    if xl_res["errors"]:
-                        region.result = EvalResult(ok=False, error="; ".join(xl_res["errors"]))
-                        continue
+                                errored_vars.pop(out_name, None)
 
                 # 2) Live inline ExcelComponent grid on A4 sheet (formulas `=...` and/or input/output bindings)
                 elif has_grid_formulas or region.excel_inputs or region.excel_outputs:
@@ -4882,6 +4897,15 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         outputs=region.excel_outputs,
                     )
                     computed_grid_rows = grid_res["computed_rows"]
+                    if grid_res["errors"]:
+                        err_joined = "; ".join(grid_res["errors"])
+                        _poison_excel_outputs(err_joined)
+                        region.result = EvalResult(
+                            ok=False,
+                            value=computed_grid_rows,
+                            error=err_joined,
+                        )
+                        continue
                     for spec in region.excel_outputs:
                         out_name = (spec.get("name") or "").strip()
                         out_unit = (spec.get("unit") or "").strip()
@@ -4890,7 +4914,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                             if out_unit and isinstance(out_v, (int, float, np.number, np.ndarray)):
                                 out_v = make_quantity(out_v, out_unit)
                             m_idx_out = re.match(
-                                r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\[\s*([^\]]+)\s*\]$",
+                                r"^([A-Za-zА-Яа-яЁёΑ-Ωα-ω_][A-Za-zА-Яа-яЁёΑ-Ωα-ω0-9_]*)\s*\[\s*([^\]]+)\s*\]$",
                                 out_name,
                             )
                             if m_idx_out:
@@ -4898,16 +4922,11 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 idx_val = _eval_ast_expr(m_idx_out.group(2), env, defined_vars)
                                 env[arr_nm] = _om_prog_setitem(env.get(arr_nm), idx_val, out_v, origin)
                                 defined_vars.add(arr_nm)
+                                errored_vars.pop(arr_nm, None)
                             else:
                                 env[out_name] = out_v
                                 defined_vars.add(out_name)
-                    if grid_res["errors"]:
-                        region.result = EvalResult(
-                            ok=False,
-                            value=computed_grid_rows,
-                            error="; ".join(grid_res["errors"]),
-                        )
-                        continue
+                                errored_vars.pop(out_name, None)
 
                 # Bind table columns and matrix to environment if table_name is given
                 source_rows = computed_grid_rows if computed_grid_rows is not None else region.rows
@@ -4948,6 +4967,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                         display_value=f"{len(region.rows)} rows",
                     )
             except Exception as exc:
+                _poison_excel_outputs(str(exc))
                 region.result = EvalResult(ok=False, error=str(exc))
             continue
 
