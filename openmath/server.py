@@ -50,6 +50,7 @@ from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_work
 from openmath.doctor import DoctorReport, run_doctor
 from openmath.engine.evaluator import evaluate_worksheet, isolated_eval_hook_context
 from openmath.engine.excel_io import excel_sandbox_context, parse_uploaded_table
+from openmath.engine.fem_rust import get_fem_backend_info
 from openmath.exporters.bom_exporter import bom_to_csv, bom_to_docx_bytes, bom_to_xlsx_bytes, extract_bom
 from openmath.exporters.docx_exporter import export_docx
 from openmath.exporters.gallery_exporter import render_gallery_html_string
@@ -568,6 +569,7 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower() or "desktop"
         auth_enabled = bool(os.environ.get("OPENMATH_API_TOKEN", "").strip())
         excel_info = get_excel_backend_info()
+        fem_info = get_fem_backend_info()
         return {
             "status": "ok",
             "version": __version__,
@@ -576,6 +578,7 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             "worker_isolation": _worker_isolation_enabled(),
             "rate_limit_rpm": _effective_rate_limit_rpm(),
             "excel_backend": excel_info["backend"],
+            "fem_backend": fem_info["backend"],
         }
 
     @app.get("/api/sbom")

@@ -1,6 +1,6 @@
 [package]
 name = "openmath-fem"
-version = "0.9.7"
+version = "0.9.8"
 edition = "2024"
 license = "Apache-2.0"
 description = "Native Rust 2D/3D Sparse Finite Element Method (TRI3, QUAD4, TET4, static and modal) engine for OpenMath Studio"

@@ -48,7 +48,7 @@ done
 
 if [ -z "${VERSION}" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${REPO_ROOT}/pyproject.toml" | head -n 1)"
-  VERSION="${VERSION:-0.9.7}"
+  VERSION="${VERSION:-0.9.8}"
 fi
 
 UNAME_ARCH="$(uname -m)"
@@ -95,6 +95,10 @@ EXTRA_PYI_ARGS=()
 if "${PYTHON_BIN}" -c "import openmath_excel" >/dev/null 2>&1; then
   echo "==> Including native openmath_excel Rust extension in bundle"
   EXTRA_PYI_ARGS+=(--collect-all openmath_excel)
+fi
+if "${PYTHON_BIN}" -c "import openmath_fem" >/dev/null 2>&1; then
+  echo "==> Including native openmath_fem Rust extension in bundle"
+  EXTRA_PYI_ARGS+=(--collect-all openmath_fem)
 fi
 
 echo "==> Freezing standalone openmath-backend with PyInstaller (--onedir)"

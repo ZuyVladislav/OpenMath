@@ -61,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ($null -ne $match) {
         $Version = $match.Matches[0].Groups[1].Value
     } else {
-        $Version = "0.9.7"
+        $Version = "0.9.8"
     }
 }
 
@@ -117,6 +117,11 @@ if (-not $SkipBackend) {
     if ($LASTEXITCODE -eq 0) {
         Write-Host "==> Including native openmath_excel Rust extension in bundle"
         $extraPyiArgs += @("--collect-all", "openmath_excel")
+    }
+    & $PythonExe -c "import openmath_fem" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "==> Including native openmath_fem Rust extension in bundle"
+        $extraPyiArgs += @("--collect-all", "openmath_fem")
     }
     & $PythonExe -m PyInstaller `
         --noconfirm `
@@ -176,12 +181,17 @@ $tauriDir = Join-Path $RepoRoot "desktop\src-tauri"
 $tauriExe = Join-Path $cargoTarget "release\openmath-desktop.exe"
 if (-not $SkipTauri) {
     Write-Host "==> [3/4] Building Tauri v2 release executable (openmath-desktop.exe)"
+    $prevRustFlags = $env:RUSTFLAGS
+    $cargoHomePath = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+    $remapFlags = "--remap-path-prefix=$RepoRoot=/src --remap-path-prefix=$cargoHomePath=/cargo --remap-path-prefix=$($env:USERPROFILE)=/home/build -C strip=symbols"
+    $env:RUSTFLAGS = if ([string]::IsNullOrWhiteSpace($prevRustFlags)) { $remapFlags } else { "$prevRustFlags $remapFlags" }
     Push-Location $tauriDir
     try {
-        cargo build --release
+        cargo build --release --features tauri/custom-protocol
         if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
+        $env:RUSTFLAGS = $prevRustFlags
     }
 }
 if (-not (Test-Path $tauriExe)) {
