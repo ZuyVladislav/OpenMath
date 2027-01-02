@@ -1,0 +1,34 @@
+[package]
+name = "openmath-units"
+version = "0.9.9"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["Vladislav Zyuzin <vlados9597@mail.ru>"]
+description = "Fast dynamic physical units, dimensional analysis (SI/GOST/Imperial), rational exponents, affine temperatures, and unit-aware matrices for Rust, Python (PyO3), and WebAssembly."
+readme = "README.md"
+repository = "https://github.com/ZuyVladislav/OpenMath"
+keywords = ["units", "physics", "dimensional-analysis", "engineering", "si"]
+categories = ["science", "mathematics", "wasm"]
+
+[lib]
+name = "openmath_units"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["serde"]
+serde = ["dep:serde"]
+python = ["serde", "dep:pyo3"]
+extension-module = ["python", "pyo3/extension-module"]
+wasm = ["serde", "dep:serde_json", "dep:wasm-bindgen"]
+
+[dependencies]
+pyo3 = { version = "=0.30.1", optional = true, features = ["abi3-py310"] }
+serde = { version = "1", optional = true, features = ["derive"] }
+serde_json = { version = "1", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+
+[profile.release]
+debug = 0
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
