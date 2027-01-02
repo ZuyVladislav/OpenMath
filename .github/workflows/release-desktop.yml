@@ -43,15 +43,37 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Build standalone openmath-backend sidecar (PyInstaller)
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/openmath-excel
+            desktop/src-tauri
+
+      - name: Build and install native openmath-excel Rust extension
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pyinstaller
+          pip install -e . pyinstaller "maturin>=1.10,<2"
+          $ws = (Get-Location).Path
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $env:RUSTFLAGS = "--remap-path-prefix=$ws=/src --remap-path-prefix=$cargoHome=/cargo --remap-path-prefix=$($env:USERPROFILE)=/home/build"
+          maturin build --manifest-path crates/openmath-excel/Cargo.toml --release --locked --out dist/rust-wheels -i (Get-Command python).Source
+          $whl = Get-ChildItem dist/rust-wheels -Filter "openmath_excel-*.whl" | Select-Object -First 1 -ExpandProperty FullName
+          pip install --force-reinstall --no-deps $whl
+          python -c "import openmath_excel; print(openmath_excel.engine_info())"
+
+      - name: Build standalone openmath-backend sidecar (PyInstaller)
+        shell: pwsh
+        run: |
           pyinstaller --noconfirm --onedir --name openmath-backend `
             --paths . `
             --exclude-module pytest `
             --collect-submodules openmath `
+            --collect-all openmath_excel `
             --collect-submodules uvicorn `
             --collect-submodules cryptography `
             --hidden-import websockets `
@@ -68,14 +90,6 @@ jobs:
             --collect-all pint `
             --collect-all latex2mathml `
             desktop/backend_entry.py
-
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
 
       - name: Build Tauri v2 release binary
         working-directory: desktop/src-tauri

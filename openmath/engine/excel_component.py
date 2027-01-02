@@ -1,11 +1,16 @@
 """Embedded ExcelComponent formula recalculator and Excel/Word clipboard I/O.
 
-Pure Python + `lxml.etree` (Apache-2.0, zero GPL/AGPL dependencies, zero COM/Excel runtime required).
+Uses the native Rust/PyO3 `openmath_excel` (`ironcalc_base`, Apache-2.0) multi-sheet formula
+engine as the primary backend (`backend="rust_ironcalc"`) with a transparent pure-Python
+fallback (`backend="python"`), zero GPL/AGPL dependencies, and zero COM/Excel runtime.
+
 Supports:
-- Safe recursive-descent Excel formula evaluation (arithmetic, comparisons, cell/range refs,
-  cross-sheet refs, and common engineering functions: SUM, AVERAGE, MIN, MAX, COUNT, PRODUCT,
-  MEDIAN, STDEV, STDEVP, SQRT, ABS, EXP, LN, LOG, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN,
-  POWER, ROUND, INT, FLOOR, CEILING, MOD, PI, IF, AND, OR, NOT).
+- Multi-sheet workbook recalculation (`Sheet1!A1:C10`, `'Лист 2'!B4`), hundreds of standard
+  Excel functions plus Russian localized function names (`СУММ`, `СРЗНАЧ`, `МИН`, `МАКС`,
+  `ЕСЛИ`, `ВПР`, `ГПР`, `ИНДЕКС`, `ПОИСКПОЗ`, `СУММЕСЛИ`, `СЧЁТЕСЛИ`, `ЕСЛИОШИБКА`,
+  `ОКРУГЛ`, `КОРЕНЬ`, `СТЕПЕНЬ`, etc.), `DefinedName`, structured `Table` references,
+  dynamic array spills, `R1C1` conversion, and `NumberFormat/Locale`.
+- Safety limits against formula bombs, cyclic references, and oversized ranges.
 - Reactive recalculation of embedded `.xlsx` bytes (`ExcelComponent` from `.mcdx`) when
   worksheet input variables change, returning updated output values and updated `.xlsx` bytes.
 - Bidirectional clipboard parsing/formatting for Excel (TSV) and Microsoft Word (HTML `<table>`)
@@ -18,7 +23,10 @@ import base64
 import csv
 import html as _html
 import io
+import json
 import math
+import os
+import posixpath
 import re
 import statistics
 import zipfile
@@ -27,6 +35,11 @@ from typing import Any
 import numpy as np
 import pint
 from lxml import etree
+
+try:
+    import openmath_excel as _rust_excel  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover - optional native wheel fallback
+    _rust_excel = None
 
 from openmath.engine.excel_io import (
     _MAX_EXCEL_RANGE_CELLS,
@@ -40,6 +53,199 @@ from openmath.engine.excel_io import (
     _parse_cell_ref,
     _parse_range,
 )
+
+_EXCEL_ERROR_CODES = frozenset(
+    {"#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!", "#CIRC!", "#SPILL!", "#CALC!"}
+)
+
+
+def is_rust_excel_available() -> bool:
+    """Return True when the native Rust `openmath_excel` (`ironcalc_base`) module is loaded."""
+    return _rust_excel is not None
+
+
+def get_excel_backend_info() -> dict[str, Any]:
+    """Return metadata about the active ExcelComponent calculation backend."""
+    env_override = os.environ.get("OPENMATH_EXCEL_BACKEND", "auto").strip().lower()
+    if _rust_excel is not None and env_override != "python":
+        try:
+            info = json.loads(_rust_excel.engine_info())
+        except Exception:
+            info = {"name": "openmath_excel", "engine": "ironcalc_base"}
+        return {"backend": "rust_ironcalc", "available": True, "info": info}
+    return {
+        "backend": "python",
+        "available": _rust_excel is not None,
+        "info": {"name": "openmath_python_fallback", "engine": "python_recursive_descent"},
+    }
+
+
+def _should_use_rust_backend(backend: str = "auto") -> bool:
+    req = (backend or "auto").strip().lower()
+    if req == "python":
+        return False
+    if req in ("rust", "rust_ironcalc", "ironcalc"):
+        if _rust_excel is None:
+            raise RuntimeError("Native Rust openmath_excel backend requested but not installed")
+        return True
+    env_override = os.environ.get("OPENMATH_EXCEL_BACKEND", "auto").strip().lower()
+    if env_override == "python":
+        return False
+    return _rust_excel is not None
+
+
+def _to_tagged_value(val: Any) -> dict[str, Any]:
+    if val is None or val == "":
+        return {"type": "blank"}
+    if isinstance(val, bool):
+        return {"type": "boolean", "value": val}
+    if isinstance(val, pint.Quantity):
+        val = val.magnitude
+    if isinstance(val, (int, float, np.number)):
+        fval = float(val)
+        if not math.isfinite(fval):
+            return {"type": "error", "value": "#NUM!"}
+        return {"type": "number", "value": fval}
+    s = str(val)
+    if s in _EXCEL_ERROR_CODES:
+        return {"type": "error", "value": s}
+    return {"type": "text", "value": s}
+
+
+def _from_tagged_value(tagged: dict[str, Any]) -> tuple[Any, str | None]:
+    kind = tagged.get("type", "blank")
+    if kind == "blank":
+        return "", None
+    if kind == "number":
+        return float(tagged.get("value", 0.0)), None
+    if kind == "boolean":
+        return bool(tagged.get("value", False)), None
+    if kind == "text":
+        return str(tagged.get("value", "")), None
+    if kind == "error":
+        err = str(tagged.get("value", "#VALUE!"))
+        return err, err
+    return "", None
+
+
+def convert_r1c1_to_a1(formula: str, row: int, col: int) -> str:
+    """Convert an Excel R1C1 formula to A1 notation relative to 1-indexed `(row, col)`."""
+    if _rust_excel is None:
+        raise RuntimeError("R1C1 conversion requires the native openmath_excel module")
+    return str(_rust_excel.r1c1_to_a1(formula, int(row), int(col)))
+
+
+def format_excel_value(
+    value: Any,
+    format_code: str,
+    *,
+    locale: str = "en-US",
+    date_1904: bool = False,
+) -> dict[str, Any]:
+    """Format a scalar Excel value using Excel number format patterns and locale."""
+    if _rust_excel is not None:
+        raw = _rust_excel.format_value(
+            json.dumps(_to_tagged_value(value)),
+            format_code,
+            locale=locale,
+            date_1904=date_1904,
+        )
+        return json.loads(raw)
+    return {"text": "" if value is None else str(value), "color": None}
+
+
+def _evaluate_with_rust_ironcalc(
+    sheet_names: list[str],
+    sheets: dict[str, dict[tuple[int, int], Any]],
+    formulas: dict[str, dict[tuple[int, int], str]],
+    *,
+    array_ranges: dict[str, dict[tuple[int, int], str]] | None = None,
+    defined_names: list[dict[str, Any]] | None = None,
+    tables: dict[str, list[dict[str, Any]]] | None = None,
+    settings: dict[str, Any] | None = None,
+    limits: dict[str, int] | None = None,
+) -> tuple[set[tuple[str, int, int]], list[dict[str, Any]], list[str], int]:
+    """Run multi-sheet formula evaluation via Rust `openmath_excel` (`ironcalc_base`)."""
+    assert _rust_excel is not None
+    payload_sheets: list[dict[str, Any]] = []
+    for sh_name in sheet_names:
+        val_map = sheets.get(sh_name, {})
+        f_map = formulas.get(sh_name, {})
+        a_map = (array_ranges or {}).get(sh_name, {})
+        all_coords = sorted(set(val_map.keys()) | set(f_map.keys()))
+        cells_payload: list[dict[str, Any]] = []
+        for r, c in all_coords:
+            f_txt = f_map.get((r, c))
+            v_raw = val_map.get((r, c), "")
+            if f_txt is None and (v_raw is None or v_raw == ""):
+                continue
+            cell_obj: dict[str, Any] = {
+                "address": f"{_index_to_col(c)}{r + 1}",
+                "value": _to_tagged_value(v_raw),
+            }
+            if f_txt is not None:
+                cell_obj["formula"] = f_txt
+            if (r, c) in a_map:
+                cell_obj["array"] = a_map[(r, c)]
+            cells_payload.append(cell_obj)
+        payload_sheets.append(
+            {
+                "name": sh_name,
+                "cells": cells_payload,
+                "tables": list((tables or {}).get(sh_name, [])),
+            }
+        )
+
+    payload: dict[str, Any] = {
+        "sheets": payload_sheets,
+        "defined_names": list(defined_names or []),
+        "settings": dict(settings or {}),
+        "limits": dict(limits or {}),
+    }
+
+    errors: list[str] = []
+    updated_cells: set[tuple[str, int, int]] = set()
+    spills_out: list[dict[str, Any]] = []
+    circular_cells = 0
+
+    try:
+        resp_raw = _rust_excel.evaluate_workbook_json(json.dumps(payload))
+        resp = json.loads(resp_raw)
+    except Exception as exc:
+        errors.append(str(exc))
+        return updated_cells, spills_out, errors, circular_cells
+
+    circular_cells = int(resp.get("circular_cells", 0))
+    for sh_idx, cell_map in enumerate(resp.get("cells", [])):
+        if sh_idx >= len(sheet_names):
+            continue
+        sh_name = sheet_names[sh_idx]
+        target_grid = sheets.setdefault(sh_name, {})
+        for addr_str, tagged in cell_map.items():
+            r_idx, c_idx = _parse_cell_ref(addr_str)
+            val, err_code = _from_tagged_value(tagged)
+            target_grid[(r_idx, c_idx)] = val
+            updated_cells.add((sh_name, r_idx, c_idx))
+            if err_code is not None:
+                errors.append(f"{sh_name}!{addr_str}: {err_code}")
+
+    for sk in resp.get("skipped", []):
+        sh_idx = int(sk.get("sheet", 0))
+        sh_name = sheet_names[sh_idx] if 0 <= sh_idx < len(sheet_names) else f"Sheet{sh_idx + 1}"
+        errors.append(f"{sh_name}!{sk.get('address', '')}: {sk.get('reason', 'skipped')}")
+
+    for sp in resp.get("spills", []):
+        sh_idx = int(sp.get("sheet", 0))
+        sh_name = sheet_names[sh_idx] if 0 <= sh_idx < len(sheet_names) else f"Sheet{sh_idx + 1}"
+        spills_out.append(
+            {
+                "sheet": sh_name,
+                "anchor": str(sp.get("anchor", "")),
+                "range": str(sp.get("range", "")),
+            }
+        )
+
+    return updated_cells, spills_out, errors, circular_cells
 
 _CELL_TOKEN_RE = re.compile(
     r"(?:(?:'([^']+)'|([A-Za-zА-Яа-я0-9_]+))!)?\$?([A-Za-z]+)\$?([0-9]+)"
@@ -651,27 +857,35 @@ class _ExcelFormulaEvaluator:
         raise _FormulaError(f"Unsupported Excel function '{name}'")
 
 
-def _load_workbook_state(
-    xlsx_bytes: bytes,
-) -> tuple[list[tuple[str, str]], dict[str, dict[tuple[int, int], Any]], dict[str, dict[tuple[int, int], str]]]:
+def _load_workbook_full(xlsx_bytes: bytes) -> dict[str, Any]:
+    """Load sheets, values, formulas, arrays, shared formulas, DefinedNames, and Tables from `.xlsx`."""
     sheet_paths: list[tuple[str, str]] = []
     sheets: dict[str, dict[tuple[int, int], Any]] = {}
     formulas: dict[str, dict[tuple[int, int], str]] = {}
+    array_ranges: dict[str, dict[tuple[int, int], str]] = {}
+    defined_names: list[dict[str, Any]] = []
+    tables: dict[str, list[dict[str, Any]]] = {}
+    date_1904 = False
 
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+        names_set = set(zf.namelist())
         total_uncomp = sum(info.file_size for info in zf.infolist())
         if total_uncomp > _MAX_XLSX_UNCOMPRESSED_BYTES:
             raise ValueError(f"Uncompressed ExcelComponent size ({total_uncomp} bytes) exceeds 64 MiB safety limit")
 
         shared_strings: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
+        if "xl/sharedStrings.xml" in names_set:
             sst = etree.fromstring(zf.read("xl/sharedStrings.xml"), parser=_SAFE_XML_PARSER)
             for si in sst.findall(f"{{{_SS_NS}}}si"):
                 shared_strings.append("".join(t.text or "" for t in si.iter(f"{{{_SS_NS}}}t")))
 
         wb = etree.fromstring(zf.read("xl/workbook.xml"), parser=_SAFE_XML_PARSER)
+        wb_pr = wb.find(f"{{{_SS_NS}}}workbookPr")
+        if wb_pr is not None and wb_pr.get("date1904", "").lower() in ("1", "true"):
+            date_1904 = True
+
         rels_map: dict[str, str] = {}
-        if "xl/_rels/workbook.xml.rels" in zf.namelist():
+        if "xl/_rels/workbook.xml.rels" in names_set:
             rels = etree.fromstring(zf.read("xl/_rels/workbook.xml.rels"), parser=_SAFE_XML_PARSER)
             for rel in rels.findall(f"{{{_REL_NS}}}Relationship"):
                 rels_map[rel.get("Id", "")] = rel.get("Target", "")
@@ -684,12 +898,30 @@ def _load_workbook_state(
                 tgt = rels_map.get(rid, "worksheets/sheet1.xml").lstrip("/")
                 if not tgt.startswith("xl/"):
                     tgt = f"xl/{tgt}"
+                tgt = posixpath.normpath(tgt)
                 sheet_paths.append((name, tgt))
+
+        dnames_el = wb.find(f"{{{_SS_NS}}}definedNames")
+        if dnames_el is not None:
+            for dn in dnames_el.findall(f"{{{_SS_NS}}}definedName"):
+                d_name = (dn.get("name") or "").strip()
+                d_expr = (dn.text or "").strip()
+                if not d_name or not d_expr:
+                    continue
+                scope_raw = dn.get("localSheetId")
+                scope_idx: int | None = None
+                if scope_raw is not None and scope_raw.strip().isdigit():
+                    scope_idx = int(scope_raw.strip())
+                defined_names.append({"name": d_name, "scope": scope_idx, "expression": d_expr})
 
         for name, tgt in sheet_paths:
             grid: dict[tuple[int, int], Any] = {}
             f_map: dict[tuple[int, int], str] = {}
-            if tgt in zf.namelist():
+            a_map: dict[tuple[int, int], str] = {}
+            sh_tables: list[dict[str, Any]] = []
+            shared_masters: dict[str, tuple[str, str]] = {}
+
+            if tgt in names_set:
                 ws_xml = etree.fromstring(zf.read(tgt), parser=_SAFE_XML_PARSER)
                 for c_el in ws_xml.iter(f"{{{_SS_NS}}}c"):
                     ref = c_el.get("r", "")
@@ -697,8 +929,27 @@ def _load_workbook_state(
                         continue
                     r_idx, c_idx = _parse_cell_ref(ref)
                     f_el = c_el.find(f"{{{_SS_NS}}}f")
-                    if f_el is not None and f_el.text and f_el.text.strip():
-                        f_map[(r_idx, c_idx)] = f_el.text.strip()
+                    if f_el is not None:
+                        ftype = (f_el.get("t") or "").strip().lower()
+                        ftext = (f_el.text or "").strip()
+                        if ftype == "shared":
+                            si = (f_el.get("si") or "").strip()
+                            if ftext:
+                                f_map[(r_idx, c_idx)] = ftext
+                                if si:
+                                    shared_masters[si] = (ref, ftext)
+                            elif si and si in shared_masters and _rust_excel is not None:
+                                m_ref, m_formula = shared_masters[si]
+                                try:
+                                    f_map[(r_idx, c_idx)] = str(_rust_excel.copy_formula_a1(m_formula, m_ref, ref))
+                                except Exception:
+                                    f_map[(r_idx, c_idx)] = m_formula
+                        elif ftext:
+                            f_map[(r_idx, c_idx)] = ftext
+                            if ftype == "array":
+                                fref = (f_el.get("ref") or "").strip()
+                                if fref:
+                                    a_map[(r_idx, c_idx)] = fref
                     ctype = c_el.get("t", "")
                     v_el = c_el.find(f"{{{_SS_NS}}}v")
                     if ctype == "s" and v_el is not None and v_el.text is not None:
@@ -708,7 +959,7 @@ def _load_workbook_state(
                         is_el = c_el.find(f"{{{_SS_NS}}}is")
                         if is_el is not None:
                             grid[(r_idx, c_idx)] = "".join(t.text or "" for t in is_el.iter(f"{{{_SS_NS}}}t"))
-                    elif ctype == "str" and v_el is not None and v_el.text is not None:
+                    elif ctype in ("str", "e") and v_el is not None and v_el.text is not None:
                         grid[(r_idx, c_idx)] = v_el.text
                     elif ctype == "b" and v_el is not None and v_el.text is not None:
                         grid[(r_idx, c_idx)] = bool(int(v_el.text))
@@ -717,10 +968,69 @@ def _load_workbook_state(
                             grid[(r_idx, c_idx)] = float(v_el.text.replace(",", "."))
                         except ValueError:
                             grid[(r_idx, c_idx)] = v_el.text
+
+                # Load structured tables referenced by worksheet tableParts
+                tparts = ws_xml.find(f"{{{_SS_NS}}}tableParts")
+                if tparts is not None:
+                    ws_dir = posixpath.dirname(tgt)
+                    ws_base = posixpath.basename(tgt)
+                    ws_rels_path = posixpath.join(ws_dir, "_rels", f"{ws_base}.rels")
+                    ws_rels_map: dict[str, str] = {}
+                    if ws_rels_path in names_set:
+                        ws_rels = etree.fromstring(zf.read(ws_rels_path), parser=_SAFE_XML_PARSER)
+                        for rel in ws_rels.findall(f"{{{_REL_NS}}}Relationship"):
+                            ws_rels_map[rel.get("Id", "")] = rel.get("Target", "")
+                    for tp in tparts.findall(f"{{{_SS_NS}}}tablePart"):
+                        trid = tp.get(f"{{{_R_NS}}}id", "")
+                        ttgt = ws_rels_map.get(trid, "")
+                        if not ttgt:
+                            continue
+                        tpath = posixpath.normpath(posixpath.join(ws_dir, ttgt.lstrip("/")))
+                        if not tpath.startswith("xl/") and ttgt.startswith("/xl/"):
+                            tpath = ttgt.lstrip("/")
+                        if tpath in names_set:
+                            t_xml = etree.fromstring(zf.read(tpath), parser=_SAFE_XML_PARSER)
+                            t_name = (t_xml.get("name") or t_xml.get("displayName") or "").strip()
+                            t_ref = (t_xml.get("ref") or "").strip()
+                            h_rows = int(t_xml.get("headerRowCount") or "1")
+                            tot_rows = int(t_xml.get("totalsRowCount") or "0")
+                            cols_el = t_xml.find(f"{{{_SS_NS}}}tableColumns")
+                            cols = [
+                                (tc.get("name") or "").strip()
+                                for tc in (cols_el.findall(f"{{{_SS_NS}}}tableColumn") if cols_el is not None else [])
+                            ]
+                            if t_name and t_ref and cols:
+                                sh_tables.append(
+                                    {
+                                        "name": t_name,
+                                        "range": t_ref,
+                                        "columns": cols,
+                                        "header_rows": h_rows,
+                                        "totals_rows": tot_rows,
+                                    }
+                                )
+
             sheets[name] = grid
             formulas[name] = f_map
+            array_ranges[name] = a_map
+            tables[name] = sh_tables
 
-    return sheet_paths, sheets, formulas
+    return {
+        "sheet_paths": sheet_paths,
+        "sheets": sheets,
+        "formulas": formulas,
+        "array_ranges": array_ranges,
+        "defined_names": defined_names,
+        "tables": tables,
+        "date_1904": date_1904,
+    }
+
+
+def _load_workbook_state(
+    xlsx_bytes: bytes,
+) -> tuple[list[tuple[str, str]], dict[str, dict[tuple[int, int], Any]], dict[str, dict[tuple[int, int], str]]]:
+    loaded = _load_workbook_full(xlsx_bytes)
+    return loaded["sheet_paths"], loaded["sheets"], loaded["formulas"]
 
 
 def _write_back_workbook_values(
@@ -775,6 +1085,9 @@ def _write_back_workbook_values(
                             if "t" in c_el.attrib:
                                 del c_el.attrib["t"]
                             v_el.text = repr(float(val))
+                        elif isinstance(val, str) and val in _EXCEL_ERROR_CODES:
+                            c_el.set("t", "e")
+                            v_el.text = val
                         else:
                             c_el.set("t", "str")
                             v_el.text = str(val if val is not None else "")
@@ -799,26 +1112,44 @@ def recalculate_embedded_xlsx(
     xlsx_bytes: bytes,
     inputs: dict[str, Any] | None = None,
     outputs: list[dict[str, str]] | None = None,
+    *,
+    backend: str = "auto",
+    limits: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Inject inputs into an embedded `.xlsx`, evaluate formulas, and extract outputs.
 
-    Args:
-        xlsx_bytes: Raw `.xlsx` bytes from `<ws:excel>` / `Region.excel_xlsx_b64`.
-        inputs: Mapping `"A1"` or `"Sheet1!A1"` -> numeric/scalar/2D array value.
-        outputs: List of `{"name": "sigma", "cell_range": "B1:B3", "sheet": ""}`.
-
-    Returns:
-        Dict with keys: `outputs` (dict name -> scalar or ndarray), `preview_rows` (2D list),
-        `xlsx_b64` (updated base64 `.xlsx`), and `errors` (list[str]).
+    Uses native Rust `openmath_excel` (`ironcalc_base`, `backend="rust_ironcalc"`) when
+    available, falling back transparently to the pure-Python evaluator (`backend="python"`).
     """
-    sheet_paths, sheets, formulas = _load_workbook_state(xlsx_bytes)
+    loaded = _load_workbook_full(xlsx_bytes)
+    sheet_paths = loaded["sheet_paths"]
+    sheets = loaded["sheets"]
+    formulas = loaded["formulas"]
+    array_ranges = loaded["array_ranges"]
+    defined_names = loaded["defined_names"]
+    tables = loaded["tables"]
+    date_1904 = bool(loaded["date_1904"])
+
+    use_rust = _should_use_rust_backend(backend)
+    active_backend = "rust_ironcalc" if use_rust else "python"
+
     if not sheet_paths:
-        return {"outputs": {}, "preview_rows": [], "xlsx_b64": base64.b64encode(xlsx_bytes).decode("ascii"), "errors": []}
+        return {
+            "outputs": {},
+            "preview_rows": [],
+            "xlsx_b64": base64.b64encode(xlsx_bytes).decode("ascii"),
+            "errors": [],
+            "spills": [],
+            "circular_cells": 0,
+            "backend": active_backend,
+        }
 
     sheet_names = [nm for nm, _ in sheet_paths]
     default_sheet = sheet_names[0]
     updated_cells: set[tuple[str, int, int]] = set()
     errors: list[str] = []
+    spills_out: list[dict[str, Any]] = []
+    circular_cells = 0
 
     # 1. Write inputs into workbook cells (clearing formulas only on overridden input cells)
     for raw_spec, val in (inputs or {}).items():
@@ -839,23 +1170,44 @@ def recalculate_embedded_xlsx(
             for dr in range(arr.shape[0]):
                 for dc in range(arr.shape[1]):
                     cell_val = arr[dr, dc]
-                    sheets[sh_name][(r0 + dr, c0 + dc)] = float(cell_val) if isinstance(cell_val, (int, float, np.number)) else str(cell_val)
+                    sheets[sh_name][(r0 + dr, c0 + dc)] = (
+                        float(cell_val) if isinstance(cell_val, (int, float, np.number)) else str(cell_val)
+                    )
                     formulas.get(sh_name, {}).pop((r0 + dr, c0 + dc), None)
+                    array_ranges.get(sh_name, {}).pop((r0 + dr, c0 + dc), None)
                     updated_cells.add((sh_name, r0 + dr, c0 + dc))
         else:
-            sheets[sh_name][(r0, c0)] = float(val) if isinstance(val, (int, float, np.number)) and not isinstance(val, bool) else val
+            sheets[sh_name][(r0, c0)] = (
+                float(val) if isinstance(val, (int, float, np.number)) and not isinstance(val, bool) else val
+            )
             formulas.get(sh_name, {}).pop((r0, c0), None)
+            array_ranges.get(sh_name, {}).pop((r0, c0), None)
             updated_cells.add((sh_name, r0, c0))
 
-    # 2. Evaluate all formulas lazily with cycle protection
-    evaluator = _ExcelFormulaEvaluator(sheets, formulas, default_sheet)
-    for sh_name, f_map in formulas.items():
-        for (r, c) in list(f_map.keys()):
-            try:
-                evaluator.get_cell(sh_name, r, c)
-                updated_cells.add((sh_name, r, c))
-            except Exception as exc:
-                errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
+    # 2. Evaluate all formulas via native Rust ironcalc_base or pure-Python fallback
+    evaluator: _ExcelFormulaEvaluator | None = None
+    if use_rust:
+        rust_updated, spills_out, rust_errors, circular_cells = _evaluate_with_rust_ironcalc(
+            sheet_names,
+            sheets,
+            formulas,
+            array_ranges=array_ranges,
+            defined_names=defined_names,
+            tables=tables,
+            settings={"date_1904": date_1904},
+            limits=limits,
+        )
+        updated_cells.update(rust_updated)
+        errors.extend(rust_errors)
+    else:
+        evaluator = _ExcelFormulaEvaluator(sheets, formulas, default_sheet)
+        for sh_name, f_map in formulas.items():
+            for (r, c) in list(f_map.keys()):
+                try:
+                    evaluator.get_cell(sh_name, r, c)
+                    updated_cells.add((sh_name, r, c))
+                except Exception as exc:
+                    errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
 
     # 3. Extract declared output bindings
     out_values: dict[str, Any] = {}
@@ -872,14 +1224,30 @@ def recalculate_embedded_xlsx(
         )
         try:
             r0, c0, r1, c1 = _parse_range(rng_spec)
-            if r0 == r1 and c0 == c1:
-                out_values[out_name] = evaluator.get_cell(sh_name, r0, c0)
-            else:
-                mat = evaluator.get_range(sh_name, r0, c0, r1, c1)
-                if all(isinstance(v, (int, float, np.number)) for row in mat for v in row):
-                    out_values[out_name] = np.array(mat, dtype=float)
+            if evaluator is not None:
+                if r0 == r1 and c0 == c1:
+                    out_values[out_name] = evaluator.get_cell(sh_name, r0, c0)
                 else:
-                    out_values[out_name] = np.array(mat, dtype=object)
+                    mat = evaluator.get_range(sh_name, r0, c0, r1, c1)
+                    if all(isinstance(v, (int, float, np.number)) and not isinstance(v, bool) for row in mat for v in row):
+                        out_values[out_name] = np.array(mat, dtype=float)
+                    else:
+                        out_values[out_name] = np.array(mat, dtype=object)
+            else:
+                if sh_name not in sheets:
+                    raise _FormulaError(f"Unknown sheet '{sh_name}'")
+                ra, rb = min(r0, r1), max(r0, r1)
+                ca, cb = min(c0, c1), max(c0, c1)
+                if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
+                    raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
+                if ra == rb and ca == cb:
+                    out_values[out_name] = sheets[sh_name].get((ra, ca), 0.0)
+                else:
+                    mat = [[sheets[sh_name].get((r, c), 0.0) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
+                    if all(isinstance(v, (int, float, np.number)) and not isinstance(v, bool) for row in mat for v in row):
+                        out_values[out_name] = np.array(mat, dtype=float)
+                    else:
+                        out_values[out_name] = np.array(mat, dtype=object)
         except Exception as exc:
             errors.append(f"{out_name} <- {cell_spec}: {exc}")
 
@@ -898,6 +1266,9 @@ def recalculate_embedded_xlsx(
         "preview_rows": preview_rows,
         "xlsx_b64": base64.b64encode(new_bytes).decode("ascii"),
         "errors": errors,
+        "spills": spills_out,
+        "circular_cells": circular_cells,
+        "backend": active_backend,
     }
 
 
@@ -1112,40 +1483,59 @@ def _match_excel_criteria(val: Any, crit: Any) -> bool:
     return _excel_values_equal(val, crit)
 
 
-def evaluate_grid_excel_component(
-    rows: list[list[Any]],
+def evaluate_workbook_excel(
+    sheets_rows: dict[str, list[list[Any]]],
+    *,
+    defined_names: list[dict[str, Any]] | None = None,
+    tables: dict[str, list[dict[str, Any]]] | None = None,
     inputs: dict[str, Any] | None = None,
     outputs: list[dict[str, str]] | None = None,
-    sheet_name: str = "Sheet1",
+    settings: dict[str, Any] | None = None,
+    limits: dict[str, int] | None = None,
+    backend: str = "auto",
 ) -> dict[str, Any]:
-    """Evaluate a live editable 2D ExcelComponent grid with formulas (`=...`), inputs, and outputs.
+    """Evaluate a multi-sheet in-memory workbook using `rust_ironcalc` or Python fallback."""
+    use_rust = _should_use_rust_backend(backend)
+    active_backend = "rust_ironcalc" if use_rust else "python"
+    sheet_names = list(sheets_rows.keys()) or ["Sheet1"]
+    default_sheet = sheet_names[0]
 
-    Preserves the caller's original `rows` formulas intact while returning `computed_rows`,
-    resolved `outputs` (scalars or numpy arrays), and any formula `errors`.
-    """
-    sheets: dict[str, dict[tuple[int, int], Any]] = {sheet_name: {}}
-    formulas: dict[str, dict[tuple[int, int], str]] = {sheet_name: {}}
+    sheets: dict[str, dict[tuple[int, int], Any]] = {}
+    formulas: dict[str, dict[tuple[int, int], str]] = {}
+    dims: dict[str, list[int]] = {}
 
-    n_rows = len(rows)
-    n_cols = max((len(r) for r in rows), default=0)
-
-    for ri, row in enumerate(rows):
-        for ci, raw_cell in enumerate(row):
-            if isinstance(raw_cell, str) and raw_cell.strip().startswith("="):
-                formulas[sheet_name][(ri, ci)] = raw_cell.strip()[1:].strip()
-                sheets[sheet_name][(ri, ci)] = ""
-            else:
-                num_v = _try_excel_num(raw_cell)
-                if num_v is not None and not isinstance(raw_cell, bool):
-                    sheets[sheet_name][(ri, ci)] = num_v
+    for sh_name in sheet_names:
+        raw_rows = sheets_rows.get(sh_name, [])
+        grid: dict[tuple[int, int], Any] = {}
+        f_map: dict[tuple[int, int], str] = {}
+        n_rows = len(raw_rows)
+        n_cols = max((len(r) for r in raw_rows), default=0)
+        for ri, row in enumerate(raw_rows):
+            for ci, raw_cell in enumerate(row):
+                if isinstance(raw_cell, str) and raw_cell.strip().startswith("="):
+                    f_map[(ri, ci)] = raw_cell.strip()[1:].strip()
+                    grid[(ri, ci)] = ""
+                elif isinstance(raw_cell, bool):
+                    grid[(ri, ci)] = raw_cell
                 else:
-                    sheets[sheet_name][(ri, ci)] = raw_cell if raw_cell is not None else ""
+                    num_v = _try_excel_num(raw_cell)
+                    if num_v is not None:
+                        grid[(ri, ci)] = num_v
+                    else:
+                        grid[(ri, ci)] = raw_cell if raw_cell is not None else ""
+        sheets[sh_name] = grid
+        formulas[sh_name] = f_map
+        dims[sh_name] = [n_rows, n_cols]
 
     errors: list[str] = []
+    spills_out: list[dict[str, Any]] = []
+    circular_cells = 0
 
-    # 1. Inject worksheet input variables into grid cells
     for raw_spec, val in (inputs or {}).items():
-        _sh, rng_spec = _split_sheet_and_ref(raw_spec, sheet_name, [sheet_name])
+        sh_name, rng_spec = _split_sheet_and_ref(raw_spec, default_sheet, sheet_names)
+        if sh_name not in sheets:
+            errors.append(f"Unknown sheet '{sh_name}'")
+            continue
         try:
             r0, c0, _, _ = _parse_range(rng_spec)
         except ValueError as exc:
@@ -1158,66 +1548,310 @@ def evaluate_grid_excel_component(
             for dr in range(arr.shape[0]):
                 for dc in range(arr.shape[1]):
                     cv = arr[dr, dc]
-                    sheets[sheet_name][(r0 + dr, c0 + dc)] = float(cv) if isinstance(cv, (int, float, np.number)) else str(cv)
-                    formulas[sheet_name].pop((r0 + dr, c0 + dc), None)
-                    n_rows = max(n_rows, r0 + dr + 1)
-                    n_cols = max(n_cols, c0 + dc + 1)
+                    sheets[sh_name][(r0 + dr, c0 + dc)] = (
+                        float(cv) if isinstance(cv, (int, float, np.number)) else str(cv)
+                    )
+                    formulas[sh_name].pop((r0 + dr, c0 + dc), None)
+                    dims[sh_name][0] = max(dims[sh_name][0], r0 + dr + 1)
+                    dims[sh_name][1] = max(dims[sh_name][1], c0 + dc + 1)
         else:
-            sheets[sheet_name][(r0, c0)] = float(val) if isinstance(val, (int, float, np.number)) and not isinstance(val, bool) else val
-            formulas[sheet_name].pop((r0, c0), None)
-            n_rows = max(n_rows, r0 + 1)
-            n_cols = max(n_cols, c0 + 1)
+            sheets[sh_name][(r0, c0)] = (
+                float(val) if isinstance(val, (int, float, np.number)) and not isinstance(val, bool) else val
+            )
+            formulas[sh_name].pop((r0, c0), None)
+            dims[sh_name][0] = max(dims[sh_name][0], r0 + 1)
+            dims[sh_name][1] = max(dims[sh_name][1], c0 + 1)
 
-    # 2. Evaluate all formulas lazily with cycle protection
-    evaluator = _ExcelFormulaEvaluator(sheets, formulas, sheet_name)
-    for (r, c) in list(formulas[sheet_name].keys()):
-        try:
-            evaluator.get_cell(sheet_name, r, c)
-        except Exception as exc:
-            errors.append(f"{_index_to_col(c)}{r + 1}: {exc}")
+    evaluator: _ExcelFormulaEvaluator | None = None
+    if use_rust:
+        updated, spills_out, rust_errors, circular_cells = _evaluate_with_rust_ironcalc(
+            sheet_names,
+            sheets,
+            formulas,
+            defined_names=defined_names,
+            tables=tables,
+            settings=settings,
+            limits=limits,
+        )
+        errors.extend(rust_errors)
+        for sh_name, r_idx, c_idx in updated:
+            if sh_name in dims:
+                dims[sh_name][0] = max(dims[sh_name][0], r_idx + 1)
+                dims[sh_name][1] = max(dims[sh_name][1], c_idx + 1)
+    else:
+        evaluator = _ExcelFormulaEvaluator(sheets, formulas, default_sheet)
+        for sh_name, f_map in formulas.items():
+            for (r, c) in list(f_map.keys()):
+                try:
+                    evaluator.get_cell(sh_name, r, c)
+                except Exception as exc:
+                    errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
 
-    # 3. Extract outputs
     out_values: dict[str, Any] = {}
     for spec in (outputs or []):
         out_name = (spec.get("name") or "").strip()
         cell_spec = (spec.get("cell_range") or spec.get("cell") or "").strip()
+        sh_override = (spec.get("sheet") or "").strip()
         if not out_name or not cell_spec:
             continue
-        _sh, rng_spec = _split_sheet_and_ref(cell_spec, sheet_name, [sheet_name])
+        sh_name, rng_spec = _split_sheet_and_ref(
+            f"{sh_override}!{cell_spec}" if sh_override and "!" not in cell_spec else cell_spec,
+            default_sheet,
+            sheet_names,
+        )
         try:
             r0, c0, r1, c1 = _parse_range(rng_spec)
-            if r0 == r1 and c0 == c1:
-                out_values[out_name] = evaluator.get_cell(sheet_name, r0, c0)
+            if evaluator is not None:
+                if r0 == r1 and c0 == c1:
+                    out_values[out_name] = evaluator.get_cell(sh_name, r0, c0)
+                else:
+                    mat = evaluator.get_range(sh_name, r0, c0, r1, c1)
+                    try:
+                        num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
+                        out_values[out_name] = (
+                            num_mat.ravel() if (num_mat.shape[0] == 1 or num_mat.shape[1] == 1) else num_mat
+                        )
+                    except (ValueError, TypeError):
+                        out_values[out_name] = mat
             else:
-                mat = evaluator.get_range(sheet_name, r0, c0, r1, c1)
-                try:
-                    num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
-                    out_values[out_name] = num_mat.ravel() if (num_mat.shape[0] == 1 or num_mat.shape[1] == 1) else num_mat
-                except (ValueError, TypeError):
-                    out_values[out_name] = mat
+                if sh_name not in sheets:
+                    raise _FormulaError(f"Unknown sheet '{sh_name}'")
+                ra, rb = min(r0, r1), max(r0, r1)
+                ca, cb = min(c0, c1), max(c0, c1)
+                if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
+                    raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
+                if ra == rb and ca == cb:
+                    out_values[out_name] = sheets[sh_name].get((ra, ca), 0.0)
+                else:
+                    mat = [[sheets[sh_name].get((r, c), 0.0) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
+                    try:
+                        num_mat = np.array([[_to_number(v) for v in row] for row in mat], dtype=float)
+                        out_values[out_name] = (
+                            num_mat.ravel() if (num_mat.shape[0] == 1 or num_mat.shape[1] == 1) else num_mat
+                        )
+                    except (ValueError, TypeError):
+                        out_values[out_name] = mat
         except Exception as exc:
             errors.append(f"output {out_name}: {exc}")
-            continue
 
-    # 4. Build computed 2D preview grid
-    computed_rows: list[list[Any]] = []
-    for ri in range(n_rows):
-        row_out: list[Any] = []
-        for ci in range(n_cols):
-            val = sheets[sheet_name].get((ri, ci), "")
-            if isinstance(val, float) and val.is_integer():
-                row_out.append(int(val))
-            elif isinstance(val, float):
-                row_out.append(round(val, 10))
-            else:
-                row_out.append(val)
-        computed_rows.append(row_out)
+    computed_sheets: dict[str, list[list[Any]]] = {}
+    for sh_name in sheet_names:
+        nr, nc = dims[sh_name]
+        rows_out: list[list[Any]] = []
+        for ri in range(nr):
+            row_out: list[Any] = []
+            for ci in range(nc):
+                val = sheets[sh_name].get((ri, ci), "")
+                if isinstance(val, float) and val.is_integer():
+                    row_out.append(int(val))
+                elif isinstance(val, float):
+                    row_out.append(round(val, 10))
+                else:
+                    row_out.append(val)
+            rows_out.append(row_out)
+        computed_sheets[sh_name] = rows_out
 
     return {
-        "computed_rows": computed_rows,
+        "sheets": computed_sheets,
         "outputs": out_values,
+        "spills": spills_out,
         "errors": errors,
+        "circular_cells": circular_cells,
+        "backend": active_backend,
     }
+
+
+def evaluate_grid_excel_component(
+    rows: list[list[Any]],
+    inputs: dict[str, Any] | None = None,
+    outputs: list[dict[str, str]] | None = None,
+    sheet_name: str = "Sheet1",
+    *,
+    backend: str = "auto",
+    defined_names: list[dict[str, Any]] | None = None,
+    tables: list[dict[str, Any]] | None = None,
+    settings: dict[str, Any] | None = None,
+    limits: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Evaluate a live editable 2D ExcelComponent grid with formulas (`=...`), inputs, and outputs.
+
+    Preserves the caller's original `rows` formulas intact while returning `computed_rows`,
+    resolved `outputs` (scalars or numpy arrays), `spills`, `backend`, and any formula `errors`.
+    """
+    res = evaluate_workbook_excel(
+        {sheet_name: rows},
+        defined_names=defined_names,
+        tables={sheet_name: list(tables)} if tables else None,
+        inputs=inputs,
+        outputs=outputs,
+        settings=settings,
+        limits=limits,
+        backend=backend,
+    )
+    return {
+        "computed_rows": res["sheets"][sheet_name],
+        "outputs": res["outputs"],
+        "errors": res["errors"],
+        "spills": res["spills"],
+        "circular_cells": res["circular_cells"],
+        "backend": res["backend"],
+    }
+
+
+def workbook_to_xlsx_bytes(
+    sheets_rows: dict[str, list[list[Any]]],
+    *,
+    defined_names: list[dict[str, Any]] | None = None,
+    tables: dict[str, list[dict[str, Any]]] | None = None,
+) -> bytes:
+    """Serialize a multi-sheet workbook (with formulas, DefinedNames, and Tables) to `.xlsx` bytes."""
+    sheet_names = list(sheets_rows.keys()) or ["Sheet1"]
+    eval_res = evaluate_workbook_excel(sheets_rows, defined_names=defined_names, tables=tables)
+    computed_sheets = eval_res["sheets"]
+
+    buf = io.BytesIO()
+    ct_overrides = [
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+    ]
+    wb_sheets_xml: list[str] = []
+    wb_rels_xml: list[str] = []
+    table_counter = 0
+
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for sh_idx, sh_name in enumerate(sheet_names, start=1):
+            raw_rows = sheets_rows.get(sh_name, [])
+            comp_rows = computed_sheets.get(sh_name, [])
+            ws_root = etree.Element(f"{{{_SS_NS}}}worksheet", nsmap={None: _SS_NS, "r": _R_NS})
+            sd = etree.SubElement(ws_root, f"{{{_SS_NS}}}sheetData")
+
+            for ri, raw_row in enumerate(raw_rows):
+                excel_r = ri + 1
+                r_el = etree.SubElement(sd, f"{{{_SS_NS}}}row", r=str(excel_r))
+                comp_row = comp_rows[ri] if ri < len(comp_rows) else []
+                for ci, raw_cell in enumerate(raw_row):
+                    ref = f"{_index_to_col(ci)}{excel_r}"
+                    c_el = etree.SubElement(r_el, f"{{{_SS_NS}}}c", r=ref)
+                    if isinstance(raw_cell, str) and raw_cell.strip().startswith("="):
+                        f_el = etree.SubElement(c_el, f"{{{_SS_NS}}}f")
+                        f_el.text = raw_cell.strip()[1:].strip()
+                        cval = comp_row[ci] if ci < len(comp_row) else ""
+                        v_el = etree.SubElement(c_el, f"{{{_SS_NS}}}v")
+                        if isinstance(cval, bool):
+                            c_el.set("t", "b")
+                            v_el.text = "1" if cval else "0"
+                        elif isinstance(cval, (int, float, np.number)):
+                            v_el.text = repr(float(cval))
+                        elif isinstance(cval, str) and cval in _EXCEL_ERROR_CODES:
+                            c_el.set("t", "e")
+                            v_el.text = cval
+                        else:
+                            c_el.set("t", "str")
+                            v_el.text = str(cval)
+                    else:
+                        num_v = _try_excel_num(raw_cell)
+                        if isinstance(raw_cell, bool):
+                            c_el.set("t", "b")
+                            etree.SubElement(c_el, f"{{{_SS_NS}}}v").text = "1" if raw_cell else "0"
+                        elif num_v is not None:
+                            etree.SubElement(c_el, f"{{{_SS_NS}}}v").text = repr(num_v)
+                        else:
+                            c_el.set("t", "inlineStr")
+                            is_el = etree.SubElement(c_el, f"{{{_SS_NS}}}is")
+                            etree.SubElement(is_el, f"{{{_SS_NS}}}t").text = str(raw_cell if raw_cell is not None else "")
+
+            sh_tables = list((tables or {}).get(sh_name, []))
+            if sh_tables:
+                tparts = etree.SubElement(ws_root, f"{{{_SS_NS}}}tableParts", count=str(len(sh_tables)))
+                ws_rels_items: list[str] = []
+                for t_local_idx, tbl in enumerate(sh_tables, start=1):
+                    table_counter += 1
+                    trid = f"rIdT{t_local_idx}"
+                    tp = etree.SubElement(tparts, f"{{{_SS_NS}}}tablePart")
+                    tp.set(f"{{{_R_NS}}}id", trid)
+                    ws_rels_items.append(
+                        f'<Relationship Id="{trid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table{table_counter}.xml"/>'
+                    )
+                    ct_overrides.append(
+                        f'<Override PartName="/xl/tables/table{table_counter}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>'
+                    )
+                    t_root = etree.Element(
+                        f"{{{_SS_NS}}}table",
+                        nsmap={None: _SS_NS},
+                        id=str(table_counter),
+                        name=str(tbl["name"]),
+                        displayName=str(tbl["name"]),
+                        ref=str(tbl["range"]),
+                        headerRowCount=str(tbl.get("header_rows", 1)),
+                        totalsRowCount=str(tbl.get("totals_rows", 0)),
+                    )
+                    cols = list(tbl.get("columns", []))
+                    tcols = etree.SubElement(t_root, f"{{{_SS_NS}}}tableColumns", count=str(len(cols)))
+                    for col_i, col_name in enumerate(cols, start=1):
+                        etree.SubElement(tcols, f"{{{_SS_NS}}}tableColumn", id=str(col_i), name=str(col_name))
+                    zf.writestr(
+                        f"xl/tables/table{table_counter}.xml",
+                        etree.tostring(t_root, xml_declaration=True, encoding="UTF-8", standalone=True),
+                    )
+                ws_rels_xml = (
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    f'<Relationships xmlns="{_REL_NS}">{"".join(ws_rels_items)}</Relationships>'
+                ).encode("utf-8")
+                zf.writestr(f"xl/worksheets/_rels/sheet{sh_idx}.xml.rels", ws_rels_xml)
+
+            zf.writestr(
+                f"xl/worksheets/sheet{sh_idx}.xml",
+                etree.tostring(ws_root, xml_declaration=True, encoding="UTF-8", standalone=True),
+            )
+            ct_overrides.append(
+                f'<Override PartName="/xl/worksheets/sheet{sh_idx}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            )
+            safe_sheet = _html.escape(sh_name, quote=True)
+            wb_sheets_xml.append(f'<sheet name="{safe_sheet}" sheetId="{sh_idx}" r:id="rId{sh_idx}"/>')
+            wb_rels_xml.append(
+                f'<Relationship Id="rId{sh_idx}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{sh_idx}.xml"/>'
+            )
+
+        dnames_xml = ""
+        if defined_names:
+            dn_items: list[str] = []
+            for dn in defined_names:
+                dn_name = _html.escape(str(dn["name"]), quote=True)
+                dn_expr = _html.escape(str(dn["expression"]), quote=False)
+                scope_attr = f' localSheetId="{int(dn["scope"])}"' if dn.get("scope") is not None else ""
+                dn_items.append(f'<definedName name="{dn_name}"{scope_attr}>{dn_expr}</definedName>')
+            dnames_xml = f"<definedNames>{''.join(dn_items)}</definedNames>"
+
+        content_types = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            f'{"".join(ct_overrides)}'
+            "</Types>"
+        ).encode("utf-8")
+        root_rels = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="{_REL_NS}">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        ).encode("utf-8")
+        workbook_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<workbook xmlns="{_SS_NS}" xmlns:r="{_R_NS}">'
+            f'<sheets>{"".join(wb_sheets_xml)}</sheets>{dnames_xml}'
+            "</workbook>"
+        ).encode("utf-8")
+        wb_rels = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="{_REL_NS}">{"".join(wb_rels_xml)}</Relationships>'
+        ).encode("utf-8")
+
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+
+    return buf.getvalue()
 
 
 def grid_to_xlsx_bytes(
@@ -1356,6 +1990,7 @@ def xlsx_bytes_to_grid(xlsx_bytes: bytes, sheet_name: str | None = None) -> dict
     headers = [_index_to_col(c) for c in range(max_c)]
     return {
         "sheet_name": target_name,
+        "sheet_names": [nm for nm, _ in sheet_paths],
         "rows": rows,
         "headers": headers,
         "formula_count": f_count,
