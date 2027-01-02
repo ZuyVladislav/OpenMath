@@ -1,0 +1,19 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "openmath-units"
+requires-python = ">=3.10"
+dynamic = ["version"]
+description = "Fast dynamic physical units engine (SI/GOST/Imperial, rational exponents, affine temperatures, unit-aware matrices) for OpenMath Studio"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "openmath_units"
+bindings = "pyo3"
+features = ["extension-module"]
+strip = true
+
+[tool.maturin.sbom]
+rust = false

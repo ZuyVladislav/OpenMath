@@ -3806,7 +3806,18 @@ def _eval_symbolic_full(
     implicit_solve_var: str = "",
     skip_vars: set[str] | None = None,
 ) -> tuple[str, str, Any, Any]:
-    """Run SymPy symbolic operations and return (display_str, latex_str, optional_numeric_value, raw_sympy_obj)."""
+    """Run native Rust CAS (`openmath_cas`) fast-path or SymPy symbolic operations."""
+    from openmath.engine.cas_rust import try_eval_symbolic_rust
+
+    rust_fast = try_eval_symbolic_rust(
+        expr_str,
+        env,
+        implicit_solve_var=implicit_solve_var,
+        skip_vars=skip_vars,
+    )
+    if rust_fast is not None:
+        return rust_fast
+
     def _split_top_level_commas(text_s: str) -> list[str]:
         parts_out: list[str] = []
         depth_p = 0

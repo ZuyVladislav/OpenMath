@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from fractions import Fraction
 from functools import lru_cache
 from typing import Any
 
 import pint
+
+from openmath.engine.units_rust import (
+    convert_array,
+    convert_batch,
+    convert_value as convert_units,
+    dimension_signature,
+    eval_unit_expr,
+    is_compatible as is_compatible_units,
+    is_rust_units_available,
+    parse_unit_spec,
+    to_si,
+    units_backend_info,
+)
 
 # Russian & engineering aliases normalized to Pint-compatible ASCII tokens
 UNIT_ALIASES: dict[str, str] = {
@@ -261,6 +275,8 @@ def get_ureg() -> pint.UnitRegistry:
     ureg.define("rpm = 1 / minute")
     # Match PTC Mathcad / NIST tropical year definition for `yr` (365.24219878125 days = 31556925.9747 s)
     ureg.define("yr = 365.24219878125 * day")
+    # Match PTC Mathcad / NIST international acre (43560 international ft^2 = 4046.8564224 m^2)
+    ureg.define("acre = 43560 * ft ** 2")
     return ureg
 
 
@@ -522,6 +538,20 @@ def simplify_quantity(
                 raise ValueError(f"Unknown or invalid target unit '{target_unit}'.")
             u = None
         if u is not None:
+            # Fast native Rust scalar conversion path when active (non-complex finite scalars).
+            if (
+                is_rust_units_available()
+                and os.environ.get("OPENMATH_UNITS_BACKEND", "auto").strip().lower() != "pint"
+                and isinstance(q.magnitude, (int, float))
+                and not isinstance(q.magnitude, bool)
+                and math.isfinite(float(q.magnitude))
+            ):
+                src_short = format_unit_short(q.units) or "1"
+                try:
+                    converted_mag = convert_units(float(q.magnitude), src_short, tu, backend="rust")
+                    return ureg.Quantity(converted_mag, u)
+                except Exception:
+                    pass
             try:
                 return q.to(u)
             except pint.DimensionalityError:

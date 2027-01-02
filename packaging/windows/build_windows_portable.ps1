@@ -61,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ($null -ne $match) {
         $Version = $match.Matches[0].Groups[1].Value
     } else {
-        $Version = "0.9.8"
+        $Version = "0.9.9"
     }
 }
 
@@ -113,15 +113,12 @@ if (-not $SkipBackend) {
     Write-Host "==> [2/4] Freezing standalone openmath-backend with PyInstaller (--onedir)"
     New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
     $extraPyiArgs = @()
-    & $PythonExe -c "import openmath_excel" 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "==> Including native openmath_excel Rust extension in bundle"
-        $extraPyiArgs += @("--collect-all", "openmath_excel")
-    }
-    & $PythonExe -c "import openmath_fem" 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "==> Including native openmath_fem Rust extension in bundle"
-        $extraPyiArgs += @("--collect-all", "openmath_fem")
+    foreach ($rustMod in @("openmath_excel", "openmath_fem", "openmath_units", "openmath_cas", "openmath_num")) {
+        & $PythonExe -c "import $rustMod" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "==> Including native $rustMod Rust extension in bundle"
+            $extraPyiArgs += @("--collect-all", $rustMod)
+        }
     }
     & $PythonExe -m PyInstaller `
         --noconfirm `

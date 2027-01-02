@@ -1,0 +1,36 @@
+[package]
+name = "openmath-cas"
+version = "0.9.9"
+edition = "2024"
+license = "Apache-2.0"
+description = "Native Rust engineering Computer Algebra System (CAS) for OpenMath Studio with exact rational arithmetic, calculus, solvers, integral transforms, symbolic matrices, PyO3 and WASM bindings"
+repository = "https://github.com/ZuyVladislav/OpenMath"
+readme = "README.md"
+keywords = ["cas", "symbolic", "algebra", "math", "engineering"]
+categories = ["mathematics", "science"]
+
+[lib]
+name = "openmath_cas"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3"]
+extension-module = ["python", "pyo3/extension-module"]
+wasm = ["dep:wasm-bindgen"]
+
+[dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
+pyo3 = { version = "=0.30.1", optional = true, features = ["abi3-py310"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = { version = "0.2", optional = true }
+
+[profile.release]
+debug = 0
+strip = "symbols"
+lto = "thin"
+codegen-units = 1

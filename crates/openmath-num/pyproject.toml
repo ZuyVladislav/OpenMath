@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "openmath-num"
+requires-python = ">=3.10"
+dynamic = ["version"]
+description = "Pure-Rust engineering numerical core for OpenMath Studio"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "openmath_num"
+bindings = "pyo3"
+features = ["extension-module"]
+strip = true
