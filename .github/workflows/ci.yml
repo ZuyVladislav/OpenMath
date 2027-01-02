@@ -154,6 +154,42 @@ jobs:
             tests/test_veha61_cross_audit_v098.py::test_fem_rust_and_scipy_safety_nonconvex_indices_and_zero_rho_modal \
             tests/test_veha66_astra04_metamorphic_closure.py
 
+  rust-v2-core:
+    name: Rust v2.0 Pure Core & WASM (openmath-core, 0% Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain (native + wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/openmath-core
+
+      - name: Run Cargo tests & clippy (native + server + wasm32)
+        working-directory: crates/openmath-core
+        run: |
+          cargo test --locked --features server
+          cargo clippy --locked --features server --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown --features wasm -- -D warnings
+
+      - name: Build release openmath-server & openmath_core.wasm
+        working-directory: crates/openmath-core
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME=/home"
+          cargo build --release --locked --features server --bin openmath-server
+          cargo build --release --locked --target wasm32-unknown-unknown --features wasm --lib
+          ls -lh target/release/openmath-server target/wasm32-unknown-unknown/release/openmath_core.wasm
+          ./target/release/openmath-server --info
+
   web-build:
     name: Web 2D WYSIWYG Canvas (TypeScript + Vite)
     runs-on: ubuntu-latest
