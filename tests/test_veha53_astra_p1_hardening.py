@@ -661,6 +661,6 @@ def test_p1_17_safe_cors_bearer_auth_server_profile_and_compose_localhost(monkey
 
 def test_v095_beta_status_and_version_alignment() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert openmath.__version__ == "0.9.6"
-    assert pyproject["project"]["version"] == "0.9.6"
+    assert openmath.__version__ == "0.9.7"
+    assert pyproject["project"]["version"] == "0.9.7"
     assert "Development Status :: 4 - Beta" in pyproject["project"]["classifiers"]

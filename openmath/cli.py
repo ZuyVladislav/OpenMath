@@ -59,6 +59,7 @@ from openmath.plugins import (
     load_plugins_from_dir,
 )
 from openmath.portfolio import build_project_bundle
+from openmath.sbom import format_sbom_summary_text, generate_sbom, summarize_sbom
 from openmath.scaffold import SCAFFOLD_CATALOG, list_scaffold_templates, scaffold_project
 from openmath.sdk import import_jupyter_notebook
 from openmath.sheet_tester import format_sheet_tests_text, run_sheet_tests, write_junit_xml
@@ -544,6 +545,18 @@ def main(argv: list[str] | None = None) -> int:
     # cad
     register_cad_subparser(sub)
 
+    # sbom
+    p_sbom = sub.add_parser("sbom", help="Generate CycloneDX 1.5 SBOM and third-party license summary")
+    p_sbom.add_argument(
+        "--format",
+        choices=("cyclonedx", "summary"),
+        default="cyclonedx",
+        help="Output format: cyclonedx (CycloneDX 1.5 JSON) or summary (default: cyclonedx)",
+    )
+    p_sbom.add_argument("-o", "--output", default=None, help="Write SBOM JSON/summary to file instead of stdout")
+    p_sbom.add_argument("--include-dev", dest="include_dev", action="store_true", help="Include dev dependencies")
+    p_sbom.add_argument("--json", dest="as_json", action="store_true", help="Force JSON output when --format summary")
+
     args = parser.parse_args(argv)
 
     if args.command == "serve":
@@ -1010,6 +1023,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "cad":
         return handle_cad_command(args)
+
+    if args.command == "sbom":
+        sbom_doc = generate_sbom(include_dev=bool(args.include_dev))
+        if args.format == "summary":
+            summary = summarize_sbom(sbom_doc)
+            rendered = (
+                json.dumps(summary, ensure_ascii=False, indent=2)
+                if args.as_json
+                else format_sbom_summary_text(summary)
+            )
+        else:
+            rendered = json.dumps(sbom_doc, ensure_ascii=False, indent=2)
+        if args.output:
+            out_p = pathlib.Path(args.output)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(rendered + "\n", encoding="utf-8", newline="\n")
+            print(f"SBOM written: {out_p.resolve()}")
+        else:
+            print(rendered)
+        return 0
 
     return 1
 

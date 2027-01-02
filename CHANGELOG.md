@@ -5,6 +5,25 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.7] - 2027-01-02
+
+### Native Rust Excel Engine (`ironcalc_base`), Multi-User Server Hardening, 30+ Page GOST 2.104 Stress Test & CycloneDX SBOM
+
+- **Native Rust/PyO3 Excel Engine (`crates/openmath-excel`, `openmath/engine/excel_component.py`):**
+  - Added standalone safe Rust (`#![forbid(unsafe_code)]`, `Apache-2.0`) + PyO3 (`abi3-py310`) crate `crates/openmath-excel` built on `ironcalc_base = 0.9.1`, `petgraph`, and `ssfmt` with stripped symbols and `--remap-path-prefix` path hygiene.
+  - Supports multi-sheet cross-references (`Sheet1!A1:C10`, `'Лист 2'!B4`, 3D `SUM(Q1:Q3!C2)`), hundreds of standard Excel functions plus Russian localized names (`СУММ`, `СРЗНАЧ`, `МИН`, `МАКС`, `ЕСЛИ`, `ВПР`, `ГПР`, `ИНДЕКС`, `ПОИСКПОЗ`, `СУММЕСЛИ`, `СЧЁТЕСЛИ`, `ЕСЛИОШИБКА`, `ОКРУГЛ`, `КОРЕНЬ`, `СТЕПЕНЬ`, `ИСТИНА`/`ЛОЖЬ`), `DefinedName`, structured `Table` references, dynamic array `spill` (`SEQUENCE`, `FILTER`, `UNIQUE`), `R1C1` conversion, `NumberFormat/Locale` (`en-US`/`ru-RU`), and formula-bomb/cycle safety limits (`max_sheets`, `max_cells`, `max_formula_len`, `max_range_cells`, `#CIRC!`).
+  - Integrated as the priority `ExcelComponent` backend (`backend="rust_ironcalc"`) with transparent pure-Python fallback, full Pint physical unit bindings, multi-sheet `.xlsx` export/import, and lossless `.mcdx` round-trip.
+  - Added `rust-excel` CI job with Cargo caching and integrated native `openmath_excel` bundling into Windows Desktop and Linux release workflows.
+- **Multi-User Server Hardening (`openmath/server_worker.py`, `openmath/server.py`, `openmath/sessions.py`, `Dockerfile`, `docker-compose.yml`, `docs/SECURITY_DEPLOYMENT.md`):**
+  - Added `IsolatedEvalWorker` / `IsolatedEvalWorkerPool` running `/api/evaluate` in isolated subprocesses (`CREATE_NO_WINDOW` on Windows) with hard `timeout_sec` (`HTTP 504`), POSIX address-space memory cap, iteration limit, and automatic worker restart after timeout or crash (`HTTP 503`).
+  - Added per-IP / per-token sliding-window rate limiting (`HTTP 429` with `Retry-After` and `X-RateLimit-*` headers), configurable session quotas (`OPENMATH_MAX_SESSIONS`, `OPENMATH_SESSION_TTL_SEC`, `OPENMATH_MAX_SESSIONS_MEMORY_BYTES`), and chunked-body `OPENMATH_MAX_BODY_BYTES` enforcement.
+  - Hardened multi-stage `Dockerfile` (frontend + Rust `openmath-excel` + non-root `USER openmath` runtime + `HEALTHCHECK`), `docker-compose.yml` (`read_only: true`, `tmpfs`, `mem_limit`, `cpus`, `pids_limit`, `cap_drop: [ALL]`, `no-new-privileges`), and published `docs/SECURITY_DEPLOYMENT.md`.
+- **30+ Page GOST 2.104 Stress Verification & Keyboard-First UX (`tests/test_veha57_server_gost30_sbom.py`, `web/src/components/MathRegionCard.tsx`, `web/e2e/veha57_keyboard_ux.spec.ts`):**
+  - Added end-to-end 30+ page GOST 2.104 calculation report stress test verifying Form 2 (p. 1), Form 2a (p. 2..30+), multi-page tables, 6×6 matrices, 2D/3D plots, collapsible Areas, `0` PDF stamp/frame overlaps, and Word 365-compatible OMML DOCX (`shd=0`, `word365_compatible=True`).
+  - Polished keyboard-first MathLive UX (`Tab`/`Shift+Tab` placeholder/matrix traversal, `Escape` blur to sheet-level `Ctrl+Z`/`Ctrl+Y`, raw-mode `Ctrl+M` matrix insertion) and added targeted Playwright E2E coverage (`veha57_keyboard_ux.spec.ts`).
+- **Automated CycloneDX 1.5 SBOM & License Transparency (`openmath/sbom.py`, `openmath/cli.py`, `openmath/server.py`, `THIRD_PARTY_NOTICES.md`):**
+  - Added `openmath sbom` CLI command and `GET /api/sbom` endpoint emitting CycloneDX 1.5 JSON and license summaries across Python, Rust `openmath-excel`, Web, and explicit binary wheel runtime notices (`OpenBLAS` `BSD-3-Clause`, `libgfortran`/`libgcc` `GPL-3.0-or-later WITH GCC-exception-3.1`, `libquadmath` `LGPL-2.1-or-later`).
+
 ## [0.9.6] - 2026-12-31
 
 ### Mathematical Invariance, IF97 Stability, Strict Normative Audit, Complex Preservation & Full P1 Hardening

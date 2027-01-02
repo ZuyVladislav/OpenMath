@@ -61,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ($null -ne $match) {
         $Version = $match.Matches[0].Groups[1].Value
     } else {
-        $Version = "0.9.6"
+        $Version = "0.9.7"
     }
 }
 
@@ -112,6 +112,12 @@ $backendDir = Join-Path $pyiDist "openmath-backend"
 if (-not $SkipBackend) {
     Write-Host "==> [2/4] Freezing standalone openmath-backend with PyInstaller (--onedir)"
     New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
+    $extraPyiArgs = @()
+    & $PythonExe -c "import openmath_excel" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "==> Including native openmath_excel Rust extension in bundle"
+        $extraPyiArgs += @("--collect-all", "openmath_excel")
+    }
     & $PythonExe -m PyInstaller `
         --noconfirm `
         --clean `
@@ -123,6 +129,7 @@ if (-not $SkipBackend) {
         --paths $RepoRoot `
         --exclude-module pytest `
         --collect-submodules openmath `
+        @extraPyiArgs `
         --collect-submodules uvicorn `
         --collect-submodules cryptography `
         --hidden-import websockets `

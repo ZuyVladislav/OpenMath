@@ -155,11 +155,17 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
   const justAutoColonEqRef = useRef(0);
   const onFocusRef = useRef(onFocusMathField);
   onFocusRef.current = onFocusMathField;
+  const regionRef = useRef(region);
+  regionRef.current = region;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
   const [rawMode, setRawMode] = useState(false);
   const [acItems, setAcItems] = useState<MathSuggestion[]>([]);
   const [acIndex, setAcIndex] = useState(0);
   const [acLatencyMs, setAcLatencyMs] = useState<number>(0);
   const acOpen = acItems.length > 0;
+  const acOpenRef = useRef(acOpen);
+  acOpenRef.current = acOpen;
 
   // Размер строки зависит от загрузки шрифтов, единиц вывода и результата пересчета.
   useEffect(() => {
@@ -287,6 +293,47 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
     }
   }, [region.id, region.latex, region.expression]);
 
+  // Capture-phase native keydown handler on <math-field> so MathLive Shadow DOM
+  // never swallows Ctrl+M (2x2 matrix), Tab placeholder navigation, or Escape blur.
+  useEffect(() => {
+    const mf = mfRef.current;
+    if (!mf || rawMode) return;
+    const onNativeCaptureKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "m") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        try {
+          mf.insert(MATRIX_2X2_LATEX, {
+            focus: true,
+            insertionMode: "replaceSelection",
+            selectionMode: "placeholder",
+          });
+        } catch {
+          mf.value = mf.value + MATRIX_2X2_LATEX;
+        }
+        onChangeRef.current({ ...regionRef.current, latex: mf.value, expression: "" });
+        return;
+      }
+      if (ev.key === "Escape" && !acOpenRef.current) {
+        mf.blur();
+        return;
+      }
+      if (ev.key === "Tab" && !acOpenRef.current && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        if (mf.value.includes("\\placeholder{}") || mf.value.includes("\\begin{pmatrix}")) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try {
+            mf.executeCommand(ev.shiftKey ? "moveToPreviousPlaceholder" : "moveToNextPlaceholder");
+          } catch {
+            // ignore if MathLive command unavailable
+          }
+        }
+      }
+    };
+    mf.addEventListener("keydown", onNativeCaptureKeyDown, true);
+    return () => mf.removeEventListener("keydown", onNativeCaptureKeyDown, true);
+  }, [rawMode, region.id]);
+
   const applySymbolicModifier = (snippet: string, appendToChain = false) => {
     const rawSource = (region.expression || mfRef.current?.value || "").trim();
     if (appendToChain && rawSource.includes("->")) {
@@ -402,6 +449,23 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
       }
     }
 
+    if (e.key === "Escape" && !acOpen && rawRef.current) {
+      rawRef.current.blur();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "m" || e.key === "M")) {
+      const inp = rawRef.current;
+      if (inp) {
+        e.preventDefault();
+        e.stopPropagation();
+        const start = inp.selectionStart ?? inp.value.length;
+        const end = inp.selectionEnd ?? inp.value.length;
+        const tpl = "matrix([[1, 0], [0, 1]])";
+        const next = inp.value.slice(0, start) + tpl + inp.value.slice(end);
+        onChange({ ...region, expression: next, latex: "" });
+      }
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === " ") {
       e.preventDefault();
       e.stopPropagation();
@@ -467,6 +531,24 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
       return;
     }
 
+    if (e.key === "Escape" && !acOpen && mf) {
+      mf.blur();
+      return;
+    }
+
+    if (e.key === "Tab" && !acOpen && !e.ctrlKey && !e.metaKey && !e.altKey && mf) {
+      if (mf.value.includes("\\placeholder{}") || mf.value.includes("\\begin{pmatrix}")) {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          mf.executeCommand(e.shiftKey ? "moveToPreviousPlaceholder" : "moveToNextPlaceholder");
+        } catch {
+          // ignore if MathLive command unavailable
+        }
+        return;
+      }
+    }
+
     if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (mf && mf.value.includes("\\placeholder{}")) {
         e.preventDefault();
@@ -497,6 +579,23 @@ const MathRegionCardInner: React.FC<MathRegionCardProps> = ({
         setAcItems([]);
         return;
       }
+    }
+    if (e.key === "Escape" && !acOpen && rawRef.current) {
+      rawRef.current.blur();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "m" || e.key === "M")) {
+      const inp = rawRef.current;
+      if (inp) {
+        e.preventDefault();
+        e.stopPropagation();
+        const start = inp.selectionStart ?? inp.value.length;
+        const end = inp.selectionEnd ?? inp.value.length;
+        const tpl = "matrix([[1, 0], [0, 1]])";
+        const next = inp.value.slice(0, start) + tpl + inp.value.slice(end);
+        onChange({ ...region, expression: next, latex: "" });
+      }
+      return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key === " ") {
       e.preventDefault();

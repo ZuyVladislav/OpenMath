@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenMath API",
     "description": "Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
-    "version": "0.9.6"
+    "version": "0.9.7"
   },
   "paths": {
     "/api/health": {
@@ -19,6 +19,58 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Health Api Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sbom": {
+      "get": {
+        "summary": "Api Sbom",
+        "operationId": "api_sbom_api_sbom_get",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "cyclonedx",
+              "title": "Format"
+            }
+          },
+          {
+            "name": "include_dev",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dev"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Api Sbom Api Sbom Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }

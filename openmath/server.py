@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from contextlib import asynccontextmanager
+import hashlib
 import hmac
 import json
+import math
 import os
 import pathlib
 import sys
 import tempfile
+import threading
+import time
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -19,6 +25,14 @@ from pydantic import BaseModel, Field
 
 from openmath import __version__
 from openmath.area_crypto import AreaDecryptionError, lock_worksheet_area, unlock_worksheet_area
+from openmath.engine.excel_component import get_excel_backend_info
+from openmath.sbom import generate_sbom, summarize_sbom
+from openmath.server_worker import (
+    IsolatedEvalWorkerPool,
+    WorkerConfig,
+    WorkerCrashError,
+    WorkerTimeoutError,
+)
 from openmath.sessions import (
     DEFAULT_SESSION_MANAGER,
     SessionAlreadyExistsError,
@@ -286,12 +300,108 @@ def _check_request_auth(path: str, headers: Any, query_params: Any) -> tuple[int
     return None
 
 
+class _SlidingWindowRateLimiter:
+    """Thread-safe per-IP / per-token sliding-window rate limiter returning Retry-After seconds."""
+
+    def __init__(self, window_sec: float = 60.0) -> None:
+        self._window_sec = max(1.0, float(window_sec))
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def check(self, key: str, limit: int) -> tuple[bool, int, int]:
+        """Return `(allowed, remaining, retry_after_sec)` for `key` under `limit` reqs/window."""
+        if limit <= 0:
+            return True, 0, 0
+        now = time.monotonic()
+        cutoff = now - self._window_sec
+        with self._lock:
+            q = self._buckets.get(key)
+            if q is None:
+                if len(self._buckets) > 4096:
+                    stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                    for k in stale:
+                        self._buckets.pop(k, None)
+                q = deque()
+                self._buckets[key] = q
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                retry_after = max(1, int(math.ceil((q[0] + self._window_sec) - now)))
+                return False, 0, retry_after
+            q.append(now)
+            remaining = max(0, limit - len(q))
+            return True, remaining, 0
+
+
+def _rate_limit_key(request: Request) -> str:
+    tok = _extract_auth_token(request.headers, request.query_params)
+    if tok:
+        digest = hashlib.sha256(tok.encode("utf-8")).hexdigest()[:16]
+        return f"token:{digest}"
+    trust_proxy = os.environ.get("OPENMATH_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
+    if trust_proxy:
+        xff = str(request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            return f"ip:{xff.split(',')[0].strip()}"
+    host = request.client.host if request.client is not None else "unknown"
+    return f"ip:{host}"
+
+
+def _effective_rate_limit_rpm() -> int:
+    raw = os.environ.get("OPENMATH_RATE_LIMIT_RPM", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower()
+    return 120 if profile == "server" else 0
+
+
+def _worker_isolation_enabled() -> bool:
+    raw = os.environ.get("OPENMATH_ISOLATED_WORKER", "").strip().lower()
+    if raw in ("1", "true", "yes"):
+        return True
+    if raw in ("0", "false", "no"):
+        return False
+    profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower()
+    return profile == "server"
+
+
 def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
+    worker_pool_holder: dict[str, IsolatedEvalWorkerPool | None] = {"pool": None}
+    worker_pool_lock = threading.Lock()
+
+    def _effective_sandbox_root() -> pathlib.Path:
+        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+        return (data_root or (pathlib.Path(env_root) if env_root else pathlib.Path.cwd())).resolve()
+
+    def _get_worker_pool() -> IsolatedEvalWorkerPool:
+        with worker_pool_lock:
+            pool = worker_pool_holder["pool"]
+            if pool is None:
+                cfg = WorkerConfig.from_env(sandbox_root=_effective_sandbox_root())
+                pool = IsolatedEvalWorkerPool(cfg)
+                worker_pool_holder["pool"] = pool
+            return pool
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            pool = worker_pool_holder.get("pool")
+            if pool is not None:
+                pool.shutdown()
+                worker_pool_holder["pool"] = None
+
     app = FastAPI(
         title="OpenMath API",
         version=__version__,
         description="Open-source PTC Mathcad Prime (.mcdx) compatible calculation engine and exporter.",
+        lifespan=_lifespan,
     )
+    app.state.worker_pool_holder = worker_pool_holder
 
     cors_origins = _resolve_cors_origins()
     app.add_middleware(
@@ -304,15 +414,16 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
 
     max_conc = max(1, int(os.environ.get("OPENMATH_MAX_CONCURRENT_EVALS", "16") or "16"))
     eval_semaphore = asyncio.Semaphore(max_conc)
-
-    def _effective_sandbox_root() -> pathlib.Path:
-        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
-        return (data_root or (pathlib.Path(env_root) if env_root else pathlib.Path.cwd())).resolve()
+    rate_window_sec = float(os.environ.get("OPENMATH_RATE_LIMIT_WINDOW_SEC", "60") or "60")
+    rate_limiter = _SlidingWindowRateLimiter(window_sec=rate_window_sec)
 
     @app.middleware("http")
     async def _security_and_sandbox_middleware(request: Request, call_next: Any) -> Response:
-        # 1. Request body size guard (default 32 MiB)
-        max_body = max(65536, int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)))
+        # 1. Request body size guard (default 32 MiB; validates both Content-Length and chunked bodies)
+        max_body = max(
+            256,
+            int(os.environ.get("OPENMATH_MAX_BODY_BYTES", str(32 * 1024 * 1024)) or str(32 * 1024 * 1024)),
+        )
         cl_hdr = request.headers.get("content-length")
         if cl_hdr:
             try:
@@ -323,6 +434,13 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                     )
             except ValueError:
                 pass
+        elif request.method in ("POST", "PUT", "PATCH"):
+            raw_body = await request.body()
+            if len(raw_body) > max_body:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request payload exceeds limit of {max_body} bytes."},
+                )
 
         # 2. Authentication check (skip CORS preflight OPTIONS)
         if request.method != "OPTIONS":
@@ -331,7 +449,29 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 code, msg = auth_err
                 return JSONResponse(status_code=code, content={"detail": msg})
 
-        # 3. Concurrency cap for compute-heavy endpoints + sandbox context
+        # 3. Per-IP / per-token rate limiting (skip OPTIONS and /api/health)
+        rl_limit = _effective_rate_limit_rpm()
+        rl_remaining: int | None = None
+        if (
+            rl_limit > 0
+            and request.method != "OPTIONS"
+            and request.url.path != "/api/health"
+            and (request.url.path.startswith("/api/") or request.url.path == "/mcp")
+        ):
+            allowed, remaining, retry_after = rate_limiter.check(_rate_limit_key(request), rl_limit)
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": f"Rate limit exceeded ({rl_limit} requests per window). Retry later."},
+                    headers={
+                        "Retry-After": str(retry_after),
+                        "X-RateLimit-Limit": str(rl_limit),
+                        "X-RateLimit-Remaining": "0",
+                    },
+                )
+            rl_remaining = remaining
+
+        # 4. Concurrency cap for compute-heavy endpoints + sandbox context
         is_heavy = request.method == "POST" and any(request.url.path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
         if is_heavy:
             async with eval_semaphore:
@@ -341,17 +481,36 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             with excel_sandbox_context(_effective_sandbox_root()):
                 resp = await call_next(request)
 
-        # 4. Baseline HTTP security headers
+        # 5. Baseline HTTP security & rate-limit headers
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if rl_remaining is not None:
+            resp.headers["X-RateLimit-Limit"] = str(rl_limit)
+            resp.headers["X-RateLimit-Remaining"] = str(rl_remaining)
         return resp
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower() or "desktop"
         auth_enabled = bool(os.environ.get("OPENMATH_API_TOKEN", "").strip())
-        return {"status": "ok", "version": __version__, "profile": profile, "auth_enabled": auth_enabled}
+        excel_info = get_excel_backend_info()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "profile": profile,
+            "auth_enabled": auth_enabled,
+            "worker_isolation": _worker_isolation_enabled(),
+            "rate_limit_rpm": _effective_rate_limit_rpm(),
+            "excel_backend": excel_info["backend"],
+        }
+
+    @app.get("/api/sbom")
+    def api_sbom(format: str = "cyclonedx", include_dev: bool = False) -> dict[str, Any]:
+        sbom_doc = generate_sbom(include_dev=include_dev)
+        if format.strip().lower() == "summary":
+            return summarize_sbom(sbom_doc)
+        return sbom_doc
 
     @app.get("/api/doctor", response_model=DoctorReport)
     def api_doctor() -> DoctorReport:
@@ -384,7 +543,19 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=f"Failed to open initial file: {exc}") from exc
 
     @app.post("/api/evaluate", response_model=Worksheet)
-    def api_evaluate(worksheet: Worksheet) -> Worksheet:
+    async def api_evaluate(worksheet: Worksheet) -> Worksheet:
+        if _worker_isolation_enabled():
+            pool = _get_worker_pool()
+            try:
+                return await asyncio.to_thread(
+                    pool.evaluate,
+                    worksheet,
+                    sandbox_root=_effective_sandbox_root(),
+                )
+            except WorkerTimeoutError as exc:
+                raise HTTPException(status_code=504, detail=str(exc)) from exc
+            except WorkerCrashError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
         return evaluate_worksheet(worksheet)
 
     @app.post("/api/lint", response_model=LintReport)
