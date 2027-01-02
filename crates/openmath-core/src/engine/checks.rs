@@ -99,9 +99,9 @@ const EXACT_PASS_WORDS: &[&str] = &[
 
 const EXACT_FAIL_WORDS: &[&str] = &["нет", "no", "false", "ng", "fail", "failed", "брак", "отказ"];
 
-/// Partial / caveat / conditional / hedging / subset disqualifiers (RU + EN).
+/// Partial / caveat / conditional / hedging / uncertainty / subset disqualifiers (RU + EN).
 const QUALIFIED_FAIL_WORDS: &[&str] = &[
-    // Russian qualifiers & hedges
+    // Russian qualifiers, hedges & uncertainty adverbs
     "частичн",
     "неполн",
     "почти",
@@ -124,6 +124,17 @@ const QUALIFIED_FAIL_WORDS: &[&str] = &[
     "условн",
     "предварительн",
     "ориентировочн",
+    "вероятн",
+    "предположительн",
+    "возможн",
+    "наверн",
+    "скорее",
+    "похоже",
+    "примерн",
+    "приблизительн",
+    "оценочн",
+    "гипотетич",
+    "якобы",
     "требует",
     "усилен",
     "доработк",
@@ -132,7 +143,7 @@ const QUALIFIED_FAIL_WORDS: &[&str] = &[
     "но",
     "однако",
     "хотя",
-    // English qualifiers & hedges
+    // English qualifiers, hedges & uncertainty adverbs
     "partially",
     "partial",
     "incomplete",
@@ -141,6 +152,25 @@ const QUALIFIED_FAIL_WORDS: &[&str] = &[
     "questionable",
     "conditionally",
     "conditional",
+    "probably",
+    "probable",
+    "possibly",
+    "possible",
+    "likely",
+    "maybe",
+    "perhaps",
+    "presumably",
+    "supposedly",
+    "apparently",
+    "potentially",
+    "roughly",
+    "approximately",
+    "estimated",
+    "provisional",
+    "tentative",
+    "draft",
+    "unverified",
+    "unchecked",
     "mostly",
     "almost",
     "nearly",
@@ -156,7 +186,6 @@ const QUALIFIED_FAIL_WORDS: &[&str] = &[
     "assuming",
     "assumption",
     "preliminary",
-    "tentative",
     "contingent",
     "provided",
     "unless",
@@ -173,6 +202,128 @@ const QUALIFIED_FAIL_WORDS: &[&str] = &[
     "need",
     "pending",
     "reinforc",
+];
+
+/// Strict fail-closed whitelist of allowed words in short unconditional PASS sentences.
+/// Any word outside this whitelist prevents automatic PASS (returns `None` -> `UNKNOWN`).
+const PASS_SENTENCE_WHITELIST: &[&str] = &[
+    // Exact pass words
+    "ok",
+    "pass",
+    "passed",
+    "да",
+    "yes",
+    "true",
+    "годен",
+    "годна",
+    "годно",
+    "проходит",
+    "пройден",
+    "пройдена",
+    "пройдено",
+    "выполнено",
+    "выполнена",
+    "выполнен",
+    "выполнены",
+    "обеспечена",
+    "обеспечено",
+    "обеспечен",
+    "обеспечены",
+    "допустимо",
+    "допустима",
+    "допустим",
+    "допустимы",
+    "удовлетворяет",
+    "удовлетворено",
+    "соответствует",
+    "соответствуют",
+    "safe",
+    "valid",
+    "satisfied",
+    "met",
+    "verified",
+    "confirmed",
+    "acceptable",
+    "adequate",
+    // Unconditional engineering nouns/subjects & connectors (RU)
+    "прочность",
+    "устойчивость",
+    "жесткость",
+    "жёсткость",
+    "условие",
+    "условия",
+    "требование",
+    "требования",
+    "требованиям",
+    "проверка",
+    "проверки",
+    "норма",
+    "норме",
+    "нормам",
+    "конструкция",
+    "сечение",
+    "балка",
+    "вал",
+    "болт",
+    "шов",
+    "соединение",
+    "элемент",
+    "узел",
+    "запас",
+    "нагрузка",
+    "напряжение",
+    "напряжения",
+    "прогиб",
+    "перемещение",
+    "деформация",
+    "расчет",
+    "расчёт",
+    "предел",
+    "пределах",
+    "нормы",
+    "допуска",
+    "в",
+    "по",
+    "и",
+    "все",
+    "полностью",
+    // Unconditional engineering nouns/subjects & connectors (EN)
+    "strength",
+    "stability",
+    "stiffness",
+    "condition",
+    "conditions",
+    "requirement",
+    "requirements",
+    "check",
+    "checks",
+    "section",
+    "beam",
+    "shaft",
+    "bolt",
+    "weld",
+    "joint",
+    "member",
+    "element",
+    "structure",
+    "design",
+    "load",
+    "stress",
+    "deflection",
+    "margin",
+    "limit",
+    "limits",
+    "allowable",
+    "norm",
+    "code",
+    "is",
+    "are",
+    "the",
+    "all",
+    "and",
+    "in",
+    "within",
+    "fully",
 ];
 
 const QUALIFIED_FAIL_PHRASES: &[&str] = &[
@@ -452,15 +603,26 @@ pub fn classify_string_verdict(text: &str) -> Option<&'static str> {
         return Some("PASS");
     }
 
-    // 6. Short unconditional affirmative engineering sentence (<= 6 words, no negations/restrictions)
+    // 6. Strict fail-closed whitelisted unconditional affirmative engineering sentence (<= 6 words)
     if !residual_neg && !residual_restrict && words.len() <= 6 {
         let has_affirm = words.iter().any(|w| {
             EXACT_PASS_WORDS.contains(&w.as_str())
-                || w == "удовлетворяет"
-                || w == "соответствует"
-                || w == "норме"
+                || matches!(
+                    w.as_str(),
+                    "удовлетворяет"
+                        | "удовлетворено"
+                        | "соответствует"
+                        | "соответствуют"
+                        | "satisfied"
+                        | "met"
+                        | "acceptable"
+                        | "adequate"
+                )
         });
-        if has_affirm {
+        let all_whitelisted = words
+            .iter()
+            .all(|w| PASS_SENTENCE_WHITELIST.contains(&w.as_str()));
+        if has_affirm && all_whitelisted {
             return Some("PASS");
         }
     }

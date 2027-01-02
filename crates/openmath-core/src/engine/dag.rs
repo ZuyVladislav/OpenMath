@@ -157,6 +157,14 @@ fn extract_region_symbols(r: &Region) -> (BTreeSet<String>, BTreeSet<String>) {
                         }
                         value.collect_refs(&empty, &mut refs);
                     }
+                    Stmt::DefineMatrixDestruct { targets, value } => {
+                        for row in targets {
+                            for name in row {
+                                defs.insert(canonicalize_identifier(&name));
+                            }
+                        }
+                        value.collect_refs(&empty, &mut refs);
+                    }
                     Stmt::Eval(expr) | Stmt::Symbolic { expr, .. } => {
                         expr.collect_refs(&empty, &mut refs);
                     }

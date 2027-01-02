@@ -88,6 +88,10 @@ pub enum Stmt {
         indices: Vec<Expr>,
         value: Expr,
     },
+    DefineMatrixDestruct {
+        targets: Vec<Vec<String>>,
+        value: Expr,
+    },
     Eval(Expr),
     Symbolic {
         expr: Expr,
@@ -550,6 +554,19 @@ impl Parser {
                     value: rhs_expr,
                 });
             }
+            // 4. Matrix destructuring definition: `matrix([[dx], [dy]]) := ...` or `[a, b] := ...`
+            let mut lhs_p = Parser {
+                toks: lhs_toks,
+                pos: 0,
+            };
+            if let Ok(lhs_expr) = lhs_p.parse_full_expr()
+                && let Some(targets) = extract_destruct_targets(&lhs_expr)
+            {
+                return Ok(Stmt::DefineMatrixDestruct {
+                    targets,
+                    value: rhs_expr,
+                });
+            }
             return Err("Invalid left-hand side of ':=' assignment".to_owned());
         }
 
@@ -719,7 +736,14 @@ impl Parser {
     fn is_implicit_mul(&self, lhs: &Expr) -> bool {
         let lhs_allows = matches!(
             lhs,
-            Expr::Number(_) | Expr::Imag(_) | Expr::Ident(_) | Expr::Index { .. }
+            Expr::Number(_)
+                | Expr::Imag(_)
+                | Expr::Ident(_)
+                | Expr::Index { .. }
+                | Expr::Binary {
+                    op: BinOp::Pow | BinOp::Mul | BinOp::Div,
+                    ..
+                }
         );
         if !lhs_allows {
             return false;
@@ -839,6 +863,51 @@ fn infix_bp(tok: &Tok) -> Option<(BinOp, u8, u8)> {
         // Right-associative power (higher precedence than unary minus on base: `-2^2 == -(2^2)`)
         Tok::Caret => Some((BinOp::Pow, 70, 69)),
         _ => None,
+    }
+}
+
+/// Extract 2D target variable names from `matrix([[a], [b]])` or `[a, b]` on the LHS of `:=`.
+fn extract_destruct_targets(expr: &Expr) -> Option<Vec<Vec<String>>> {
+    let list_expr = match expr {
+        Expr::Call { name, args } if name.eq_ignore_ascii_case("matrix") && args.len() == 1 => {
+            &args[0]
+        }
+        Expr::List(_) => expr,
+        _ => return None,
+    };
+    let Expr::List(items) = list_expr else {
+        return None;
+    };
+    if items.is_empty() {
+        return None;
+    }
+    if items.iter().all(|it| matches!(it, Expr::List(_))) {
+        let mut rows = Vec::with_capacity(items.len());
+        for it in items {
+            let Expr::List(cells) = it else {
+                return None;
+            };
+            let mut row = Vec::with_capacity(cells.len());
+            for c in cells {
+                if let Expr::Ident(id) = c {
+                    row.push(id.clone());
+                } else {
+                    return None;
+                }
+            }
+            rows.push(row);
+        }
+        Some(rows)
+    } else {
+        let mut rows = Vec::with_capacity(items.len());
+        for it in items {
+            if let Expr::Ident(id) = it {
+                rows.push(vec![id.clone()]);
+            } else {
+                return None;
+            }
+        }
+        Some(rows)
     }
 }
 

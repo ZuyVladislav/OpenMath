@@ -505,7 +505,11 @@ pub(crate) fn extract_id_text(el: &XmlElem, bound_params: &HashSet<String>) -> S
             name.push_str(s);
         }
     }
-    let lbl = el.attr("labels").unwrap_or("").to_ascii_uppercase();
+    let lbl = el
+        .attr("labels")
+        .or_else(|| el.attr("label"))
+        .unwrap_or("")
+        .to_ascii_uppercase();
     if lbl == "UNIT" && !name.is_empty() {
         return map_mathcad_unit_name(&name);
     }
@@ -520,6 +524,36 @@ pub(crate) fn extract_id_text(el: &XmlElem, bound_params: &HashSet<String>) -> S
     }
     if name == "%" {
         return "0.01".to_owned();
+    }
+    // Preserve valid function signature `f(a, b, c)`, indexed LHS `x[i, j]`, or embedded symbolic expr `... -> ...`
+    if name.contains("->") {
+        return name;
+    }
+    if let Some(lp) = name.find('(')
+        && name.ends_with(')')
+        && lp > 0
+    {
+        let head = sanitize_ident(&name[..lp]);
+        let inner = &name[lp + 1..name.len() - 1];
+        let args: Vec<String> = inner
+            .split(',')
+            .map(|a| sanitize_ident(a.trim()))
+            .filter(|a| !a.is_empty())
+            .collect();
+        return format!("{head}({})", args.join(", "));
+    }
+    if let Some(lb) = name.find('[')
+        && name.ends_with(']')
+        && lb > 0
+    {
+        let head = sanitize_ident(&name[..lb]);
+        let inner = &name[lb + 1..name.len() - 1];
+        let idxs: Vec<String> = inner
+            .split(',')
+            .map(|a| a.trim().to_owned())
+            .filter(|a| !a.is_empty())
+            .collect();
+        return format!("{head}[{}]", idxs.join(", "));
     }
     sanitize_ident(&name)
 }
@@ -770,9 +804,20 @@ pub(crate) fn parse_ml_node(el: &XmlElem, bound_params: &HashSet<String>) -> Str
             .next()
             .map(|c| format!("vectorize({})", parse_ml_node(c, bound_params)))
             .unwrap_or_default(),
+        "sequence" => el
+            .child_elems()
+            .map(|c| parse_ml_node(c, bound_params))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        "unit" => {
+            let u = el.all_text();
+            map_mathcad_unit_name(&u)
+        }
+        "piecewise" => parse_inline_piecewise(el, bound_params),
         "if" => parse_inline_if(el, bound_params),
         "program" => parse_inline_program(el, bound_params),
-        "localDefine" => {
+        "localDefine" | "localAssign" => {
             let ch: Vec<&XmlElem> = el.child_elems().collect();
             if ch.len() >= 2 {
                 format!(
@@ -811,6 +856,7 @@ pub(crate) fn parse_ml_node(el: &XmlElem, bound_params: &HashSet<String>) -> Str
                     .unwrap_or_default()
             }
         }
+        // Also guard against infinite parser loops in large matrix/program trees
         _ => el
             .child_elems()
             .map(|c| parse_ml_node(c, bound_params))
@@ -818,6 +864,35 @@ pub(crate) fn parse_ml_node(el: &XmlElem, bound_params: &HashSet<String>) -> Str
             .collect::<Vec<_>>()
             .join(" "),
     }
+}
+
+fn parse_inline_piecewise(el: &XmlElem, bound_params: &HashSet<String>) -> String {
+    let mut branches: Vec<(String, String)> = Vec::new();
+    let mut otherwise_val = "0".to_owned();
+    for ch in el.child_elems() {
+        match ch.local.as_str() {
+            "branch" | "if" => {
+                let kids: Vec<&XmlElem> = ch.child_elems().collect();
+                if kids.len() >= 2 {
+                    branches.push((
+                        parse_ml_node(kids[0], bound_params),
+                        parse_ml_node(kids[1], bound_params),
+                    ));
+                }
+            }
+            "otherwise" | "else" => {
+                if let Some(c) = ch.child_elems().next() {
+                    otherwise_val = parse_ml_node(c, bound_params);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut acc = otherwise_val;
+    for (cond, val) in branches.into_iter().rev() {
+        acc = format!("if_cond({cond}, {val}, {acc})");
+    }
+    acc
 }
 
 fn parse_inline_if(el: &XmlElem, bound_params: &HashSet<String>) -> String {
@@ -865,7 +940,7 @@ fn parse_inline_program(el: &XmlElem, bound_params: &HashSet<String>) -> String 
     let mut last = "0".to_owned();
     for st in el.child_elems() {
         match st.local.as_str() {
-            "localDefine" => {
+            "localDefine" | "localAssign" => {
                 let ch: Vec<&XmlElem> = st.child_elems().collect();
                 if ch.len() >= 2 {
                     last = parse_ml_node(ch[1], bound_params);
@@ -893,7 +968,7 @@ pub(crate) fn parse_ml_program_lines(el: &XmlElem, indent: usize, out: &mut Vec<
     let empty_bound = HashSet::new();
     for st in el.child_elems() {
         match st.local.as_str() {
-            "localDefine" => {
+            "localDefine" | "localAssign" => {
                 let ch: Vec<&XmlElem> = st.child_elems().collect();
                 if ch.len() >= 2 {
                     let lhs = parse_ml_node(ch[0], &empty_bound);
@@ -1050,7 +1125,23 @@ fn parse_ml_apply(el: &XmlElem, bound_params: &HashSet<String>) -> String {
                 format!("({rad})^(1/({deg}))")
             }
         }
-        "absval" if args.len() == 1 => format!("abs({})", parse_ml_node(args[0], bound_params)),
+        "absval" | "norm" | "magnitude" if args.len() == 1 => {
+            format!("abs({})", parse_ml_node(args[0], bound_params))
+        }
+        "conjugate" if args.len() == 1 => {
+            format!("conj({})", parse_ml_node(args[0], bound_params))
+        }
+        "matrixInverse" if args.len() == 1 => {
+            format!("inv({})", parse_ml_node(args[0], bound_params))
+        }
+        "vectorSum" if args.len() == 1 => {
+            format!("sum_vec({})", parse_ml_node(args[0], bound_params))
+        }
+        "dotProduct" if args.len() == 2 => format!(
+            "dot({}, {})",
+            parse_ml_node(args[0], bound_params),
+            parse_ml_node(args[1], bound_params)
+        ),
         "transpose" if args.len() == 1 => {
             format!("transpose({})", parse_ml_node(args[0], bound_params))
         }
@@ -1080,10 +1171,22 @@ fn parse_ml_apply(el: &XmlElem, bound_params: &HashSet<String>) -> String {
         }
         "indexer" if args.len() >= 2 => {
             let arr = parse_ml_node(args[0], bound_params);
-            let idxs: Vec<String> = args[1..]
-                .iter()
-                .map(|a| parse_ml_node(a, bound_params))
-                .collect();
+            let mut idxs = Vec::new();
+            for a in &args[1..] {
+                if a.local == "sequence" {
+                    for sub in a.child_elems() {
+                        let s = parse_ml_node(sub, bound_params);
+                        if !s.is_empty() {
+                            idxs.push(s);
+                        }
+                    }
+                } else {
+                    let s = parse_ml_node(a, bound_params);
+                    if !s.is_empty() {
+                        idxs.push(s);
+                    }
+                }
+            }
             format!("{arr}[{}]", idxs.join(", "))
         }
         "equal" | "lessThan" | "greaterThan" | "lessOrEqual" | "greaterOrEqual" | "notEqual"
@@ -1445,7 +1548,7 @@ pub fn read_mcdx_with_report(
         }
     }
 
-    // Optional calculation.xml for ORIGIN
+    // Optional calculation.xml for ORIGIN (`<builtInVariables array-origin="1"/>` or root `origin`)
     if let Some(calc_bytes) = read_zip_entry_bounded(
         &mut archive,
         "mathcad/settings/calculation.xml",
@@ -1453,9 +1556,15 @@ pub fn read_mcdx_with_report(
         limits,
     )? && let Ok(calc_str) = std::str::from_utf8(&calc_bytes)
         && let Ok(calc_root) = parse_xml_safe(calc_str, limits)
-        && let Some(orig) = calc_root.attr("origin").and_then(|s| s.parse::<i32>().ok())
     {
-        doc.page_settings.origin = orig;
+        let origin_opt = calc_root
+            .first_child("builtInVariables")
+            .and_then(|b| b.attr("array-origin"))
+            .or_else(|| calc_root.attr("origin"))
+            .and_then(|s| s.parse::<i32>().ok());
+        if let Some(orig) = origin_opt {
+            doc.page_settings.origin = orig;
+        }
     }
 
     // Pre-read XamlPackage texts referenced by rels

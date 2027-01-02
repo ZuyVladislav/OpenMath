@@ -37,6 +37,8 @@ use crate::mcdx::{
 };
 use crate::model::WorksheetDoc;
 
+pub mod bench;
+
 /// Runtime security & serving configuration for `openmath-server`.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {

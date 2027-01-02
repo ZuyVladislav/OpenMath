@@ -279,44 +279,60 @@ fn atomic_unit(sym: &str) -> Option<UnitSpec> {
         "km" | "kilometer" | "kilometers" | "км" => make("km", 1e3, dim_l),
         "um" | "µm" | "μm" | "micrometer" | "мкм" => make("um", 1e-6, dim_l),
         "nm" | "nanometer" | "нм" => make("nm", 1e-9, dim_l),
-        "angstrom" => make("angstrom", 1e-10, dim_l),
-        "in" | "inch" | "inches" => make("inch", 0.0254, dim_l),
-        "ft" | "foot" | "feet" => make("ft", 0.3048, dim_l),
+        "pm" | "picometer" => make("pm", 1e-12, dim_l),
+        "angstrom" | "Å" => make("angstrom", 1e-10, dim_l),
+        "in" | "inch" | "inches" | "дюйм" => make("inch", 0.0254, dim_l),
+        "mil" => make("mil", 0.0000254, dim_l),
+        "ft" | "foot" | "feet" | "фут" => make("ft", 0.3048, dim_l),
         "yd" | "yard" => make("yd", 0.9144, dim_l),
         "mi" | "mile" => make("mi", 1609.344, dim_l),
+        "nmi" => make("nmi", 1852.0, dim_l),
 
         // Area / Volume
         "ha" | "hectare" | "га" => make("ha", 1e4, dim_area),
+        "acre" => make("acre", 4046.8564224, dim_area),
         "L" | "l" | "liter" | "litre" | "л" => make("L", 1e-3, dim_vol),
         "mL" | "ml" | "milliliter" | "мл" => make("mL", 1e-6, dim_vol),
+        "uL" | "µL" | "μL" | "мкл" => make("uL", 1e-9, dim_vol),
         "gal" | "gallon" => make("gal", 0.003785411784, dim_vol),
+        "qt" | "quart" => make("qt", 0.000946352946, dim_vol),
+        "pt" | "pint" => make("pt", 0.000473176473, dim_vol),
+        "bbl" => make("bbl", 0.158987294928, dim_vol),
 
         // Mass
         "kg" | "kilogram" | "кг" => make("kg", 1.0, dim_m),
         "g" | "gm" | "gram" | "г" => make("g", 1e-3, dim_m),
         "mg" | "milligram" | "мг" => make("mg", 1e-6, dim_m),
+        "ug" | "µg" | "μg" | "мкг" => make("ug", 1e-9, dim_m),
         "t" | "tonne" | "metric_ton" | "т" => make("t", 1e3, dim_m),
+        "ц" => make("ц", 1e2, dim_m),
         "lb" | "lbm" | "pound" => make("lb", 0.45359237, dim_m),
         "oz" | "ounce" => make("oz", 0.028349523125, dim_m),
+        "ton" => make("ton", 907.18474, dim_m),
         "slug" => make("slug", 14.5939029372, dim_m),
 
         // Time
         "s" | "sec" | "second" | "с" | "сек" => make("s", 1.0, dim_t),
         "ms" | "millisecond" | "мс" => make("ms", 1e-3, dim_t),
-        "us" | "µs" | "μs" | "microsecond" => make("us", 1e-6, dim_t),
-        "ns" | "nanosecond" => make("ns", 1e-9, dim_t),
+        "us" | "µs" | "μs" | "microsecond" | "мкс" => make("us", 1e-6, dim_t),
+        "ns" | "nanosecond" | "нс" => make("ns", 1e-9, dim_t),
+        "ps" | "picosecond" => make("ps", 1e-12, dim_t),
         "min" | "minute" | "мин" => make("min", 60.0, dim_t),
         "h" | "hr" | "hour" | "ч" | "час" => make("hr", 3600.0, dim_t),
         "day" | "days" | "сут" => make("day", 86400.0, dim_t),
-        "yr" | "year" => make("yr", 365.25 * 86400.0, dim_t),
+        "wk" | "week" | "нед" => make("wk", 7.0 * 86400.0, dim_t),
+        "yr" | "year" | "год" => make("yr", 365.24219878 * 86400.0, dim_t),
 
         // Force
         "N" | "newton" | "Н" => make("N", 1.0, dim_force),
         "kN" | "kilonewton" | "кН" => make("kN", 1e3, dim_force),
         "MN" | "meganewton" | "МН" => make("MN", 1e6, dim_force),
-        "mN" => make("mN", 1e-3, dim_force),
-        "dyn" | "dyne" => make("dyn", 1e-5, dim_force),
+        "GN" | "ГН" => make("GN", 1e9, dim_force),
+        "mN" | "мН" => make("mN", 1e-3, dim_force),
+        "uN" | "µN" | "μN" => make("uN", 1e-6, dim_force),
+        "dyn" | "dyne" | "дин" => make("dyn", 1e-5, dim_force),
         "kgf" | "kilogram_force" | "кгс" => make("kgf", 9.80665, dim_force),
+        "gf" | "гс" => make("gf", 9.80665e-3, dim_force),
         "tf" | "tonf" | "tonnef" | "ton_force" | "тс" => make("tf", 9806.65, dim_force),
         "lbf" | "pound_force" => make("lbf", 4.4482216152605, dim_force),
         "kip" => make("kip", 4448.2216152605, dim_force),
@@ -325,14 +341,16 @@ fn atomic_unit(sym: &str) -> Option<UnitSpec> {
 
         // Pressure / Stress
         "Pa" | "pascal" | "Па" => make("Pa", 1.0, dim_press),
+        "hPa" | "гПа" => make("hPa", 1e2, dim_press),
         "kPa" | "kilopascal" | "кПа" => make("kPa", 1e3, dim_press),
         "MPa" | "megapascal" | "МПа" => make("MPa", 1e6, dim_press),
         "GPa" | "gigapascal" | "ГПа" => make("GPa", 1e9, dim_press),
         "bar" | "бар" => make("bar", 1e5, dim_press),
-        "mbar" => make("mbar", 1e2, dim_press),
+        "mbar" | "мбар" => make("mbar", 1e2, dim_press),
         "atm" | "atmosphere" | "атм" => make("atm", 101325.0, dim_press),
         "at" | "ат" => make("at", 98066.5, dim_press),
-        "torr" | "mmHg" => make("torr", 101325.0 / 760.0, dim_press),
+        "torr" | "mmHg" | "торр" => make("torr", 101325.0 / 760.0, dim_press),
+        "inHg" => make("inHg", 3386.388666666667, dim_press),
         "psi" => make("psi", 6894.757293168361, dim_press),
         "ksi" => make("ksi", 6894757.293168361, dim_press),
         "psf" => make("psf", 47.88025898033584, dim_press),
@@ -341,35 +359,51 @@ fn atomic_unit(sym: &str) -> Option<UnitSpec> {
 
         // Energy & Work
         "J" | "joule" | "Дж" => make("J", 1.0, dim_energy),
+        "mJ" | "мДж" => make("mJ", 1e-3, dim_energy),
         "kJ" | "kilojoule" | "кДж" => make("kJ", 1e3, dim_energy),
         "MJ" | "megajoule" | "МДж" => make("MJ", 1e6, dim_energy),
         "GJ" | "ГДж" => make("GJ", 1e9, dim_energy),
-        "Wh" => make("Wh", 3600.0, dim_energy),
+        "erg" | "эрг" => make("erg", 1e-7, dim_energy),
+        "Wh" | "Втч" => make("Wh", 3600.0, dim_energy),
         "kWh" | "кВтч" => make("kWh", 3.6e6, dim_energy),
-        "MWh" => make("MWh", 3.6e9, dim_energy),
-        "cal" | "calorie" => make("cal", 4.184, dim_energy),
+        "MWh" | "МВтч" => make("MWh", 3.6e9, dim_energy),
+        "cal" | "calorie" | "кал" => make("cal", 4.184, dim_energy),
         "kcal" | "kilocalorie" | "ккал" => make("kcal", 4184.0, dim_energy),
+        "Gcal" | "Гкал" => make("Gcal", 4.1868e9, dim_energy),
         "Btu" | "BTU" | "btu" => make("Btu", 1055.05585262, dim_energy),
-        "eV" | "electron_volt" => make("eV", 1.602176634e-19, dim_energy),
+        "eV" | "electron_volt" | "эВ" => make("eV", 1.602176634e-19, dim_energy),
+        "keV" | "кэВ" => make("keV", 1.602176634e-16, dim_energy),
+        "MeV" | "МэВ" => make("MeV", 1.602176634e-13, dim_energy),
 
         // Power
         "W" | "watt" | "Вт" => make("W", 1.0, dim_power),
-        "mW" => make("mW", 1e-3, dim_power),
+        "mW" | "мВт" => make("mW", 1e-3, dim_power),
+        "uW" | "µW" | "μW" | "мкВт" => make("uW", 1e-6, dim_power),
         "kW" | "kilowatt" | "кВт" => make("kW", 1e3, dim_power),
         "MW" | "megawatt" | "МВт" => make("MW", 1e6, dim_power),
-        "GW" => make("GW", 1e9, dim_power),
+        "GW" | "ГВт" => make("GW", 1e9, dim_power),
         "hp" | "horsepower" => make("hp", 745.6998715822702, dim_power),
+        "л_dot_с" => make("hp_metric", 735.49875, dim_power),
 
-        // Frequency / Angular velocity
+        // Frequency / Angular velocity / Revolutions
         "Hz" | "hertz" | "Гц" => make("Hz", 1.0, dim_freq),
         "kHz" | "kilohertz" | "кГц" => make("kHz", 1e3, dim_freq),
         "MHz" | "megahertz" | "МГц" => make("MHz", 1e6, dim_freq),
         "GHz" | "gigahertz" | "ГГц" => make("GHz", 1e9, dim_freq),
+        "THz" | "ТГц" => make("THz", 1e12, dim_freq),
         "rpm" => make("rpm", 1.0 / 60.0, dim_freq),
+        "об" | "rev" | "turn" | "cycle" => make("rev", 1.0, dim_0),
 
         // Velocity
         "kph" | "kmh" => make("kph", 1000.0 / 3600.0, dim_vel),
         "mph" => make("mph", 1609.344 / 3600.0, dim_vel),
+        "knot" | "kt" => make("knot", 1852.0 / 3600.0, dim_vel),
+
+        // Viscosity (dynamic: kg/(m*s), kinematic: m^2/s)
+        "P" | "poise" => make("P", 0.1, Dimension([-12, 12, -12, 0, 0, 0, 0])),
+        "cP" | "centipoise" => make("cP", 1e-3, Dimension([-12, 12, -12, 0, 0, 0, 0])),
+        "St" | "stokes" => make("St", 1e-4, Dimension([24, 0, -12, 0, 0, 0, 0])),
+        "cSt" | "centistokes" => make("cSt", 1e-6, Dimension([24, 0, -12, 0, 0, 0, 0])),
 
         // Angle (dimensionless with angle flag)
         "rad" | "radian" | "рад" => UnitSpec {
@@ -386,10 +420,24 @@ fn atomic_unit(sym: &str) -> Option<UnitSpec> {
             dim: dim_0,
             is_angle: true,
         },
+        "arcmin" => UnitSpec {
+            canonical: "arcmin".to_owned(),
+            scale: std::f64::consts::PI / 10800.0,
+            offset: 0.0,
+            dim: dim_0,
+            is_angle: true,
+        },
+        "arcsec" => UnitSpec {
+            canonical: "arcsec".to_owned(),
+            scale: std::f64::consts::PI / 648000.0,
+            offset: 0.0,
+            dim: dim_0,
+            is_angle: true,
+        },
 
         // Temperature
         "K" | "kelvin" | "К" => make("K", 1.0, dim_k),
-        "degC" | "°C" | "celsius" => UnitSpec {
+        "degC" | "°C" | "℃" | "celsius" => UnitSpec {
             canonical: "degC".to_owned(),
             scale: 1.0,
             offset: 273.15,
@@ -397,7 +445,7 @@ fn atomic_unit(sym: &str) -> Option<UnitSpec> {
             is_angle: false,
         },
         "delta_degC" | "Δ°C" => make("delta_degC", 1.0, dim_k),
-        "degF" | "°F" | "fahrenheit" => UnitSpec {
+        "degF" | "°F" | "℉" | "fahrenheit" => UnitSpec {
             canonical: "degF".to_owned(),
             scale: 5.0 / 9.0,
             offset: 459.67,
@@ -431,10 +479,15 @@ fn atomic_unit(sym: &str) -> Option<UnitSpec> {
         "Wb" | "weber" => make("Wb", 1.0, dim_weber),
         "S" | "siemens" => make("S", 1.0, dim_siemens),
 
-        // Amount / Luminous / Dimensionless
+        // Amount / Luminous / Radiation / Dimensionless
         "mol" | "mole" | "моль" => make("mol", 1.0, dim_n),
-        "kmol" | "kilomole" => make("kmol", 1e3, dim_n),
-        "cd" | "candela" => make("cd", 1.0, dim_j),
+        "kmol" | "kilomole" | "кмоль" => make("kmol", 1e3, dim_n),
+        "cd" | "candela" | "кд" => make("cd", 1.0, dim_j),
+        "lm" | "lumen" | "лм" => make("lm", 1.0, dim_j),
+        "lx" | "lux" | "лк" => make("lx", 1.0, Dimension([-24, 0, 0, 0, 0, 0, 12])),
+        "Bq" | "becquerel" | "Бк" => make("Bq", 1.0, dim_freq),
+        "Gy" | "gray" | "Гр" => make("Gy", 1.0, Dimension([24, 0, -24, 0, 0, 0, 0])),
+        "Sv" | "sievert" | "Зв" => make("Sv", 1.0, Dimension([24, 0, -24, 0, 0, 0, 0])),
         "percent" | "%" => make("%", 0.01, dim_0),
         "ppm" => make("ppm", 1e-6, dim_0),
         "unitless" => make("", 1.0, dim_0),

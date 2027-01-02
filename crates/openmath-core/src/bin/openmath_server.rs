@@ -16,6 +16,7 @@ use openmath_core::core_info;
 use openmath_core::engine::{evaluate_worksheet, extract_design_checks};
 use openmath_core::mcdx::{McdxLimits, read_mcdx_with_report};
 use openmath_core::model::WorksheetDoc;
+use openmath_core::server::bench::{run_bench_ex40, run_bench_mcdx};
 use openmath_core::server::{ServerConfig, build_router};
 
 #[tokio::main]
@@ -34,6 +35,115 @@ async fn main() -> ExitCode {
                     serde_json::to_string_pretty(&core_info()).unwrap_or_default()
                 );
                 return ExitCode::SUCCESS;
+            }
+            "bench-mcdx" | "--bench-mcdx" => {
+                let Some(dir_str) = args.get(i + 1) else {
+                    eprintln!("bench-mcdx requires <dir>");
+                    return ExitCode::FAILURE;
+                };
+                let mut out_path: Option<PathBuf> = None;
+                let mut threads: Option<usize> = None;
+                let mut k = i + 2;
+                while k < args.len() {
+                    match args[k].as_str() {
+                        "--out" => {
+                            if let Some(p) = args.get(k + 1) {
+                                out_path = Some(PathBuf::from(p));
+                                k += 1;
+                            }
+                        }
+                        "--threads" => {
+                            if let Some(t) = args.get(k + 1).and_then(|s| s.parse().ok()) {
+                                threads = Some(t);
+                                k += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                let report = run_bench_mcdx(std::path::Path::new(dir_str), threads);
+                if let Some(p) = out_path
+                    && let Ok(json_s) = serde_json::to_string_pretty(&report)
+                {
+                    let _ = std::fs::write(&p, json_s);
+                }
+                println!(
+                    "bench-mcdx: files={}/{} (parse_err={}, panics={}) | cached={} det={} stoch_skip={} | ok={} err={} | match@1e-6={}/{} ({:.2}%) | match@1e-4={}/{} ({:.2}%) | elapsed={:.3}s ({}T)",
+                    report.files_opened,
+                    report.files_total,
+                    report.files_parse_err,
+                    report.files_panicked,
+                    report.formulas_total_cached,
+                    report.formulas_det_scalar,
+                    report.formulas_stochastic_skipped,
+                    report.formulas_actual_ok,
+                    report.formulas_actual_err,
+                    report.matched_1e6,
+                    report.formulas_det_scalar,
+                    report.pct_1e6,
+                    report.matched_1e4,
+                    report.formulas_det_scalar,
+                    report.pct_1e4,
+                    report.elapsed_sec,
+                    report.threads,
+                );
+                for (idx, r) in report.top_reasons.iter().take(25).enumerate() {
+                    let sample = r
+                        .samples
+                        .first()
+                        .map(|s| format!("ex: {} => {} (exp {})", s.expr, s.actual, s.expected))
+                        .unwrap_or_default();
+                    let sample_short: String = sample.chars().take(120).collect();
+                    println!("  {:>2}. [{:>5}] {:<42} | {}", idx + 1, r.count, r.reason, sample_short);
+                }
+                return ExitCode::SUCCESS;
+            }
+            "bench-ex40" | "--bench-ex40" => {
+                let (Some(ex_dir), Some(raw_json)) = (args.get(i + 1), args.get(i + 2)) else {
+                    eprintln!("bench-ex40 requires <examples_dir> <ex40_prime10_raw.json>");
+                    return ExitCode::FAILURE;
+                };
+                let mut out_path: Option<PathBuf> = None;
+                let mut k = i + 3;
+                while k < args.len() {
+                    if args[k] == "--out"
+                        && let Some(p) = args.get(k + 1)
+                    {
+                        out_path = Some(PathBuf::from(p));
+                        k += 1;
+                    }
+                    k += 1;
+                }
+                match run_bench_ex40(std::path::Path::new(ex_dir), std::path::Path::new(raw_json)) {
+                    Ok(rep) => {
+                        if let Some(p) = out_path
+                            && let Ok(js) = serde_json::to_string_pretty(&rep)
+                        {
+                            let _ = std::fs::write(&p, js);
+                        }
+                        println!(
+                            "bench-ex40: files={}/{} | match@1e-6={}/{} ({:.2}%) | match@1e-4={}/{} ({:.2}%) | elapsed={:.3}s",
+                            rep.files_evaluated,
+                            rep.files_total,
+                            rep.prime10_matched_1e6,
+                            rep.prime10_checked,
+                            rep.pct_1e6,
+                            rep.prime10_matched_1e4,
+                            rep.prime10_checked,
+                            rep.pct_1e4,
+                            rep.elapsed_sec
+                        );
+                        for m in rep.mismatches.iter().take(20) {
+                            println!("  MISS [{}] {} :: {} | exp={} | act={} | {}", m.file, m.region_id, m.expr, m.expected, m.actual, m.detail);
+                        }
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => {
+                        eprintln!("bench-ex40 error: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
             "--eval-mcdx" => {
                 let Some(path) = args.get(i + 1) else {

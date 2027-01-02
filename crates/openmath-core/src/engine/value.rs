@@ -211,6 +211,11 @@ pub enum Value {
         data: Vec<Complex64>,
         dim: Dimension,
     },
+    Nested {
+        rows: usize,
+        cols: usize,
+        data: Vec<Value>,
+    },
     Str(String),
     Bool(bool),
     Error(String),
@@ -298,6 +303,7 @@ impl Value {
             Self::Quantity { re, im, .. } => *re != 0.0 || *im != 0.0,
             Self::Str(s) => !s.is_empty(),
             Self::Matrix { data, .. } => !data.is_empty(),
+            Self::Nested { data, .. } => !data.is_empty(),
             Self::Error(_) => false,
         }
     }
@@ -329,6 +335,17 @@ impl Value {
                         } else {
                             row.push(json!({ "real": adj_re, "imag": adj_im }));
                         }
+                    }
+                    out_rows.push(JsonValue::Array(row));
+                }
+                JsonValue::Array(out_rows)
+            }
+            Self::Nested { rows, cols, data } => {
+                let mut out_rows = Vec::with_capacity(*rows);
+                for r in 0..*rows {
+                    let mut row = Vec::with_capacity(*cols);
+                    for c in 0..*cols {
+                        row.push(data[r * (*cols) + c].to_json_with_scale(1.0, 0.0));
                     }
                     out_rows.push(JsonValue::Array(row));
                 }
@@ -368,6 +385,17 @@ impl Value {
                         } else {
                             cells.push(format_complex(adj_re, adj_im, p));
                         }
+                    }
+                    r_strs.push(format!("[{}]", cells.join(", ")));
+                }
+                format!("[{}]", r_strs.join(", "))
+            }
+            Self::Nested { rows, cols, data } => {
+                let mut r_strs = Vec::with_capacity(*rows);
+                for r in 0..*rows {
+                    let mut cells = Vec::with_capacity(*cols);
+                    for c in 0..*cols {
+                        cells.push(data[r * (*cols) + c].format_display(1.0, 0.0, p));
                     }
                     r_strs.push(format!("[{}]", cells.join(", ")));
                 }
