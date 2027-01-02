@@ -18,6 +18,7 @@ web/test-results/
 web/playwright-report/
 desktop/src-tauri/target/
 crates/*/target/
+/target/
 desktop/src-tauri/gen/
 *.tsbuildinfo
 npm-debug.log*

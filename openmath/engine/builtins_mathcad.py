@@ -36,6 +36,7 @@ from openmath.engine.fem_frame_3d import make_fem_frame_3d_builtins
 from openmath.engine.fem_frame_modal import make_fem_frame_modal_builtins
 from openmath.engine.fem_modal_2d import make_fem_modal_2d_builtins
 from openmath.engine.fem_plate_2d import make_fem_plate_2d_builtins
+from openmath.engine.fem_rust import make_fem_rust_builtins
 from openmath.engine.fem_structural import make_fem_builtins
 from openmath.engine.fem_thermal_2d import make_fem_thermal_2d_builtins
 from openmath.engine.fem_truss_3d import make_fem_truss_3d_builtins
@@ -2595,6 +2596,7 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         **make_fem_builtins(origin=origin),
         **make_fem_frame_modal_builtins(origin=origin),
         **make_fem_plate_2d_builtins(origin=origin),
+        **make_fem_rust_builtins(origin=origin),
         **make_fem_thermal_2d_builtins(origin=origin),
         **make_fem_truss_3d_builtins(origin=origin),
         **make_fem_frame_3d_builtins(origin=origin),
