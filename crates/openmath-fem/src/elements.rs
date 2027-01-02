@@ -44,22 +44,67 @@ pub fn constitutive_3d(e_mod: f64, nu: f64) -> [[f64; 6]; 6] {
 
 #[inline]
 pub fn von_mises_2d(sx: f64, sy: f64, txy: f64, nu: f64, mode: PlaneMode) -> f64 {
-    let vm_sq = match mode {
-        PlaneMode::PlaneStress => sx * sx - sx * sy + sy * sy + 3.0 * txy * txy,
-        PlaneMode::PlaneStrain => {
-            let sz = nu * (sx + sy);
-            0.5 * ((sx - sy).powi(2) + (sy - sz).powi(2) + (sz - sx).powi(2) + 6.0 * txy * txy)
+    if !sx.is_finite() || !sy.is_finite() || !txy.is_finite() || !nu.is_finite() {
+        return f64::NAN;
+    }
+    match mode {
+        PlaneMode::PlaneStress => {
+            let scale = sx.abs().max(sy.abs()).max(txy.abs());
+            if scale == 0.0 {
+                return 0.0;
+            }
+            let a = sx / scale;
+            let b = sy / scale;
+            let c = txy / scale;
+            let vm_sq = a * a - a * b + b * b + 3.0 * c * c;
+            scale * vm_sq.max(0.0).sqrt()
         }
-    };
-    vm_sq.max(0.0).sqrt()
+        PlaneMode::PlaneStrain => {
+            let sz = nu * sx + nu * sy;
+            if !sz.is_finite() {
+                return f64::NAN;
+            }
+            let scale = sx.abs().max(sy.abs()).max(sz.abs()).max(txy.abs());
+            if scale == 0.0 {
+                return 0.0;
+            }
+            let a = sx / scale;
+            let b = sy / scale;
+            let c = sz / scale;
+            let t = txy / scale;
+            let vm_sq = 0.5 * ((a - b).powi(2) + (b - c).powi(2) + (c - a).powi(2) + 6.0 * t * t);
+            scale * vm_sq.max(0.0).sqrt()
+        }
+    }
 }
 
 #[inline]
 pub fn von_mises_3d(s: [f64; 6]) -> f64 {
-    let (sxx, syy, szz, txy, tyz, tzx) = (s[0], s[1], s[2], s[3], s[4], s[5]);
+    let mut scale = 0.0_f64;
+    for &v in &s {
+        if !v.is_finite() {
+            return f64::NAN;
+        }
+        let av = v.abs();
+        if av > scale {
+            scale = av;
+        }
+    }
+    if scale == 0.0 {
+        return 0.0;
+    }
+    let inv = 1.0 / scale;
+    let (sxx, syy, szz, txy, tyz, tzx) = (
+        s[0] * inv,
+        s[1] * inv,
+        s[2] * inv,
+        s[3] * inv,
+        s[4] * inv,
+        s[5] * inv,
+    );
     let vm_sq = 0.5 * ((sxx - syy).powi(2) + (syy - szz).powi(2) + (szz - sxx).powi(2))
         + 3.0 * (txy * txy + tyz * tyz + tzx * tzx);
-    vm_sq.max(0.0).sqrt()
+    scale * vm_sq.max(0.0).sqrt()
 }
 
 /// Precomputed geometry and B-matrix for a 2D Constant Strain Triangle (TRI3).

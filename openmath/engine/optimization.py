@@ -454,12 +454,121 @@ def verify_real_root_1d(
     if hp_fn is not None:
         import mpmath
 
-        with mpmath.workdps(max(64, int(hp_dps))):
+        eval_denoms = getattr(hp_fn, "_om_eval_denoms", None)
+        eval_with_scale = getattr(hp_fn, "_om_eval_with_scale", None)
+        base_dps = max(64, int(hp_dps))
+
+        def _domain_ok_mp(x_pt: Any, x_ref_mag: Any, dps_chk: int = base_dps) -> bool:
+            """Reject points where any original (un-cancelled) denominator vanishes or crosses zero."""
+            if not callable(eval_denoms):
+                return True
+            d0 = eval_denoms(x_pt, dps_chk)
+            if d0 is None:
+                return False
+            if not d0:
+                return True
+            h_dom = max(mpmath.mpf("1e-11") * x_ref_mag, mpmath.mpf("1e-18"))
+            dp = eval_denoms(x_pt + h_dom, dps_chk)
+            dm = eval_denoms(x_pt - h_dom, dps_chk)
+            if dp is None or dm is None or len(dp) != len(d0) or len(dm) != len(d0):
+                return False
+            for v0, vp, vm in zip(d0, dp, dm):
+                if v0 == 0:
+                    return False
+                # Detect removable singularity (e.g. `(x - 1/3)^2 / (x - 1/3)` where float64 r_sol is 1 ULP off):
+                # denominator crosses zero inside tiny neighborhood of the candidate root.
+                if vp * vm <= 0:
+                    # Bisect to check if denominator actually hits zero within 1e-9 of x_pt
+                    da, db = x_pt - h_dom, x_pt + h_dom
+                    fa_d, fb_d = vm, vp
+                    if fa_d == 0 or fb_d == 0:
+                        return False
+                    if fa_d * fb_d < 0:
+                        return False
+            return True
+
+        def _confirm_continuous_bracket_mp(xa: Any, fa: Any, xb: Any, fb: Any, x_ref_mag: Any) -> bool:
+            """Confirm a genuine continuous root (rejects poles like 1/(x-0.4), tan(x) and step jumps)."""
+            if xa == xb:
+                return False
+            lo_x, hi_x = (xa, xb) if xa < xb else (xb, xa)
+            f_lo, f_hi = (fa, fb) if xa < xb else (fb, fa)
+            if f_lo == 0:
+                return _domain_ok_mp(lo_x, x_ref_mag)
+            if f_hi == 0:
+                return _domain_ok_mp(hi_x, x_ref_mag)
+            if f_lo * f_hi > 0:
+                return False
+            # Macro reference magnitude away from potential pole/jump
+            macro_ref = mpmath.mpf(0)
+            for m_step in (mpmath.mpf("1e-3"), mpmath.mpf("1e-2")):
+                hm = m_step * x_ref_mag
+                vp = hp_fn(lo_x + hm)
+                vm = hp_fn(lo_x - hm)
+                for vv in (vp, vm):
+                    if vv is not None and mpmath.isfinite(vv):
+                        macro_ref = max(macro_ref, abs(vv))
+
+            init_gap = abs(f_hi - f_lo)
+            init_min = min(abs(f_lo), abs(f_hi))
+            # Reject immediate pole signature: candidate residual >> macro values away from candidate!
+            if macro_ref > 0 and min(abs(f_lo), abs(f_hi)) > mpmath.mpf("100") * macro_ref:
+                return False
+
+            # Bisect 44 times (interval shrinks by ~1.7e13x):
+            # - Continuous root: |f(hi) - f(lo)| and min(|f|) collapse toward 0.
+            # - Pole (1/(x-c), tan(x)): |f(mid)| explodes upward or returns None.
+            # - Step jump (sign, Heaviside): |f(hi) - f(lo)| stays constant > 0!
+            a_c, b_c = lo_x, hi_x
+            fa_c, fb_c = f_lo, f_hi
+            best_min = init_min
+            for _ in range(44):
+                mid = (a_c + b_c) / 2
+                fm = hp_fn(mid)
+                if fm is None or not mpmath.isfinite(fm):
+                    return False
+                if fm == 0:
+                    return _domain_ok_mp(mid, x_ref_mag)
+                # Pole growth check: value at midpoint explodes dramatically beyond endpoints
+                if abs(fm) > mpmath.mpf("100") * max(abs(fa_c), abs(fb_c), macro_ref, mpmath.mpf(1)):
+                    return False
+                if fa_c * fm < 0:
+                    b_c, fb_c = mid, fm
+                else:
+                    a_c, fa_c = mid, fm
+                cur_min = min(abs(fa_c), abs(fb_c))
+                if cur_min < best_min:
+                    best_min = cur_min
+                if cur_min == 0:
+                    return _domain_ok_mp(a_c if abs(fa_c) == 0 else b_c, x_ref_mag)
+
+            fin_gap = abs(fb_c - fa_c)
+            fin_min = min(abs(fa_c), abs(fb_c))
+            x_root_est = (a_c + b_c) / 2
+            # Must contract dramatically relative to both initial bracket jump AND macro scale
+            if init_gap > 0 and fin_gap > mpmath.mpf("1e-4") * init_gap:
+                return False
+            if macro_ref > 0 and fin_min > mpmath.mpf("1e-6") * macro_ref:
+                return False
+            if not _domain_ok_mp(x_root_est, x_ref_mag):
+                return False
+            # Also check returned float64 candidate r_sol itself is genuinely close to root (not a 1e12 pole residual)
+            if macro_ref > 0 and abs(y0_mp) > mpmath.mpf("1e-2") * max(macro_ref, mpmath.mpf(1)):
+                # Allow steep continuous roots only if |y0_mp| matches |f'(x)| * O(eps * x_mag)
+                span_fin = abs(b_c - a_c)
+                slope_est = abs(fb_c - fa_c) / span_fin if span_fin > 0 else mpmath.mpf(0)
+                if abs(y0_mp) > mpmath.mpf("1e-6") * max(slope_est * x_ref_mag, macro_ref, mpmath.mpf(1)):
+                    return False
+            return True
+
+        with mpmath.workdps(base_dps):
             num_r, den_r = float(r_sol).as_integer_ratio()
             x0_mp = mpmath.mpf(num_r) / mpmath.mpf(den_r)
+            x_mag_mp = max(abs(x0_mp), mpmath.mpf(1))
+            if not _domain_ok_mp(x0_mp, x_mag_mp):
+                return False
             y0_mp = hp_fn(x0_mp)
             if y0_mp is not None and mpmath.isfinite(y0_mp):
-                x_mag_mp = max(abs(x0_mp), mpmath.mpf(1))
                 # Case A: exact zero in high-precision mpmath
                 if y0_mp == 0:
                     # Verify non-degenerate root (function takes non-zero values near r_sol, or changes sign)
@@ -472,13 +581,17 @@ def verify_real_root_1d(
                                 return True
                     return False
 
-                # Case B: non-zero y0_mp — verify genuine sign change or true multiple-root zero in mpmath
+                # Case B: non-zero y0_mp — verify genuine CONTINUOUS sign change or true multiple-root zero in mpmath
                 h_d = max(mpmath.mpf("1e-12") * x_mag_mp, mpmath.mpf("1e-20"))
                 fp_m = hp_fn(x0_mp + h_d)
                 fm_m = hp_fn(x0_mp - h_d)
                 if fp_m is not None and fm_m is not None and mpmath.isfinite(fp_m) and mpmath.isfinite(fm_m):
-                    if fp_m * y0_mp <= 0 or fm_m * y0_mp <= 0:
-                        return True
+                    if fp_m * y0_mp <= 0:
+                        if _confirm_continuous_bracket_mp(x0_mp, y0_mp, x0_mp + h_d, fp_m, x_mag_mp):
+                            return True
+                    if fm_m * y0_mp <= 0:
+                        if _confirm_continuous_bracket_mp(x0_mp - h_d, fm_m, x0_mp, y0_mp, x_mag_mp):
+                            return True
                     df_mp = (fp_m - fm_m) / (2 * h_d)
                     if mpmath.isfinite(df_mp) and df_mp != 0:
                         dx_mp = -y0_mp / df_mp
@@ -492,10 +605,11 @@ def verify_real_root_1d(
                                     continue
                                 ft_mp = hp_fn(xt_mp)
                                 if ft_mp is not None and mpmath.isfinite(ft_mp) and ft_mp * y0_mp <= 0:
-                                    return True
+                                    if _confirm_continuous_bracket_mp(x0_mp, y0_mp, xt_mp, ft_mp, x_mag_mp):
+                                        return True
                             # Even-multiplicity root: refine stationary point x_stat via Newton/secant on f'(x) = 0
-                            # inside local neighborhood of x0_mp, then verify a genuine symmetric local minimum of |f(x)|
-                            # that collapses to ~0 in mpmath (rejects steep monotone tails like exp(-x^2) at x=10000!).
+                            # inside local neighborhood of x0_mp, then verify an EXACT zero at the vertex
+                            # (never accept positive shifted vertices like `x^2 + 1e-90` via arbitrary thresholds!).
                             x_cur = x0_mp
                             last_step = x_mag_mp
                             converged_stat = False
@@ -506,8 +620,12 @@ def verify_real_root_1d(
                                 f_m = hp_fn(x_cur - hc)
                                 if f_c is None or f_p is None or f_m is None:
                                     break
-                                if f_c == 0 or f_c * y0_mp <= 0:
-                                    return True
+                                if f_c == 0:
+                                    return _domain_ok_mp(x_cur, x_mag_mp)
+                                if f_c * y0_mp < 0:
+                                    if _confirm_continuous_bracket_mp(x0_mp, y0_mp, x_cur, f_c, x_mag_mp):
+                                        return True
+                                    break
                                 d1 = (f_p - f_m) / (2 * hc)
                                 d2 = (f_p - 2 * f_c + f_m) / (hc * hc)
                                 if d2 == 0 or not mpmath.isfinite(d2):
@@ -526,7 +644,11 @@ def verify_real_root_1d(
                                 if bracket is None or (
                                     a_b - 1e-5 * max(1.0, span_b) <= float(x_cur) <= b_b + 1e-5 * max(1.0, span_b)
                                 ):
-                                    f_stat = hp_fn(x_cur)
+                                    if not _domain_ok_mp(x_cur, x_mag_mp):
+                                        return False
+                                    res_stat = eval_with_scale(x_cur, base_dps) if callable(eval_with_scale) else None
+                                    f_stat = res_stat[0] if res_stat is not None else hp_fn(x_cur)
+                                    stat_term_scale = res_stat[1] if res_stat is not None else abs(f_stat) if f_stat is not None else mpmath.mpf(0)
                                     h_curv = mpmath.mpf("1e-6") * x_mag_mp
                                     f_cp = hp_fn(x_cur + h_curv)
                                     f_cm = hp_fn(x_cur - h_curv)
@@ -538,25 +660,103 @@ def verify_real_root_1d(
                                         and mpmath.isfinite(f_cp)
                                         and mpmath.isfinite(f_cm)
                                     ):
-                                        if f_stat == 0 or f_stat * y0_mp <= 0:
+                                        if f_stat == 0:
                                             return True
+                                        if f_stat * y0_mp < 0:
+                                            return _confirm_continuous_bracket_mp(x0_mp, y0_mp, x_cur, f_stat, x_mag_mp)
                                         dp_c = f_cp - f_stat
                                         dm_c = f_cm - f_stat
-                                        # Must be a true symmetric U-shaped vertex (both sides curve in the SAME direction,
-                                        # and |f| grows strictly on BOTH sides of x_cur; monotone tails fail dp_c * dm_c > 0!)
+                                        # Must be a true symmetric U-shaped vertex AND f_stat must be pure
+                                        # rounding noise (<< term_scale at current dps AND shrinks by >= 10^20x
+                                        # when refined at dps + 60). Rejects `x^2 + 1e-90` and `(x-pi)^2 + 1e-90`!
                                         if (
                                             dp_c * dm_c > 0
                                             and abs(f_stat) < min(abs(f_cp), abs(f_cm))
                                             and min(abs(dp_c), abs(dm_c)) >= mpmath.mpf("0.2") * max(abs(dp_c), abs(dm_c))
                                         ):
-                                            curv_amp = min(abs(dp_c), abs(dm_c))
-                                            thresh = mpmath.mpf(10) ** (-max(24, int(hp_dps) // 2))
-                                            if curv_amp > 0 and abs(f_stat) <= thresh * curv_amp:
-                                                return True
-                # If high-precision evaluator succeeded and found NO sign change and NO zero vertex -> REJECT!
+                                            noise_tol = (mpmath.mpf(10) ** (-(base_dps - 12))) * stat_term_scale
+                                            if stat_term_scale > 0 and abs(f_stat) <= noise_tol and callable(eval_with_scale):
+                                                hi_dps = min(320, base_dps + 64)
+                                                with mpmath.workdps(hi_dps):
+                                                    xh = +x_cur
+                                                    for _ in range(8):
+                                                        hh = max(mpmath.mpf("1e-22") * x_mag_mp, mpmath.mpf("1e-30"))
+                                                        rc = eval_with_scale(xh, hi_dps)
+                                                        rp = eval_with_scale(xh + hh, hi_dps)
+                                                        rm = eval_with_scale(xh - hh, hi_dps)
+                                                        if rc is None or rp is None or rm is None:
+                                                            break
+                                                        if rc[0] == 0:
+                                                            return True
+                                                        d1h = (rp[0] - rm[0]) / (2 * hh)
+                                                        d2h = (rp[0] - 2 * rc[0] + rm[0]) / (hh * hh)
+                                                        if d2h == 0 or not mpmath.isfinite(d2h):
+                                                            break
+                                                        st_h = -d1h / d2h
+                                                        xh = xh + st_h
+                                                        if abs(st_h) <= mpmath.mpf("1e-30") * x_mag_mp:
+                                                            break
+                                                    r_hi = eval_with_scale(xh, hi_dps)
+                                                    if r_hi is not None and (
+                                                        r_hi[0] == 0 or abs(r_hi[0]) <= mpmath.mpf("1e-20") * abs(f_stat)
+                                                    ):
+                                                        return True
+                # If high-precision evaluator succeeded and found NO continuous sign change and NO exact zero vertex -> REJECT!
                 return False
+            # If high-precision evaluator returned None at x0_mp (e.g. pole/NaN/complex/removed point) -> REJECT!
+            return False
 
     # 2. Pure float64 fallback (for user-defined Python callables not convertible to SymPy)
+    def _confirm_continuous_bracket_f64(xa: float, fa: float, xb: float, fb: float, x_ref_mag: float) -> bool:
+        if not (math.isfinite(xa) and math.isfinite(xb) and math.isfinite(fa) and math.isfinite(fb)):
+            return False
+        if fa == 0.0 or fb == 0.0:
+            return True
+        if fa * fb > 0.0:
+            return False
+        lo_x, hi_x = (xa, xb) if xa < xb else (xb, xa)
+        f_lo, f_hi = (fa, fb) if xa < xb else (fb, fa)
+        macro_ref = 0.0
+        for m_step in (1e-3, 1e-2):
+            hm = m_step * x_ref_mag
+            for xp in (lo_x + hm, lo_x - hm):
+                try:
+                    vv = float(f_fn(xp))
+                    if math.isfinite(vv):
+                        macro_ref = max(macro_ref, abs(vv))
+                except Exception:
+                    pass
+        init_gap = abs(f_hi - f_lo)
+        if macro_ref > 0.0 and min(abs(f_lo), abs(f_hi)) > 100.0 * macro_ref:
+            return False
+        a_c, b_c = lo_x, hi_x
+        fa_c, fb_c = f_lo, f_hi
+        for _ in range(42):
+            mid = 0.5 * (a_c + b_c)
+            if mid == a_c or mid == b_c:
+                break
+            try:
+                fm = float(f_fn(mid))
+            except Exception:
+                return False
+            if not math.isfinite(fm):
+                return False
+            if fm == 0.0:
+                return True
+            if abs(fm) > 100.0 * max(abs(fa_c), abs(fb_c), macro_ref, 1.0):
+                return False
+            if fa_c * fm < 0.0:
+                b_c, fb_c = mid, fm
+            else:
+                a_c, fa_c = mid, fm
+        fin_gap = abs(fb_c - fa_c)
+        fin_min = min(abs(fa_c), abs(fb_c))
+        if init_gap > 0.0 and fin_gap > 1e-3 * init_gap and fin_min > 1e-6 * max(macro_ref, 1.0):
+            return False
+        if macro_ref > 0.0 and fin_min > 1e-5 * macro_ref:
+            return False
+        return True
+
     try:
         y0 = float(f_fn(r_sol))
     except Exception:
@@ -588,7 +788,8 @@ def verify_real_root_1d(
             if not (math.isfinite(yp_z) and math.isfinite(ym_z)):
                 continue
             if yp_z * ym_z < 0.0:
-                return True
+                if _confirm_continuous_bracket_f64(xm_z, ym_z, xp_z, yp_z, x_mag):
+                    return True
             if frac in (1e-7, 1e-5) and yp_z == 0.0 and ym_z == 0.0:
                 saw_fine_zero_plateau = True
             if yp_z != 0.0 and ym_z != 0.0 and yp_z * ym_z > 0.0 and not saw_fine_zero_plateau:
@@ -622,7 +823,8 @@ def verify_real_root_1d(
                 try:
                     ft = float(f_fn(xt))
                     if math.isfinite(ft) and ft * y0 < 0.0:
-                        return True
+                        if _confirm_continuous_bracket_f64(r_sol, y0, xt, ft, x_mag):
+                            return True
                 except Exception:
                     continue
             # Quadratic Newton step contraction check (rejects constant-step asymptotes like exp(-k*x))

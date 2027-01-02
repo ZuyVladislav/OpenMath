@@ -445,6 +445,100 @@ fn add_nodal_masses_to_csr(
     Ok(m_ff)
 }
 
+fn ensure_finite_post_2d(post: &elements::Post2D, use_nodal_vm: bool) -> Result<f64, FemError> {
+    let check_arr3 = |arr: &[[f64; 3]], name: &str| -> Result<(), FemError> {
+        for row in arr {
+            if !row.iter().all(|v| v.is_finite()) {
+                return Err(FemError::SolverFailed(format!(
+                    "FEM post-processing produced non-finite value in {name} (numerical overflow)"
+                )));
+            }
+        }
+        Ok(())
+    };
+    let check_vec = |arr: &[f64], name: &str| -> Result<(), FemError> {
+        if !arr.iter().all(|v| v.is_finite()) {
+            return Err(FemError::SolverFailed(format!(
+                "FEM post-processing produced non-finite value in {name} (numerical overflow)"
+            )));
+        }
+        Ok(())
+    };
+    check_arr3(&post.elem_eps, "elem_eps")?;
+    check_arr3(&post.elem_sigma, "elem_sigma")?;
+    check_vec(&post.elem_vm, "elem_vm")?;
+    check_arr3(&post.nodal_eps, "nodal_eps")?;
+    check_arr3(&post.nodal_sigma, "nodal_sigma")?;
+    check_vec(&post.nodal_vm, "nodal_vm")?;
+    let src = if use_nodal_vm { &post.nodal_vm } else { &post.elem_vm };
+    let mut vm_max = 0.0_f64;
+    for &v in src {
+        if v > vm_max {
+            vm_max = v;
+        }
+    }
+    if !vm_max.is_finite() {
+        return Err(FemError::SolverFailed(
+            "FEM post-processing produced non-finite vm_max".to_owned(),
+        ));
+    }
+    Ok(vm_max)
+}
+
+fn ensure_finite_post_3d(post: &elements::Post3D) -> Result<f64, FemError> {
+    let check_arr6 = |arr: &[[f64; 6]], name: &str| -> Result<(), FemError> {
+        for row in arr {
+            if !row.iter().all(|v| v.is_finite()) {
+                return Err(FemError::SolverFailed(format!(
+                    "FEM post-processing produced non-finite value in {name} (numerical overflow)"
+                )));
+            }
+        }
+        Ok(())
+    };
+    let check_vec = |arr: &[f64], name: &str| -> Result<(), FemError> {
+        if !arr.iter().all(|v| v.is_finite()) {
+            return Err(FemError::SolverFailed(format!(
+                "FEM post-processing produced non-finite value in {name} (numerical overflow)"
+            )));
+        }
+        Ok(())
+    };
+    check_arr6(&post.elem_eps, "elem_eps")?;
+    check_arr6(&post.elem_sigma, "elem_sigma")?;
+    check_vec(&post.elem_vm, "elem_vm")?;
+    check_arr6(&post.nodal_eps, "nodal_eps")?;
+    check_arr6(&post.nodal_sigma, "nodal_sigma")?;
+    check_vec(&post.nodal_vm, "nodal_vm")?;
+    let mut vm_max = 0.0_f64;
+    for &v in &post.elem_vm {
+        if v > vm_max {
+            vm_max = v;
+        }
+    }
+    if !vm_max.is_finite() {
+        return Err(FemError::SolverFailed(
+            "FEM post-processing produced non-finite vm_max".to_owned(),
+        ));
+    }
+    Ok(vm_max)
+}
+
+#[inline]
+fn vec3_norm_safe(vx: f64, vy: f64, vz: f64) -> f64 {
+    if !vx.is_finite() || !vy.is_finite() || !vz.is_finite() {
+        return f64::NAN;
+    }
+    let s = vx.abs().max(vy.abs()).max(vz.abs());
+    if s == 0.0 {
+        return 0.0;
+    }
+    let a = vx / s;
+    let b = vy / s;
+    let c = vz / s;
+    s * (a * a + b * b + c * c).sqrt()
+}
+
 /// Solve 2D plane-stress or plane-strain linear elasticity on `TRI3` (CST) elements.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_static_tri3(
@@ -490,16 +584,26 @@ pub fn solve_static_tri3(
     for i in 0..n_nodes {
         let vx = u[2 * i];
         let vy = u[2 * i + 1];
+        if !vx.is_finite() || !vy.is_finite() {
+            return Err(FemError::SolverFailed(
+                "TRI3 solver produced non-finite nodal displacement".to_owned(),
+            ));
+        }
         ux.push(vx);
         uy.push(vy);
         let mag = vx.hypot(vy);
+        if !mag.is_finite() {
+            return Err(FemError::SolverFailed(
+                "TRI3 nodal displacement magnitude overflowed".to_owned(),
+            ));
+        }
         if mag > u_max {
             u_max = mag;
         }
     }
 
     let post = postprocess_tri3(n_nodes, &geoms, &u, &d_mat, nu, mode);
-    let vm_max = post.elem_vm.iter().copied().fold(0.0_f64, f64::max);
+    let vm_max = ensure_finite_post_2d(&post, false)?;
 
     Ok(StaticSolution2D {
         element_type: "TRI3",
@@ -569,16 +673,26 @@ pub fn solve_static_quad4(
     for i in 0..n_nodes {
         let vx = u[2 * i];
         let vy = u[2 * i + 1];
+        if !vx.is_finite() || !vy.is_finite() {
+            return Err(FemError::SolverFailed(
+                "QUAD4 solver produced non-finite nodal displacement".to_owned(),
+            ));
+        }
         ux.push(vx);
         uy.push(vy);
         let mag = vx.hypot(vy);
+        if !mag.is_finite() {
+            return Err(FemError::SolverFailed(
+                "QUAD4 nodal displacement magnitude overflowed".to_owned(),
+            ));
+        }
         if mag > u_max {
             u_max = mag;
         }
     }
 
     let post = postprocess_quad4(n_nodes, &geoms, &u, &d_mat, nu, mode);
-    let vm_max = post.nodal_vm.iter().copied().fold(0.0_f64, f64::max);
+    let vm_max = ensure_finite_post_2d(&post, true)?;
 
     Ok(StaticSolution2D {
         element_type: "QUAD4",
@@ -648,17 +762,27 @@ pub fn solve_static_tet4(
         let vx = u[3 * i];
         let vy = u[3 * i + 1];
         let vz = u[3 * i + 2];
+        if !vx.is_finite() || !vy.is_finite() || !vz.is_finite() {
+            return Err(FemError::SolverFailed(
+                "TET4 solver produced non-finite nodal displacement".to_owned(),
+            ));
+        }
         ux.push(vx);
         uy.push(vy);
         uz.push(vz);
-        let mag = (vx * vx + vy * vy + vz * vz).sqrt();
+        let mag = vec3_norm_safe(vx, vy, vz);
+        if !mag.is_finite() {
+            return Err(FemError::SolverFailed(
+                "TET4 nodal displacement magnitude overflowed".to_owned(),
+            ));
+        }
         if mag > u_max {
             u_max = mag;
         }
     }
 
     let post = postprocess_tet4(n_nodes, &geoms, &u, &d_mat);
-    let vm_max = post.elem_vm.iter().copied().fold(0.0_f64, f64::max);
+    let vm_max = ensure_finite_post_3d(&post)?;
 
     Ok(StaticSolution3D {
         element_type: "TET4",

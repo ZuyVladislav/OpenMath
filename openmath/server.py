@@ -34,6 +34,7 @@ from openmath.server_worker import (
     WorkerConfig,
     WorkerCrashError,
     WorkerTimeoutError,
+    request_deadline_context,
 )
 from openmath.sessions import (
     DEFAULT_SESSION_MANAGER,
@@ -547,18 +548,56 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
             rl_remaining = remaining
 
         # 4. Concurrency cap for compute-heavy endpoints + sandbox context + full worker isolation hook
-        # When OPENMATH_PROFILE=server / OPENMATH_ISOLATED_WORKER=1, ALL worksheet evaluations
-        # (REST, Live Sessions, Controls, Exports, and built-in MCP) route through the isolated worker pool.
+        # Single end-to-end wall-clock deadline covers BOTH semaphore wait AND worker execution.
         is_heavy = request.method == "POST" and any(norm_path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
         iso_on = _worker_isolation_enabled()
         eval_hook = _isolated_eval_runner if iso_on else None
         sym_hook = _isolated_symbolic_runner if iso_on else None
+        _pool_obj = worker_pool_holder.get("pool")
+        _pool_cfg = getattr(_pool_obj, "config", None)
+        req_timeout_s = (
+            float(_pool_cfg.timeout_sec)
+            if _pool_cfg is not None
+            else WorkerConfig.from_env().timeout_sec
+        )
+        req_deadline = (time.monotonic() + max(0.05, req_timeout_s)) if iso_on else None
         if is_heavy:
-            async with eval_semaphore:
-                with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook, sym_hook):
+            if req_deadline is not None:
+                rem_sem = req_deadline - time.monotonic()
+                if rem_sem <= 0.0:
+                    return JSONResponse(
+                        status_code=504,
+                        content={"detail": f"Evaluation request timed out after {req_timeout_s:.2f}s."},
+                    )
+                try:
+                    await asyncio.wait_for(eval_semaphore.acquire(), timeout=rem_sem)
+                except asyncio.TimeoutError:
+                    return JSONResponse(
+                        status_code=504,
+                        content={
+                            "detail": (
+                                f"Evaluation request timed out after {req_timeout_s:.2f}s "
+                                "waiting for concurrency slot."
+                            )
+                        },
+                    )
+            else:
+                await eval_semaphore.acquire()
+            try:
+                with (
+                    excel_sandbox_context(_effective_sandbox_root()),
+                    isolated_eval_hook_context(eval_hook, sym_hook),
+                    request_deadline_context(req_deadline),
+                ):
                     resp = await call_next(request)
+            finally:
+                eval_semaphore.release()
         else:
-            with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook, sym_hook):
+            with (
+                excel_sandbox_context(_effective_sandbox_root()),
+                isolated_eval_hook_context(eval_hook, sym_hook),
+                request_deadline_context(req_deadline),
+            ):
                 resp = await call_next(request)
 
         # 5. Baseline HTTP security & rate-limit headers

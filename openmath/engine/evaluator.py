@@ -343,6 +343,122 @@ def canonicalize_expression_unicode(expr: str) -> str:
     return s
 
 
+def is_unicode_ident_start(ch: str) -> bool:
+    """True iff `ch` is a valid Python/UAX-31 identifier start character."""
+    return bool(ch) and ch.isidentifier()
+
+
+def is_unicode_ident_continue(ch: str) -> bool:
+    """True iff `ch` is a valid Python/UAX-31 identifier continuation (includes ALL Unicode Mn, Mc, Nd, Pc)."""
+    return bool(ch) and ("a" + ch).isidentifier()
+
+
+_ASCII_IDENT_SCAN_RE = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|([A-Za-z_][A-Za-z0-9_]*)""")
+_ASCII_VAR_DEF_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(.+)$", re.DOTALL)
+_ASCII_FN_DEF_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)\s*:=\s*(.+)$", re.DOTALL)
+_ASCII_IDX_DEF_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\[([^\[\]]*)\]\s*:=\s*(.+)$", re.DOTALL)
+
+
+def extract_canonical_identifiers(expr: str) -> set[str]:
+    """Extract all canonicalized PEP-3131/UAX-31 Unicode identifiers from an expression (outside string literals).
+
+    Shared between evaluator and IncrementalEvaluator so every Unicode Mn/Mc/Pc/combining mark
+    identifier has 100% identical parsing and dependency tracking.
+    """
+    if expr.isascii():
+        return {m.group(1) for m in _ASCII_IDENT_SCAN_RE.finditer(expr) if m.group(1)}
+    canon = canonicalize_expression_unicode(expr)
+    out: set[str] = set()
+    i = 0
+    n = len(canon)
+    while i < n:
+        ch = canon[i]
+        if ch in ('"', "'"):
+            q = ch
+            i += 1
+            while i < n:
+                if canon[i] == "\\":
+                    i += 2
+                    continue
+                if canon[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if is_unicode_ident_start(ch):
+            j = i + 1
+            while j < n and is_unicode_ident_continue(canon[j]):
+                j += 1
+            out.add(canonicalize_identifier(canon[i:j]))
+            i = j
+            continue
+        i += 1
+    return out
+
+
+def split_unicode_definition(canon_raw: str) -> tuple[str, str, str, str] | None:
+    """Parse a top-level Unicode assignment `lhs := rhs`, `fn(params) := rhs`, or `arr[idx] := rhs`.
+
+    Returns `(kind, name, extra, rhs)` where `kind` is `'var'`, `'func'`, or `'index'`,
+    using exact PEP-3131/UAX-31 identifier rules (100% parity across all Unicode Mn/Mc/Pc characters).
+    """
+    s = (canon_raw or "").strip()
+    if not s:
+        return None
+    if s.isascii():
+        m = _ASCII_VAR_DEF_RE.match(s)
+        if m:
+            rhs = m.group(2).strip()
+            return ("var", m.group(1), "", rhs) if rhs else None
+        m = _ASCII_FN_DEF_RE.match(s)
+        if m:
+            rhs = m.group(3).strip()
+            return ("func", m.group(1), m.group(2), rhs) if rhs else None
+        m = _ASCII_IDX_DEF_RE.match(s)
+        if m:
+            rhs = m.group(3).strip()
+            return ("index", m.group(1), m.group(2), rhs) if rhs else None
+        return None
+    if not is_unicode_ident_start(s[0]):
+        return None
+    n = len(s)
+    j = 1
+    while j < n and is_unicode_ident_continue(s[j]):
+        j += 1
+    name = s[:j]
+    k = j
+    while k < n and s[k].isspace():
+        k += 1
+    if k + 1 < n and s[k : k + 2] == ":=":
+        rhs = s[k + 2 :].strip()
+        if rhs:
+            return ("var", name, "", rhs)
+        return None
+    if k < n and s[k] == "(":
+        close = s.find(")", k + 1)
+        if close != -1:
+            m_pos = close + 1
+            while m_pos < n and s[m_pos].isspace():
+                m_pos += 1
+            if m_pos + 1 < n and s[m_pos : m_pos + 2] == ":=":
+                rhs = s[m_pos + 2 :].strip()
+                if rhs:
+                    return ("func", name, s[k + 1 : close], rhs)
+        return None
+    if k < n and s[k] == "[":
+        close = s.find("]", k + 1)
+        if close != -1:
+            m_pos = close + 1
+            while m_pos < n and s[m_pos].isspace():
+                m_pos += 1
+            if m_pos + 1 < n and s[m_pos : m_pos + 2] == ":=":
+                rhs = s[m_pos + 2 :].strip()
+                if rhs:
+                    return ("index", name, s[k + 1 : close], rhs)
+        return None
+    return None
+
+
 def _snap_zero_imag(val: Any) -> Any:
     """Convert complex values back to real float ONLY when the imaginary part is identically 0.0.
 
@@ -1355,13 +1471,16 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
 
     # Insert explicit '*' between numeric literal and unit/variable identifier:
     # e.g. '15 kN' -> '15*kN', '250mm' -> '250*mm', '2.5 MPa' -> '2.5*MPa', '100 мм' -> '100*мм'
-    # Avoid breaking scientific notation like 1.5e-6 or 2E+3
+    # Avoid breaking scientific notation like 1.5e-6, 2E+3, or 1e25 (even if variable `e25` exists).
     def _num_unit_sub(m: re.Match[str]) -> str:
         num = m.group(1)
         space = m.group(2)
         ident = m.group(3)
-        if not space and ident in ("e", "E", "j", "J"):
-            return m.group(0)
+        if not space:
+            if ident in ("j", "J"):
+                return m.group(0)
+            if "e" not in num.lower() and (ident in ("e", "E") or re.fullmatch(r"[eE]\d+", ident)):
+                return m.group(0)
         if ident in ("and", "or", "not", "in", "is", "if", "else", "for"):
             return m.group(0)
         return f"{num}*{ident}"
@@ -1876,6 +1995,17 @@ def _eval_calculus_calls(
                     except Exception:
                         fast_red_4 = None
 
+                def _eval_raw_root4(xv: float) -> Any:
+                    if root_dl is not None and time.monotonic() > root_dl:
+                        raise RuntimeError("root() exceeded worksheet time budget")
+                    le_r[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
+                    yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
+                    if isinstance(yv, pint.Quantity):
+                        yv = yv.magnitude
+                    if isinstance(yv, np.ndarray) and yv.size == 1:
+                        yv = yv.item()
+                    return yv
+
                 def _f_root(xv: float) -> float:
                     if root_dl is not None and time.monotonic() > root_dl:
                         raise RuntimeError("root() exceeded worksheet time budget")
@@ -1886,15 +2016,32 @@ def _eval_calculus_calls(
                                 return vr
                         except Exception:
                             pass
-                    le_r[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
-                    yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
-                    if isinstance(yv, pint.Quantity):
-                        yv = yv.magnitude
-                    if isinstance(yv, complex):
-                        yv = yv.real
+                    yv = _eval_raw_root4(xv)
+                    if isinstance(yv, (complex, np.complexfloating)):
+                        if float(yv.imag) != 0.0:
+                            raise ValueError(f"Complex value ({yv}) encountered in real root()")
+                        yv = float(yv.real)
                     return float(yv)
 
                 def _verify_root_ev(f_cb, r_cand: float, brk: tuple[float, float] | None = None) -> bool:
+                    if not math.isfinite(r_cand):
+                        return False
+                    # ALWAYS verify original UN-CANCELLED expression at candidate root (domain + realness check!)
+                    try:
+                        yv_orig = _eval_raw_root4(r_cand)
+                    except Exception:
+                        return False
+                    if isinstance(yv_orig, (complex, np.complexfloating)):
+                        if float(yv_orig.imag) != 0.0:
+                            return False
+                        yv_f = float(yv_orig.real)
+                    else:
+                        try:
+                            yv_f = float(yv_orig)
+                        except Exception:
+                            return False
+                    if not math.isfinite(yv_f):
+                        return False
                     return verify_real_root_1d(
                         lambda xv: float(f_cb(xv)),
                         r_cand,
@@ -1916,7 +2063,12 @@ def _eval_calculus_calls(
                         res_opt = sp_opt.minimize_scalar(lambda xv: abs(_f_root(xv)), bounds=(min(a_num, b_num), max(a_num, b_num)), method="bounded")
                         r_sol = float(res_opt.x)
                     root_ok = _verify_root_ev(_f_root, r_sol, brk=(a_num, b_num))
-                    f_res = abs(_f_root(r_sol)) if math.isfinite(r_sol) else float("inf")
+                    try:
+                        yv_r4 = _eval_raw_root4(r_sol)
+                        f_res = abs(complex(yv_r4)) if math.isfinite(r_sol) else float("inf")
+                    except Exception:
+                        f_res = float("inf")
+                        root_ok = False
                 finally:
                     _IN_ROOT_OR_LOOP.reset(tok_rl)
                 if not root_ok:
@@ -1952,6 +2104,8 @@ def _eval_calculus_calls(
                 yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
                 if isinstance(yv, pint.Quantity):
                     yv = yv.magnitude
+                if isinstance(yv, np.ndarray) and yv.size == 1:
+                    yv = yv.item()
                 return yv
 
             def _f_root2(xv: Any) -> float:
@@ -1964,8 +2118,10 @@ def _eval_calculus_calls(
                     except Exception:
                         pass
                 yv = _eval_raw_root2(xv_s)
-                if isinstance(yv, complex):
-                    yv = yv.real
+                if isinstance(yv, (complex, np.complexfloating)):
+                    if float(yv.imag) != 0.0:
+                        return float(math.copysign(math.hypot(float(yv.real), float(yv.imag)), float(yv.real) or 1.0))
+                    yv = float(yv.real)
                 return float(yv)
 
             def _verify_root2_ev(r_cand: float) -> bool:
@@ -1975,7 +2131,16 @@ def _eval_calculus_calls(
                     yv_c = _eval_raw_root2(r_cand)
                 except Exception:
                     return False
-                if isinstance(yv_c, complex) and abs(yv_c.imag) > 1e-6 * max(1.0, abs(yv_c.real)):
+                if isinstance(yv_c, (complex, np.complexfloating)):
+                    if float(yv_c.imag) != 0.0:
+                        return False
+                    yv_cf = float(yv_c.real)
+                else:
+                    try:
+                        yv_cf = float(yv_c)
+                    except Exception:
+                        return False
+                if not math.isfinite(yv_cf):
                     return False
                 return verify_real_root_1d(
                     lambda xv: float(_f_root2(xv)),
@@ -1989,9 +2154,9 @@ def _eval_calculus_calls(
                 r_arr = sp_opt.fsolve(_f_root2, x0_num, full_output=False)
                 r_sol = float(np.asarray(r_arr, dtype=float).ravel()[0])
                 yv_fin = _eval_raw_root2(r_sol)
-                if isinstance(yv_fin, complex):
-                    if abs(yv_fin.imag) > 1e-6 * max(1.0, abs(yv_fin.real)):
-                        raise ValueError("Complex value at candidate root in real root()")
+                if isinstance(yv_fin, (complex, np.complexfloating)):
+                    if float(yv_fin.imag) != 0.0:
+                        raise ValueError(f"Complex value ({yv_fin}) at candidate root in real root()")
                     f_res = abs(float(yv_fin.real))
                 else:
                     f_res = abs(float(yv_fin))

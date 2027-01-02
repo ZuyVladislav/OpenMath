@@ -54,7 +54,7 @@ def _as_dimless(val: Any) -> float:
     if isinstance(val, pint.Quantity):
         if val.dimensionless:
             return float(val.to(get_ureg().dimensionless).magnitude)
-        return float(val.magnitude)
+        raise ValueError(f"Expected a dimensionless parameter, got quantity with units '{val.units}'.")
     return float(val)
 
 
@@ -66,10 +66,12 @@ def fem_rect_mesh(L: Any, H: Any, nx: Any, ny: Any) -> dict[str, Any]:
     """
     L_m = _as_si(L, "m")
     H_m = _as_si(H, "m")
-    nx_i = max(1, _as_int(nx))
-    ny_i = max(1, _as_int(ny))
-    if L_m <= 0.0 or H_m <= 0.0:
-        raise ValueError("fem_rect_mesh requires positive L and H.")
+    nx_i = _as_int(nx)
+    ny_i = _as_int(ny)
+    if not math.isfinite(L_m) or not math.isfinite(H_m) or L_m <= 0.0 or H_m <= 0.0:
+        raise ValueError("fem_rect_mesh requires finite positive L and H.")
+    if nx_i < 1 or ny_i < 1:
+        raise ValueError("fem_rect_mesh requires positive integer subdivisions nx, ny >= 1.")
     if nx_i * ny_i > 10_000:
         raise ValueError("fem_rect_mesh grid too fine (nx * ny must be <= 10000).")
 

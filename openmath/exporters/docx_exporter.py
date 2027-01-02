@@ -1489,7 +1489,7 @@ def _build_gost_header_xml(worksheet: Worksheet, *, is_first: bool = False) -> b
 
 
 def _build_gost_footer_xml(worksheet: Worksheet, *, stamp_form: str = "form2a") -> bytes:
-    """Build repeatable GOST 2.104-2006 Form 2 (page 1) or Form 2a (pages 2+) native footer (0 shading)."""
+    """Build exact GOST 2.104-2006 Form 2 (55 mm, 11x5 mm on page 1) or Form 2a (15 mm, 3x5 mm on pages 2+) footer."""
     ftr = etree.Element(f"{_W}ftr", nsmap=DOC_NSMAP)
     ftr.set(f"{{{MC_NS}}}Ignorable", "w14")
     ps = worksheet.page_settings
@@ -1502,10 +1502,19 @@ def _build_gost_footer_xml(worksheet: Worksheet, *, stamp_form: str = "form2a") 
     sheet_no = str(st.sheet_number or 1)
     sheets_total = str(st.sheets_total or 1)
 
-    if ps.orientation == "landscape":
-        col_widths = [1100, 1450, 1250, 1000, 900, 6800, 2638]
+    is_landscape = ps.orientation == "landscape"
+    # Frame inner width: A4 portrait 210 - 20 - 5 = 185 mm (10488 dxa); landscape 297 - 20 - 5 = 272 mm (15420 dxa)
+    is_form2a = str(stamp_form).lower() == "form2a"
+    if is_form2a:
+        # GOST 2.104 Form 2a (15 mm = 3 rows x 5 mm): 7 | 10 | 23 | 15 | 10 | 110 (or 197) | 10 mm
+        mid_mm = 197.0 if is_landscape else 110.0
+        col_widths_mm = [7.0, 10.0, 23.0, 15.0, 10.0, mid_mm, 10.0]
     else:
-        col_widths = [950, 1300, 1050, 820, 720, 3460, 1900]
+        # GOST 2.104 Form 2 (55 mm = 11 rows x 5 mm): 7 | 10 | 23 | 15 | 10 | 70 (or 157) | 15 | 15 | 20 mm
+        mid_mm = 157.0 if is_landscape else 70.0
+        col_widths_mm = [7.0, 10.0, 23.0, 15.0, 10.0, mid_mm, 15.0, 15.0, 20.0]
+
+    col_widths = [int(round(w * 56.692913)) for w in col_widths_mm]
     total_w = sum(col_widths)
 
     tbl = etree.SubElement(ftr, f"{_W}tbl")
@@ -1519,52 +1528,145 @@ def _build_gost_footer_xml(worksheet: Worksheet, *, stamp_form: str = "form2a") 
     for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
         b = etree.SubElement(borders, f"{_W}{side}")
         b.set(f"{_W}val", "single")
-        b.set(f"{_W}sz", "8" if side in ("top", "left", "bottom", "right") else "4")
+        # Outer border 0.5-0.7 mm (12-16 eighth-pt), inner grid 0.25-0.35 mm (4-6 eighth-pt)
+        b.set(f"{_W}sz", "12" if side in ("top", "left", "bottom", "right") else "4")
         b.set(f"{_W}space", "0")
         b.set(f"{_W}color", "000000")
     layout = etree.SubElement(tbl_pr, f"{_W}tblLayout")
     layout.set(f"{_W}type", "fixed")
+    # Compact zero cell margins so 5 mm exact row height fits 7-8 pt GOST typography cleanly
+    tbl_cell_mar = etree.SubElement(tbl_pr, f"{_W}tblCellMar")
+    for side_m, val_m in (("top", "0"), ("left", "35"), ("bottom", "0"), ("right", "35")):
+        cm = etree.SubElement(tbl_cell_mar, f"{_W}{side_m}")
+        cm.set(f"{_W}w", val_m)
+        cm.set(f"{_W}type", "dxa")
 
     grid = etree.SubElement(tbl, f"{_W}tblGrid")
     for w_val in col_widths:
         gc = etree.SubElement(grid, f"{_W}gridCol")
         gc.set(f"{_W}w", str(w_val))
 
-    def _emit_footer_row(cells: list[Any], *, is_hdr: bool = False) -> None:
+    def _emit_cell(
+        tr: etree._Element,
+        col_idx: int,
+        text_spec: Any,
+        *,
+        span: int = 1,
+        vmerge: str | None = None,
+        jc: str = "center",
+        size_pt: float = 7.5,
+        bold: bool = False,
+    ) -> None:
+        tc = etree.SubElement(tr, f"{_W}tc")
+        tc_pr = etree.SubElement(tc, f"{_W}tcPr")
+        w_sum = sum(col_widths[col_idx : col_idx + span])
+        tc_w = etree.SubElement(tc_pr, f"{_W}tcW")
+        tc_w.set(f"{_W}w", str(w_sum))
+        tc_w.set(f"{_W}type", "dxa")
+        if span > 1:
+            gs = etree.SubElement(tc_pr, f"{_W}gridSpan")
+            gs.set(f"{_W}val", str(span))
+        if vmerge is not None:
+            vm = etree.SubElement(tc_pr, f"{_W}vMerge")
+            if vmerge == "restart":
+                vm.set(f"{_W}val", "restart")
+        va = etree.SubElement(tc_pr, f"{_W}vAlign")
+        va.set(f"{_W}val", "center")
+        p = _make_p(tc, jc=jc, space_before=0, space_after=0, line=160)
+        if text_spec == "__PAGE__":
+            _add_word_field_runs(p, "PAGE", "2" if is_form2a else sheet_no, size_pt=size_pt)
+        elif text_spec == "__NUMPAGES__":
+            _add_word_field_runs(p, "NUMPAGES", sheets_total, size_pt=size_pt)
+        elif text_spec:
+            _add_run(p, str(text_spec), bold=bold, size_pt=size_pt)
+
+    def _new_exact_row(height_dxa: int) -> etree._Element:
         tr = etree.SubElement(tbl, f"{_W}tr")
         tr_pr = etree.SubElement(tr, f"{_W}trPr")
         etree.SubElement(tr_pr, f"{_W}cantSplit")
-        if is_hdr:
-            etree.SubElement(tr_pr, f"{_W}tblHeader")
-        for idx, spec in enumerate(cells):
-            tc = etree.SubElement(tr, f"{_W}tc")
-            tc_pr = etree.SubElement(tc, f"{_W}tcPr")
-            tc_w = etree.SubElement(tc_pr, f"{_W}tcW")
-            tc_w.set(f"{_W}w", str(col_widths[idx]))
-            tc_w.set(f"{_W}type", "dxa")
-            va = etree.SubElement(tc_pr, f"{_W}vAlign")
-            va.set(f"{_W}val", "center")
-            p = _make_p(tc, jc="center" if (is_hdr or idx in (0, 1, 2, 3, 4, 6)) else "left", space_before=15, space_after=15, line=200)
-            if spec == "__PAGE__":
-                _add_word_field_runs(p, "PAGE", "2", size_pt=8.5)
-            elif spec == "__PAGE_OF_PAGES__":
-                _add_word_field_runs(p, "PAGE", sheet_no, size_pt=8.5)
-                _add_run(p, " / ", size_pt=8.5)
-                _add_word_field_runs(p, "NUMPAGES", sheets_total, size_pt=8.5)
-            else:
-                _add_run(p, str(spec), bold=is_hdr, size_pt=8.5)
+        tr_h = etree.SubElement(tr_pr, f"{_W}trHeight")
+        tr_h.set(f"{_W}val", str(height_dxa))
+        tr_h.set(f"{_W}hRule", "exact")
+        return tr
 
-    if str(stamp_form).lower() == "form2a":
-        _emit_footer_row(["Изм.", "Лист", "№ докум.", "Подп.", "Дата", "Обозначение документа", "Лист"], is_hdr=True)
-        _emit_footer_row(["", "", "", "", "", doc_code, "__PAGE__"], is_hdr=False)
+    if is_form2a:
+        # GOST 2.104-2006 Form 2a: exact 15 mm height (3 rows: 283 + 283 + 284 = 850 dxa = 15.0 mm)
+        row_heights_2a = [283, 283, 284]
+        for r_i, rh in enumerate(row_heights_2a):
+            tr = _new_exact_row(rh)
+            if r_i < 2:
+                for c_i in range(5):
+                    _emit_cell(tr, c_i, "")
+            else:
+                for c_i, lbl in enumerate(("Изм.", "Лист", "№ докум.", "Подп.", "Дата")):
+                    _emit_cell(tr, c_i, lbl, size_pt=7.0)
+            if r_i == 0:
+                _emit_cell(tr, 5, doc_code, vmerge="restart", jc="center", size_pt=10.0, bold=True)
+                _emit_cell(tr, 6, "Лист", size_pt=7.0)
+            elif r_i == 1:
+                _emit_cell(tr, 5, "", vmerge="continue")
+                _emit_cell(tr, 6, "__PAGE__", vmerge="restart", jc="center", size_pt=9.0)
+            else:
+                _emit_cell(tr, 5, "", vmerge="continue")
+                _emit_cell(tr, 6, "", vmerge="continue")
     else:
-        _emit_footer_row(["Изм.", "Лист", "№ докум.", "Подп.", "Дата", "Обозначение", "Лист / Листов"], is_hdr=True)
-        _emit_footer_row(["", "", "", "", "", doc_code, "__PAGE_OF_PAGES__"], is_hdr=False)
-        _emit_footer_row(["Разраб.", author, "", "", "", doc_title, org], is_hdr=False)
-        _emit_footer_row(["Пров.", checker, "", "", "", "ГОСТ 2.104-2006 (Форма 2)", ""], is_hdr=False)
+        # GOST 2.104-2006 Form 2: exact 55 mm height (11 rows: 10*283 + 288 = 3118 dxa = 55.0 mm)
+        row_heights_2 = [283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 288]
+        role_rows = {
+            5: ("Разраб.", author),
+            6: ("Пров.", checker),
+            7: ("Т.контр.", ""),
+            8: ("", ""),
+            9: ("Н.контр.", ""),
+            10: ("Утв.", ""),
+        }
+        for r_i, rh in enumerate(row_heights_2):
+            tr = _new_exact_row(rh)
+            # Left 65 mm block (cols 0..4)
+            if r_i <= 3:
+                for c_i in range(5):
+                    _emit_cell(tr, c_i, "")
+            elif r_i == 4:
+                for c_i, lbl in enumerate(("Изм.", "Лист", "№ докум.", "Подп.", "Дата")):
+                    _emit_cell(tr, c_i, lbl, size_pt=6.8)
+            else:
+                role_lbl, person = role_rows[r_i]
+                _emit_cell(tr, 0, role_lbl, span=2, jc="left", size_pt=7.0)
+                _emit_cell(tr, 2, person, jc="left", size_pt=7.0)
+                _emit_cell(tr, 3, "")
+                _emit_cell(tr, 4, "")
+
+            # Right 120 mm block (cols 5..8):
+            # Rows 0..2 (15 mm): Document code spanning cols 5..8 (120 mm)
+            if r_i == 0:
+                _emit_cell(tr, 5, doc_code, span=4, vmerge="restart", jc="center", size_pt=11.0, bold=True)
+            elif r_i in (1, 2):
+                _emit_cell(tr, 5, "", span=4, vmerge="continue")
+            # Rows 3..10 (40 mm): Col 5 (70 mm) = Document title; Cols 6..8 (50 mm) = Lit/Sheet/Sheets + Org
+            elif r_i == 3:
+                _emit_cell(tr, 5, doc_title, vmerge="restart", jc="center", size_pt=9.5)
+                _emit_cell(tr, 6, "Лит.", size_pt=7.0)
+                _emit_cell(tr, 7, "Лист", size_pt=7.0)
+                _emit_cell(tr, 8, "Листов", size_pt=7.0)
+            elif r_i == 4:
+                _emit_cell(tr, 5, "", vmerge="continue")
+                _emit_cell(tr, 6, "", vmerge="restart")
+                _emit_cell(tr, 7, "__PAGE__", vmerge="restart", jc="center", size_pt=8.5)
+                _emit_cell(tr, 8, "__NUMPAGES__", vmerge="restart", jc="center", size_pt=8.5)
+            elif r_i == 5:
+                _emit_cell(tr, 5, "", vmerge="continue")
+                _emit_cell(tr, 6, "", vmerge="continue")
+                _emit_cell(tr, 7, "", vmerge="continue")
+                _emit_cell(tr, 8, "", vmerge="continue")
+            elif r_i == 6:
+                _emit_cell(tr, 5, "", vmerge="continue")
+                _emit_cell(tr, 6, org, span=3, vmerge="restart", jc="center", size_pt=8.5)
+            else:
+                _emit_cell(tr, 5, "", vmerge="continue")
+                _emit_cell(tr, 6, "", span=3, vmerge="continue")
 
     # Trailing compact paragraph required by OOXML CT_HdrFtr after a table
-    _make_p(ftr, jc="left", space_before=0, space_after=0, line=200)
+    _make_p(ftr, jc="left", space_before=0, space_after=0, line=160)
     return _xml_standalone(ftr)
 
 
@@ -1922,24 +2024,37 @@ def export_docx(
         pgsz.set(f"{_W}w", "11906")
         pgsz.set(f"{_W}h", "16838")
 
+    # GOST 2.104-2006 exact frame geometry matching PDF profile:
+    # Frame border at left=20 mm, right=5 mm, top=5 mm, bottom=5 mm, line width=0.7 mm (sz=16 -> 2.0 pt = 0.706 mm).
+    # Because ECMA-376 caps pgBorders/@space at 31 pt (10.94 mm), we use offsetFrom="text" with 14 pt (4.94 mm)
+    # border-to-text offset and margins (left=25 mm, right=10 mm, top=10 mm, bottom=10 mm) so
+    # pageMargin - borderSpace = exactly 20 mm (left) and 5 mm (top/right/bottom) in Word 365 & LibreOffice!
     pgmar = etree.SubElement(sect, f"{_W}pgMar")
-    pgmar.set(f"{_W}top", str(int(max(ps.margin_top_mm, 15.0 if has_gost_chrome else 0.0) * 56.7)))
-    pgmar.set(f"{_W}right", str(int(max(ps.margin_right_mm, 10.0 if has_gost_chrome else 0.0) * 56.7)))
-    pgmar.set(f"{_W}bottom", str(int(max(ps.margin_bottom_mm, 25.0 if has_gost_chrome else 0.0) * 56.7)))
-    pgmar.set(f"{_W}left", str(int(max(ps.margin_left_mm, 20.0 if has_gost_chrome else 0.0) * 56.7)))
-    pgmar.set(f"{_W}header", "425" if has_gost_chrome else "708")
-    pgmar.set(f"{_W}footer", "340" if has_gost_chrome else "708")
+    if has_gost_chrome:
+        pgmar.set(f"{_W}top", str(int(round(max(ps.margin_top_mm, 10.0) * 56.692913))))
+        pgmar.set(f"{_W}right", str(int(round(max(ps.margin_right_mm, 10.0) * 56.692913))))
+        pgmar.set(f"{_W}bottom", str(int(round(max(ps.margin_bottom_mm, 10.0) * 56.692913))))
+        pgmar.set(f"{_W}left", str(int(round(max(ps.margin_left_mm, 25.0) * 56.692913))))
+        pgmar.set(f"{_W}header", "284")  # 5.0 mm from page top
+        pgmar.set(f"{_W}footer", "284")  # 5.0 mm from page bottom (stamp sits flush on bottom 5 mm frame)
+    else:
+        pgmar.set(f"{_W}top", str(int(ps.margin_top_mm * 56.7)))
+        pgmar.set(f"{_W}right", str(int(ps.margin_right_mm * 56.7)))
+        pgmar.set(f"{_W}bottom", str(int(ps.margin_bottom_mm * 56.7)))
+        pgmar.set(f"{_W}left", str(int(ps.margin_left_mm * 56.7)))
+        pgmar.set(f"{_W}header", "708")
+        pgmar.set(f"{_W}footer", "708")
     pgmar.set(f"{_W}gutter", "0")
 
     if has_gost_chrome:
         pg_borders = etree.SubElement(sect, f"{_W}pgBorders")
-        pg_borders.set(f"{_W}offsetFrom", "page")
+        pg_borders.set(f"{_W}offsetFrom", "text")
         pg_borders.set(f"{_W}zOrder", "front")
-        for side, sp_pt in (("top", "14"), ("left", "31"), ("bottom", "14"), ("right", "14")):
+        for side in ("top", "left", "bottom", "right"):
             b_el = etree.SubElement(pg_borders, f"{_W}{side}")
             b_el.set(f"{_W}val", "single")
-            b_el.set(f"{_W}sz", "12")
-            b_el.set(f"{_W}space", sp_pt)
+            b_el.set(f"{_W}sz", "16")  # 16 eighth-pt = 2.0 pt ≈ 0.706 mm (GOST 2.104 0.7 mm primary line)
+            b_el.set(f"{_W}space", "14")  # 14 pt ≈ 4.94 mm from text -> 25-5=20 mm left, 10-5=5 mm top/right/bottom
             b_el.set(f"{_W}color", "000000")
 
     cols = etree.SubElement(sect, f"{_W}cols")

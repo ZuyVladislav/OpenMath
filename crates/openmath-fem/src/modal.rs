@@ -15,12 +15,15 @@ pub fn jacobi_symmetric_eigen(a_in: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         return (Vec::new(), Vec::new());
     }
     let mut a = a_in.to_vec();
-    // Enforce exact symmetry
+    // Enforce exact symmetry and find scale for overflow/underflow-free Jacobi sweeps.
+    let mut scale = 0.0_f64;
     for i in 0..n {
+        scale = scale.max(a[i * n + i].abs());
         for j in (i + 1)..n {
             let avg = 0.5 * (a[i * n + j] + a[j * n + i]);
             a[i * n + j] = avg;
             a[j * n + i] = avg;
+            scale = scale.max(avg.abs());
         }
     }
 
@@ -29,7 +32,17 @@ pub fn jacobi_symmetric_eigen(a_in: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         v[i * n + i] = 1.0;
     }
 
-    let max_sweeps = 80usize;
+    if scale == 0.0 || !scale.is_finite() {
+        let eigs: Vec<f64> = (0..n).map(|i| a[i * n + i]).collect();
+        return (eigs, v);
+    }
+
+    let inv_scale = 1.0 / scale;
+    for val in &mut a {
+        *val *= inv_scale;
+    }
+
+    let max_sweeps = 100usize;
     for _sweep in 0..max_sweeps {
         let mut max_off = 0.0_f64;
         let mut max_diag = 0.0_f64;
@@ -45,7 +58,7 @@ pub fn jacobi_symmetric_eigen(a_in: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
                 }
             }
         }
-        if max_off <= 1e-14 * max_diag.max(1.0) {
+        if max_off <= 1e-15 * max_diag.max(1e-300) {
             break;
         }
 
@@ -53,7 +66,7 @@ pub fn jacobi_symmetric_eigen(a_in: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         for p in 0..n {
             for q in (p + 1)..n {
                 let apq = a[p * n + q];
-                if apq.abs() <= thresh && apq.abs() <= 1e-15 * max_diag.max(1.0) {
+                if apq.abs() <= thresh && apq.abs() <= 1e-15 * max_diag.max(1e-300) {
                     continue;
                 }
                 if apq == 0.0 {
@@ -99,7 +112,7 @@ pub fn jacobi_symmetric_eigen(a_in: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         }
     }
 
-    let mut pairs: Vec<(f64, usize)> = (0..n).map(|i| (a[i * n + i], i)).collect();
+    let mut pairs: Vec<(f64, usize)> = (0..n).map(|i| (a[i * n + i] * scale, i)).collect();
     pairs.sort_by(|x, y| x.0.total_cmp(&y.0));
 
     let mut eigs = Vec::with_capacity(n);
@@ -113,86 +126,92 @@ pub fn jacobi_symmetric_eigen(a_in: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     (eigs, vecs)
 }
 
-/// Solve small dense symmetric generalized eigenproblem `K_r * Z = lambda * M_r * Z`.
+/// Exact Guyan-Schur dynamic flexibility modal solver for symmetric SPD `K` and PSD `M`.
 ///
-/// Uses spectral whitening of `M_r` (`W = V_m * D_m^{-1/2}`) to tolerate semi-definite
-/// or nearly collinear subspaces cleanly. Returns `(lambdas, Z_cols)` where each element
-/// of `Z_cols` is a vector of length `q` satisfying `Z^T M_r Z = I`.
-fn solve_small_generalized_eigen(
-    k_r: &[f64],
-    m_r: &[f64],
-    q: usize,
+/// Factorizes the active mass subspace `M = S_m S_m^T` (`S_m` is `n x r`, `r = rank(M)`),
+/// computes exact static condensation `X = K^{-1} S_m`, and solves the reduced symmetric
+/// eigenproblem `G u = mu u` where `G = S_m^T K^{-1} S_m` (`mu = 1 / lambda`).
+/// Full mode shapes `phi = X u` automatically recover exact massless slave-DOF displacements.
+fn solve_schur_guyan_from_factors(
+    k_inv: &KInvOp,
+    s_cols: &[Vec<f64>],
+    n_modes_req: usize,
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), FemError> {
-    let (m_eigs, v_m) = jacobi_symmetric_eigen(m_r, q);
-    let max_m = m_eigs.iter().copied().fold(0.0_f64, f64::max);
-    if !max_m.is_finite() || max_m <= 1e-30 {
-        return Err(FemError::InvalidInput(
-            "Projected mass matrix is zero or non-positive (check density rho or added masses)".to_owned(),
-        ));
-    }
-
-    // Keep all positive mass directions
-    let active_cols: Vec<usize> = (0..q)
-        .filter(|&j| m_eigs[j] > 1e-13 * max_m)
-        .collect();
-    let r = active_cols.len();
+    let r = s_cols.len();
     if r == 0 {
         return Err(FemError::InvalidInput(
             "Mass matrix has no positive eigenvalues on free DOFs".to_owned(),
         ));
     }
-
-    // W is q x r: W[i, col] = V_m[i, orig] / sqrt(m_eigs[orig])
-    let mut w = vec![0.0_f64; q * r];
-    for (col_idx, &orig) in active_cols.iter().enumerate() {
-        let inv_sqrt = 1.0 / m_eigs[orig].sqrt();
-        for row in 0..q {
-            w[row * r + col_idx] = v_m[row * q + orig] * inv_sqrt;
-        }
+    if n_modes_req > r {
+        return Err(FemError::InvalidInput(format!(
+            "Mass matrix rank ({r}) is smaller than requested n_modes={n_modes_req} (check rho or added_masses)"
+        )));
     }
+    let n = s_cols[0].len();
 
-    // KW = K_r * W (q x r)
-    let mut kw = vec![0.0_f64; q * r];
-    for i in 0..q {
-        for col in 0..r {
-            let mut sum = 0.0_f64;
-            for j in 0..q {
-                sum += k_r[i * q + j] * w[j * r + col];
-            }
-            kw[i * r + col] = sum;
-        }
-    }
+    // Solve K * X_c = S_c (exact Guyan-Schur condensation of all massless DOFs)
+    let x_cols: Vec<Vec<f64>> = if n >= 400 && r >= 4 {
+        s_cols
+            .par_iter()
+            .map(|sc| k_inv.apply(sc))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        s_cols
+            .iter()
+            .map(|sc| k_inv.apply(sc))
+            .collect::<Result<Vec<_>, _>>()?
+    };
 
-    // C = W^T * KW (r x r, symmetric)
-    let mut c_mat = vec![0.0_f64; r * r];
+    // Assemble symmetric dynamic flexibility matrix G = S_m^T * K^{-1} * S_m (r x r)
+    let mut g_mat = vec![0.0_f64; r * r];
     for a in 0..r {
         for b in a..r {
-            let mut sum = 0.0_f64;
-            for i in 0..q {
-                sum += w[i * r + a] * kw[i * r + b];
+            let gab = 0.5 * (dot_slice(&s_cols[a], &x_cols[b]) + dot_slice(&s_cols[b], &x_cols[a]));
+            if !gab.is_finite() {
+                return Err(FemError::SolverFailed(
+                    "Condensed dynamic flexibility matrix contains non-finite entry".to_owned(),
+                ));
             }
-            c_mat[a * r + b] = sum;
-            c_mat[b * r + a] = sum;
+            g_mat[a * r + b] = gab;
+            g_mat[b * r + a] = gab;
         }
     }
 
-    let (lambdas, u_c) = jacobi_symmetric_eigen(&c_mat, r);
-
-    // Recover Z = W * U_c as `r` column vectors of length `q`
-    let mut z_cols = Vec::with_capacity(r);
-    for mode in 0..r {
-        let mut z = vec![0.0_f64; q];
-        for i in 0..q {
-            let mut sum = 0.0_f64;
-            for col in 0..r {
-                sum += w[i * r + col] * u_c[col * r + mode];
-            }
-            z[i] = sum;
-        }
-        z_cols.push(z);
+    let (mu_asc, u_g) = jacobi_symmetric_eigen(&g_mat, r);
+    let mu_max = mu_asc.last().copied().unwrap_or(0.0);
+    if !mu_max.is_finite() || mu_max <= 0.0 {
+        return Err(FemError::SolverFailed(
+            "Condensed flexibility matrix has no positive eigenvalues".to_owned(),
+        ));
     }
 
-    Ok((lambdas, z_cols))
+    // Largest mu_k correspond to the lowest natural frequencies lambda_k = 1 / mu_k
+    let mut lambdas = Vec::with_capacity(n_modes_req);
+    let mut phis = Vec::with_capacity(n_modes_req);
+    for k in 0..n_modes_req {
+        let col = r - 1 - k;
+        let mu = mu_asc[col];
+        if !mu.is_finite() || mu <= 1e-15 * mu_max {
+            return Err(FemError::SolverFailed(format!(
+                "Condensed flexibility eigenvalue #{k} is degenerate or non-positive ({mu:.3e})"
+            )));
+        }
+        lambdas.push(1.0 / mu);
+        let mut phi = vec![0.0_f64; n];
+        for (c, x_col) in x_cols.iter().enumerate() {
+            let coeff = u_g[c * r + col];
+            if coeff == 0.0 {
+                continue;
+            }
+            for i in 0..n {
+                phi[i] += coeff * x_col[i];
+            }
+        }
+        phis.push(phi);
+    }
+
+    Ok((lambdas, phis))
 }
 
 /// Result of generalized modal eigenproblem `K_ff * phi = omega^2 * M_ff * phi`.
@@ -260,20 +279,45 @@ pub fn solve_generalized_modal(
         ));
     }
 
-    let n_modes = n_modes_req.clamp(1, n);
+    if n_modes_req == 0 {
+        return Err(FemError::InvalidInput(
+            "Requested n_modes must be at least 1".to_owned(),
+        ));
+    }
+    if n_modes_req > n {
+        return Err(FemError::InvalidInput(format!(
+            "Requested n_modes={n_modes_req} exceeds number of free DOFs ({n})"
+        )));
+    }
+    let n_modes = n_modes_req;
 
-    // Small reduced systems: verify SPD stiffness via Cholesky and solve densely via exact Jacobi.
+    // Small systems (n <= 48): exact Guyan-Schur condensation G = S_m^T K^{-1} S_m + Jacobi.
     if n <= 48 {
-        let _ = SkylineCholesky::factorize(k_ff)?;
-        let k_dense = k_ff.to_dense();
+        let chol = SkylineCholesky::factorize(k_ff)?;
         let m_dense = m_ff.to_dense();
-        let (lambdas, z_cols) = solve_small_generalized_eigen(&k_dense, &m_dense, n)?;
-        let count = n_modes.min(lambdas.len());
+        let (m_eigs, v_m) = jacobi_symmetric_eigen(&m_dense, n);
+        let max_m = m_eigs.iter().copied().fold(0.0_f64, f64::max);
+        if !max_m.is_finite() || max_m <= 1e-30 {
+            return Err(FemError::InvalidInput(
+                "Mass matrix on free DOFs is zero or non-positive (check rho or added_masses)".to_owned(),
+            ));
+        }
+        let active_cols: Vec<usize> = (0..n)
+            .filter(|&j| m_eigs[j] > 1e-13 * max_m)
+            .collect();
+        let mut s_cols = Vec::with_capacity(active_cols.len());
+        for &orig in &active_cols {
+            let sqrt_m = m_eigs[orig].sqrt();
+            let col: Vec<f64> = (0..n).map(|row| v_m[row * n + orig] * sqrt_m).collect();
+            s_cols.push(col);
+        }
+        let k_inv = KInvOp::Cholesky(chol);
+        let (lambdas, phis) = solve_schur_guyan_from_factors(&k_inv, &s_cols, n_modes)?;
         return finalize_modal_output(
             k_ff,
             m_ff,
-            &lambdas[..count],
-            &z_cols[..count],
+            &lambdas,
+            &phis,
             1,
             "dense_jacobi",
         );
@@ -295,6 +339,57 @@ pub fn solve_generalized_modal(
             "subspace_ssor_pcg",
         )
     };
+
+    // Semi-definite sparse mass matrix with low active DOF count (e.g. rho == 0 + concentrated masses
+    // on a large mesh): exact Guyan-Schur condensation gives machine-precision frequencies and exact rank check.
+    let nz_mass_dofs: Vec<usize> = (0..n)
+        .filter(|&i| m_ff.diag[i] > 1e-13 * m_max_diag)
+        .collect();
+    if !nz_mass_dofs.is_empty() && nz_mass_dofs.len() <= 48 && nz_mass_dofs.len() < n {
+        let m_dim = nz_mass_dofs.len();
+        let mut dof_to_sub = vec![usize::MAX; n];
+        for (sub_i, &dof) in nz_mass_dofs.iter().enumerate() {
+            dof_to_sub[dof] = sub_i;
+        }
+        let mut m_sub = vec![0.0_f64; m_dim * m_dim];
+        for (sub_r, &r_dof) in nz_mass_dofs.iter().enumerate() {
+            for idx in m_ff.row_ptr[r_dof]..m_ff.row_ptr[r_dof + 1] {
+                let c_dof = m_ff.col_idx[idx];
+                let sub_c = dof_to_sub[c_dof];
+                if sub_c != usize::MAX {
+                    m_sub[sub_r * m_dim + sub_c] = m_ff.values[idx];
+                }
+            }
+        }
+        let (m_eigs, v_m) = jacobi_symmetric_eigen(&m_sub, m_dim);
+        let max_m = m_eigs.iter().copied().fold(0.0_f64, f64::max);
+        if !max_m.is_finite() || max_m <= 1e-30 {
+            return Err(FemError::InvalidInput(
+                "Mass matrix on free DOFs is zero or non-positive (check rho or added_masses)".to_owned(),
+            ));
+        }
+        let active_cols: Vec<usize> = (0..m_dim)
+            .filter(|&j| m_eigs[j] > 1e-13 * max_m)
+            .collect();
+        let mut s_cols = Vec::with_capacity(active_cols.len());
+        for &orig in &active_cols {
+            let sqrt_m = m_eigs[orig].sqrt();
+            let mut full_col = vec![0.0_f64; n];
+            for (sub_r, &dof) in nz_mass_dofs.iter().enumerate() {
+                full_col[dof] = v_m[sub_r * m_dim + orig] * sqrt_m;
+            }
+            s_cols.push(full_col);
+        }
+        let (lambdas, phis) = solve_schur_guyan_from_factors(&k_inv, &s_cols, n_modes)?;
+        return finalize_modal_output(
+            k_ff,
+            m_ff,
+            &lambdas,
+            &phis,
+            1,
+            "sparse_schur_jacobi",
+        );
+    }
 
     // Subspace dimension q: wide enough to resolve clustered/repeated eigenvalues rapidly.
     let q = n.min((2 * n_modes).max(n_modes + 8).min(n_modes + 20));
@@ -494,15 +589,22 @@ fn compute_max_eigen_residual(
 ) -> f64 {
     let mut max_res = 0.0_f64;
     for (lam, phi) in lambdas.iter().zip(modes.iter()) {
+        if !lam.is_finite() {
+            return f64::NAN;
+        }
         let k_phi = k_ff.mul_vec(phi);
         let m_phi = m_ff.mul_vec(phi);
-        let k_norm = norm2(&k_phi).max(1e-30);
-        let mut diff_sq = 0.0_f64;
-        for i in 0..phi.len() {
-            let d = k_phi[i] - (*lam) * m_phi[i];
-            diff_sq += d * d;
+        let k_norm = norm2(&k_phi);
+        if !k_norm.is_finite() {
+            return f64::NAN;
         }
-        let rel = diff_sq.sqrt() / k_norm;
+        let denom = k_norm.max(1e-30);
+        let diff: Vec<f64> = (0..phi.len()).map(|i| k_phi[i] - (*lam) * m_phi[i]).collect();
+        let diff_norm = norm2(&diff);
+        if !diff_norm.is_finite() {
+            return f64::NAN;
+        }
+        let rel = diff_norm / denom;
         if rel > max_res {
             max_res = rel;
         }
@@ -520,6 +622,11 @@ fn finalize_modal_output(
 ) -> Result<ModalCoreOutcome, FemError> {
     let count = lambdas.len();
     let max_eigen_residual = compute_max_eigen_residual(k_ff, m_ff, lambdas, raw_modes);
+    if !max_eigen_residual.is_finite() || max_eigen_residual > 1e-6 {
+        return Err(FemError::SolverFailed(format!(
+            "Modal solver eigenresidual too large or non-finite: max_eigen_residual={max_eigen_residual:.3e} (limit 1e-6)"
+        )));
+    }
 
     let mut eigenvalues = Vec::with_capacity(count);
     let mut omega_rad_s = Vec::with_capacity(count);
@@ -533,9 +640,19 @@ fn finalize_modal_output(
                 "Modal solver produced non-finite eigenvalue".to_owned(),
             ));
         }
+        if !phi.iter().all(|v| v.is_finite()) {
+            return Err(FemError::SolverFailed(
+                "Modal solver produced non-finite eigenvector component".to_owned(),
+            ));
+        }
         let lam = lam_raw.max(0.0);
         let omega = lam.sqrt();
         let freq = omega / TAU;
+        if !omega.is_finite() || !freq.is_finite() {
+            return Err(FemError::SolverFailed(
+                "Modal solver produced non-finite frequency".to_owned(),
+            ));
+        }
         let period = if freq > 1e-12 { 1.0 / freq } else { f64::INFINITY };
 
         // Normalize mode shape to max |amplitude| = 1.0 (consistent with OpenMath conventions)
@@ -545,6 +662,11 @@ fn finalize_modal_output(
         } else {
             phi.clone()
         };
+        if !norm_phi.iter().all(|v| v.is_finite()) {
+            return Err(FemError::SolverFailed(
+                "Modal solver normalized mode shape is non-finite".to_owned(),
+            ));
+        }
 
         eigenvalues.push(lam);
         omega_rad_s.push(omega);

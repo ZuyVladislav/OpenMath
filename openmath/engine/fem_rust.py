@@ -89,8 +89,17 @@ def _as_dimless(val: Any) -> float:
     if isinstance(val, pint.Quantity):
         if val.dimensionless:
             return float(val.to(get_ureg().dimensionless).magnitude)
-        return float(val.magnitude)
+        raise ValueError(f"Expected a dimensionless parameter, got quantity with units '{val.units}'.")
     return float(val)
+
+
+def _parse_plane_mode(mode: Any) -> str:
+    mode_l = str("stress" if mode is None else mode).strip().lower()
+    if mode_l in ("stress", "plane_stress", "plane-stress"):
+        return "stress"
+    if mode_l in ("strain", "plane_strain", "plane-strain"):
+        return "strain"
+    raise ValueError(f"Unknown elasticity mode {mode!r}; expected 'stress' or 'strain'.")
 
 
 def _strict_int(val: Any, label: str = "Index") -> int:
@@ -120,10 +129,9 @@ def _strict_int(val: Any, label: str = "Index") -> int:
         raise ValueError(f"{label} must be finite.")
     if abs(fv) > 1_000_000_000.0:
         raise ValueError(f"{label} {fv:g} exceeds maximum index range.")
-    rv = round(fv)
-    if abs(fv - rv) > 1e-9:
-        raise ValueError(f"{label} must be an exact integer, got fractional value {fv:g}.")
-    return int(rv)
+    if not fv.is_integer():
+        raise ValueError(f"{label} must be an exact integer, got fractional value {fv!r}.")
+    return int(fv)
 
 
 def parse_coords_nd(nodes: Any, dim: int, min_nodes: int) -> np.ndarray:
@@ -164,8 +172,8 @@ def parse_elements_int(elements: Any, n_per_elem: int, n_nodes: int, origin: int
             raise ValueError("Element node indices must be finite.")
         if np.any(raw < -1_000_000_000.0) or np.any(raw > 1_000_000_000.0):
             raise ValueError(f"Element node indices out of range [0, {n_nodes}) (ORIGIN={orig_i}).")
-        rounded = np.rint(raw)
-        if np.any(np.abs(raw - rounded) > 1e-9):
+        rounded = np.trunc(raw)
+        if np.any(raw != rounded):
             raise ValueError("Element node indices must be exact integers (fractional index rejected).")
         conn = rounded.astype(np.int64) - orig_i
     else:
@@ -904,8 +912,12 @@ def solve_modal_core(
     etype = element_type.strip().upper()
     dim = 3 if etype == "TET4" else 2
     _validate_elastic_params(e_si, nu_v, thickness_si if dim == 2 else None)
+    mode_norm = _parse_plane_mode(mode_norm)
     if not math.isfinite(rho_si) or rho_si < 0.0:
         raise ValueError(f"Density rho must be finite and non-negative, got {rho_si}.")
+    n_modes_i = _strict_int(n_modes, "n_modes")
+    if n_modes_i < 1 or n_modes_i > 64:
+        raise ValueError(f"Requested n_modes={n_modes_i} must be in 1..=64.")
     min_fixed = 6 if dim == 3 else 3
     if len(set(fixed_dofs)) < min_fixed:
         raise ValueError(f"Modal model requires at least {min_fixed} constrained DOFs.")
@@ -916,6 +928,15 @@ def solve_modal_core(
     n_nodes = int(coords.shape[0])
     n_elems = int(elems.shape[0])
     n_dof = dim * n_nodes
+
+    for d_idx in fixed_dofs:
+        if d_idx < 0 or d_idx >= n_dof:
+            raise ValueError(f"Fixed DOF {d_idx} out of range [0, {n_dof}).")
+    for ni, mass_kg in am_list:
+        if not (0 <= ni < n_nodes):
+            raise ValueError(f"Added mass node {ni} out of range [0, {n_nodes}).")
+        if not math.isfinite(mass_kg) or mass_kg < 0.0:
+            raise ValueError(f"Added mass must be finite and non-negative, got {mass_kg}.")
 
     if should_use_rust_fem(backend):
         am_nodes_b = np.asarray([n for n, _ in am_list], dtype="<u4").tobytes() if am_list else None
@@ -928,7 +949,7 @@ def solve_modal_core(
             float(nu_v),
             float(rho_si),
             np.asarray(sorted(set(fixed_dofs)), dtype="<u4").tobytes(),
-            int(n_modes),
+            n_modes_i,
             float(thickness_si),
             mode_norm,
             mass_mode,
@@ -1090,7 +1111,11 @@ def solve_modal_core(
     if float(np.max(np.abs(m_ff.diagonal()))) <= 1e-30:
         raise ValueError("Mass matrix on free DOFs is zero.")
 
-    n_req = max(1, min(int(n_modes), n_free))
+    if n_modes_i > n_free:
+        raise ValueError(
+            f"Requested n_modes={n_modes_i} exceeds number of free DOFs ({n_free})."
+        )
+    n_req = n_modes_i
     m_diag = np.asarray(m_ff.diagonal(), dtype=np.float64)
     nz_mass_dofs = np.flatnonzero(m_diag > 1e-13 * max(float(np.max(m_diag)), 1e-30))
     if n_free <= 350 or n_req >= n_free - 1:
@@ -1167,6 +1192,11 @@ def solve_modal_core(
             full /= max_amp
         modes_out[k_i] = full.reshape((n_nodes, dim))
 
+    if not math.isfinite(max_res) or max_res > 1e-6:
+        raise ValueError(
+            f"SciPy modal solver eigenresidual too large or non-finite: max_eigen_residual={max_res:.3e} (limit 1e-6)."
+        )
+
     return {
         "backend": "scipy_python",
         "element_type": etype,
@@ -1186,10 +1216,12 @@ def fem_rect_mesh_quad4(L: Any, H: Any, nx: Any, ny: Any) -> dict[str, Any]:
     """Generate a structured 4-node bilinear quadrilateral (`QUAD4`) mesh on `[0, L] x [0, H]`."""
     l_m = _as_si(L, "m")
     h_m = _as_si(H, "m")
-    nx_i = max(1, _strict_int(nx, "nx"))
-    ny_i = max(1, _strict_int(ny, "ny"))
-    if l_m <= 0.0 or h_m <= 0.0:
-        raise ValueError("fem_rect_mesh_quad4 requires positive L and H.")
+    nx_i = _strict_int(nx, "nx")
+    ny_i = _strict_int(ny, "ny")
+    if not math.isfinite(l_m) or not math.isfinite(h_m) or l_m <= 0.0 or h_m <= 0.0:
+        raise ValueError("fem_rect_mesh_quad4 requires finite positive L and H.")
+    if nx_i < 1 or ny_i < 1:
+        raise ValueError("fem_rect_mesh_quad4 requires positive integer subdivisions nx, ny >= 1.")
     if nx_i * ny_i > 50_000:
         raise ValueError("fem_rect_mesh_quad4 grid too fine (nx * ny must be <= 50000).")
 
@@ -1221,11 +1253,20 @@ def fem_box_mesh_tet4(Lx: Any, Ly: Any, Lz: Any, nx: Any, ny: Any, nz: Any) -> d
     lx_m = _as_si(Lx, "m")
     ly_m = _as_si(Ly, "m")
     lz_m = _as_si(Lz, "m")
-    nx_i = max(1, _strict_int(nx, "nx"))
-    ny_i = max(1, _strict_int(ny, "ny"))
-    nz_i = max(1, _strict_int(nz, "nz"))
-    if lx_m <= 0.0 or ly_m <= 0.0 or lz_m <= 0.0:
-        raise ValueError("fem_box_mesh_tet4 requires positive Lx, Ly, Lz.")
+    nx_i = _strict_int(nx, "nx")
+    ny_i = _strict_int(ny, "ny")
+    nz_i = _strict_int(nz, "nz")
+    if (
+        not math.isfinite(lx_m)
+        or not math.isfinite(ly_m)
+        or not math.isfinite(lz_m)
+        or lx_m <= 0.0
+        or ly_m <= 0.0
+        or lz_m <= 0.0
+    ):
+        raise ValueError("fem_box_mesh_tet4 requires finite positive Lx, Ly, Lz.")
+    if nx_i < 1 or ny_i < 1 or nz_i < 1:
+        raise ValueError("fem_box_mesh_tet4 requires positive integer subdivisions nx, ny, nz >= 1.")
     if nx_i * ny_i * nz_i > 50_000:
         raise ValueError("fem_box_mesh_tet4 grid too fine (nx * ny * nz must be <= 50000).")
 
@@ -1539,13 +1580,7 @@ def _make_fem_rust_builtins(origin: int = 0) -> dict[str, Any]:
         nu_v = _as_dimless(nu)
         t_si = _as_si(thickness, "m")
         tol_f = _as_dimless(tol)
-        mode_l = str(mode or "stress").strip().lower()
-        if mode_l in ("stress", "plane_stress", "plane-stress"):
-            mode_norm = "stress"
-        elif mode_l in ("strain", "plane_strain", "plane-strain"):
-            mode_norm = "strain"
-        else:
-            raise ValueError(f"Unknown elasticity mode {mode!r}; expected 'stress' or 'strain'.")
+        mode_norm = _parse_plane_mode(mode)
 
         fixed_dofs = _parse_supports_2d(coords, supports, origin)
         f_vec = _parse_loads_2d(coords, loads, origin)
@@ -1711,9 +1746,10 @@ def _make_fem_rust_builtins(origin: int = 0) -> dict[str, Any]:
         nu_v = _as_dimless(nu)
         rho_si = _as_si(rho, "kg / m**3")
         t_si = _as_si(thickness, "m") if thickness is not None else 1.0
-        n_modes_i = max(1, _strict_int(n_modes, "n_modes"))
-        mode_l = str(mode or "stress").strip().lower()
-        mode_norm = "strain" if mode_l in ("strain", "plane_strain", "plane-strain") else "stress"
+        n_modes_i = _strict_int(n_modes, "n_modes")
+        if n_modes_i < 1 or n_modes_i > 64:
+            raise ValueError(f"Requested n_modes={n_modes_i} must be in 1..=64.")
+        mode_norm = _parse_plane_mode(mode)
         mass_mode = str(mass_type or "consistent").strip().lower()
 
         fixed_dofs = _parse_supports_3d(coords, supports, origin) if n_cols == 3 else _parse_supports_2d(coords, supports, origin)

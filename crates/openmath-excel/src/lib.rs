@@ -143,38 +143,96 @@ pub(crate) fn validate_formula(formula: &str) -> Result<()> {
 }
 
 pub(crate) fn validate_formula_with_limits(formula: &str, limits: Limits) -> Result<()> {
+    let body = formula.strip_prefix('=').unwrap_or(formula);
     ensure!(
-        formula.len() <= limits.max_formula_len,
-        "formula length limit exceeded"
+        body.len() <= limits.max_formula_len,
+        "formula length limit exceeded ({} > {})",
+        body.len(),
+        limits.max_formula_len
     );
-    let mut quoted = None;
+    let mut quoted: Option<char> = None;
     let mut depth = 0_usize;
     let mut tokens = 0_usize;
-    for character in formula.chars() {
-        if let Some(quote) = quoted {
-            if character == quote {
+    let mut in_atom = false;
+    let chars: Vec<char> = body.chars().collect();
+    let mut i = 0_usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = quoted {
+            if ch == q {
+                if i + 1 < chars.len() && chars[i + 1] == q {
+                    i += 2;
+                    continue;
+                }
                 quoted = None;
+                tokens += 1;
             }
+            i += 1;
             continue;
         }
-        match character {
-            '"' | '\'' => quoted = Some(character),
+        if ch.is_whitespace() {
+            if in_atom {
+                tokens += 1;
+                in_atom = false;
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                if in_atom {
+                    tokens += 1;
+                    in_atom = false;
+                }
+                quoted = Some(ch);
+            }
             '(' | '{' => {
+                if in_atom {
+                    tokens += 1;
+                    in_atom = false;
+                }
                 depth += 1;
                 ensure!(
                     depth <= limits.max_formula_depth,
-                    "formula nesting limit exceeded"
+                    "formula nesting limit exceeded ({depth} > {})",
+                    limits.max_formula_depth
                 );
                 tokens += 1;
             }
-            ')' | '}' => depth = depth.saturating_sub(1),
-            '+' | '-' | '*' | '/' | '^' | ',' | ';' | '&' | '=' | '<' | '>' => tokens += 1,
-            _ => {}
+            ')' | '}' => {
+                if in_atom {
+                    tokens += 1;
+                    in_atom = false;
+                }
+                depth = depth.saturating_sub(1);
+                tokens += 1;
+            }
+            '+' | '-' | '*' | '/' | '^' | ',' | ';' | '&' | '=' | '<' | '>' => {
+                if in_atom {
+                    tokens += 1;
+                    in_atom = false;
+                }
+                // Treat two-character comparison operators (<=, >=, <>) as a single token
+                if (ch == '<' && i + 1 < chars.len() && matches!(chars[i + 1], '=' | '>'))
+                    || (ch == '>' && i + 1 < chars.len() && chars[i + 1] == '=')
+                {
+                    i += 1;
+                }
+                tokens += 1;
+            }
+            _ => {
+                in_atom = true;
+            }
         }
+        i += 1;
+    }
+    if in_atom {
+        tokens += 1;
     }
     ensure!(
         tokens <= limits.max_formula_tokens,
-        "formula complexity limit exceeded"
+        "formula complexity limit exceeded ({tokens} > {})",
+        limits.max_formula_tokens
     );
     Ok(())
 }
@@ -435,12 +493,8 @@ pub fn evaluate_with_limits(
     let mut model = Model::from_workbook(model.workbook, "en").map_err(message)?;
     model.set_max_evaluation_depth(limits.max_eval_depth);
     model.set_max_evaluation_stack(limits.max_eval_stack);
-    let ready = scalar::resolve(sheets, &sources, iteration, limits, &mut result);
+    let ready = scalar::resolve(sheets, &sources, iteration, limits, &mut result)?;
     sources.attach(&ready);
-    result.circular_cells = ready
-        .values()
-        .filter(|v| matches!(v, Value::Error(msg) if msg == "#CIRC!"))
-        .count();
     result.scalar_cells = ready.len();
     let mut evaluated = Vec::new();
     let mut deferred = Vec::new();
@@ -1050,5 +1104,149 @@ mod tests {
             eval.cells[0].get(&"A4".parse().unwrap()),
             Some(&Value::Error("#REF!".into()))
         );
+    }
+
+    #[test]
+    fn circular_cells_counts_only_scc_members_and_limits_enforced() {
+        let blank = Value::Blank;
+        // A1 <-> B1 form a 2-cell cycle; C1 depends on A1 but is outside the SCC cycle.
+        let sheets = [Sheet {
+            name: "Sheet1",
+            cells: vec![
+                Input {
+                    address: "A1".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("B1+1"),
+                    array: None,
+                },
+                Input {
+                    address: "B1".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("A1+1"),
+                    array: None,
+                },
+                Input {
+                    address: "C1".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("A1+1"),
+                    array: None,
+                },
+            ],
+            tables: &[],
+        }];
+        let eval = evaluate(&sheets, &[]).unwrap();
+        assert_eq!(eval.circular_cells, 2);
+        assert_eq!(
+            eval.cells[0].get(&"A1".parse().unwrap()),
+            Some(&Value::Error("#CIRC!".into()))
+        );
+        assert_eq!(
+            eval.cells[0].get(&"B1".parse().unwrap()),
+            Some(&Value::Error("#CIRC!".into()))
+        );
+        assert_eq!(
+            eval.cells[0].get(&"C1".parse().unwrap()),
+            Some(&Value::Error("#CIRC!".into()))
+        );
+
+        // Token count limit enforcement
+        let eval_tok = evaluate_with_limits(
+            &[Sheet {
+                name: "S1",
+                cells: vec![Input {
+                    address: "A1".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("1+2+3+4+5"),
+                    array: None,
+                }],
+                tables: &[],
+            }],
+            &[],
+            Settings::default(),
+            &[],
+            None,
+            &[],
+            Limits {
+                max_formula_tokens: 4,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(eval_tok.skipped.len(), 1);
+        assert!(eval_tok.skipped[0].2.contains("complexity limit"));
+
+        // Formula nesting depth limit enforcement
+        let eval_fdepth = evaluate_with_limits(
+            &[Sheet {
+                name: "S1",
+                cells: vec![Input {
+                    address: "A1".parse().unwrap(),
+                    value: &blank,
+                    formula: Some("((((1+2))))"),
+                    array: None,
+                }],
+                tables: &[],
+            }],
+            &[],
+            Settings::default(),
+            &[],
+            None,
+            &[],
+            Limits {
+                max_formula_depth: 2,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(eval_fdepth.skipped.len(), 1);
+        assert!(eval_fdepth.skipped[0].2.contains("nesting limit"));
+
+        // Evaluation dependency chain depth limit enforcement
+        let v1 = Value::Number(1.0);
+        let eval_depth = evaluate_with_limits(
+            &[Sheet {
+                name: "S1",
+                cells: vec![
+                    Input {
+                        address: "A1".parse().unwrap(),
+                        value: &v1,
+                        formula: None,
+                        array: None,
+                    },
+                    Input {
+                        address: "A2".parse().unwrap(),
+                        value: &blank,
+                        formula: Some("A1+1"),
+                        array: None,
+                    },
+                    Input {
+                        address: "A3".parse().unwrap(),
+                        value: &blank,
+                        formula: Some("A2+1"),
+                        array: None,
+                    },
+                    Input {
+                        address: "A4".parse().unwrap(),
+                        value: &blank,
+                        formula: Some("A3+1"),
+                        array: None,
+                    },
+                ],
+                tables: &[],
+            }],
+            &[],
+            Settings::default(),
+            &[],
+            None,
+            &[],
+            Limits {
+                max_eval_depth: 2,
+                ..Limits::default()
+            },
+        );
+        let err_depth = eval_depth
+            .err()
+            .expect("chain A4->A3->A2->A1 must hit max_eval_depth=2");
+        assert!(err_depth.to_string().contains("evaluation depth limit exceeded"));
     }
 }

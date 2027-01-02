@@ -337,9 +337,13 @@ mod openmath_fem {
         added_mass_vals_f64_le: Option<&[u8]>,
     ) -> PyResult<Py<PyDict>> {
         let lim_pre = FemLimits::default();
+        let am_nodes_len = added_mass_nodes_u32_le.map_or(0, |b| b.len());
+        let am_vals_len = added_mass_vals_f64_le.map_or(0, |b| b.len());
         if nodes_f64_le.len() > lim_pre.max_nodes * 3 * 8
             || elems_u32_le.len() > lim_pre.max_elements * 4 * 4
             || fixed_dofs_u32_le.len() > lim_pre.max_dofs * 4
+            || am_nodes_len > lim_pre.max_nodes * 4
+            || am_vals_len > lim_pre.max_nodes * 8
         {
             return Err(PyValueError::new_err(
                 FemError::LimitExceeded("Modal FEM binary buffer exceeds FemLimits".to_owned()).to_string(),

@@ -29,7 +29,26 @@ pub fn dot_slice(a: &[f64], b: &[f64]) -> f64 {
 
 #[inline]
 pub fn norm2(v: &[f64]) -> f64 {
-    dot_slice(v, v).sqrt()
+    let mut scale = 0.0_f64;
+    for &x in v {
+        let ax = x.abs();
+        if !ax.is_finite() {
+            return ax;
+        }
+        if ax > scale {
+            scale = ax;
+        }
+    }
+    if scale == 0.0 {
+        return 0.0;
+    }
+    let inv = 1.0 / scale;
+    let mut sum_sq = 0.0_f64;
+    for &x in v {
+        let t = x * inv;
+        sum_sq += t * t;
+    }
+    scale * sum_sq.sqrt()
 }
 
 /// Compute Reverse Cuthill-McKee (RCM) bandwidth-reducing permutation `(perm, inv_perm)`.
@@ -401,6 +420,11 @@ pub fn solve_pcg(
     }
 
     let b_norm = norm2(b);
+    if !b_norm.is_finite() {
+        return Err(FemError::InvalidInput(
+            "Load vector norm is not finite".to_owned(),
+        ));
+    }
     if b_norm == 0.0 {
         return Ok((vec![0.0_f64; n], 0, 0.0));
     }
@@ -424,8 +448,17 @@ pub fn solve_pcg(
         diag: vec![1.0_f64; n],
     };
 
-    let bs: Vec<f64> = (0..n).map(|i| b[i] * inv_sqrt_d[i]).collect();
-    let bs_norm = norm2(&bs).max(1e-30);
+    // Scale RHS to unit norm so inner dot products never overflow/underflow on extreme loads.
+    let inv_b_norm = 1.0 / b_norm;
+    let bs_raw: Vec<f64> = (0..n).map(|i| (b[i] * inv_b_norm) * inv_sqrt_d[i]).collect();
+    let bs_scale = norm2(&bs_raw);
+    if !bs_scale.is_finite() || bs_scale == 0.0 {
+        return Err(FemError::SolverFailed(
+            "Scaled load vector norm is degenerate or non-finite".to_owned(),
+        ));
+    }
+    let bs: Vec<f64> = bs_raw.iter().map(|&v| v / bs_scale).collect();
+    let bs_norm = 1.0_f64;
     let inner_tol = (tol * 0.25).clamp(1e-13, 1e-4);
 
     let mut x = vec![0.0_f64; n];
@@ -483,18 +516,23 @@ pub fn solve_pcg(
         rz = rz_new;
     }
 
-    // Unscale x_orig = D^{-1/2} * x
-    let u: Vec<f64> = (0..n).map(|i| x[i] * inv_sqrt_d[i]).collect();
+    // Unscale x_orig = b_norm * bs_scale * D^{-1/2} * x
+    let mut u = Vec::with_capacity(n);
+    for i in 0..n {
+        let val = (x[i] * bs_scale) * inv_sqrt_d[i] * b_norm;
+        if !val.is_finite() {
+            return Err(FemError::SolverFailed(
+                "PCG produced non-finite displacement (overflow)".to_owned(),
+            ));
+        }
+        u.push(val);
+    }
 
-    // True unscaled residual verification ||K u - f||_2 / ||f||_2
+    // True unscaled residual verification ||K u - f||_2 / ||f||_2 (overflow-safe)
     let mut ku = vec![0.0_f64; n];
     a.spmv(&u, &mut ku);
-    let mut res_sq = 0.0_f64;
-    for i in 0..n {
-        let diff = ku[i] - b[i];
-        res_sq += diff * diff;
-    }
-    let rel_res = res_sq.sqrt() / b_norm;
+    let diff: Vec<f64> = (0..n).map(|i| ku[i] - b[i]).collect();
+    let rel_res = norm2(&diff) / b_norm;
     if !rel_res.is_finite() {
         return Err(FemError::SolverFailed(
             "PCG produced non-finite solution".to_owned(),
@@ -550,6 +588,11 @@ pub fn solve_spd(
                       total_nnz: usize|
      -> Result<LinearSolveOutcome, FemError> {
         let chol = SkylineCholesky::factorize_with_profile(k, perm, inv_perm, col_start, total_nnz)?;
+        if !f_norm.is_finite() {
+            return Err(FemError::InvalidInput(
+                "Load vector norm is not finite".to_owned(),
+            ));
+        }
         if f_norm == 0.0 {
             return Ok(LinearSolveOutcome {
                 u: vec![0.0_f64; n],
@@ -558,23 +601,37 @@ pub fn solve_spd(
                 rel_residual: 0.0,
             });
         }
-        let mut u = chol.solve(f);
+        // Solve on unit-scaled RHS to prevent intermediate overflow/underflow on extreme loads.
+        let inv_f_norm = 1.0 / f_norm;
+        let f_unit: Vec<f64> = f.iter().map(|&v| v * inv_f_norm).collect();
+        let mut u_unit = chol.solve(&f_unit);
         let mut ku = vec![0.0_f64; n];
-        k.spmv(&u, &mut ku);
-        let mut r: Vec<f64> = (0..n).map(|i| f[i] - ku[i]).collect();
-        let mut rel_res = norm2(&r) / f_norm;
+        k.spmv(&u_unit, &mut ku);
+        let mut r: Vec<f64> = (0..n).map(|i| f_unit[i] - ku[i]).collect();
+        let mut rel_res = norm2(&r);
 
         // One step of iterative refinement when condition number is elevated
         if rel_res > 1e-12 && rel_res.is_finite() {
             let du = chol.solve(&r);
             for i in 0..n {
-                u[i] += du[i];
+                u_unit[i] += du[i];
             }
-            k.spmv(&u, &mut ku);
+            k.spmv(&u_unit, &mut ku);
             for i in 0..n {
-                r[i] = f[i] - ku[i];
+                r[i] = f_unit[i] - ku[i];
             }
-            rel_res = norm2(&r) / f_norm;
+            rel_res = norm2(&r);
+        }
+
+        let mut u = Vec::with_capacity(n);
+        for &val in &u_unit {
+            let scaled = val * f_norm;
+            if !scaled.is_finite() {
+                return Err(FemError::SolverFailed(
+                    "Skyline Cholesky displacement overflowed to non-finite value".to_owned(),
+                ));
+            }
+            u.push(scaled);
         }
 
         if !rel_res.is_finite() || rel_res > tol.max(1e-6) {

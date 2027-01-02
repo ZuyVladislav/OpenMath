@@ -260,7 +260,7 @@ pub(crate) fn resolve(
     iteration: Option<crate::Iteration>,
     limits: Limits,
     result: &mut crate::Evaluation,
-) -> HashMap<Location, Value> {
+) -> anyhow::Result<HashMap<Location, Value>> {
     let mut graph = DiGraph::<(Location, Vec<Op>), ()>::new();
     let mut ids = HashMap::new();
     let mut saved = HashMap::new();
@@ -279,7 +279,7 @@ pub(crate) fn resolve(
             if let Some(code) = compile(expr, index, sources, limits) {
                 size += code.len();
                 if size > 4_000_000 {
-                    return HashMap::new();
+                    return Ok(HashMap::new());
                 }
                 let key = (index, cell.address);
                 if iteration.is_some()
@@ -302,6 +302,7 @@ pub(crate) fn resolve(
         }
     }
     let mut done = HashMap::new();
+    let mut depths: HashMap<petgraph::graph::NodeIndex, usize> = HashMap::new();
     let mut budget = 8_000_000_usize;
     for mut component in kosaraju_scc(&graph) {
         let first = component[0];
@@ -328,12 +329,29 @@ pub(crate) fn resolve(
                 }
                 continue;
             }
+            // Count ONLY cells genuinely participating in an SCC cycle (never external dependent cells).
+            result.circular_cells += component.len();
             for id in component {
                 done.insert(graph[id].0, Value::Error("#CIRC!".into()));
             }
-        } else if !keep_formulas && let Some(v) = run(&graph[first].1, sources, &done) {
-            done.insert(graph[first].0, v);
+        } else {
+            let max_dep_depth = graph
+                .neighbors(first)
+                .map(|nb| depths.get(&nb).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0);
+            let node_depth = max_dep_depth + 1;
+            if node_depth > limits.max_eval_depth {
+                anyhow::bail!(
+                    "evaluation depth limit exceeded ({node_depth} > {})",
+                    limits.max_eval_depth
+                );
+            }
+            depths.insert(first, node_depth);
+            if !keep_formulas && let Some(v) = run(&graph[first].1, sources, &done) {
+                done.insert(graph[first].0, v);
+            }
         }
     }
-    done
+    Ok(done)
 }
