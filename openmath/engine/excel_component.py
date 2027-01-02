@@ -95,16 +95,31 @@ def get_excel_backend_info() -> dict[str, Any]:
 
 def _should_use_rust_backend(backend: str = "auto") -> bool:
     req = (backend or "auto").strip().lower()
-    if req == "python":
+    if req in ("python", "python_fallback", "fallback"):
         return False
     if req in ("rust", "rust_ironcalc", "ironcalc"):
         if _rust_excel is None:
             raise RuntimeError("Native Rust openmath_excel backend requested but not installed")
         return True
+    if req != "auto":
+        raise ValueError(f"Unknown Excel backend {backend!r} (expected 'auto', 'rust_ironcalc', or 'python').")
     env_override = os.environ.get("OPENMATH_EXCEL_BACKEND", "auto").strip().lower()
-    if env_override == "python":
+    if env_override in ("python", "python_fallback", "fallback"):
         return False
     return _rust_excel is not None
+
+
+def _extract_excel_error_code(exc: BaseException) -> str:
+    """Map a Python fallback formula exception to its canonical Excel `#ERR!` token."""
+    msg = str(exc).upper()
+    for code in ("#DIV/0!", "#N/A", "#REF!", "#NAME?", "#VALUE!", "#NUM!", "#NULL!", "#SPILL!", "#CIRC!", "#CALC!"):
+        if code in msg:
+            return code
+    if "CIRCULAR" in msg:
+        return "#CIRC!"
+    if "DIVISION BY ZERO" in msg:
+        return "#DIV/0!"
+    return "#VALUE!"
 
 
 def _to_tagged_value(val: Any) -> dict[str, Any]:
@@ -1033,6 +1048,25 @@ class _ExcelFormulaEvaluator:
                 break
             self._eat()
 
+    def _consume_remaining_call_tokens(self) -> None:
+        """Advance past any remaining arguments of the current `FUNC(...)` call and eat its closing `)`.
+
+        Ensures token stream stays balanced when an exception escapes out of a nested call
+        (e.g. `=IFNA(IFERROR(1/0, #N/A), 7)` or `=IFERROR(IF(TRUE, 1/0, 2), 9)`).
+        """
+        depth = 0
+        while (t_sk := self._peek()) is not None:
+            if t_sk[0] == "OP" and t_sk[1] == "(":
+                depth += 1
+                self._eat()
+            elif t_sk[0] == "OP" and t_sk[1] == ")":
+                self._eat()
+                if depth == 0:
+                    return
+                depth -= 1
+            else:
+                self._eat()
+
     def _parse_primary(self) -> Any:
         tok = self._peek()
         if tok is None:
@@ -1087,29 +1121,33 @@ class _ExcelFormulaEvaluator:
                     raise _FormulaError("#N/A")
                 if name in ("IF", "ЕСЛИ"):
                     # Lazy (short-circuit) Excel IF: only evaluate the selected branch!
-                    cond_val = bool(self._parse_comparison())
-                    sep1 = self._peek()
-                    if sep1 is not None and sep1[0] == "OP" and sep1[1] in (",", ";"):
-                        self._eat()
-                        if cond_val:
-                            res_if = self._parse_comparison()
+                    try:
+                        cond_val = bool(self._parse_comparison())
+                        sep1 = self._peek()
+                        if sep1 is not None and sep1[0] == "OP" and sep1[1] in (",", ";"):
+                            self._eat()
+                            if cond_val:
+                                res_if = self._parse_comparison()
+                                sep2 = self._peek()
+                                if sep2 is not None and sep2[0] == "OP" and sep2[1] in (",", ";"):
+                                    self._eat()
+                                    self._skip_arg_tokens()
+                                self._eat("OP", ")")
+                                return res_if
+                            self._skip_arg_tokens()
                             sep2 = self._peek()
                             if sep2 is not None and sep2[0] == "OP" and sep2[1] in (",", ";"):
                                 self._eat()
-                                self._skip_arg_tokens()
+                                res_else = self._parse_comparison()
+                                self._eat("OP", ")")
+                                return res_else
                             self._eat("OP", ")")
-                            return res_if
-                        self._skip_arg_tokens()
-                        sep2 = self._peek()
-                        if sep2 is not None and sep2[0] == "OP" and sep2[1] in (",", ";"):
-                            self._eat()
-                            res_else = self._parse_comparison()
-                            self._eat("OP", ")")
-                            return res_else
+                            return False
                         self._eat("OP", ")")
-                        return False
-                    self._eat("OP", ")")
-                    return cond_val
+                        return cond_val
+                    except Exception:
+                        self._consume_remaining_call_tokens()
+                        raise
                 if name in ("IFERROR", "ЕСЛИОШИБКА"):
                     # Lazy Excel IFERROR: catches ANY formula error, skips fallback when 1st arg succeeds!
                     first_val: Any = None
@@ -1121,18 +1159,22 @@ class _ExcelFormulaEvaluator:
                     except Exception:
                         first_err = True
                         self._skip_arg_tokens()
-                    sep = self._peek()
-                    if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
-                        self._eat()
-                        if first_err:
-                            fallback_val = self._parse_comparison()
+                    try:
+                        sep = self._peek()
+                        if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
+                            self._eat()
+                            if first_err:
+                                fallback_val = self._parse_comparison()
+                                self._eat("OP", ")")
+                                return fallback_val
+                            self._skip_arg_tokens()
                             self._eat("OP", ")")
-                            return fallback_val
-                        self._skip_arg_tokens()
+                            return first_val
                         self._eat("OP", ")")
-                        return first_val
-                    self._eat("OP", ")")
-                    return "" if first_err else first_val
+                        return "" if first_err else first_val
+                    except Exception:
+                        self._consume_remaining_call_tokens()
+                        raise
                 if name in ("IFNA", "ЕСЛИНД"):
                     # Strict lazy Excel IFNA: catches ONLY #N/A, propagates #DIV/0!, #REF!, #VALUE!, #NAME?, etc.!
                     first_val = None
@@ -1146,29 +1188,41 @@ class _ExcelFormulaEvaluator:
                             is_na_err = True
                             self._skip_arg_tokens()
                         else:
+                            self._consume_remaining_call_tokens()
                             raise
-                    sep = self._peek()
-                    if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
-                        self._eat()
-                        if is_na_err:
-                            fallback_val = self._parse_comparison()
-                            self._eat("OP", ")")
-                            return fallback_val
-                        self._skip_arg_tokens()
-                        self._eat("OP", ")")
-                        return first_val
-                    self._eat("OP", ")")
-                    return "" if is_na_err else first_val
-                args: list[Any] = []
-                if not ((cur := self._peek()) is not None and cur[0] == "OP" and cur[1] == ")"):
-                    while True:
-                        args.append(self._parse_comparison())
+                    except Exception:
+                        self._consume_remaining_call_tokens()
+                        raise
+                    try:
                         sep = self._peek()
                         if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
                             self._eat()
-                            continue
-                        break
-                self._eat("OP", ")")
+                            if is_na_err:
+                                fallback_val = self._parse_comparison()
+                                self._eat("OP", ")")
+                                return fallback_val
+                            self._skip_arg_tokens()
+                            self._eat("OP", ")")
+                            return first_val
+                        self._eat("OP", ")")
+                        return "" if is_na_err else first_val
+                    except Exception:
+                        self._consume_remaining_call_tokens()
+                        raise
+                args: list[Any] = []
+                try:
+                    if not ((cur := self._peek()) is not None and cur[0] == "OP" and cur[1] == ")"):
+                        while True:
+                            args.append(self._parse_comparison())
+                            sep = self._peek()
+                            if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
+                                self._eat()
+                                continue
+                            break
+                    self._eat("OP", ")")
+                except Exception:
+                    self._consume_remaining_call_tokens()
+                    raise
                 return self._call_func(name, args)
             if name in ("TRUE", "ИСТИНА"):
                 return True
@@ -1323,7 +1377,7 @@ class _ExcelFormulaEvaluator:
                 for idx_m, v_m in enumerate(flat_vals, 1):
                     if _excel_values_equal(v_m, key):
                         return float(idx_m)
-                raise _FormulaError(f"MATCH exact value '{key}' not found")
+                raise _FormulaError(f"#N/A: MATCH exact value '{key}' not found")
             key_num = _try_excel_num(key)
             if match_type > 0:
                 best_idx = -1
@@ -1338,7 +1392,7 @@ class _ExcelFormulaEvaluator:
                         best_idx = idx_m
                 if best_idx > 0:
                     return float(best_idx)
-                raise _FormulaError(f"MATCH value '{key}' not found")
+                raise _FormulaError(f"#N/A: MATCH value '{key}' not found")
             # match_type < 0: smallest value >= key (descending array)
             best_idx = -1
             for idx_m, v_m in enumerate(flat_vals, 1):
@@ -1352,7 +1406,7 @@ class _ExcelFormulaEvaluator:
                     best_idx = idx_m
             if best_idx > 0:
                 return float(best_idx)
-            raise _FormulaError(f"MATCH value '{key}' not found")
+            raise _FormulaError(f"#N/A: MATCH value '{key}' not found")
         if name in ("SUMIF", "СУММЕСЛИ", "COUNTIF", "СЧЁТЕСЛИ", "СЧЕТЕСЛИ", "AVERAGEIF", "СРЗНАЧЕСЛИ"):
             if len(args) < 2 or not isinstance(args[0], list):
                 raise _FormulaError(f"{name} requires (range, criteria, [sum_range])")
@@ -1879,6 +1933,9 @@ def recalculate_embedded_xlsx(
                         evaluator.get_cell(sh_name, r, c)
                         updated_cells.add((sh_name, r, c))
                     except Exception as exc:
+                        err_code = _extract_excel_error_code(exc)
+                        sheets.setdefault(sh_name, {})[(r, c)] = err_code
+                        updated_cells.add((sh_name, r, c))
                         errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
             updated_cells.update(evaluator.updated_cells)
             spills_out.extend(evaluator.spills_out)
@@ -2277,6 +2334,9 @@ def evaluate_workbook_excel(
                     try:
                         evaluator.get_cell(sh_name, r, c)
                     except Exception as exc:
+                        err_code = _extract_excel_error_code(exc)
+                        sheets.setdefault(sh_name, {})[(r, c)] = err_code
+                        evaluator.updated_cells.add((sh_name, r, c))
                         errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
             for sh_name, r_idx, c_idx in evaluator.updated_cells:
                 if sh_name in dims:

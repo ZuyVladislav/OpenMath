@@ -24,7 +24,7 @@ from scipy import linalg as sp_linalg
 from scipy import sparse as sp_sparse
 from scipy.sparse import linalg as sp_spla
 
-from openmath.engine.fem_structural import _as_int, _as_si, _extract_rows
+from openmath.engine.fem_structural import _as_si, _extract_rows
 from openmath.units import get_ureg
 
 try:
@@ -93,6 +93,39 @@ def _as_dimless(val: Any) -> float:
     return float(val)
 
 
+def _strict_int(val: Any, label: str = "Index") -> int:
+    """Strictly convert an integer index/count (rejects booleans, fractional floats, NaN/Inf, and huge ints)."""
+    if isinstance(val, bool):
+        raise ValueError(f"{label} must be an integer, got boolean.")
+    if isinstance(val, pint.Quantity):
+        if not val.dimensionless:
+            raise ValueError(f"{label} must be dimensionless, got units '{val.units}'.")
+        val = val.to(get_ureg().dimensionless).magnitude
+    if isinstance(val, np.ndarray):
+        if val.size != 1:
+            raise ValueError(f"{label} must be a scalar integer.")
+        val = val.item()
+    if isinstance(val, (complex, np.complexfloating)):
+        raise ValueError(f"{label} must be a real integer, got complex.")
+    if isinstance(val, (int, np.integer)):
+        iv = int(val)
+        if abs(iv) > 1_000_000_000:
+            raise ValueError(f"{label} {iv} exceeds maximum index range.")
+        return iv
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} is not a valid finite integer: {val!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{label} must be finite.")
+    if abs(fv) > 1_000_000_000.0:
+        raise ValueError(f"{label} {fv:g} exceeds maximum index range.")
+    rv = round(fv)
+    if abs(fv - rv) > 1e-9:
+        raise ValueError(f"{label} must be an exact integer, got fractional value {fv:g}.")
+    return int(rv)
+
+
 def parse_coords_nd(nodes: Any, dim: int, min_nodes: int) -> np.ndarray:
     """Fast-path coordinate parser returning contiguous `(N, dim)` float64 in meters."""
     if isinstance(nodes, pint.Quantity):
@@ -122,13 +155,19 @@ def parse_coords_nd(nodes: Any, dim: int, min_nodes: int) -> np.ndarray:
 
 def parse_elements_int(elements: Any, n_per_elem: int, n_nodes: int, origin: int = 0) -> np.ndarray:
     """Fast-path connectivity parser returning contiguous `(M, n_per_elem)` int32 (0-based)."""
+    orig_i = _strict_int(origin, "ORIGIN")
     if isinstance(elements, np.ndarray) and elements.dtype != object and elements.ndim == 2:
         if elements.shape[1] < n_per_elem:
             raise ValueError(f"Elements matrix must have {n_per_elem} node columns.")
-        raw = elements[:, :n_per_elem]
+        raw = np.asarray(elements[:, :n_per_elem], dtype=np.float64)
         if not np.all(np.isfinite(raw)):
             raise ValueError("Element node indices must be finite.")
-        conn = np.rint(raw).astype(np.int64) - int(origin)
+        if np.any(raw < -1_000_000_000.0) or np.any(raw > 1_000_000_000.0):
+            raise ValueError(f"Element node indices out of range [0, {n_nodes}) (ORIGIN={orig_i}).")
+        rounded = np.rint(raw)
+        if np.any(np.abs(raw - rounded) > 1e-9):
+            raise ValueError("Element node indices must be exact integers (fractional index rejected).")
+        conn = rounded.astype(np.int64) - orig_i
     else:
         elem_rows = _extract_rows(elements)
         conn = np.zeros((len(elem_rows), n_per_elem), dtype=np.int64)
@@ -136,12 +175,12 @@ def parse_elements_int(elements: Any, n_per_elem: int, n_nodes: int, origin: int
             if len(row) < n_per_elem:
                 raise ValueError(f"Element {idx} must have {n_per_elem} node indices.")
             for c in range(n_per_elem):
-                conn[idx, c] = _as_int(row[c]) - int(origin)
+                conn[idx, c] = _strict_int(row[c], "Element node index") - orig_i
 
     if conn.shape[0] < 1:
         raise ValueError("At least 1 finite element is required.")
     if int(np.min(conn)) < 0 or int(np.max(conn)) >= n_nodes:
-        raise ValueError(f"Element node indices out of range [0, {n_nodes}) (ORIGIN={origin}).")
+        raise ValueError(f"Element node indices out of range [0, {n_nodes}) (ORIGIN={orig_i}).")
     return np.ascontiguousarray(conn, dtype=np.int32)
 
 
@@ -306,8 +345,13 @@ def solve_tri3_core(
             det2 = -det2
             elem_conn[e_idx, 1], elem_conn[e_idx, 2] = n2, n3
         area = 0.5 * det2
-        if area <= 1e-18:
-            raise ValueError(f"Element {e_idx} is degenerate (zero area).")
+        max_edge_sq = max(
+            (x2 - x1) ** 2 + (y2 - y1) ** 2,
+            (x3 - x2) ** 2 + (y3 - y2) ** 2,
+            (x1 - x3) ** 2 + (y1 - y3) ** 2,
+        )
+        if area <= 1e-18 or area <= 1e-12 * max_edge_sq:
+            raise ValueError(f"Element {e_idx} is degenerate (zero or collinear area).")
         elem_area[e_idx] = area
         inv2a = 1.0 / (2.0 * area)
         b1, b2, b3 = (y2 - y3) * inv2a, (y3 - y1) * inv2a, (y1 - y2) * inv2a
@@ -508,6 +552,16 @@ def solve_quad4_core(
             conn = np.array([conn[0], conn[3], conn[2], conn[1]], dtype=np.int32)
             elem_conn[e_idx] = conn
             xe = coords[conn]
+        max_edge_sq = max(
+            float(np.sum((xe[(k_e + 1) % 4] - xe[k_e]) ** 2)) for k_e in range(4)
+        )
+        min_det_tol = max(1e-18, 1e-12 * max_edge_sq)
+        for c_xi, c_eta in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)):
+            dn_c = np.vstack(_quad4_shape(c_xi, c_eta)[1:])
+            j_c = dn_c @ xe
+            det_c = float(j_c[0, 0] * j_c[1, 1] - j_c[0, 1] * j_c[1, 0])
+            if not math.isfinite(det_c) or det_c <= min_det_tol:
+                raise ValueError(f"QUAD4 element {e_idx} is non-convex or inverted (corner detJ={det_c:.3e}).")
         ke = np.zeros((8, 8), dtype=np.float64)
         for gp_i, dn_nat in enumerate(gp_dn):
             j = dn_nat @ xe
@@ -641,8 +695,13 @@ def _tet4_b_and_vol(coords: np.ndarray, conn_row: np.ndarray) -> tuple[np.ndarra
         e2, e3 = e3, e2
         det6 = -det6
     vol = det6 / 6.0
-    if not math.isfinite(vol) or vol <= 1e-24:
-        raise ValueError("TET4 element is degenerate (zero volume).")
+    pts_t = (p0, p1, p2, p3)
+    max_edge_sq = max(
+        float(np.sum((pts_t[b_i] - pts_t[a_i]) ** 2)) for a_i in range(4) for b_i in range(a_i + 1, 4)
+    )
+    max_edge_cubed = max_edge_sq * math.sqrt(max_edge_sq)
+    if not math.isfinite(vol) or vol <= 1e-24 or vol <= 1e-15 * max_edge_cubed:
+        raise ValueError("TET4 element is degenerate (zero or coplanar volume).")
     inv_det = 1.0 / det6
     g1 = np.cross(e2, e3) * inv_det
     g2 = np.cross(e3, e1) * inv_det
@@ -932,14 +991,23 @@ def solve_modal_core(
     elif etype == "QUAD4":
         d_mat = _constitutive_2d(e_si, nu_v, mode_norm)
         gp_shapes = [_quad4_shape(xi, eta) for xi, eta in _QUAD4_GP]
+        corner_dns = [np.vstack(_quad4_shape(cx, ce)[1:]) for cx, ce in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))]
         center_dn = np.vstack(_quad4_shape(0.0, 0.0)[1:])
         for e_idx in range(n_elems):
             conn = elems[e_idx].copy()
             xe = coords[conn]
+            max_edge_sq = float(np.max(np.sum((xe - np.roll(xe, -1, axis=0)) ** 2, axis=1)))
+            if max_edge_sq <= 1e-30:
+                raise ValueError(f"QUAD4 element {e_idx} is degenerate.")
             jc = center_dn @ xe
             if float(jc[0, 0] * jc[1, 1] - jc[0, 1] * jc[1, 0]) < 0.0:
                 conn = np.array([conn[0], conn[3], conn[2], conn[1]], dtype=np.int32)
                 xe = coords[conn]
+            for c_dn in corner_dns:
+                j_c = c_dn @ xe
+                det_c = float(j_c[0, 0] * j_c[1, 1] - j_c[0, 1] * j_c[1, 0])
+                if det_c <= 1e-12 * max_edge_sq:
+                    raise ValueError(f"QUAD4 element {e_idx} is non-convex or inverted (corner det(J)={det_c:.3e}).")
             ke = np.zeros((8, 8), dtype=np.float64)
             m_cons = np.zeros((8, 8), dtype=np.float64)
             m_lump_n = np.zeros(4, dtype=np.float64)
@@ -1023,11 +1091,55 @@ def solve_modal_core(
         raise ValueError("Mass matrix on free DOFs is zero.")
 
     n_req = max(1, min(int(n_modes), n_free))
+    m_diag = np.asarray(m_ff.diagonal(), dtype=np.float64)
+    nz_mass_dofs = np.flatnonzero(m_diag > 1e-13 * max(float(np.max(m_diag)), 1e-30))
     if n_free <= 350 or n_req >= n_free - 1:
         kd = 0.5 * (k_ff.toarray() + k_ff.toarray().T)
         md = 0.5 * (m_ff.toarray() + m_ff.toarray().T)
-        eigvals, eigvecs = sp_linalg.eigh(kd, md, subset_by_index=[0, n_req - 1])
+        try:
+            eigvals, eigvecs = sp_linalg.eigh(kd, md, subset_by_index=[0, n_req - 1])
+        except sp_linalg.LinAlgError:
+            # Semi-definite mass matrix (e.g. rho == 0 with concentrated added_masses):
+            # dynamic flexibility / Guyan-Schur condensation G = M^{1/2} K^{-1} M^{1/2}
+            m_vals, v_m = sp_linalg.eigh(md)
+            max_m = float(np.max(m_vals)) if m_vals.size else 0.0
+            keep = np.flatnonzero(m_vals > 1e-13 * max(max_m, 1e-30))
+            if keep.size < n_req:
+                raise ValueError(
+                    f"Mass matrix rank ({keep.size}) is smaller than requested n_modes={n_req}."
+                ) from None
+            s_m = v_m[:, keep] * np.sqrt(m_vals[keep])[None, :]
+            z_mat = sp_linalg.solve(kd, s_m, assume_a="pos")
+            g_mat = 0.5 * (s_m.T @ z_mat + (s_m.T @ z_mat).T)
+            mu_g, u_g = sp_linalg.eigh(g_mat)
+            idx_desc = np.argsort(mu_g)[::-1][:n_req]
+            mu_sel = np.maximum(mu_g[idx_desc], 1e-300)
+            eigvals = 1.0 / mu_sel
+            eigvecs = z_mat @ u_g[:, idx_desc]
         solver_name = "scipy_eigh"
+    elif nz_mass_dofs.size < n_free and nz_mass_dofs.size <= 350:
+        # Sparse semi-definite mass matrix (concentrated masses on large mesh)
+        m_sub = m_ff[nz_mass_dofs, :][:, nz_mass_dofs].toarray()
+        m_sub = 0.5 * (m_sub + m_sub.T)
+        m_vals, v_m = sp_linalg.eigh(m_sub)
+        max_m = float(np.max(m_vals)) if m_vals.size else 0.0
+        keep = np.flatnonzero(m_vals > 1e-13 * max(max_m, 1e-30))
+        if keep.size < n_req:
+            raise ValueError(
+                f"Mass matrix rank ({keep.size}) is smaller than requested n_modes={n_req}."
+            )
+        s_sub = v_m[:, keep] * np.sqrt(m_vals[keep])[None, :]
+        s_full = np.zeros((n_free, keep.size), dtype=np.float64)
+        s_full[nz_mass_dofs, :] = s_sub
+        lu_k = sp_spla.splu(k_ff.tocsc())
+        z_mat = lu_k.solve(s_full)
+        g_mat = 0.5 * (s_full.T @ z_mat + (s_full.T @ z_mat).T)
+        mu_g, u_g = sp_linalg.eigh(g_mat)
+        idx_desc = np.argsort(mu_g)[::-1][:n_req]
+        mu_sel = np.maximum(mu_g[idx_desc], 1e-300)
+        eigvals = 1.0 / mu_sel
+        eigvecs = z_mat @ u_g[:, idx_desc]
+        solver_name = "scipy_schur_eigh"
     else:
         eigvals, eigvecs = sp_spla.eigsh(k_ff, k=n_req, M=m_ff, sigma=0.0, which="LM")
         order = np.argsort(eigvals)
@@ -1074,8 +1186,8 @@ def fem_rect_mesh_quad4(L: Any, H: Any, nx: Any, ny: Any) -> dict[str, Any]:
     """Generate a structured 4-node bilinear quadrilateral (`QUAD4`) mesh on `[0, L] x [0, H]`."""
     l_m = _as_si(L, "m")
     h_m = _as_si(H, "m")
-    nx_i = max(1, _as_int(nx))
-    ny_i = max(1, _as_int(ny))
+    nx_i = max(1, _strict_int(nx, "nx"))
+    ny_i = max(1, _strict_int(ny, "ny"))
     if l_m <= 0.0 or h_m <= 0.0:
         raise ValueError("fem_rect_mesh_quad4 requires positive L and H.")
     if nx_i * ny_i > 50_000:
@@ -1109,9 +1221,9 @@ def fem_box_mesh_tet4(Lx: Any, Ly: Any, Lz: Any, nx: Any, ny: Any, nz: Any) -> d
     lx_m = _as_si(Lx, "m")
     ly_m = _as_si(Ly, "m")
     lz_m = _as_si(Lz, "m")
-    nx_i = max(1, _as_int(nx))
-    ny_i = max(1, _as_int(ny))
-    nz_i = max(1, _as_int(nz))
+    nx_i = max(1, _strict_int(nx, "nx"))
+    ny_i = max(1, _strict_int(ny, "ny"))
+    nz_i = max(1, _strict_int(nz, "nz"))
     if lx_m <= 0.0 or ly_m <= 0.0 or lz_m <= 0.0:
         raise ValueError("fem_box_mesh_tet4 requires positive Lx, Ly, Lz.")
     if nx_i * ny_i * nz_i > 50_000:
@@ -1257,7 +1369,7 @@ def _parse_supports_2d(coords: np.ndarray, supports: Any, origin: int) -> list[i
         if isinstance(target, str):
             target_nodes = _edge_node_indices_2d(coords, target)
         else:
-            ni = _as_int(target) - origin
+            ni = _strict_int(target, "Support node index") - origin
             if not (0 <= ni < n_nodes):
                 raise ValueError(f"Support node index {target} out of range (ORIGIN={origin}).")
             target_nodes = [ni]
@@ -1273,8 +1385,8 @@ def _parse_supports_2d(coords: np.ndarray, supports: Any, origin: int) -> list[i
             else:
                 raise ValueError(f"Unknown 2D support kind: {row[1]!r}")
         elif len(row) >= 3:
-            fx = _as_int(row[1]) != 0
-            fy = _as_int(row[2]) != 0
+            fx = _strict_int(row[1], "Support flag fx") != 0
+            fy = _strict_int(row[2], "Support flag fy") != 0
         for ni in target_nodes:
             if fx:
                 fixed_dofs.add(2 * ni)
@@ -1318,7 +1430,7 @@ def _parse_loads_2d(coords: np.ndarray, loads: Any, origin: int) -> np.ndarray:
                     f_vec[2 * ni] += fx_si * float(w_n)
                     f_vec[2 * ni + 1] += fy_si * float(w_n)
         else:
-            ni = _as_int(target) - origin
+            ni = _strict_int(target, "Load node index") - origin
             if not (0 <= ni < n_nodes):
                 raise ValueError(f"Load node index {target} out of range (ORIGIN={origin}).")
             f_vec[2 * ni] += fx_si
@@ -1336,7 +1448,7 @@ def _parse_supports_3d(coords: np.ndarray, supports: Any, origin: int) -> list[i
         if isinstance(target, str):
             target_nodes = _face_node_indices_3d(coords, target)
         else:
-            ni = _as_int(target) - origin
+            ni = _strict_int(target, "3D support node index") - origin
             if not (0 <= ni < n_nodes):
                 raise ValueError(f"3D support node index {target} out of range (ORIGIN={origin}).")
             target_nodes = [ni]
@@ -1360,9 +1472,9 @@ def _parse_supports_3d(coords: np.ndarray, supports: Any, origin: int) -> list[i
             else:
                 raise ValueError(f"Unknown 3D support kind: {row[1]!r}")
         elif len(row) >= 4:
-            fx = _as_int(row[1]) != 0
-            fy = _as_int(row[2]) != 0
-            fz = _as_int(row[3]) != 0
+            fx = _strict_int(row[1], "Support flag fx") != 0
+            fy = _strict_int(row[2], "Support flag fy") != 0
+            fz = _strict_int(row[3], "Support flag fz") != 0
         else:
             raise ValueError("3D support row must be [node_or_face, preset] or [node_or_face, fx, fy, fz].")
         for ni in target_nodes:
@@ -1395,7 +1507,7 @@ def _parse_loads_3d(coords: np.ndarray, elems: np.ndarray, loads: Any, origin: i
                 f_vec[3 * ni + 1] += fy_si * w
                 f_vec[3 * ni + 2] += fz_si * w
         else:
-            ni = _as_int(target) - origin
+            ni = _strict_int(target, "3D load node index") - origin
             if not (0 <= ni < n_nodes):
                 raise ValueError(f"3D load node index {target} out of range (ORIGIN={origin}).")
             f_vec[3 * ni] += fx_si
@@ -1599,7 +1711,7 @@ def _make_fem_rust_builtins(origin: int = 0) -> dict[str, Any]:
         nu_v = _as_dimless(nu)
         rho_si = _as_si(rho, "kg / m**3")
         t_si = _as_si(thickness, "m") if thickness is not None else 1.0
-        n_modes_i = max(1, _as_int(n_modes))
+        n_modes_i = max(1, _strict_int(n_modes, "n_modes"))
         mode_l = str(mode or "stress").strip().lower()
         mode_norm = "strain" if mode_l in ("strain", "plane_strain", "plane-strain") else "stress"
         mass_mode = str(mass_type or "consistent").strip().lower()
@@ -1611,7 +1723,7 @@ def _make_fem_rust_builtins(origin: int = 0) -> dict[str, Any]:
             for am_row in _extract_rows(added_masses):
                 if len(am_row) < 2:
                     raise ValueError("Each added_masses row must be [node_idx, mass].")
-                nid = _as_int(am_row[0]) - origin
+                nid = _strict_int(am_row[0], "Added mass node index") - origin
                 mass_kg = _as_si(am_row[1], "kg")
                 am_pairs.append((nid, mass_kg))
 

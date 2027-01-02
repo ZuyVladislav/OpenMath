@@ -288,8 +288,26 @@ def symbolic_eval_service(
     precision: int = 6,
 ) -> dict[str, Any]:
     """Evaluate a symbolic CAS expression with optional modifier chain and variable context (including units/matrices)."""
+    import os as _os
     import numpy as _np
-    from openmath.engine.evaluator import _eval_symbolic_full, _make_base_env, evaluate_worksheet
+    from openmath.engine.evaluator import (
+        _ISOLATED_SYMBOLIC_HOOK,
+        _eval_symbolic_full,
+        _make_base_env,
+        evaluate_worksheet,
+    )
+
+    if _os.environ.get("OPENMATH_IN_ISOLATED_WORKER") != "1":
+        sym_hook = _ISOLATED_SYMBOLIC_HOOK.get()
+        if sym_hook is not None:
+            return sym_hook(
+                {
+                    "expression": expression,
+                    "modifiers": modifiers,
+                    "variables": variables,
+                    "precision": int(precision),
+                }
+            )
 
     expr_clean = str(expression or "").strip()
     if not expr_clean:

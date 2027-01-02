@@ -23,6 +23,74 @@ from openmath.models import Region
 from openmath.units import format_unit_short, get_ureg, parse_unit, simplify_quantity
 
 
+def _safe_lmb_cosh(x: float) -> float:
+    try:
+        return math.cosh(x)
+    except OverflowError:
+        return math.inf
+
+
+def _safe_lmb_sinh(x: float) -> float:
+    try:
+        return math.sinh(x)
+    except OverflowError:
+        return math.copysign(math.inf, x)
+
+
+def _safe_lmb_exp(x: float) -> float:
+    try:
+        return math.exp(x)
+    except OverflowError:
+        return math.inf if x > 0.0 else 0.0
+
+
+def _safe_lmb_sech(x: float) -> float:
+    ax = abs(float(x))
+    if ax > 745.0:
+        return 0.0
+    if ax > 20.0:
+        em = math.exp(-ax)
+        return (2.0 * em) / (1.0 + em * em)
+    return 1.0 / math.cosh(ax)
+
+
+def _safe_lmb_csch(x: float) -> float:
+    xf = float(x)
+    ax = abs(xf)
+    if ax > 745.0:
+        return 0.0
+    if ax > 20.0:
+        em = math.exp(-ax)
+        return math.copysign((2.0 * em) / (1.0 - em * em), xf)
+    return 1.0 / math.sinh(xf)
+
+
+def _safe_lmb_coth(x: float) -> float:
+    xf = float(x)
+    if abs(xf) > 25.0:
+        return math.copysign(1.0, xf)
+    return 1.0 / math.tanh(xf)
+
+
+_SAFE_LAMBDIFY_MODULES: list[Any] = [
+    {
+        "cosh": _safe_lmb_cosh,
+        "sinh": _safe_lmb_sinh,
+        "exp": _safe_lmb_exp,
+        "sech": _safe_lmb_sech,
+        "csch": _safe_lmb_csch,
+        "coth": _safe_lmb_coth,
+        "sec": lambda x: 1.0 / math.cos(x),
+        "csc": lambda x: 1.0 / math.sin(x),
+        "cot": lambda x: 1.0 / math.tan(x),
+        "Min": min,
+        "Max": max,
+        "Heaviside": lambda x, h0=1.0: (1.0 if x > 0.0 else (0.0 if x < 0.0 else float(h0))),
+    },
+    "math",
+]
+
+
 def _strip_quantity(val: Any) -> float:
     if isinstance(val, pint.Quantity):
         val = val.to_base_units().magnitude
@@ -377,19 +445,6 @@ def _verify_solve_constraints(
                                     return sens_sum, True
                     except Exception:
                         pass
-                elif rhs_s is not None:
-                    try:
-                        xm_arr = sol_x.copy()
-                        xm_arr[i] = x_min_i
-                        env_m = build_env(xm_arr)
-                        sc_m = max(
-                            abs(_extract_in_unit(eval_expr(lhs_s, env_m), ref_u)),
-                            abs(_extract_in_unit(eval_expr(rhs_s, env_m), ref_u)),
-                        )
-                        if best_abs <= 4.0 * eps * sc_m:
-                            return sens_sum, True
-                    except Exception:
-                        pass
 
                 h_fine = max(1024.0 * eps * abs(x_min_i), 1e-11)
                 try:
@@ -404,6 +459,56 @@ def _verify_solve_constraints(
                 except Exception:
                     continue
         return sens_sum, False
+
+    def _confirm_non_plateau_zero(lhs_s: str, rhs_s: str | None, ref_u: pint.Unit | None) -> bool:
+        """Verify that a float64 `diff_num == 0.0` (when `red_expr is None`) is a real root, not a cancellation plateau.
+
+        For shifted infeasible equations like `C_blackbox + x^2 + 1 = C_blackbox` (`C ~ 10^16`),
+        `lhs - rhs` evaluates to `0.0` across an entire macroscopic plateau `[-0.5, 0.5]` and then
+        jumps strictly to one sign (`> 0`) on both sides at `±1..±10` without ever changing sign.
+        """
+        if not has_probe or sol_x is None or build_env is None:
+            return True
+        n_v = len(sol_x)
+        any_variation = False
+        for i in range(n_v):
+            xi = float(sol_x[i])
+            base_i = max(abs(xi), 1.0)
+            fine_zero = False
+            for frac in (1e-7, 1e-5, 1e-3, 1e-1, 1.0, 10.0):
+                hi = frac * base_i
+                xp = sol_x.copy()
+                xm = sol_x.copy()
+                xp[i] = xi + hi
+                xm[i] = xi - hi
+                try:
+                    fp = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xp), ref_u)
+                    fm = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xm), ref_u)
+                except Exception:
+                    continue
+                if not (math.isfinite(fp) and math.isfinite(fm)):
+                    continue
+                if fp != 0.0 or fm != 0.0:
+                    any_variation = True
+                if fp * fm < 0.0:
+                    return True
+                if frac in (1e-7, 1e-5) and fp == 0.0 and fm == 0.0:
+                    fine_zero = True
+                if fp != 0.0 and fm != 0.0 and fp * fm > 0.0 and not fine_zero:
+                    # Genuine isolated even-multiplicity root grows smoothly from fine scales
+                    xp2 = sol_x.copy()
+                    xm2 = sol_x.copy()
+                    xp2[i] = xi + 2.0 * hi
+                    xm2[i] = xi - 2.0 * hi
+                    try:
+                        fp2 = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xp2), ref_u)
+                        fm2 = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xm2), ref_u)
+                        if math.isfinite(fp2) and math.isfinite(fm2) and abs(fp2) > abs(fp) and abs(fm2) > abs(fm):
+                            return True
+                    except Exception:
+                        pass
+        # Constant identity `0 == 0` independent of target variables is valid; one-sided plateau is rejected!
+        return not any_variation
 
     for raw in _expand_chained_constraints(constraints):
         s = _strip_constraint_label(raw)
@@ -429,6 +534,9 @@ def _verify_solve_constraints(
                             if mp_r[0] == 0:
                                 continue
                 if diff_num == 0.0 and red_expr is None:
+                    if not has_probe or _confirm_non_plateau_zero(s, None, ref_u):
+                        continue
+                    violations.append(f"'{s}' underflow/cancellation plateau rejected")
                     continue
                 if red_expr is not None and not red_expr.free_symbols and diff_num != 0.0:
                     violations.append(f"'{s}' is identically infeasible (reduced residual={diff_num:.3g})")
@@ -502,12 +610,12 @@ def _verify_solve_constraints(
                     violations.append(f"'{s}' is identically infeasible (reduced residual={diff_num:.3g})")
                     continue
                 if diff_mp is None and diff_num == 0.0:
-                    continue
-                if abs(diff_num) <= machine_tol and (red_expr is None or has_vars_in_red):
-                    # When symbolically reduced, require that a non-zero residual is within ULP of a genuine root,
-                    # not a flat constant offset like `x^2 + 1e-20 = 0` at `x = 0` where red_scale = 1e-20.
-                    if red_expr is None or diff_num == 0.0:
+                    if not has_probe or _confirm_non_plateau_zero(lhs_s, rhs_s, ref_u):
                         continue
+                    violations.append(f"'{s}' underflow/cancellation plateau rejected")
+                    continue
+                if abs(diff_num) <= machine_tol and red_expr is not None and has_vars_in_red and diff_num == 0.0:
+                    continue
                 if strict_eq:
                     st_tol = max(machine_tol, 1e-11 * scale)
                     if abs(diff_num) > st_tol:
@@ -757,7 +865,7 @@ def execute_solve_block(
         red_e, target_syms_c, _ = built_c
         sym_args = [target_syms_c.get(vn, _sympy.Symbol(vn, real=True)) for vn in targets]
         try:
-            fn_fast = _sympy.lambdify(sym_args, red_e, modules="math")
+            fn_fast = _sympy.lambdify(sym_args, red_e, modules=_SAFE_LAMBDIFY_MODULES)
             v_test = float(fn_fast(*[float(x0_arr[i]) for i in range(len(targets))]))
             if not math.isfinite(v_test):
                 reduced_c_cache[c_str] = None
@@ -1908,9 +2016,9 @@ def _execute_odesolve_block(
             if built_o is not None:
                 red_e, target_syms_o, _ = built_o
                 sym_args_o = [target_syms_o.get(vn, _sympy.Symbol(vn, real=True)) for vn in ode_var_names]
-                fn_o = _sympy.lambdify(sym_args_o, red_e, modules="math")
+                fn_o = _sympy.lambdify(sym_args_o, red_e, modules=_SAFE_LAMBDIFY_MODULES)
                 term_fns_o = (
-                    [_sympy.lambdify(sym_args_o, term, modules="math") for term in red_e.args]
+                    [_sympy.lambdify(sym_args_o, term, modules=_SAFE_LAMBDIFY_MODULES) for term in red_e.args]
                     if isinstance(red_e, _sympy.Add)
                     else [fn_o]
                 )
@@ -2143,11 +2251,13 @@ def _execute_odesolve_block(
 
     if span_t > 0.0 and n_funcs <= 4:
         # Fast probe at t0 to ensure RHS is well-defined and measure per-eval cost before grid scan
+        # Warm up first evaluation (AST cache/setup), then measure steady-state per-eval cost
+        _ = _ode_rhs(t0_val, y0_vec)
         t_probe0 = time.monotonic()
         _ = _ode_rhs(t0_val, y0_vec)
         dt_one = time.monotonic() - t_probe0
         if dt_one < 0.005:
-            n_scan = 128
+            n_scan = 2049 if dt_one < 0.0012 else (513 if dt_one < 0.0025 else 128)
             scan_ts = np.linspace(t_lo, t_hi, n_scan)
             scan_mags = np.zeros(n_scan, dtype=float)
             for idx_s, ts_val in enumerate(scan_ts):
@@ -2163,13 +2273,22 @@ def _execute_odesolve_block(
             if scan_mags.size >= 8:
                 med_m = float(np.median(scan_mags))
                 max_m = float(np.max(scan_mags))
+                dt_grid = float(scan_ts[1] - scan_ts[0])
                 if max_m > max(10.0 * med_m, 1e-6):
-                    # Identify local spike peaks and refine peak center + half-width
-                    dt_grid = float(scan_ts[1] - scan_ts[0])
-                    for idx_s in range(1, scan_mags.size - 1):
-                        if scan_mags[idx_s] > max(5.0 * med_m, 0.2 * max_m) and scan_mags[idx_s] >= scan_mags[idx_s - 1] and scan_mags[idx_s] >= scan_mags[idx_s + 1]:
-                            a_p = float(scan_ts[max(0, idx_s - 1)])
-                            b_p = float(scan_ts[min(scan_mags.size - 1, idx_s + 1)])
+                    # Identify local spike peaks OR flat-topped boxcar pulses and refine center + width
+                    in_high = False
+                    seg_i0 = 0
+                    high_thr = max(5.0 * med_m, 0.2 * max_m)
+                    for idx_s in range(scan_mags.size):
+                        is_hi = scan_mags[idx_s] > high_thr
+                        if is_hi and not in_high:
+                            in_high = True
+                            seg_i0 = idx_s
+                        elif (not is_hi or idx_s == scan_mags.size - 1) and in_high:
+                            in_high = False
+                            seg_i1 = idx_s if is_hi else (idx_s - 1)
+                            a_p = float(scan_ts[max(0, seg_i0 - 1)])
+                            b_p = float(scan_ts[min(scan_mags.size - 1, seg_i1 + 1)])
                             try:
                                 opt_p = optimize.minimize_scalar(
                                     lambda tv_p: -float(np.linalg.norm(_ode_rhs(float(tv_p), y0_vec))),
@@ -2179,8 +2298,7 @@ def _execute_odesolve_block(
                                 )
                                 c_pk = float(opt_p.x)
                                 pk_v = -float(opt_p.fun)
-                                # Estimate characteristic half-width around c_pk
-                                w_est = dt_grid * 0.5
+                                w_est = max(dt_grid * 0.5, 0.5 * (b_p - a_p))
                                 for w_try in (dt_grid * 0.25, dt_grid * 0.05, dt_grid * 0.01, dt_grid * 0.002):
                                     if c_pk + w_try <= t_hi:
                                         mv_w = float(np.linalg.norm(_ode_rhs(c_pk + w_try, y0_vec)))
@@ -2188,7 +2306,7 @@ def _execute_odesolve_block(
                                             w_est = w_try
                                 localized_feats.append((c_pk, max(1e-10 * max(1.0, span_t), w_est)))
                             except Exception:
-                                localized_feats.append((float(scan_ts[idx_s]), dt_grid * 0.25))
+                                localized_feats.append((0.5 * (a_p + b_p), max(dt_grid * 0.25, 0.5 * (b_p - a_p))))
 
     # Build piecewise integration schedule when localized features exist inside [t_lo, t_hi]
     def _solve_segment(ta: float, tb: float, y_init_s: np.ndarray, max_step_s: float) -> Any:
@@ -2249,7 +2367,7 @@ def _execute_odesolve_block(
         for w_lo, w_hi, w_f in windows:
             if w_lo > cursor + 1e-14 * max(1.0, span_t):
                 segs_asc.append((cursor, w_lo, float("inf")))
-            segs_asc.append((w_lo, w_hi, min(0.25 * w_f, (w_hi - w_lo) / 24.0)))
+            segs_asc.append((w_lo, w_hi, min(0.1 * w_f, (w_hi - w_lo) / 64.0)))
             cursor = w_hi
         if t_hi > cursor + 1e-14 * max(1.0, span_t):
             segs_asc.append((cursor, t_hi, float("inf")))
@@ -2313,6 +2431,17 @@ def _execute_odesolve_block(
                 continue
             st_p1 = np.asarray(sol_dense(t_chk + h_safe), dtype=float).ravel()
             st_m1 = np.asarray(sol_dense(t_chk - h_safe), dtype=float).ravel()
+            # Skip two-sided C^4 finite-difference stencil right across a step discontinuity in RHS
+            # (e.g. Heaviside/boxcar jump; integral balance verification below still enforces exact jump integral!)
+            try:
+                rhs_p_jmp = _ode_rhs(t_chk + 2.0 * h_safe, st_p1)
+                rhs_m_jmp = _ode_rhs(t_chk - 2.0 * h_safe, st_m1)
+                jmp_mag = float(np.linalg.norm(rhs_p_jmp - rhs_m_jmp))
+                jmp_ref = max(float(np.linalg.norm(rhs_p_jmp)), float(np.linalg.norm(rhs_m_jmp)), 1e-12)
+                if h_safe <= 1e-3 * span_t and jmp_mag > 0.25 * jmp_ref and jmp_mag > 1e-3:
+                    continue
+            except Exception:
+                pass
             st_p2 = np.asarray(sol_dense(t_chk + 2.0 * h_safe), dtype=float).ravel()
             st_m2 = np.asarray(sol_dense(t_chk - 2.0 * h_safe), dtype=float).ravel()
             dst_num = (-st_p2 + 8.0 * st_p1 - 8.0 * st_m1 + st_m2) / (12.0 * h_safe)
@@ -2352,27 +2481,56 @@ def _execute_odesolve_block(
                             f"(|res|={abs(float(r_chk[eq_i])):.3g} > tol={tol_i:.3g})."
                         )
 
-        # Independent integral-balance verification on localized/fine segments (catches missed pulses)
-        if active_feats:
-            gl_nodes, gl_weights = np.polynomial.legendre.leggauss(16)
-            for sa, sb, seg_d, ms in ode_segments:
-                if not math.isfinite(ms):
-                    continue
-                ya = np.asarray(seg_d(sa), dtype=float).ravel()
-                yb = np.asarray(seg_d(sb), dtype=float).ravel()
-                # Composite 8-panel x 16-point Gauss-Legendre integral of RHS(t, y(t)) over [sa, sb]
-                panels = np.linspace(sa, sb, 9)
-                rhs_int = np.zeros_like(ya)
-                for p_i in range(8):
-                    pa, pb = float(panels[p_i]), float(panels[p_i + 1])
-                    mid = 0.5 * (pa + pb)
-                    half = 0.5 * (pb - pa)
-                    for gn_x, gw_w in zip(gl_nodes, gl_weights):
-                        tq_i = mid + half * float(gn_x)
-                        st_q = np.asarray(seg_d(tq_i), dtype=float).ravel()
-                        rhs_int += (half * float(gw_w)) * _ode_rhs(tq_i, st_q)
-                diff_int = (yb - ya) - rhs_int
-                sc_int = np.maximum(np.maximum(np.abs(yb - ya), np.abs(rhs_int)), 1e-12)
+        # Independent integral-balance verification across ALL segments (unconditional conservation law:
+        # y(b) - y(a) == integral_a^b RHS(t, y(t)) dt; catches any missed pulse even when active_feats is empty!)
+        gl_nodes, gl_weights = np.polynomial.legendre.leggauss(16)
+
+        def _gl16_panel(pa_v: float, pb_v: float) -> np.ndarray:
+            mid_v = 0.5 * (pa_v + pb_v)
+            half_v = 0.5 * (pb_v - pa_v)
+            acc_v = np.zeros_like(y0_vec, dtype=float)
+            for gn_x, gw_w in zip(gl_nodes, gl_weights):
+                tq_i = mid_v + half_v * float(gn_x)
+                st_q = np.asarray(seg_d(tq_i), dtype=float).ravel()
+                acc_v += (half_v * float(gw_w)) * _ode_rhs(tq_i, st_q)
+            return acc_v
+
+        for sa, sb, seg_d, ms in ode_segments:
+            if not math.isfinite(ms) and (time.monotonic() - t_start_ode) > 0.85 * ode_budget:
+                continue
+            n_panels = 16 if math.isfinite(ms) else (16 if (span_t > 0 and (time.monotonic() - t_start_ode) < 0.5 * ode_budget) else 4)
+            ya = np.asarray(seg_d(sa), dtype=float).ravel()
+            yb = np.asarray(seg_d(sb), dtype=float).ravel()
+            panels = np.linspace(sa, sb, n_panels + 1)
+            panel_ints: list[tuple[float, float, np.ndarray]] = []
+            rhs_int = np.zeros_like(ya)
+            for p_i in range(n_panels):
+                pa, pb = float(panels[p_i]), float(panels[p_i + 1])
+                q_p = _gl16_panel(pa, pb)
+                panel_ints.append((pa, pb, q_p))
+                rhs_int += q_p
+            diff_int = (yb - ya) - rhs_int
+            sc_int = np.maximum(np.maximum(np.abs(yb - ya), np.abs(rhs_int)), 1e-12)
+            if np.any(np.abs(diff_int) > 1e-2 * sc_int + 1e-6):
+                # Adaptively bisect ONLY panels where local trajectory increment disagrees with GL16
+                # (eliminates Gibbs quadrature error right across jump discontinuities in O(depth) panels,
+                # while keeping genuine missed-pulse residuals unattenuated).
+                panel_tol = 1e-3 * sc_int / max(n_panels, 1) + 1e-8
+
+                def _refine_panel(pa_r: float, pb_r: float, q_cur: np.ndarray, depth: int) -> np.ndarray:
+                    dy_loc = np.asarray(seg_d(pb_r), dtype=float).ravel() - np.asarray(seg_d(pa_r), dtype=float).ravel()
+                    if depth >= 7 or np.all(np.abs(dy_loc - q_cur) <= panel_tol):
+                        return q_cur
+                    pm = 0.5 * (pa_r + pb_r)
+                    ql = _gl16_panel(pa_r, pm)
+                    qr = _gl16_panel(pm, pb_r)
+                    return _refine_panel(pa_r, pm, ql, depth + 1) + _refine_panel(pm, pb_r, qr, depth + 1)
+
+                rhs_int_fine = np.zeros_like(ya)
+                for pa, pb, q_p in panel_ints:
+                    rhs_int_fine += _refine_panel(pa, pb, q_p, 0)
+                diff_int = (yb - ya) - rhs_int_fine
+                sc_int = np.maximum(np.maximum(np.abs(yb - ya), np.abs(rhs_int_fine)), 1e-12)
                 if np.any(np.abs(diff_int) > 1e-2 * sc_int + 1e-6):
                     raise RuntimeError(
                         f"Odesolve trajectory failed independent integral verification on [{sa:g}, {sb:g}] "

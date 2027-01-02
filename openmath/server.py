@@ -489,6 +489,10 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         pool = _get_worker_pool()
         return pool.evaluate(ws, sandbox_root=_effective_sandbox_root())
 
+    def _isolated_symbolic_runner(args: dict[str, Any]) -> dict[str, Any]:
+        pool = _get_worker_pool()
+        return pool.evaluate_symbolic(args, sandbox_root=_effective_sandbox_root())
+
     cors_origins = _resolve_cors_origins()
     app.add_middleware(
         CORSMiddleware,
@@ -546,13 +550,15 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         # When OPENMATH_PROFILE=server / OPENMATH_ISOLATED_WORKER=1, ALL worksheet evaluations
         # (REST, Live Sessions, Controls, Exports, and built-in MCP) route through the isolated worker pool.
         is_heavy = request.method == "POST" and any(norm_path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
-        eval_hook = _isolated_eval_runner if _worker_isolation_enabled() else None
+        iso_on = _worker_isolation_enabled()
+        eval_hook = _isolated_eval_runner if iso_on else None
+        sym_hook = _isolated_symbolic_runner if iso_on else None
         if is_heavy:
             async with eval_semaphore:
-                with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook):
+                with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook, sym_hook):
                     resp = await call_next(request)
         else:
-            with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook):
+            with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook, sym_hook):
                 resp = await call_next(request)
 
         # 5. Baseline HTTP security & rate-limit headers
@@ -1576,8 +1582,10 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 exp_v = msg.get("expected_version")
                 exp_ver_int = int(exp_v) if isinstance(exp_v, int) else None
                 try:
-                    ws_hook = _isolated_eval_runner if _worker_isolation_enabled() else None
-                    with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(ws_hook):
+                    ws_iso = _worker_isolation_enabled()
+                    ws_hook = _isolated_eval_runner if ws_iso else None
+                    ws_sym_hook = _isolated_symbolic_runner if ws_iso else None
+                    with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(ws_hook, ws_sym_hook):
                         if action == "ping":
                             await websocket.send_json({"type": "pong", "session_id": session_id})
                         elif action == "sync":
@@ -1707,16 +1715,19 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
         return {"ok": True, "name": name, "removed": True}
 
     @app.post("/api/symbolic")
-    def api_symbolic_eval(req: SymbolicEvalRequest):
+    async def api_symbolic_eval(req: SymbolicEvalRequest):
         from openmath.service import symbolic_eval_service
 
         try:
-            return symbolic_eval_service(
+            return await asyncio.to_thread(
+                symbolic_eval_service,
                 req.expression,
                 modifiers=req.modifiers,
                 variables=req.variables,
                 precision=req.precision,
             )
+        except (WorkerTimeoutError, WorkerCrashError):
+            raise
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

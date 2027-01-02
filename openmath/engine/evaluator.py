@@ -115,7 +115,17 @@ def _math_unary(fn, x):
             if isinstance(mag, (complex, np.complexfloating)):
                 cfn = getattr(cmath, fn.__name__, None)
                 return cfn(complex(mag)) if cfn is not None else fn(float(mag.real))
-            return float(fn(float(mag)))
+            mf = float(mag)
+            try:
+                return float(fn(mf))
+            except OverflowError:
+                if fn is math.cosh:
+                    return math.inf
+                if fn is math.sinh:
+                    return math.copysign(math.inf, mf)
+                if fn is math.exp:
+                    return math.inf if mf > 0.0 else 0.0
+                raise
         raise pint.DimensionalityError(x.units, "dimensionless")
     if isinstance(x, np.ndarray):
         return getattr(np, fn.__name__)(x)
@@ -130,7 +140,16 @@ def _math_unary(fn, x):
             xf = 1.0 if xf > 0 else -1.0
         else:
             return getattr(cmath, fn.__name__)(xf)
-    return float(fn(xf))
+    try:
+        return float(fn(xf))
+    except OverflowError:
+        if fn is math.cosh:
+            return math.inf
+        if fn is math.sinh:
+            return math.copysign(math.inf, xf)
+        if fn is math.exp:
+            return math.inf if xf > 0.0 else 0.0
+        raise
 
 
 def _sqrt_fn(x):
@@ -258,8 +277,12 @@ def _matrix_fn(*args):
                 return ureg.Quantity(np.array(mags, dtype=complex if has_c else float), u0)
             except Exception:
                 pass
-        # Case 2: all elements are plain numbers -> float ndarray
-        if flat and all(isinstance(el, (int, float, np.number)) and not isinstance(el, bool) for el in flat):
+        # Case 2: all elements are plain numbers -> float ndarray (unless an integer exceeds float64 exact precision 2^53)
+        if (
+            flat
+            and all(isinstance(el, (int, float, np.number)) and not isinstance(el, bool) for el in flat)
+            and not any(isinstance(el, int) and abs(el) > 9007199254740992 for el in flat)
+        ):
             return np.array(data, dtype=float)
         # Case 3: heterogeneous quantities, strings, or nested vectors/matrices -> safe object matrix
         out = np.empty((r_cnt, c_cnt), dtype=object)
@@ -638,6 +661,27 @@ def _det_fn(m):
     if isinstance(m, pint.Quantity):
         return get_ureg().Quantity(val_out, m.units ** arr.shape[0])
     return val_out
+
+
+def _safe_real_cosh(x: float) -> float:
+    try:
+        return math.cosh(x)
+    except OverflowError:
+        return math.inf
+
+
+def _safe_real_sinh(x: float) -> float:
+    try:
+        return math.sinh(x)
+    except OverflowError:
+        return math.copysign(math.inf, x)
+
+
+def _safe_real_exp(x: float) -> float:
+    try:
+        return math.exp(x)
+    except OverflowError:
+        return math.inf if x > 0.0 else 0.0
 
 
 def _cross_fn(a, b):
@@ -1825,8 +1869,10 @@ def _eval_calculus_calls(
                 fast_red_4 = None
                 if hp_built_4 is not None:
                     try:
+                        from openmath.engine.solver import _SAFE_LAMBDIFY_MODULES
+
                         sym_x4 = sp.Symbol(var_name, real=True)
-                        fast_red_4 = sp.lambdify(sym_x4, hp_built_4[0], modules="math")
+                        fast_red_4 = sp.lambdify(sym_x4, hp_built_4[0], modules=_SAFE_LAMBDIFY_MODULES)
                     except Exception:
                         fast_red_4 = None
 
@@ -1894,8 +1940,10 @@ def _eval_calculus_calls(
             fast_red_2 = None
             if hp_built_2 is not None:
                 try:
+                    from openmath.engine.solver import _SAFE_LAMBDIFY_MODULES
+
                     sym_x2 = sp.Symbol(var_name, real=True)
-                    fast_red_2 = sp.lambdify(sym_x2, hp_built_2[0], modules="math")
+                    fast_red_2 = sp.lambdify(sym_x2, hp_built_2[0], modules=_SAFE_LAMBDIFY_MODULES)
                 except Exception:
                     fast_red_2 = None
 
@@ -2196,7 +2244,12 @@ def _safe_fast_pow(a: float, b: float) -> Any:
     if abs(bf) > 1024.0 and abs(af) not in (0.0, 1.0):
         if (abs(af) > 1.0 and bf > 1024.0) or (0.0 < abs(af) < 1.0 and bf < -1024.0):
             raise OverflowError("Exponent limit exceeded in fast scalar path")
-    res = af ** bf
+    try:
+        res = af ** bf
+    except OverflowError:
+        if (abs(af) > 1.0 and bf < 0.0) or (0.0 < abs(af) < 1.0 and bf > 0.0):
+            return 0.0
+        return math.inf if (af > 0.0 or (bf.is_integer() and int(bf) % 2 == 0)) else -math.inf
     if isinstance(res, complex):
         raise ValueError("Complex result in fast scalar path")
     return float(res)
@@ -2254,10 +2307,10 @@ _FAST_MATH_FUNCS: dict[str, Any] = {
     "asin": math.asin,
     "acos": math.acos,
     "atan": math.atan,
-    "sinh": math.sinh,
-    "cosh": math.cosh,
+    "sinh": _safe_real_sinh,
+    "cosh": _safe_real_cosh,
     "tanh": math.tanh,
-    "exp": math.exp,
+    "exp": _safe_real_exp,
     "ln": math.log,
     "log": math.log10,
     "log10": math.log10,
@@ -4751,12 +4804,13 @@ def _build_substitution_latex(rhs_raw: str, env: dict[str, Any], defined_vars: s
 
 def _parse_user_function(lhs: str) -> tuple[str, list[str]] | None:
     """Detect function definition like 'M(x)' or 'f(x, y)'."""
-    m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs.strip())
+    _ic = r"\w\u0300-\u036f\u0483-\u0489\u20d0-\u20ff"
+    m = re.match(rf"^([^\W\d][{_ic}]*)\s*\(([^)]+)\)$", lhs.strip(), re.UNICODE)
     if not m:
         return None
     fn_name = m.group(1)
     params = [p.strip() for p in m.group(2).split(",") if p.strip()]
-    if all(re.match(r"^[^\W\d_]\w*$", p) for p in params):
+    if all(re.match(rf"^[^\W\d][{_ic}]*$", p, re.UNICODE) for p in params):
         return fn_name, params
     return None
 
@@ -4764,16 +4818,24 @@ def _parse_user_function(lhs: str) -> tuple[str, list[str]] | None:
 _ISOLATED_EVAL_HOOK: contextvars.ContextVar[Callable[[Worksheet], Worksheet] | None] = contextvars.ContextVar(
     "_openmath_isolated_eval_hook", default=None
 )
+_ISOLATED_SYMBOLIC_HOOK: contextvars.ContextVar[Callable[[dict[str, Any]], dict[str, Any]] | None] = contextvars.ContextVar(
+    "_openmath_isolated_symbolic_hook", default=None
+)
 
 
 @contextlib.contextmanager
-def isolated_eval_hook_context(hook: Callable[[Worksheet], Worksheet] | None):
-    """Route all `evaluate_worksheet()` calls in the current async/thread context through an isolated worker pool."""
-    tok = _ISOLATED_EVAL_HOOK.set(hook)
+def isolated_eval_hook_context(
+    hook: Callable[[Worksheet], Worksheet] | None,
+    symbolic_hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+):
+    """Route all `evaluate_worksheet()` and `symbolic_eval_service()` calls through an isolated worker pool."""
+    tok_e = _ISOLATED_EVAL_HOOK.set(hook)
+    tok_s = _ISOLATED_SYMBOLIC_HOOK.set(symbolic_hook)
     try:
         yield
     finally:
-        _ISOLATED_EVAL_HOOK.reset(tok)
+        _ISOLATED_SYMBOLIC_HOOK.reset(tok_s)
+        _ISOLATED_EVAL_HOOK.reset(tok_e)
 
 
 def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:

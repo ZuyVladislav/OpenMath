@@ -267,6 +267,25 @@ class IsolatedEvalWorker:
             raise RuntimeError(str(resp.get("error") or "Worker evaluation failed"))
         return Worksheet.model_validate(resp["worksheet"])
 
+    def evaluate_symbolic(
+        self,
+        args: dict[str, Any],
+        *,
+        sandbox_root: pathlib.Path | None = None,
+        timeout_sec: float | None = None,
+    ) -> dict[str, Any]:
+        eff_root = sandbox_root or self.config.sandbox_root
+        payload = {
+            "op": "symbolic",
+            "args": args,
+            "sandbox_root": str(eff_root) if eff_root is not None else None,
+        }
+        with self._lock:
+            resp = self._roundtrip_locked(payload, timeout_sec=timeout_sec)
+        if not resp.get("ok"):
+            raise ValueError(str(resp.get("error") or "Worker symbolic evaluation failed"))
+        return dict(resp["result"])
+
     def stats(self) -> dict[str, Any]:
         return {
             "pid": self.pid,
@@ -323,6 +342,34 @@ class IsolatedEvalWorkerPool:
                     f"Evaluation request timed out after {eff_timeout:.2f}s waiting for a worker."
                 )
             return worker.evaluate(worksheet, sandbox_root=sandbox_root, timeout_sec=remaining)
+        finally:
+            if not self._closed:
+                self._pool.put(worker)
+
+    def evaluate_symbolic(
+        self,
+        args: dict[str, Any],
+        *,
+        sandbox_root: pathlib.Path | None = None,
+        timeout_sec: float | None = None,
+    ) -> dict[str, Any]:
+        if self._closed:
+            raise WorkerCrashError("Evaluation worker pool is shut down")
+        eff_timeout = max(0.05, float(timeout_sec if timeout_sec is not None else self.config.timeout_sec))
+        deadline = time.monotonic() + eff_timeout
+        try:
+            worker = self._pool.get(timeout=eff_timeout)
+        except queue.Empty as exc:
+            raise WorkerTimeoutError(
+                f"All {len(self._workers)} evaluation workers are busy (waited {eff_timeout:.2f}s)."
+            ) from exc
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise WorkerTimeoutError(
+                    f"Symbolic evaluation request timed out after {eff_timeout:.2f}s waiting for a worker."
+                )
+            return worker.evaluate_symbolic(args, sandbox_root=sandbox_root, timeout_sec=remaining)
         finally:
             if not self._closed:
                 self._pool.put(worker)
@@ -398,6 +445,28 @@ def run_worker_stdio_loop() -> int:
                 else:
                     ev = evaluate_worksheet(ws)
                 resp = {"ok": True, "worksheet": ev.model_dump(mode="json")}
+            elif op == "symbolic":
+                from openmath.service import symbolic_eval_service
+
+                sym_args = dict(req.get("args") or {})
+                sb_raw = req.get("sandbox_root")
+                sb_path = pathlib.Path(sb_raw).resolve() if sb_raw else None
+                if sb_path is not None:
+                    with excel_sandbox_context(sb_path):
+                        sym_res = symbolic_eval_service(
+                            str(sym_args.get("expression") or ""),
+                            modifiers=sym_args.get("modifiers"),
+                            variables=sym_args.get("variables"),
+                            precision=int(sym_args.get("precision", 6)),
+                        )
+                else:
+                    sym_res = symbolic_eval_service(
+                        str(sym_args.get("expression") or ""),
+                        modifiers=sym_args.get("modifiers"),
+                        variables=sym_args.get("variables"),
+                        precision=int(sym_args.get("precision", 6)),
+                    )
+                resp = {"ok": True, "result": sym_res}
             else:
                 resp = {"ok": False, "error": f"Unknown worker op: {op}"}
         except Exception as exc:

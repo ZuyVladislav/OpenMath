@@ -763,3 +763,102 @@ fn tet4_3d_negative_checks_mechanism_and_degenerate() {
     .unwrap_err();
     assert!(matches!(err_deg, FemError::DegenerateElement(_)));
 }
+
+#[test]
+fn modal_zero_rho_added_masses_no_hang_and_nonconvex_elements_rejected() {
+    let limits = FemLimits::default();
+    // 1. Subspace modal analysis (n_free = 60 > 48) with rho = 0.0 and 2 concentrated nodal masses (rank = 4)
+    let mut nodes = Vec::new();
+    for iy in 0..=4 {
+        for ix in 0..=6 {
+            nodes.push([ix as f64 * (2.0 / 6.0), iy as f64 * 0.25]);
+        }
+    }
+    let mut elems = Vec::new();
+    for iy in 0..4 {
+        for ix in 0..6 {
+            let n0 = iy * 7 + ix;
+            let n1 = n0 + 1;
+            let n2 = n1 + 7;
+            let n3 = n0 + 7;
+            elems.push([n0, n1, n2, n3]);
+        }
+    }
+    let mut fixed = Vec::new();
+    for iy in 0..=4 {
+        let ni = iy * 7;
+        fixed.push(2 * ni);
+        fixed.push(2 * ni + 1);
+    }
+    let sol = solve_modal_quad4(
+        &nodes,
+        &elems,
+        210e9,
+        0.3,
+        0.0,
+        0.01,
+        PlaneMode::PlaneStress,
+        MassType::Consistent,
+        &fixed,
+        &[(6, 50.0), (13, 50.0)],
+        2,
+        &limits,
+    )
+    .expect("rho=0 + added_masses modal solve should succeed without hanging");
+    assert_eq!(sol.freqs_hz.len(), 2);
+    assert!(sol.freqs_hz[0] > 0.0 && sol.freqs_hz[0].is_finite());
+
+    // Requesting more modes (5) than positive mass rank (4) -> clean InvalidInput, no hang
+    let err_rank = solve_modal_quad4(
+        &nodes,
+        &elems,
+        210e9,
+        0.3,
+        0.0,
+        0.01,
+        PlaneMode::PlaneStress,
+        MassType::Consistent,
+        &fixed,
+        &[(6, 50.0), (13, 50.0)],
+        5,
+        &limits,
+    )
+    .unwrap_err();
+    assert!(matches!(err_rank, FemError::InvalidInput(_)));
+
+    // 2. Non-convex boomerang QUAD4 (detJ > 0 at Gauss points, detJ < 0 at vertex (1, 1)) -> DegenerateElement
+    let boom_nodes = [[0.0, 0.0], [2.0, 0.0], [0.85, 0.85], [0.0, 2.0]];
+    let err_boom = solve_static_quad4(
+        &boom_nodes,
+        &[[0, 1, 2, 3]],
+        210e9,
+        0.3,
+        0.01,
+        PlaneMode::PlaneStress,
+        &[0, 1, 3],
+        &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1000.0, 0.0],
+        SolverMethod::Auto,
+        1e-10,
+        &limits,
+    )
+    .unwrap_err();
+    assert!(matches!(err_boom, FemError::DegenerateElement(_)));
+
+    // 3. Large-scale collinear TRI3 (base 1e6, height 1e-15 -> area 5e-10 > 1e-18, ratio 5e-22) -> DegenerateElement
+    let col_nodes = [[0.0, 0.0], [1e6, 0.0], [5e5, 1e-15]];
+    let err_col = solve_static_tri3(
+        &col_nodes,
+        &[[0, 1, 2]],
+        210e9,
+        0.3,
+        0.01,
+        PlaneMode::PlaneStress,
+        &[0, 1, 3],
+        &[0.0, 0.0, 0.0, 0.0, 0.0, 1000.0],
+        SolverMethod::Auto,
+        1e-10,
+        &limits,
+    )
+    .unwrap_err();
+    assert!(matches!(err_col, FemError::DegenerateElement(_)));
+}

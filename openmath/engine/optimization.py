@@ -494,9 +494,12 @@ def verify_real_root_1d(
                                 if ft_mp is not None and mpmath.isfinite(ft_mp) and ft_mp * y0_mp <= 0:
                                     return True
                             # Even-multiplicity root: refine stationary point x_stat via Newton/secant on f'(x) = 0
-                            # inside local neighborhood of x0_mp, then check if |f(x_stat)| collapses to ~0 in mpmath!
+                            # inside local neighborhood of x0_mp, then verify a genuine symmetric local minimum of |f(x)|
+                            # that collapses to ~0 in mpmath (rejects steep monotone tails like exp(-x^2) at x=10000!).
                             x_cur = x0_mp
-                            for _ in range(12):
+                            last_step = x_mag_mp
+                            converged_stat = False
+                            for _ in range(16):
                                 hc = max(mpmath.mpf("1e-14") * max(abs(x_cur), mpmath.mpf(1)), mpmath.mpf("1e-24"))
                                 f_c = hp_fn(x_cur)
                                 f_p = hp_fn(x_cur + hc)
@@ -513,9 +516,13 @@ def verify_real_root_1d(
                                 if abs(step_s) > mpmath.mpf("1e-3") * x_mag_mp:
                                     break
                                 x_cur = x_cur + step_s
-                                if abs(step_s) <= mpmath.mpf("1e-22") * x_mag_mp:
+                                last_step = abs(step_s)
+                                if last_step <= mpmath.mpf("1e-18") * x_mag_mp:
+                                    converged_stat = True
                                     break
-                            if abs(x_cur - x0_mp) <= mpmath.mpf("1e-4") * x_mag_mp:
+                            if (converged_stat or last_step <= mpmath.mpf("1e-10") * x_mag_mp) and abs(
+                                x_cur - x0_mp
+                            ) <= mpmath.mpf("1e-4") * x_mag_mp:
                                 if bracket is None or (
                                     a_b - 1e-5 * max(1.0, span_b) <= float(x_cur) <= b_b + 1e-5 * max(1.0, span_b)
                                 ):
@@ -533,11 +540,19 @@ def verify_real_root_1d(
                                     ):
                                         if f_stat == 0 or f_stat * y0_mp <= 0:
                                             return True
-                                        curv_amp = max(abs(f_cp - f_stat), abs(f_cm - f_stat))
-                                        # For true even-order root, |f(x_stat)| collapses below 10^-(dps/2) of curvature
-                                        thresh = mpmath.mpf(10) ** (-max(24, int(hp_dps) // 2))
-                                        if curv_amp > 0 and abs(f_stat) <= thresh * curv_amp:
-                                            return True
+                                        dp_c = f_cp - f_stat
+                                        dm_c = f_cm - f_stat
+                                        # Must be a true symmetric U-shaped vertex (both sides curve in the SAME direction,
+                                        # and |f| grows strictly on BOTH sides of x_cur; monotone tails fail dp_c * dm_c > 0!)
+                                        if (
+                                            dp_c * dm_c > 0
+                                            and abs(f_stat) < min(abs(f_cp), abs(f_cm))
+                                            and min(abs(dp_c), abs(dm_c)) >= mpmath.mpf("0.2") * max(abs(dp_c), abs(dm_c))
+                                        ):
+                                            curv_amp = min(abs(dp_c), abs(dm_c))
+                                            thresh = mpmath.mpf(10) ** (-max(24, int(hp_dps) // 2))
+                                            if curv_amp > 0 and abs(f_stat) <= thresh * curv_amp:
+                                                return True
                 # If high-precision evaluator succeeded and found NO sign change and NO zero vertex -> REJECT!
                 return False
 
@@ -551,10 +566,12 @@ def verify_real_root_1d(
 
     x_mag = max(abs(r_sol), 1.0)
     if y0 == 0.0:
-        # Never blindly accept y0 == 0.0 (could be float64 underflow like exp(-1000) or cancellation).
-        # Require either a genuine sign change across r_sol OR strict non-zero growth on BOTH sides
-        # (isolated even-multiplicity root, ruling out flat one-sided underflow tails).
-        for frac in (1e-12, 1e-9, 1e-6, 1e-4, 1e-2):
+        # Never blindly accept y0 == 0.0 (could be float64 underflow like exp(-1000) or cancellation
+        # plateau like `(10^16 + x^2 + 1) - 10^16 == 0.0` across an entire interval around x=0!).
+        # Require either a genuine sign change across r_sol OR isolated non-zero growth starting
+        # immediately at fine scales (1e-7..1e-5), ruling out flat macroscopic zero plateaus.
+        saw_fine_zero_plateau = False
+        for frac in (1e-12, 1e-9, 1e-7, 1e-5, 1e-4, 1e-2):
             h_z = frac * x_mag
             xp_z = r_sol + h_z
             xm_z = r_sol - h_z
@@ -572,15 +589,17 @@ def verify_real_root_1d(
                 continue
             if yp_z * ym_z < 0.0:
                 return True
-            if yp_z != 0.0 and ym_z != 0.0 and yp_z * ym_z > 0.0:
-                # Confirm it grows away from r_sol (genuine tangent vertex, not constant noise)
+            if frac in (1e-7, 1e-5) and yp_z == 0.0 and ym_z == 0.0:
+                saw_fine_zero_plateau = True
+            if yp_z != 0.0 and ym_z != 0.0 and yp_z * ym_z > 0.0 and not saw_fine_zero_plateau:
+                # Confirm smooth growth away from r_sol (genuine isolated tangent vertex, not cancellation plateau)
                 try:
                     yp2 = float(f_fn(r_sol + 2.0 * h_z))
                     ym2 = float(f_fn(r_sol - 2.0 * h_z))
                     if math.isfinite(yp2) and math.isfinite(ym2) and abs(yp2) > abs(yp_z) and abs(ym2) > abs(ym_z):
                         return True
                 except Exception:
-                    return True
+                    pass
         return False
 
     h_s = max(1e-7 * x_mag, 64.0 * eps * x_mag)
@@ -812,10 +831,12 @@ def find_all_roots(
         if not (math.isfinite(y0) and math.isfinite(y1)):
             continue
         if y0 == 0.0:
-            raw_roots.append(x0)
+            if verify_real_root_1d(_f, x0, bracket=(a_v, b_v)):
+                raw_roots.append(x0)
             continue
         if i == n_s - 1 and y1 == 0.0:
-            raw_roots.append(x1)
+            if verify_real_root_1d(_f, x1, bracket=(a_v, b_v)):
+                raw_roots.append(x1)
             continue
         if y0 * y1 < 0.0:
             try:

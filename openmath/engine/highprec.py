@@ -45,8 +45,6 @@ _UNICODE_OP_MAP = str.maketrans(
 )
 
 _DISALLOWED_SYMPY_CONSTRUCTS = (
-    "[",
-    "]",
     "{",
     "}",
     '"',
@@ -150,26 +148,49 @@ def _build_sympy_funcs(allow_e_const: bool) -> dict[str, Any]:
         "pi": sp.pi,
         "e_const": sp.E,
         "sin": sp.sin,
+        "Sin": sp.sin,
         "cos": sp.cos,
+        "Cos": sp.cos,
         "tan": sp.tan,
+        "Tan": sp.tan,
+        "sec": sp.sec,
+        "csc": sp.csc,
+        "cot": sp.cot,
         "asin": sp.asin,
         "acos": sp.acos,
         "atan": sp.atan,
+        "asec": sp.asec,
+        "acsc": sp.acsc,
+        "acot": sp.acot,
         "atan2": sp.atan2,
         "sinh": sp.sinh,
         "cosh": sp.cosh,
         "tanh": sp.tanh,
+        "sech": sp.sech,
+        "csch": sp.csch,
+        "coth": sp.coth,
         "asinh": sp.asinh,
         "acosh": sp.acosh,
         "atanh": sp.atanh,
         "exp": sp.exp,
+        "Exp": sp.exp,
         "ln": sp.log,
+        "Ln": sp.log,
         "log": lambda v: sp.log(v, 10),
+        "Log": lambda v: sp.log(v, 10),
         "log10": lambda v: sp.log(v, 10),
         "log2": lambda v: sp.log(v, 2),
         "sqrt": sp.sqrt,
+        "Sqrt": sp.sqrt,
+        "cbrt": lambda v: sp.real_root(v, 3),
         "abs": sp.Abs,
         "Abs": sp.Abs,
+        "min": sp.Min,
+        "Min": sp.Min,
+        "max": sp.Max,
+        "Max": sp.Max,
+        "Re": sp.re,
+        "Im": sp.im,
         "sign": sp.sign,
         "floor": sp.floor,
         "ceil": sp.ceiling,
@@ -187,9 +208,18 @@ def _build_sympy_funcs(allow_e_const: bool) -> dict[str, Any]:
 class _AstToSympy(ast.NodeVisitor):
     """Safe, zero-eval AST -> SymPy converter with exact Rational literals."""
 
-    def __init__(self, funcs: dict[str, Any], symbols_map: dict[str, sp.Symbol]) -> None:
+    def __init__(
+        self,
+        funcs: dict[str, Any],
+        symbols_map: dict[str, sp.Symbol],
+        *,
+        env: dict[str, Any] | None = None,
+        call_depth: int = 0,
+    ) -> None:
         self.funcs = funcs
         self.symbols_map = symbols_map
+        self.env = env
+        self.call_depth = call_depth
 
     def visit_Expression(self, node: ast.Expression) -> sp.Expr:
         return self.visit(node.body)
@@ -231,13 +261,86 @@ class _AstToSympy(ast.NodeVisitor):
                 return _exact_rational_from_token(node.args[0].value)
             raise ValueError("Malformed _R literal")
         fn = self.funcs.get(fname)
-        if fn is None or not callable(fn):
-            raise ValueError(f"Unknown function '{fname}' for symbolic high-precision path")
-        args = [self.visit(a) for a in node.args]
-        res = fn(*args)
-        if not isinstance(res, sp.Expr):
-            raise ValueError("Function did not yield SymPy Expr")
-        return res
+        if fn is not None and callable(fn):
+            args = [self.visit(a) for a in node.args]
+            res = fn(*args)
+            if not isinstance(res, sp.Expr):
+                raise ValueError("Function did not yield SymPy Expr")
+            return res
+        # Inline pure user-defined worksheet functions (`f(z) := ...`) up to bounded recursion depth
+        if self.env is not None and self.call_depth < 6 and fname in self.env:
+            user_fn = self.env[fname]
+            meta = getattr(user_fn, "_om_fn_meta", None)
+            if isinstance(meta, tuple) and len(meta) == 3:
+                pnames, body_str, fn_env = meta
+                if isinstance(pnames, list) and len(pnames) == len(node.args) and isinstance(body_str, str):
+                    args = [self.visit(a) for a in node.args]
+                    merged_env = dict(fn_env) if isinstance(fn_env, dict) else {}
+                    for pname in pnames:
+                        merged_env.pop(pname, None)
+                    body_sym = parse_exact_sympy(
+                        body_str,
+                        var_names=set(pnames),
+                        env=merged_env,
+                        _call_depth=self.call_depth + 1,
+                    )
+                    if body_sym is not None:
+                        sub_p: dict[sp.Symbol, sp.Expr] = {}
+                        for sym_b in list(body_sym.free_symbols):
+                            if sym_b.name in pnames:
+                                sub_p[sym_b] = args[pnames.index(sym_b.name)]
+                            else:
+                                ev_b = _env_symbol_to_exact(sym_b.name, merged_env)
+                                if ev_b is None:
+                                    raise ValueError(f"Unresolved closure symbol '{sym_b.name}'")
+                                sub_p[sym_b] = ev_b
+                        return body_sym.xreplace(sub_p)
+        raise ValueError(f"Unknown function '{fname}' for symbolic high-precision path")
+
+    def visit_Subscript(self, node: ast.Subscript) -> sp.Expr:
+        """Resolve constant index lookups on known arrays/matrices in `self.env` (e.g. `v[0, 0]`)."""
+        if self.env is None or not isinstance(node.value, ast.Name):
+            raise ValueError("Unsupported dynamic subscript")
+        arr_name = node.value.id
+        if arr_name in self.symbols_map or arr_name not in self.env:
+            raise ValueError("Subscript target is not a fixed environment array")
+        arr_val = self.env[arr_name]
+        u_scale = sp.Integer(1)
+        if isinstance(arr_val, pint.Quantity):
+            if _is_offset_unit(arr_val):
+                raise ValueError("Offset unit array unsupported")
+            q1 = get_ureg().Quantity(1.0, arr_val.units)
+            u_scale = _float_to_exact_rational(float(q1.to_base_units().magnitude))
+            arr_raw = np.asarray(arr_val.magnitude, dtype=object)
+        elif isinstance(arr_val, (np.ndarray, list, tuple)):
+            arr_raw = np.asarray(arr_val, dtype=object)
+        else:
+            raise ValueError("Subscript target is not an array")
+        orig = int(self.env.get("ORIGIN", 0) or 0)
+        sl = node.slice
+        idx_nodes = list(sl.elts) if isinstance(sl, ast.Tuple) else [sl]
+        idxs: list[int] = []
+        for idx_n in idx_nodes:
+            idx_expr = self.visit(idx_n)
+            if idx_expr.free_symbols or not idx_expr.is_Integer:
+                raise ValueError("Non-constant subscript index")
+            idxs.append(int(idx_expr) - orig)
+        if any(i < 0 for i in idxs):
+            raise ValueError("Subscript below ORIGIN")
+        el: Any = arr_raw[tuple(idxs)] if len(idxs) > 1 else arr_raw[idxs[0]]
+        if isinstance(el, np.generic):
+            el = el.item()
+        if isinstance(el, pint.Quantity):
+            if _is_offset_unit(el):
+                raise ValueError("Offset unit element")
+            mag_e = el.to_base_units().magnitude
+            el_sym = sp.Integer(int(mag_e)) if isinstance(mag_e, (int, np.integer)) else _float_to_exact_rational(float(mag_e))
+            return el_sym
+        if isinstance(el, (int, np.integer)):
+            return sp.Integer(int(el)) * u_scale
+        if isinstance(el, (float, np.floating)):
+            return _float_to_exact_rational(float(el)) * u_scale
+        raise ValueError("Unsupported array element type")
 
     def visit_Name(self, node: ast.Name) -> sp.Expr:
         name = node.id
@@ -288,6 +391,17 @@ def safe_algebraic_reduce(expr: sp.Expr) -> sp.Expr:
                 expr = c_e
     except Exception:
         pass
+    # Rewrite negative powers of cosh/sinh into overflow-safe sech/csch (`1/cosh(u)^2 -> sech(u)^2`)
+    try:
+        expr = expr.replace(
+            lambda n: isinstance(n, sp.Pow) and isinstance(n.base, sp.cosh) and n.exp.is_number and float(n.exp) < 0,
+            lambda n: sp.sech(n.base.args[0]) ** (-n.exp),
+        ).replace(
+            lambda n: isinstance(n, sp.Pow) and isinstance(n.base, sp.sinh) and n.exp.is_number and float(n.exp) < 0,
+            lambda n: sp.csch(n.base.args[0]) ** (-n.exp),
+        )
+    except Exception:
+        pass
     return expr
 
 
@@ -296,6 +410,7 @@ def parse_exact_sympy(
     *,
     var_names: set[str] | None = None,
     env: dict[str, Any] | None = None,
+    _call_depth: int = 0,
 ) -> sp.Expr | None:
     """Parse an OpenMath expression into an exact SymPy expression (Rational literals, no float64 loss)."""
     py_src = _translate_to_exact_py_expr(expr_str)
@@ -314,7 +429,7 @@ def parse_exact_sympy(
     funcs = _build_sympy_funcs(allow_e)
     syms: dict[str, sp.Symbol] = {vn: sp.Symbol(vn, real=True) for vn in vset}
     try:
-        return _AstToSympy(funcs, syms).visit(tree)
+        return _AstToSympy(funcs, syms, env=env, call_depth=_call_depth).visit(tree)
     except Exception:
         return None
 
@@ -615,6 +730,37 @@ def extract_localized_ode_features(
         return None
 
     for raw_s in expr_strs:
+        # 0. Pre-scan conditional/comparison expressions (e.g. `if_cond(abs(t - 0.17) < 0.0005, 2000, 0)`)
+        #    that are intentionally excluded from pure algebraic `parse_exact_sympy`.
+        for m_abs_cmp in re.finditer(
+            r"\babs\s*\(([^()]+)\)\s*(?:<=|>=|<|>)\s*([0-9.eE+-]+)",
+            raw_s,
+            re.IGNORECASE,
+        ):
+            inner_a, w_tok = m_abs_cmp.group(1), m_abs_cmp.group(2)
+            p_in = parse_exact_sympy(inner_a, var_names={t_var}, env=env)
+            if p_in is not None:
+                lin_a = _solve_linear_center(p_in)
+                if lin_a is not None:
+                    try:
+                        w_raw = float(w_tok) / lin_a[1]
+                        _add_feat(lin_a[0], max(w_raw, 1e-9 * span))
+                    except ValueError:
+                        pass
+        for m_lin_cmp in re.finditer(
+            rf"\b{re.escape(t_var)}\s*([+-])\s*([0-9.eE+-]+)\s*(?:<=|>=|<|>)\s*0\b|\b{re.escape(t_var)}\s*(?:<=|>=|<|>)\s*([0-9.eE+-]+)",
+            raw_s,
+        ):
+            try:
+                if m_lin_cmp.group(3) is not None:
+                    c_cmp = float(m_lin_cmp.group(3))
+                else:
+                    sgn = -1.0 if m_lin_cmp.group(1) == "+" else 1.0
+                    c_cmp = sgn * float(m_lin_cmp.group(2))
+                _add_feat(c_cmp, 1e-4 * span)
+            except ValueError:
+                pass
+
         # Substitute known scalar params except t_var and __om_ode_* placeholders
         ode_vars = {t_var} | set(re.findall(r"__om_ode_f\d+_d\d+__", raw_s))
         parsed = parse_exact_sympy(raw_s, var_names=ode_vars, env=env)
@@ -669,11 +815,27 @@ def extract_localized_ode_features(
                         lin = _solve_linear_center(sub.args[0])
                         if lin is not None:
                             _add_feat(lin[0], 1.0 / lin[1])
-            # 2. Step / kink / sigmoid / sharp rational functions: Abs(a*t+b), Heaviside, sign, tanh, atan
-            elif isinstance(node, (sp.Abs, sp.Heaviside, sp.sign, sp.tanh, sp.atan, sp.floor, sp.ceiling)):
+            # 2. Step / kink / sigmoid / hyperbolic pulse functions: Abs(a*t+b), Heaviside, sign, tanh, cosh, sech, atan
+            elif isinstance(
+                node,
+                (
+                    sp.Abs,
+                    sp.Heaviside,
+                    sp.sign,
+                    sp.tanh,
+                    sp.cosh,
+                    sp.sech,
+                    sp.sinh,
+                    sp.csch,
+                    sp.coth,
+                    sp.atan,
+                    sp.floor,
+                    sp.ceiling,
+                ),
+            ):
                 lin = _solve_linear_center(node.args[0])
                 if lin is not None:
-                    _add_feat(lin[0], min(1.0 / lin[1], 1e-3 * span))
+                    _add_feat(lin[0], min(1.0 / lin[1], 1e-2 * span))
             # 3. Sharp denominators 1 / (a*(t-c)^2 + eps)
             elif isinstance(node, sp.Pow) and node.exp.is_number and float(node.exp.evalf()) < 0:
                 try:

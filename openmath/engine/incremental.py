@@ -19,18 +19,18 @@ import ast
 import bisect
 import copy
 import gc
+import os
 import re
 import time
-import unicodedata
 from collections import ChainMap, deque
 from typing import Any
 
 import pint
 
 from openmath.engine.evaluator import (
+    _ISOLATED_EVAL_HOOK,
     _RNG_CALL_RE,
     _build_substitution_latex,
-    _eval_ast_expr,
     _eval_parsed_ast,
     _format_value,
     _make_base_env,
@@ -44,14 +44,15 @@ from openmath.models import EvalResult, Region, Worksheet
 from openmath.units import simplify_quantity
 
 _STR_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
-_IDENT_RE = re.compile(r"[^\W\d]\w*", re.UNICODE)
-_DEF_RE = re.compile(r"^([^\W\d]\w*)\s*:=\s*(.+)$", re.S | re.UNICODE)
+_IDENT_CONT = r"\w\u0300-\u036f\u0483-\u0489\u20d0-\u20ff"
+_IDENT_RE = re.compile(rf"[^\W\d][{_IDENT_CONT}]*", re.UNICODE)
+_DEF_RE = re.compile(rf"^([^\W\d][{_IDENT_CONT}]*)\s*:=\s*(.+)$", re.S | re.UNICODE)
 _FN_DEF_RE = re.compile(
-    r"^([^\W\d]\w*)\s*\(([^)]*)\)\s*:=\s*(.+)$",
+    rf"^([^\W\d][{_IDENT_CONT}]*)\s*\(([^)]*)\)\s*:=\s*(.+)$",
     re.S | re.UNICODE,
 )
 _IDX_DEF_RE = re.compile(
-    r"^([^\W\d]\w*)\s*\[([^\]]+)\]\s*:=\s*(.+)$",
+    rf"^([^\W\d][{_IDENT_CONT}]*)\s*\[([^\]]+)\]\s*:=\s*(.+)$",
     re.S | re.UNICODE,
 )
 
@@ -496,6 +497,10 @@ class IncrementalEvaluator:
 
     def evaluate(self, ws: Worksheet) -> Worksheet:
         """Evaluate `ws`, using incremental dirty-subgraph recomputation when possible."""
+        if os.environ.get("OPENMATH_IN_ISOLATED_WORKER") != "1":
+            hook = _ISOLATED_EVAL_HOOK.get()
+            if hook is not None:
+                return hook(ws)
         gc_guard = self._ws_meta_sig is not None and len(ws.regions) >= 256 and gc.isenabled()
         if gc_guard:
             gc.disable()

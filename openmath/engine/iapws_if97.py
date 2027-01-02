@@ -1199,6 +1199,8 @@ def _solve_p_for_td(
     p_lo: float,
     p_hi: float,
     props_fn: Any,
+    *,
+    allow_expand_lo: bool = True,
 ) -> float:
     """Invert monotone single-phase rho(T, p) = rho on [p_lo, p_hi] with high precision."""
     f_hi = props_fn(T_K, p_hi)["rho"] - rho
@@ -1212,8 +1214,8 @@ def _solve_p_for_td(
     f_lo = props_fn(T_K, lo)["rho"] - rho
     if abs(f_lo) <= 1e-12 * max(1.0, rho):
         return lo
-    # Expand lower bound down toward 0 when vapor density is very small
-    while f_lo > 0.0 and lo > 1e-12:
+    # Expand lower bound down toward 0 ONLY for gas/vapor phases (never enter metastable liquid below p_sat!)
+    while allow_expand_lo and f_lo > 0.0 and lo > 1e-12:
         lo *= 0.1
         f_lo = props_fn(T_K, lo)["rho"] - rho
     if f_lo > 0.0:
@@ -1231,13 +1233,16 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
         raise ValueError(f"Temperature T={t_k} K outside IAPWS-IF97 valid range [273.15, 2273.15] K.")
 
     # Subcritical temperatures: check saturation dome (Region 4 two-phase vs single-phase liquid/vapor)
+    # Use a single contiguous saturation tolerance `sat_tol = 1e-11` with ZERO dead zone between
+    # saturated boundary snapping and the two-phase dome interior.
     if t_k < T_CRIT - 1e-9:
+        sat_tol = 1e-11
         p_s = p_sat(t_k)
         dl = props_sat_l(p_s, T_K=t_k)
         dv = props_sat_v(p_s, T_K=t_k)
         rho_f = dl["rho"]
         rho_g = dv["rho"]
-        if rho_g * (1.0 + 1e-9) < rho < rho_f * (1.0 - 1e-9):
+        if rho_g * (1.0 + sat_tol) < rho < rho_f * (1.0 - sat_tol):
             # Inside the two-phase saturation dome (Region 4): never evaluate unstable single-phase Region 3 spinodal!
             q = (1.0 / rho - dl["v"]) / (dv["v"] - dl["v"])
             if out == "P":
@@ -1257,22 +1262,27 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
                 f"(Region 4: rho_g={rho_g:.3f} < D < rho_f={rho_f:.3f} kg/m^3); single-phase property '{out}' is undefined."
             )
         if t_k <= 623.15:
-            if rho <= rho_g * (1.0 + 1e-9):
-                if abs(rho - rho_g) <= 1e-11 * max(1e-12, rho_g):
+            if rho <= rho_g * (1.0 + sat_tol):
+                if abs(rho - rho_g) <= sat_tol * max(1e-12, rho_g):
                     p_sol = p_s
                 else:
                     p_est = min(p_s * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
-                    p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props)
+                    p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props, allow_expand_lo=True)
                 d = props_tp(t_k, p_sol, region=2)
             else:
-                if abs(rho - rho_f) <= 1e-11 * max(1.0, rho_f):
+                if abs(rho - rho_f) <= sat_tol * max(1.0, rho_f):
                     p_sol = p_s
                 else:
-                    p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props)
+                    p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props, allow_expand_lo=False)
                 d = props_tp(t_k, p_sol, region=1)
             d["p"] = p_sol
             d["T"] = t_k
             return _props_si_extract(out, d)
+        # 623.15 < T < T_CRIT: snap exact saturation boundary densities cleanly to rho_g / rho_f
+        if abs(rho - rho_g) <= sat_tol * max(1e-12, rho_g):
+            rho = rho_g
+        elif abs(rho - rho_f) <= sat_tol * max(1.0, rho_f):
+            rho = rho_f
 
     # Region 5 (1073.15 < T <= 2273.15 K, 0 < p <= 50 MPa)
     if t_k > 1073.15:

@@ -156,7 +156,7 @@ pub fn skyline_profile_stats(a: &CsrMatrix, perm: &[usize], inv_perm: &[usize]) 
         if bw > max_bw {
             max_bw = bw;
         }
-        total_nnz += bw + 1;
+        total_nnz = total_nnz.saturating_add(bw + 1);
     }
     (col_start, total_nnz, max_bw)
 }
@@ -190,6 +190,12 @@ impl SkylineCholesky {
         total_nnz: usize,
     ) -> Result<Self, FemError> {
         let n = a.n;
+        const MAX_SKYLINE_NNZ: usize = 24_000_000;
+        if total_nnz > MAX_SKYLINE_NNZ {
+            return Err(FemError::LimitExceeded(format!(
+                "Skyline Cholesky profile size ({total_nnz} entries) exceeds direct solver memory cap ({MAX_SKYLINE_NNZ}); use 'auto' or 'ssor_pcg'"
+            )));
+        }
         let mut row_offset = Vec::with_capacity(n + 1);
         row_offset.push(0);
         for i in 0..n {
