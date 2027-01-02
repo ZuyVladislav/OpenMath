@@ -288,10 +288,11 @@ def _audit_gost_pdf_streams(pdf_bytes: bytes) -> dict[str, object]:
     form2_ok = False
     form2a_pages = 0
 
-    re_rect = re.compile(r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re\b")
-    re_tm = re.compile(r"1\s+0\s+0\s+1\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+Tm\b")
+    _PDF_NUM = r"(-?(?:\d+\.?\d*|\.\d+))"
+    re_rect = re.compile(rf"{_PDF_NUM}\s+{_PDF_NUM}\s+{_PDF_NUM}\s+{_PDF_NUM}\s+re\b")
+    re_tm = re.compile(rf"1\s+0\s+0\s+1\s+{_PDF_NUM}\s+{_PDF_NUM}\s+Tm\b")
     re_cm = re.compile(
-        r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+cm\b"
+        rf"{_PDF_NUM}\s+{_PDF_NUM}\s+{_PDF_NUM}\s+{_PDF_NUM}\s+{_PDF_NUM}\s+{_PDF_NUM}\s+cm\b"
     )
 
     for page_idx, stream in enumerate(streams, start=1):
