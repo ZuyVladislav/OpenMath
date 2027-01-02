@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "openmath-fem"
+requires-python = ">=3.10"
+dynamic = ["version"]
+description = "Native Rust 2D/3D Sparse Finite Element Method engine for OpenMath Studio"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "openmath_fem"
+bindings = "pyo3"
+features = ["extension-module"]
+strip = true

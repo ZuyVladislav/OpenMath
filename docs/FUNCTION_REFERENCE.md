@@ -2,7 +2,7 @@
 
 Automatically generated reference of built-in OpenMath engineering standards, GOST/SP/Eurocode catalogs, physics libraries, 2D FEM, statistics, and reliability functions (`openmath handbook`).
 
-- **OpenMath version:** `0.9.7`
+- **OpenMath version:** `0.9.8`
 - **Domains covered:** **45**
 - **Canonical engineering functions:** **235** (plus Russian aliases, full Pint physical-unit support)
 
@@ -323,7 +323,7 @@ Automatically generated reference of built-in OpenMath engineering standards, GO
 | `fem_mesh_elements(mesh: 'Any') -> 'np.ndarray'` | - | Return `(M, 3)` element connectivity matrix from a `fem_rect_mesh` dict. |
 | `fem_mesh_nodes(mesh: 'Any') -> 'np.ndarray'` | - | Return `(N, 2)` node coordinate matrix (m) from a `fem_rect_mesh` dict. |
 | `fem_nafems_le1_mesh_q8(n_rad: 'Any' = 6, n_ang: 'Any' = 12, a_in: 'Any' = 2.0, b_in: 'Any' = 1.0, a_out: 'Any' = 3.25, b_out: 'Any' = 2.75) -> 'dict[str, Any]'` | - | Generate curved Q8 quarter-symmetry mesh for NAFEMS LE1 elliptic membrane benchmark. |
-| `fem_plane_stress(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', mode: 'str' = 'stress') -> 'dict[str, Any]'` | - | Solve 2D plane-stress or plane-strain elasticity on triangular CST elements. |
+| `fem_plane_stress(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', mode: 'str' = 'stress', backend: 'str' = 'auto', solver: 'str' = 'auto', tol: 'Any' = 1e-10) -> 'dict[str, Any]'` | - | Solve 2D plane-stress or plane-strain elasticity on TRI3 (CST) or QUAD4 elements. |
 | `fem_plane_stress_nl(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', sigma_y: 'Any', H_hard: 'Any' = 0.0, n_steps: 'Any' = 10, mode: 'str' = 'stress', tol: 'Any' = 1e-05, max_iter: 'Any' = 30) -> 'dict[str, Any]'` | - | Solve 2D elastoplastic plane-stress problem (J2 von Mises, bilinear isotropic hardening). |
 | `fem_plane_stress_q8(nodes: 'Any', elements: 'Any', E: 'Any', nu: 'Any', thickness: 'Any', supports: 'Any', loads: 'Any', mode: 'str' = 'stress', edge_pressures: 'Any' = None) -> 'dict[str, Any]'` | - | Solve 2D plane-stress or plane-strain elasticity on 8-node quadratic (Q8) elements. |
 | `fem_plate_hole_mesh(W_half: 'Any', H_half: 'Any', R_hole: 'Any', n_rad: 'Any' = 8, n_ang: 'Any' = 16) -> 'dict[str, Any]'` | - | Generate a quarter-symmetry graded CST mesh for a plate with a central circular hole. |

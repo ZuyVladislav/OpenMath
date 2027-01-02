@@ -5,6 +5,27 @@ All notable changes to **OpenMath** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While OpenMath is in active pre-1.0 engineering development and field validation, releases follow the `0.x.y` series.
 
+## [0.9.8] - 2027-01-02
+
+### Mathematical Invariance, Native Rust 2D/3D Sparse FEM Engine (`openmath-fem`), Full Server Isolation & Transitive SBOM
+
+- **Native Rust/PyO3 2D/3D Sparse FEM Engine (`crates/openmath-fem`, `openmath/engine/fem_rust.py`):**
+  - Added `#![forbid(unsafe_code)]`, `Apache-2.0` Rust/PyO3 (`abi3-py310`) crate `crates/openmath-fem` with `TRI3` (plane stress/strain), `QUAD4` (2×2 Gauss quadrature, Barlow-point stresses), and `TET4` (3D isotropic linear elasticity) elements, RCM Skyline Cholesky + SSOR/Jacobi-PCG static solvers, and modal eigenvalue solver (`fem_plane_stress`, `fem_tet4_3d`, `fem_modal_2d`, `fem_modal_3d`) with transparent SciPy fallback and Pint physical units.
+  - Integrated `openmath-fem` into CI, multi-stage `Dockerfile` (`rust:1.90-slim-bookworm`), CycloneDX 1.5 SBOM, `/api/health` (`fem_backend: "rust_fem"`), and Windows/Linux standalone packaging (`openmath_fem.pyd` alongside `openmath_excel.pyd`).
+- **Fundamental Mathematical Invariance Across Core Solvers (`openmath/engine/highprec.py`, `solver.py`, `optimization.py`, `evaluator.py`, `builtins_mathcad.py`, `iapws_if97.py`):**
+  - Exact Rational SymPy reduction + adaptive-dps `mpmath` residual evaluation for `Find`, `Minimize`/`Maximize`, `Odesolve`, and `root()`, restoring invariance under arbitrary constant shifts (`10^6..10^20+`) and preventing float64 underflow/cancellation false roots (`exp(-1000)`, `(10^16 + x^2 + 1) - 10^16`).
+  - Enforced strict open-boundary inequalities (`<`/`>`) in `Minimize`/`Maximize` (removing `allow_open_boundary` bypass) and scale-invariant unboundedness ray detection across `1e-30..1e30`.
+  - Added AST localized-feature extraction, adaptive grid scanning, piecewise `max_step` integration, and independent Gauss-Legendre integral verification in `Odesolve` for sharp localized impulses (`10000*exp(-((t-0.42)*10000)^2)`).
+  - Preserved arbitrarily small non-zero complex components (`0.9 + 1e-16*1i`), enforced row-wise and component-wise complex residual checks in `lsolve()`, unified Unicode identifier canonicalization (`μ/µ`, `φ/ϕ`, `π/ϖ`, `K/K`, fullwidth) between `evaluator.py` and `incremental.py`, and preserved IAPWS-IF97 saturation phase branches on `(T, D)` round-trips.
+- **Fail-Closed Normative Checks & Full ExcelComponent Parity (`openmath/checks.py`, `openmath/engine/excel_component.py`):**
+  - Switched textual Design Checks classifier to a fail-closed unconditional PASS whitelist rejecting partial, conditional, exception, and subset-quantified caveats.
+  - Removed `round(val, 10)` from computed Excel tables (preserving full `float64` parity between named outputs and table cells), separated lazy `IFERROR` vs strict `IFNA`, added 3D `SUM`/`СУММ`, `SEQUENCE` dynamic spills, Python `NumberFormat` fallback, unified workbook/formula resource limits, and accurate `circular_cells` reporting.
+- **Controls Race Immunity, Full Server Isolation, Repeatable DOCX GOST & Transitive SBOM (`web/src/App.tsx`, `server.py`, `server_worker.py`, `mcp_server.py`, `docx_exporter.py`, `sbom.py`):**
+  - Replaced tab-resetting Controls sequence map with monotonic global sequence + tab epoch + `AbortController` preventing `A -> B -> A` stale response overwrites.
+  - Routed ALL server-profile evaluations (REST, Live Sessions, Controls, WebSockets, embedded & standalone HTTP MCP) through `IsolatedEvalWorkerPool` with a single end-to-end wall-clock deadline covering both queue wait and child execution.
+  - Added native repeatable GOST 2.104 `<w:pgBorders>`, `<w:titlePg/>`, and Form 2 / Form 2a headers & footers (`PAGE`/`NUMPAGES`) in Word 365-compatible DOCX (`shd=0`).
+  - Upgraded CycloneDX 1.5 SBOM to full transitive Python/Rust/Web graphs with live binary artifact scanning and embedded `bom.cdx.json` inside `OpenMath-Windows-x64.zip`.
+
 ## [0.9.7] - 2027-01-02
 
 ### Native Rust Excel Engine (`ironcalc_base`), Multi-User Server Hardening, 30+ Page GOST 2.104 Stress Test & CycloneDX SBOM

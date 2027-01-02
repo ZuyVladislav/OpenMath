@@ -97,6 +97,59 @@ jobs:
             tests/test_veha40_excel_component.py \
             tests/test_veha12_excel_indexed_and_g.py
 
+  rust-fem:
+    name: Rust 2D/3D Sparse FEM Engine (openmath-fem)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/openmath-fem
+
+      - name: Run Cargo tests and clippy (pure Rust)
+        working-directory: crates/openmath-fem
+        run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Build and install openmath-fem PyO3 wheel
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=${{ runner.temp }}=/tmp --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME=/home"
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" "maturin>=1.10,<2"
+          cargo clippy --manifest-path crates/openmath-fem/Cargo.toml --locked --features extension-module -- -D warnings
+          maturin build --manifest-path crates/openmath-fem/Cargo.toml --release --locked --out dist/rust-wheels -i "$(which python)"
+          pip install --force-reinstall --no-deps dist/rust-wheels/openmath_fem-*.whl
+
+      - name: Run native Rust FEM test suite
+        env:
+          OPENMATH_REQUIRE_RUST_FEM: "1"
+        run: |
+          pytest -v --tb=short \
+            tests/test_veha59_rust_fem.py \
+            tests/test_w24_fem_plate_2d_and_stats.py \
+            tests/test_w39_fem_plate_hole_kirsch_and_pareto351.py \
+            tests/test_veha38_advanced_solvers_nafems.py \
+            tests/test_fem_structural.py \
+            tests/test_fem_frame_and_modal.py
+
   web-build:
     name: Web 2D WYSIWYG Canvas (TypeScript + Vite)
     runs-on: ubuntu-latest

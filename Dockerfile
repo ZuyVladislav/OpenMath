@@ -8,23 +8,29 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM rust:1.90-slim-bookworm AS rust-excel-builder
+FROM rust:1.90-slim-bookworm AS rust-builder
 WORKDIR /build
 RUN apt-get update -qq \
     && apt-get install -y --no-install-recommends python3 python3-pip \
     && rm -rf /var/lib/apt/lists/* \
     && pip3 install --no-cache-dir --break-system-packages "maturin>=1.10,<2"
 COPY crates/openmath-excel ./crates/openmath-excel
+COPY crates/openmath-fem ./crates/openmath-fem
 ENV RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
 RUN maturin build \
-    --manifest-path crates/openmath-excel/Cargo.toml \
-    --release \
-    --locked \
-    --out /wheels
+        --manifest-path crates/openmath-excel/Cargo.toml \
+        --release \
+        --locked \
+        --out /wheels \
+    && maturin build \
+        --manifest-path crates/openmath-fem/Cargo.toml \
+        --release \
+        --locked \
+        --out /wheels
 
 FROM python:3.12-slim AS runtime
 
-ARG OPENMATH_VERSION=0.9.7
+ARG OPENMATH_VERSION=0.9.8
 
 LABEL org.opencontainers.image.title="OpenMath Studio" \
       org.opencontainers.image.description="Open-source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx)" \
@@ -63,9 +69,9 @@ COPY openmath/ ./openmath/
 COPY schemas/ ./schemas/
 COPY examples/ ./examples/
 COPY --from=frontend-builder /app/web/dist ./web/dist
-COPY --from=rust-excel-builder /wheels /tmp/wheels
+COPY --from=rust-builder /wheels /tmp/wheels
 
-RUN python -m pip install --no-cache-dir /tmp/wheels/openmath_excel-*.whl . \
+RUN python -m pip install --no-cache-dir /tmp/wheels/openmath_excel-*.whl /tmp/wheels/openmath_fem-*.whl . \
     && rm -rf /tmp/wheels \
     && mkdir -p /data \
     && chown -R openmath:openmath /app /data
