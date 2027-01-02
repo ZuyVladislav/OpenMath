@@ -37,24 +37,13 @@ from openmath.engine.evaluator import (
     canonicalize_expression_unicode,
     canonicalize_identifier,
     evaluate_worksheet,
+    extract_canonical_identifiers,
     preprocess_expression,
+    split_unicode_definition,
 )
 from openmath.engine.latex_parser import expr_to_latex, latex_to_expr
 from openmath.models import EvalResult, Region, Worksheet
 from openmath.units import simplify_quantity
-
-_STR_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
-_IDENT_CONT = r"\w\u0300-\u036f\u0483-\u0489\u20d0-\u20ff"
-_IDENT_RE = re.compile(rf"[^\W\d][{_IDENT_CONT}]*", re.UNICODE)
-_DEF_RE = re.compile(rf"^([^\W\d][{_IDENT_CONT}]*)\s*:=\s*(.+)$", re.S | re.UNICODE)
-_FN_DEF_RE = re.compile(
-    rf"^([^\W\d][{_IDENT_CONT}]*)\s*\(([^)]*)\)\s*:=\s*(.+)$",
-    re.S | re.UNICODE,
-)
-_IDX_DEF_RE = re.compile(
-    rf"^([^\W\d][{_IDENT_CONT}]*)\s*\[([^\]]+)\]\s*:=\s*(.+)$",
-    re.S | re.UNICODE,
-)
 
 
 def _norm_id(name: str) -> str:
@@ -62,10 +51,8 @@ def _norm_id(name: str) -> str:
 
 
 def _extract_canonical_refs(expr_text: str) -> set[str]:
-    """Extract canonicalized identifier references from an expression (ignoring string literals)."""
-    canon = canonicalize_expression_unicode(expr_text)
-    no_str = _STR_LIT_RE.sub(" ", canon)
-    return {_norm_id(m) for m in _IDENT_RE.findall(no_str)}
+    """Extract canonicalized UAX-31/PEP-3131 identifier references identically to `evaluator.py`."""
+    return extract_canonical_identifiers(expr_text)
 
 
 def _sort_regions(regions: list[Region]) -> list[Region]:
@@ -106,9 +93,13 @@ def _clone_region_scalar(
         en = _new(_Res)
         _set(en, "__dict__", resd0.copy())
         _set(en, "__pydantic_fields_set__", fs_res)
+        _set(en, "__pydantic_extra__", None)
+        _set(en, "__pydantic_private__", None)
         rd["result"] = en
     _set(rn, "__dict__", rd)
     _set(rn, "__pydantic_fields_set__", fs_r)
+    _set(rn, "__pydantic_extra__", None)
+    _set(rn, "__pydantic_private__", None)
     return rn
 
 
@@ -128,9 +119,13 @@ def _clone_region_isolated(r: Region) -> Region:
             res_d["raw_value"] = copy.deepcopy(rv)
         _OBJ_SETATTR(res_new, "__dict__", res_d)
         _OBJ_SETATTR(res_new, "__pydantic_fields_set__", res.__pydantic_fields_set__)
+        _OBJ_SETATTR(res_new, "__pydantic_extra__", None)
+        _OBJ_SETATTR(res_new, "__pydantic_private__", None)
         rd["result"] = res_new
     _OBJ_SETATTR(r_new, "__dict__", rd)
     _OBJ_SETATTR(r_new, "__pydantic_fields_set__", r.__pydantic_fields_set__)
+    _OBJ_SETATTR(r_new, "__pydantic_extra__", None)
+    _OBJ_SETATTR(r_new, "__pydantic_private__", None)
     return r_new
 
 
@@ -196,30 +191,27 @@ def _analyze_math_region(r: Region) -> tuple[set[str], set[str], bool]:
         refs = _extract_canonical_refs(canon_raw)
         return set(), refs, False
 
-    m_fn = _FN_DEF_RE.match(canon_raw)
-    if m_fn:
-        fname = _norm_id(m_fn.group(1))
-        params = {_norm_id(p) for p in m_fn.group(2).split(",") if p.strip()}
-        body = m_fn.group(3)
-        refs = _extract_canonical_refs(body) - params
-        return {fname}, refs, False
-
-    m_idx = _IDX_DEF_RE.match(canon_raw)
-    if m_idx:
-        aname = _norm_id(m_idx.group(1))
-        refs = _extract_canonical_refs(m_idx.group(2) + " " + m_idx.group(3))
-        return {aname}, refs, False
-
-    m_def = _DEF_RE.match(canon_raw)
-    if m_def:
-        lhs = _norm_id(m_def.group(1))
-        if lhs == "ORIGIN":
-            return {lhs}, set(), False
-        rhs = m_def.group(2)
-        if rhs.strip().endswith("="):
-            rhs = rhs.strip()[:-1].strip()
-        refs = _extract_canonical_refs(rhs)
-        return {lhs}, refs, True
+    parsed_def = split_unicode_definition(canon_raw)
+    if parsed_def is not None:
+        kind_d, lhs_raw_d, extra_d, rhs_d = parsed_def
+        if kind_d == "func":
+            fname = _norm_id(lhs_raw_d)
+            params = {_norm_id(p) for p in extra_d.split(",") if p.strip()}
+            refs = _extract_canonical_refs(rhs_d) - params
+            return {fname}, refs, False
+        if kind_d == "index":
+            aname = _norm_id(lhs_raw_d)
+            refs = _extract_canonical_refs(extra_d + " " + rhs_d)
+            return {aname}, refs, False
+        if kind_d == "var":
+            lhs = _norm_id(lhs_raw_d)
+            if lhs == "ORIGIN":
+                return {lhs}, set(), False
+            rhs = rhs_d
+            if rhs.strip().endswith("="):
+                rhs = rhs.strip()[:-1].strip()
+            refs = _extract_canonical_refs(rhs)
+            return {lhs}, refs, True
 
     eval_s = canon_raw[:-1].strip() if canon_raw.endswith("=") and not canon_raw.endswith("==") else canon_raw
     refs = _extract_canonical_refs(eval_s)
@@ -327,11 +319,12 @@ class IncrementalEvaluator:
             return {}, {}
 
         canon_raw = canonicalize_expression_unicode(raw)
-        m_def = _DEF_RE.match(canon_raw)
-        lhs_name = _norm_id(m_def.group(1)) if m_def else ""
+        parsed_d = split_unicode_definition(canon_raw)
+        is_var_def = parsed_d is not None and parsed_d[0] == "var"
+        lhs_name = _norm_id(parsed_d[1]) if is_var_def and parsed_d is not None else ""
         try:
-            if m_def:
-                rhs_raw = m_def.group(2).strip()
+            if is_var_def and parsed_d is not None:
+                rhs_raw = parsed_d[3].strip()
                 want_eval = rhs_raw.endswith("=") and not rhs_raw.endswith("==")
                 rhs = rhs_raw[:-1].strip() if want_eval else rhs_raw
                 cache_key = (rhs, frozenset(defined_vars))

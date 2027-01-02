@@ -1264,25 +1264,32 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
         if t_k <= 623.15:
             if rho <= rho_g * (1.0 + sat_tol):
                 if abs(rho - rho_g) <= sat_tol * max(1e-12, rho_g):
-                    p_sol = p_s
-                else:
-                    p_est = min(p_s * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
-                    p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props, allow_expand_lo=True)
+                    dv["p"] = p_s
+                    dv["T"] = t_k
+                    return _props_si_extract(out, dv)
+                p_est = min(p_s * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
+                p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props, allow_expand_lo=True)
                 d = props_tp(t_k, p_sol, region=2)
             else:
                 if abs(rho - rho_f) <= sat_tol * max(1.0, rho_f):
-                    p_sol = p_s
-                else:
-                    p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props, allow_expand_lo=False)
+                    dl["p"] = p_s
+                    dl["T"] = t_k
+                    return _props_si_extract(out, dl)
+                p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props, allow_expand_lo=False)
                 d = props_tp(t_k, p_sol, region=1)
             d["p"] = p_sol
             d["T"] = t_k
             return _props_si_extract(out, d)
-        # 623.15 < T < T_CRIT: snap exact saturation boundary densities cleanly to rho_g / rho_f
+        # 623.15 < T < T_CRIT: unconditionally preserve exact Region 3 saturation branch
+        # (never re-route saturated vapor at T ~ 623.15..623.16 K across B23 into Region 2!)
         if abs(rho - rho_g) <= sat_tol * max(1e-12, rho_g):
-            rho = rho_g
-        elif abs(rho - rho_f) <= sat_tol * max(1.0, rho_f):
-            rho = rho_f
+            dv["p"] = p_s
+            dv["T"] = t_k
+            return _props_si_extract(out, dv)
+        if abs(rho - rho_f) <= sat_tol * max(1.0, rho_f):
+            dl["p"] = p_s
+            dl["T"] = t_k
+            return _props_si_extract(out, dl)
 
     # Region 5 (1073.15 < T <= 2273.15 K, 0 < p <= 50 MPa)
     if t_k > 1073.15:

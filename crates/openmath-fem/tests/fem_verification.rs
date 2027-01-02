@@ -862,3 +862,94 @@ fn modal_zero_rho_added_masses_no_hang_and_nonconvex_elements_rejected() {
     .unwrap_err();
     assert!(matches!(err_col, FemError::DegenerateElement(_)));
 }
+
+#[test]
+fn modal_small_systems_zero_rho_added_masses_schur_exact() {
+    let limits = FemLimits::default();
+    // 1x1, 2x1 and 4x2 QUAD4 meshes with rho=0 and concentrated mass on one tip node (n_free <= 48)
+    for &(nx, ny, expected_f1, expected_f2) in &[
+        (1_usize, 1_usize, 253.878478_f64, 669.225754_f64),
+        (2_usize, 1_usize, 0.0_f64, 0.0_f64),
+        (4_usize, 2_usize, 0.0_f64, 0.0_f64),
+    ] {
+        let (nodes, elems) = rect_mesh_quad4(1.0, 0.5, nx, ny);
+        let mut fixed = Vec::new();
+        for (i, &[x, _]) in nodes.iter().enumerate() {
+            if x.abs() < 1e-12 {
+                fixed.push(2 * i);
+                fixed.push(2 * i + 1);
+            }
+        }
+        let tip_node = (ny + 1) * (nx + 1) - 1;
+        let sol = solve_modal_quad4(
+            &nodes,
+            &elems,
+            210e9,
+            0.3,
+            0.0,
+            0.01,
+            PlaneMode::PlaneStress,
+            MassType::Consistent,
+            &fixed,
+            &[(tip_node, 50.0)],
+            2,
+            &limits,
+        )
+        .expect("Small rho=0 + added_masses modal solve must converge via Schur-Guyan");
+        assert_eq!(sol.freqs_hz.len(), 2);
+        assert!(
+            sol.max_eigen_residual < 1e-11,
+            "mesh {nx}x{ny}: residual {:.3e} exceeds 1e-11",
+            sol.max_eigen_residual
+        );
+        assert!(sol.freqs_hz[0] > 0.0 && sol.freqs_hz[1] > sol.freqs_hz[0]);
+        if expected_f1 > 0.0 {
+            assert!(
+                (sol.freqs_hz[0] - expected_f1).abs() / expected_f1 < 1e-6,
+                "1x1 f1 mismatch: got {:.6}, expected {:.6}",
+                sol.freqs_hz[0],
+                expected_f1
+            );
+            assert!(
+                (sol.freqs_hz[1] - expected_f2).abs() / expected_f2 < 1e-6,
+                "1x1 f2 mismatch: got {:.6}, expected {:.6}",
+                sol.freqs_hz[1],
+                expected_f2
+            );
+        }
+    }
+}
+
+#[test]
+fn static_extreme_load_scaled_von_mises_finite() {
+    let limits = FemLimits::default();
+    let (nodes, elems) = rect_mesh_quad4(1.0, 0.5, 1, 1);
+    let fixed = [0_usize, 1, 4, 5]; // x = 0 fixed
+    let mut loads = vec![0.0_f64; 2 * nodes.len()];
+    // Total horizontal tension 1e160 N on area h*t = 0.5 * 0.01 = 0.005 m^2 -> sigma_xx = 2e162 Pa
+    loads[2] = 0.5e160;
+    loads[6] = 0.5e160;
+
+    let sol = solve_static_quad4(
+        &nodes,
+        &elems,
+        210e9,
+        0.0,
+        0.01,
+        PlaneMode::PlaneStress,
+        &fixed,
+        &loads,
+        SolverMethod::DirectCholesky,
+        1e-10,
+        &limits,
+    )
+    .expect("Extreme load 1e160 N must produce scaled finite von Mises stress");
+
+    assert!(sol.vm_max.is_finite() && sol.vm_max > 0.0);
+    assert!(
+        (sol.vm_max - 2.0e162).abs() / 2.0e162 < 1e-10,
+        "Expected vm_max ~ 2e162, got {:.6e}",
+        sol.vm_max
+    );
+    assert!(sol.u_max.is_finite() && sol.u_max > 0.0);
+}

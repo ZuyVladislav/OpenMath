@@ -96,7 +96,8 @@ jobs:
             tests/test_veha4_excel_component.py \
             tests/test_veha40_excel_component.py \
             tests/test_veha12_excel_indexed_and_g.py \
-            tests/test_veha61_cross_audit_v098.py::test_excel_rust_and_python_nested_error_and_match_parity
+            tests/test_veha61_cross_audit_v098.py::test_excel_rust_and_python_nested_error_and_match_parity \
+            tests/test_veha66_astra04_metamorphic_closure.py
 
   rust-fem:
     name: Rust 2D/3D Sparse FEM Engine (openmath-fem)
@@ -150,7 +151,8 @@ jobs:
             tests/test_veha38_advanced_solvers_nafems.py \
             tests/test_fem_structural.py \
             tests/test_fem_frame_and_modal.py \
-            tests/test_veha61_cross_audit_v098.py::test_fem_rust_and_scipy_safety_nonconvex_indices_and_zero_rho_modal
+            tests/test_veha61_cross_audit_v098.py::test_fem_rust_and_scipy_safety_nonconvex_indices_and_zero_rho_modal \
+            tests/test_veha66_astra04_metamorphic_closure.py
 
   web-build:
     name: Web 2D WYSIWYG Canvas (TypeScript + Vite)

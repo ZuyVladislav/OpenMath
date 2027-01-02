@@ -374,10 +374,23 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             a_im = np.imag(a_mat) if is_c else None
             x_re = np.real(x_2d)
             x_im = np.imag(x_2d) if is_c else None
+            a_abs = np.abs(a_mat)
+            a_re_abs = np.abs(a_re)
+            a_im_abs = np.abs(a_im) if a_im is not None else None
             for j_col in range(b_2d.shape[1]):
-                x_norm = float(np.linalg.norm(x_2d[:, j_col]))
-                x_re_norm = float(np.linalg.norm(x_re[:, j_col]))
-                x_im_norm = float(np.linalg.norm(x_im[:, j_col])) if x_im is not None else 0.0
+                x_col_abs = np.abs(x_2d[:, j_col])
+                x_re_col_abs = np.abs(x_re[:, j_col])
+                x_im_col_abs = np.abs(x_im[:, j_col]) if x_im is not None else None
+                # Componentwise Skeel backward-error scaling `(|A| * |x|)_i + |b_i|`:
+                # immune to huge unrelated solution components in rows where their coefficients are zero!
+                ax_abs_col = a_abs @ x_col_abs
+                if is_c:
+                    re_ax_col = a_re_abs @ x_re_col_abs + (
+                        a_im_abs @ x_im_col_abs if (a_im_abs is not None and x_im_col_abs is not None) else 0.0
+                    )
+                    im_ax_col = (
+                        a_re_abs @ x_im_col_abs if x_im_col_abs is not None else 0.0
+                    ) + (a_im_abs @ x_re_col_abs if a_im_abs is not None else 0.0)
                 for i_row in range(n_rows):
                     row_norm = float(np.linalg.norm(a_mat[i_row, :]))
                     r_ij = r_2d[i_row, j_col]
@@ -389,17 +402,15 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                                 f"Inconsistent linear system at zero row {i_row}: 0 = {b_ij!r} (residual={r_ij!r})."
                             )
                         continue
-                    row_scale = row_norm * x_norm + abs(complex(b_ij))
-                    if abs(complex(r_ij)) > tol * row_scale:
+                    row_scale = float(ax_abs_col[i_row]) + abs(complex(b_ij))
+                    if abs(complex(r_ij)) > tol * row_scale and (row_scale > 0.0 or abs(complex(r_ij)) > 0.0):
                         raise np.linalg.LinAlgError(
                             f"Inconsistent linear system at row {i_row}: |residual|={abs(complex(r_ij)):.3g} > "
                             f"tol={tol * row_scale:.3g}."
                         )
                     if is_c:
-                        ar_n = float(np.linalg.norm(a_re[i_row, :]))
-                        ai_n = float(np.linalg.norm(a_im[i_row, :])) if a_im is not None else 0.0
-                        re_scale = ar_n * x_re_norm + ai_n * x_im_norm + abs(float(np.real(b_ij)))
-                        im_scale = ar_n * x_im_norm + ai_n * x_re_norm + abs(float(np.imag(b_ij)))
+                        re_scale = float(re_ax_col[i_row]) + abs(float(np.real(b_ij)))
+                        im_scale = float(im_ax_col[i_row]) + abs(float(np.imag(b_ij)))
                         if abs(float(np.real(r_ij))) > tol * re_scale and (re_scale > 0.0 or abs(float(np.real(r_ij))) > 0.0):
                             raise np.linalg.LinAlgError(
                                 f"Inconsistent complex linear system (real part) at row {i_row}: "
@@ -415,13 +426,12 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             """Exact Rational Rouché–Capelli rank consistency check (`rank(A) == rank([A|B])`) for singular/rectangular systems.
 
             Immune to arbitrary scale disparities (e.g. `10^16` vs `10^16 + 1` or `10^25` vs `10^25 + 1`).
-            Only invoked on rank-deficient or rectangular matrices up to size 16.
             """
             import sympy as _sp
 
             ao = np.asarray(raw_a_src, dtype=object)
             bo = np.asarray(raw_b_src, dtype=object)
-            if ao.ndim != 2 or max(ao.shape) > 16:
+            if ao.ndim != 2 or max(ao.shape) > 64:
                 return
             if bo.ndim == 1:
                 bo = bo[:, np.newaxis]

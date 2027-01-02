@@ -8,6 +8,8 @@ restart after timeout or crash so one heavy/faulty worksheet can never stall oth
 from __future__ import annotations
 
 import atexit
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 import os
@@ -17,13 +19,34 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Iterator
 
 from openmath.engine.evaluator import evaluate_worksheet
 from openmath.engine.excel_io import excel_sandbox_context
 from openmath.models import Worksheet
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+_ACTIVE_REQUEST_DEADLINE: ContextVar[float | None] = ContextVar("_ACTIVE_REQUEST_DEADLINE", default=None)
+
+
+def get_active_request_deadline() -> float | None:
+    """Return the active monotonic end-to-end request deadline, if any."""
+    return _ACTIVE_REQUEST_DEADLINE.get()
+
+
+@contextmanager
+def request_deadline_context(deadline_monotonic: float | None) -> Iterator[None]:
+    """Bind an end-to-end monotonic deadline across concurrency semaphores, batch calls, and worker pools."""
+    if deadline_monotonic is None:
+        yield
+        return
+    prev = _ACTIVE_REQUEST_DEADLINE.get()
+    eff = min(prev, deadline_monotonic) if prev is not None else deadline_monotonic
+    tok = _ACTIVE_REQUEST_DEADLINE.set(eff)
+    try:
+        yield
+    finally:
+        _ACTIVE_REQUEST_DEADLINE.reset(tok)
 
 
 class WorkerTimeoutError(TimeoutError):
@@ -202,6 +225,11 @@ class IsolatedEvalWorker:
         eff_timeout = max(0.001, raw_t)
         deadline = time.monotonic() + eff_timeout
         proc = self._ensure_started_locked()
+        if deadline - time.monotonic() <= 0.0:
+            self.timeouts += 1
+            raise WorkerTimeoutError(
+                f"Evaluation deadline expired after {eff_timeout:.2f}s before request could be dispatched to worker."
+            )
         out_q = self._stdout_queue
         line = json.dumps(request_obj, ensure_ascii=False) + "\n"
         try:
@@ -317,6 +345,22 @@ class IsolatedEvalWorkerPool:
         self._closed = False
         atexit.register(self.shutdown)
 
+    def _resolve_deadline(self, timeout_sec: float | None) -> tuple[float, float]:
+        """Compute `(eff_timeout, deadline)` honoring any outer end-to-end request deadline."""
+        cfg_t = float(timeout_sec if timeout_sec is not None else self.config.timeout_sec)
+        now = time.monotonic()
+        active_dl = _ACTIVE_REQUEST_DEADLINE.get()
+        if active_dl is not None:
+            rem_outer = active_dl - now
+            if rem_outer <= 0.0:
+                raise WorkerTimeoutError(
+                    f"Evaluation request deadline already expired before worker acquisition (budget {cfg_t:.2f}s)."
+                )
+            eff = min(max(0.001, cfg_t), rem_outer)
+            return eff, now + eff
+        eff = max(0.05, cfg_t)
+        return eff, now + eff
+
     def evaluate(
         self,
         worksheet: Worksheet,
@@ -326,9 +370,8 @@ class IsolatedEvalWorkerPool:
     ) -> Worksheet:
         if self._closed:
             raise WorkerCrashError("Evaluation worker pool is shut down")
-        eff_timeout = max(0.05, float(timeout_sec if timeout_sec is not None else self.config.timeout_sec))
-        # Single end-to-end wall-clock deadline covering BOTH worker queue wait AND child execution
-        deadline = time.monotonic() + eff_timeout
+        # Single end-to-end wall-clock deadline covering outer semaphore, worker queue wait, AND child execution
+        eff_timeout, deadline = self._resolve_deadline(timeout_sec)
         try:
             worker = self._pool.get(timeout=eff_timeout)
         except queue.Empty as exc:
@@ -355,8 +398,7 @@ class IsolatedEvalWorkerPool:
     ) -> dict[str, Any]:
         if self._closed:
             raise WorkerCrashError("Evaluation worker pool is shut down")
-        eff_timeout = max(0.05, float(timeout_sec if timeout_sec is not None else self.config.timeout_sec))
-        deadline = time.monotonic() + eff_timeout
+        eff_timeout, deadline = self._resolve_deadline(timeout_sec)
         try:
             worker = self._pool.get(timeout=eff_timeout)
         except queue.Empty as exc:

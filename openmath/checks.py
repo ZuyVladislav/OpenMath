@@ -96,13 +96,38 @@ _PARTIAL_PCT_RE = re.compile(
     r"(\d+(?:[.,]\d+)?)\s*%",
     re.IGNORECASE,
 )
-# Strict unconditional PASS grammar (whitelist):
-# Allows only short, unambiguous affirmative engineering verdicts without subordinate/conditional/parenthetical clauses.
-_UNCONDITIONAL_PASS_SENTENCE_RE = re.compile(
-    r"^\s*"
-    r"(?:(?:[a-zа-яё0-9№_/-]+\s+){0,4})?"
+# Strict unconditional PASS grammar (closed whitelist, zero arbitrary prefix words!):
+# Only explicit domain subjects (no modal/hedging/conditional/adverbial prefixes) followed by a canonical affirmative predicate.
+_ALLOWED_RU_SUBJECTS = (
     r"(?:"
-    r"ok|pass(?:ed)?|safe|valid|"
+    r"прочность|устойчивость|жесткость|жёсткость|прогиб|перемещение|перемещения|"
+    r"условие|условия|требование|требования|проверка|расчет|расчёт|критерий|"
+    r"сечение|элемент|узел|конструкция|балка|колонна|плита|фундамент|свая|стержень|стойка|ферма|рама|"
+    r"шов|сварной\s+шов|болт|болтовое\s+соединение|соединение|опора|фланец|вал|ось|подшипник|"
+    r"труба|трубопровод|сосуд|обечайка|днище|резервуар|корпус|деталь|изделие|"
+    r"напряжение|напряжения|нагрузка|деформация|деформации|трещиностойкость|выносливость|герметичность|"
+    r"несущая\s+способность|местная\s+устойчивость|общая\s+устойчивость|огнестойкость|"
+    r"результат|статус|итог|заключение|вывод"
+    r")"
+    r"(?:\s+(?:сечения|элемента|конструкции|балки|колонны|плиты|узла|соединения|шва|болта|опоры|вала|трубы|сосуда|"
+    r"прочности|устойчивости|жесткости|жёсткости|прогиба|трещиностойкости|выносливости|несущей\s+способности))?"
+    r"(?:\s*(?:№\s*)?[a-zа-яё0-9_-]{1,8})?"
+)
+_ALLOWED_EN_SUBJECTS = (
+    r"(?:"
+    r"(?:the\s+)?"
+    r"(?:strength|stability|stiffness|deflection|displacement|stress|strain|section|member|beam|column|slab|"
+    r"joint|connection|weld|bolt|support|flange|shaft|bearing|pipe|vessel|load|capacity|bearing\s+capacity|"
+    r"condition|requirement|requirements|design|check|design\s+check|strength\s+check|stability\s+check|"
+    r"deflection\s+check|verification|criterion|criteria|status|result|verdict)"
+    r"(?:\s*(?:#\s*)?[a-z0-9_-]{1,8})?"
+    r"(?:\s+(?:is|are))?"
+    r")"
+)
+_UNCONDITIONAL_PASS_SENTENCE_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:(?:" + _ALLOWED_RU_SUBJECTS + r")\s+)?"
+    r"(?:"
     r"годен|годна|годно|"
     r"проходит|пройден[ао]?|"
     r"выполнен[оа]?|"
@@ -113,21 +138,41 @@ _UNCONDITIONAL_PASS_SENTENCE_RE = re.compile(
     r"в\s+пределах\s+норм[ы]?|в\s+норме"
     r")"
     r"(?:\s+(?:полностью|на\s+100\s*%|100\s*%))?"
-    r"\s*[.!]*\s*$",
+    r"|"
+    r"(?:(?:" + _ALLOWED_EN_SUBJECTS + r")\s+)?"
+    r"(?:ok|pass(?:ed)?|safe|valid|satisfied|met|acceptable)"
+    r"(?:\s+(?:100\s*%))?"
+    r")\s*[.!]*\s*$",
     re.IGNORECASE,
 )
 _UNCONDITIONAL_SAFE_NEG_RE = re.compile(
-    r"^\s*(?:(?:[a-zа-яё0-9№_/-]+\s+){0,3})?"
+    r"^\s*(?:"
+    r"(?:(?:" + _ALLOWED_RU_SUBJECTS + r")\s+)?"
     r"(?:"
-    r"не\s+(?:превыш\w*|наруш\w*|перегруж\w*)(?:\s+(?:норм\w*|допустим\w*|предел\w*|расчетн\w*|расчётн\w*))?(?:\s+[a-zа-яё0-9№_/-]+)?|"
+    r"не\s+(?:превыш\w*|наруш\w*|перегруж\w*)(?:\s+(?:норм\w*|допустим\w*|предел\w*|расчетн\w*|расчётн\w*))?(?:\s+(?:значени\w*|напряжени\w*|прогиб\w*|нагрузк\w*|норм\w*|предел\w*))?|"
     r"без\s+(?:перегруз\w*|наруш\w*|разруш\w*|отказ\w*|превышен\w*)|"
     r"(?:нет|отсутств\w*)\s+(?:перегруз\w*|наруш\w*|разруш\w*|отказ\w*|превышен\w*)|"
-    r"(?:перегруз\w*|нарушени\w*|превышен\w*|отказ\w*)\s+(?:нет|отсутств\w*)|"
+    r"(?:перегруз\w*|нарушени\w*|превышен\w*|отказ\w*)\s+(?:нет|отсутств\w*)"
+    r")"
+    r"|"
+    r"(?:(?:" + _ALLOWED_EN_SUBJECTS + r")\s+)?"
+    r"(?:"
     r"(?:does|do)\s+not\s+exceed(?:\s+(?:the\s+)?(?:limits?|allowable|norms?|threshold))?|"
     r"within\s+(?:the\s+)?(?:allowable\s+)?limits?|"
     r"no\s+(?:violation\w*|overload\w*|failure\w*|exceedance\w*)"
     r")"
-    r"\s*[.!]*\s*$",
+    r")\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+_HEDGING_UNCERTAINTY_RE = re.compile(
+    r"(?<!\w)("
+    r"вероятн\w*|возможн\w*|предположительн\w*|по-видимому|видимо|похоже|вроде|пожалуй|"
+    r"скорее\s+всего|наверно\w*|может\s+быть|допустим|ориентировочн\w*|приблизительн\w*|"
+    r"примерн\w*|почти|в\s+целом|в\s+основном|условн\w*|предварительн\w*|частичн\w*|"
+    r"probably|possibly|likely|maybe|perhaps|presumably|apparently|apparently|"
+    r"seems?|appears?|tentatively|roughly|mostly|generally|almost|nearly|"
+    r"provisionally|conditionally|partially|uncertain\w*|assumed|assuming"
+    r")(?!\w)",
     re.IGNORECASE,
 )
 _RESTRICTIVE_PREPOSITION_RE = re.compile(
@@ -325,8 +370,9 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
     if low_clean in _EXACT_FAIL_WORDS or _FAIL_VERDICT_RE.search(low_for_fail):
         return "FAIL"
 
-    # Interrogative strings (e.g. "Прочность обеспечена?", "OK?") are questions, never affirmative PASS verdicts
-    if "?" in raw:
+    # Interrogative strings (e.g. "Прочность обеспечена?", "OK?") or hedging/modal words
+    # (e.g. "Вероятно прочность обеспечена", "Probably safe") can NEVER yield PASS (fail-closed -> UNKNOWN).
+    if "?" in raw or _HEDGING_UNCERTAINTY_RE.search(low):
         return None
 
     # Any compound punctuation or parenthetical note outside a strict single-clause verdict

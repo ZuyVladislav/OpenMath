@@ -1164,28 +1164,70 @@ def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
         }
 
 
-def run_stdio_server() -> None:
-    """Run MCP server over newline-delimited JSON-RPC 2.0 stdin/stdout."""
-    for raw_line in sys.stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError as exc:
-            err = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            }
-            sys.stdout.write(json.dumps(err, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
-            continue
+def run_stdio_server(worker_pool: Any | None = None) -> None:
+    """Run MCP server over newline-delimited JSON-RPC 2.0 stdin/stdout.
 
-        resp = handle_jsonrpc_message(req)
-        if resp is not None:
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+    When `OPENMATH_PROFILE=server` or `OPENMATH_ISOLATED_WORKER=1`, routes all worksheet and
+    symbolic evaluations through `IsolatedEvalWorkerPool` with a per-message end-to-end deadline.
+    """
+    import os
+    import time
+
+    from openmath.engine.evaluator import isolated_eval_hook_context
+    from openmath.engine.excel_io import excel_sandbox_context
+    from openmath.server import _worker_isolation_enabled
+    from openmath.server_worker import IsolatedEvalWorkerPool, WorkerConfig, request_deadline_context
+
+    env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+    sb_root = (pathlib.Path(env_root) if env_root else pathlib.Path.cwd()).resolve()
+    iso_on = _worker_isolation_enabled()
+    owned_pool: IsolatedEvalWorkerPool | None = None
+    active_pool = worker_pool
+    if iso_on and active_pool is None:
+        owned_pool = IsolatedEvalWorkerPool(WorkerConfig.from_env(sandbox_root=sb_root))
+        active_pool = owned_pool
+
+    eval_hook = (lambda ws: active_pool.evaluate(ws, sandbox_root=sb_root)) if (iso_on and active_pool is not None) else None
+    sym_hook = (lambda args: active_pool.evaluate_symbolic(args, sandbox_root=sb_root)) if (iso_on and active_pool is not None) else None
+    msg_timeout_s = (
+        float(active_pool.config.timeout_sec)
+        if (iso_on and active_pool is not None and hasattr(active_pool, "config"))
+        else WorkerConfig.from_env().timeout_sec
+    )
+
+    try:
+        with excel_sandbox_context(sb_root), isolated_eval_hook_context(eval_hook, sym_hook):
+            for raw_line in sys.stdin:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    req = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    err = {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                    }
+                    sys.stdout.write(json.dumps(err, ensure_ascii=False) + "\n")
+                    sys.stdout.flush()
+                    continue
+
+                dl = (time.monotonic() + max(0.05, msg_timeout_s)) if iso_on else None
+                with request_deadline_context(dl):
+                    if isinstance(req, list):
+                        resps = [r for item in req if (r := handle_jsonrpc_message(item)) is not None]
+                        if resps:
+                            sys.stdout.write(json.dumps(resps, ensure_ascii=False) + "\n")
+                            sys.stdout.flush()
+                    else:
+                        resp = handle_jsonrpc_message(req)
+                        if resp is not None:
+                            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                            sys.stdout.flush()
+    finally:
+        if owned_pool is not None:
+            owned_pool.shutdown()
 
 
 def create_http_mcp_app():
@@ -1213,7 +1255,7 @@ def create_http_mcp_app():
         _resolve_cors_origins,
         _worker_isolation_enabled,
     )
-    from openmath.server_worker import IsolatedEvalWorkerPool, WorkerConfig
+    from openmath.server_worker import IsolatedEvalWorkerPool, WorkerConfig, request_deadline_context
 
     worker_pool_holder: dict[str, IsolatedEvalWorkerPool | None] = {"pool": None}
     worker_pool_lock = threading.Lock()
@@ -1296,12 +1338,44 @@ def create_http_mcp_app():
                 )
             rl_remaining = remaining
 
+        import time as _time
+
         iso_on = _worker_isolation_enabled()
         eval_hook = _isolated_eval_runner if iso_on else None
         sym_hook = _isolated_symbolic_runner if iso_on else None
-        async with mcp_semaphore:
-            with excel_sandbox_context(_sandbox_root()), isolated_eval_hook_context(eval_hook, sym_hook):
+        _pool_obj = worker_pool_holder.get("pool")
+        _pool_cfg = getattr(_pool_obj, "config", None)
+        req_timeout_s = (
+            float(_pool_cfg.timeout_sec)
+            if _pool_cfg is not None
+            else WorkerConfig.from_env().timeout_sec
+        )
+        req_deadline = (_time.monotonic() + max(0.05, req_timeout_s)) if iso_on else None
+        if req_deadline is not None:
+            rem_sem = req_deadline - _time.monotonic()
+            if rem_sem <= 0.0:
+                return JSONResponse(
+                    status_code=504,
+                    content={"detail": f"MCP request timed out after {req_timeout_s:.2f}s."},
+                )
+            try:
+                await asyncio.wait_for(mcp_semaphore.acquire(), timeout=rem_sem)
+            except asyncio.TimeoutError:
+                return JSONResponse(
+                    status_code=504,
+                    content={"detail": f"MCP request timed out after {req_timeout_s:.2f}s waiting for concurrency slot."},
+                )
+        else:
+            await mcp_semaphore.acquire()
+        try:
+            with (
+                excel_sandbox_context(_sandbox_root()),
+                isolated_eval_hook_context(eval_hook, sym_hook),
+                request_deadline_context(req_deadline),
+            ):
                 resp = await call_next(request)
+        finally:
+            mcp_semaphore.release()
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")

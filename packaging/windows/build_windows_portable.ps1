@@ -133,6 +133,13 @@ if (-not $SkipBackend) {
         --specpath $buildRoot `
         --paths $RepoRoot `
         --exclude-module pytest `
+        --exclude-module _pytest `
+        --exclude-module pygments `
+        --exclude-module iniconfig `
+        --exclude-module pluggy `
+        --exclude-module playwright `
+        --exclude-module mypy `
+        --exclude-module ruff `
         --collect-submodules openmath `
         @extraPyiArgs `
         --collect-submodules uvicorn `
