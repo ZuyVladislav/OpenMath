@@ -357,19 +357,26 @@ pub fn solve_generalized_modal(
         };
 
         // M-orthonormalize X_bar -> Q so Q^T M Q = I (avoids (lambda_q / lambda_1)^2 squaring).
+        // Stop immediately when M is positive semi-definite (rank(M) < q, e.g. rho=0 + concentrated masses)
+        // and random vectors no longer expand the M-orthonormal subspace.
         orthonormalize_m(m_ff, &mut x_bar, &mut rng);
-        while x_bar.len() < q {
+        let mut fill_attempts = 0usize;
+        while x_bar.len() < q && fill_attempts < 8 {
+            let prev_len = x_bar.len();
             let v: Vec<f64> = (0..n).map(|_| rng.next_f64()).collect();
             x_bar.push(v);
             orthonormalize_m(m_ff, &mut x_bar, &mut rng);
-            if x_bar.len() < n_modes {
-                break;
+            if x_bar.len() <= prev_len {
+                fill_attempts += 1;
+                if fill_attempts >= 2 {
+                    break;
+                }
             }
         }
         let cur_q = x_bar.len();
         if cur_q < n_modes {
-            return Err(FemError::SolverFailed(format!(
-                "Modal subspace rank {cur_q} fell below requested n_modes={n_modes}"
+            return Err(FemError::InvalidInput(format!(
+                "Mass matrix rank ({cur_q}) is smaller than requested n_modes={n_modes} (check rho or added_masses)"
             )));
         }
 

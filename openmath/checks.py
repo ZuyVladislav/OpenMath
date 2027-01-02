@@ -15,16 +15,22 @@ import math
 import pathlib
 import re
 from typing import Any, Literal
+import unicodedata
 
 from pydantic import BaseModel, Field
 
 from openmath.batch import load_template
-from openmath.engine.evaluator import evaluate_worksheet
+from openmath.engine.evaluator import (
+    canonicalize_expression_unicode,
+    canonicalize_identifier,
+    evaluate_worksheet,
+)
 from openmath.models import Region, Worksheet
 
 _INEQ_RE = re.compile(r"(<=|>=|≤|≥|<|>)")
-_LHS_RE = re.compile(r"^\s*([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*)\s*:=")
-_FN_DEF_RE = re.compile(r"^\s*[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*\s*\([^)]*\)\s*:=")
+_IDENT_CONT_CLASS = r"\w\u0300-\u036f\u0483-\u0489\u20d0-\u20ff"
+_LHS_RE = re.compile(rf"^\s*([^\W\d][{_IDENT_CONT_CLASS}]*)\s*:=", re.UNICODE)
+_FN_DEF_RE = re.compile(rf"^\s*[^\W\d][{_IDENT_CONT_CLASS}]*\s*\([^)]*\)\s*:=", re.UNICODE)
 
 _UTIL_PREFIXES = ("util", "k_isp", "eta_load", "load_ratio")
 _EXPLICIT_SAFETY_PREFIXES = (
@@ -58,11 +64,14 @@ _VERDICT_NAMES = (
     "итог",
 )
 
-# Partial / caveat / conditional / subset / zero-margin / doubtful qualifiers
+# Partial / caveat / conditional / subset / zero-margin / doubtful / hedging qualifiers
 # that ALWAYS disqualify a positive-looking verdict from ever becoming PASS.
 _QUALIFIED_FAIL_RE = re.compile(
     r"(?<!\w)("
     r"частичн\w*|неполн\w*|не\s+полностью|не\s+в\s+полной\s+мере|лишь\s+частичн\w*|"
+    r"в\s+основном|почти|практически|преимущественно|отчасти|местами|локально|в\s+целом|"
+    r"формально|временно|на\s+грани|с\s+натяжк\w*|с\s+трудом|допущен\w*|"
+    r"без\s+(?:учет\w*|учёт\w*|проверк\w*|расчет\w*|расчёт\w*)|"
     r"кроме|за\s+исключением|исключая|не\s+считая|помимо|с\s+оговорк\w*|"
     r"при\s+условии|если|в\s+случае|при\s+наличии|после\s+усилен\w*|"
     r"только|лишь|всего|для\s+части|на\s+части|в\s+части|"
@@ -72,6 +81,8 @@ _QUALIFIED_FAIL_RE = re.compile(
     r"требует\w*|усилен\w*|доработк\w*|перерасчет\w*|"
     r"но|однако|хотя|"
     r"partially|partial|incomplete|unlikely|doubtful|questionable|conditionally|conditional|"
+    r"mostly|almost|nearly|largely|mainly|barely|marginally|borderline|temporarily|nominally|formally|locally|"
+    r"assuming|assumption\w*|on\s+paper|"
     r"preliminary|tentative|contingent|provided|unless|except|excluding|apart\s+from|other\s+than|"
     r"only|but|however|although|caveat\w*|subject\s+to|requires?|needs?|pending|reinforc\w*|"
     r"for\s+\d+\s+of|\d+\s+of\s+\d+|one\s+of|for\s+some|subset\s+of|"
@@ -86,7 +97,7 @@ _PARTIAL_PCT_RE = re.compile(
     re.IGNORECASE,
 )
 # Strict unconditional PASS grammar (whitelist):
-# Allows only short, unambiguous affirmative engineering verdicts without subordinate/conditional clauses.
+# Allows only short, unambiguous affirmative engineering verdicts without subordinate/conditional/parenthetical clauses.
 _UNCONDITIONAL_PASS_SENTENCE_RE = re.compile(
     r"^\s*"
     r"(?:(?:[a-zа-яё0-9№_/-]+\s+){0,4})?"
@@ -102,12 +113,25 @@ _UNCONDITIONAL_PASS_SENTENCE_RE = re.compile(
     r"в\s+пределах\s+норм[ы]?|в\s+норме"
     r")"
     r"(?:\s+(?:полностью|на\s+100\s*%|100\s*%))?"
-    r"(?:\s*\([^()]{1,40}\))?"
+    r"\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+_UNCONDITIONAL_SAFE_NEG_RE = re.compile(
+    r"^\s*(?:(?:[a-zа-яё0-9№_/-]+\s+){0,3})?"
+    r"(?:"
+    r"не\s+(?:превыш\w*|наруш\w*|перегруж\w*)(?:\s+(?:норм\w*|допустим\w*|предел\w*|расчетн\w*|расчётн\w*))?(?:\s+[a-zа-яё0-9№_/-]+)?|"
+    r"без\s+(?:перегруз\w*|наруш\w*|разруш\w*|отказ\w*|превышен\w*)|"
+    r"(?:нет|отсутств\w*)\s+(?:перегруз\w*|наруш\w*|разруш\w*|отказ\w*|превышен\w*)|"
+    r"(?:перегруз\w*|нарушени\w*|превышен\w*|отказ\w*)\s+(?:нет|отсутств\w*)|"
+    r"(?:does|do)\s+not\s+exceed(?:\s+(?:the\s+)?(?:limits?|allowable|norms?|threshold))?|"
+    r"within\s+(?:the\s+)?(?:allowable\s+)?limits?|"
+    r"no\s+(?:violation\w*|overload\w*|failure\w*|exceedance\w*)"
+    r")"
     r"\s*[.!]*\s*$",
     re.IGNORECASE,
 )
 _RESTRICTIVE_PREPOSITION_RE = re.compile(
-    r"(?<!\w)(?:для|при|после|до|пока|если|кроме|но|однако|хотя|только|лишь|часть|части|из|for|with|when|if|after|before|until|except|but|only|some)(?!\w)",
+    r"(?<!\w)(?:для|при|после|до|пока|если|кроме|но|однако|хотя|только|лишь|часть|части|из|без|for|with|without|when|if|after|before|until|except|but|only|some)(?!\w)",
     re.IGNORECASE,
 )
 
@@ -208,37 +232,56 @@ class DesignChecksReport(BaseModel):
     checks: list[DesignCheck] = Field(default_factory=list)
 
 
+def _strip_combining_marks(s: str) -> str:
+    return "".join(ch for ch in s if unicodedata.category(ch) not in ("Mn", "Mc"))
+
+
+def _norm_check_ident(name: str) -> tuple[str, str]:
+    canon = canonicalize_identifier(name).lower()
+    base = _strip_combining_marks(canon)
+    return canon, base
+
+
 def _var_label(r: Region) -> str:
     if r.alias:
-        return r.alias
-    m = _LHS_RE.match(r.expression or "")
+        return canonicalize_identifier(r.alias)
+    canon_expr = canonicalize_expression_unicode(r.expression or "")
+    m = _LHS_RE.match(canon_expr)
     if m:
-        return m.group(1)
+        return canonicalize_identifier(m.group(1))
     return r.id
 
 
 def _is_utilization_name(name: str) -> bool:
-    low = name.strip().lower()
-    return any(low == p or low.startswith(f"{p}_") or low.startswith(p) for p in _UTIL_PREFIXES)
+    for low in _norm_check_ident(name):
+        if any(low == p or low.startswith(f"{p}_") or low.startswith(p) for p in _UTIL_PREFIXES):
+            return True
+    return False
 
 
 def _is_explicit_safety_name(name: str) -> bool:
-    low = name.strip().lower()
-    return any(low == p or low.startswith(f"{p}_") or (p == "k_zap" and low.startswith("k_zap")) for p in _EXPLICIT_SAFETY_PREFIXES)
+    for low in _norm_check_ident(name):
+        if any(low == p or low.startswith(f"{p}_") or (p == "k_zap" and low.startswith("k_zap")) for p in _EXPLICIT_SAFETY_PREFIXES):
+            return True
+    return False
 
 
 def _is_safety_name(name: str) -> bool:
     if _is_explicit_safety_name(name):
         return True
-    low = name.strip().lower()
-    if any(low == p or low.startswith(f"{p}_") for p in _EXACT_OR_UNDERSCORE_SAFETY):
-        return True
-    return any(low.startswith(p) for p in _CONTEXT_SAFETY_PREFIXES)
+    for low in _norm_check_ident(name):
+        if any(low == p or low.startswith(f"{p}_") for p in _EXACT_OR_UNDERSCORE_SAFETY):
+            return True
+        if any(low.startswith(p) for p in _CONTEXT_SAFETY_PREFIXES):
+            return True
+    return False
 
 
 def _is_verdict_name(name: str) -> bool:
-    low = name.strip().lower()
-    return any(low == v or low.startswith(f"{v}_") or low.endswith(f"_{v}") for v in _VERDICT_NAMES)
+    for low in _norm_check_ident(name):
+        if any(low == v or low.startswith(f"{v}_") or low.endswith(f"_{v}") for v in _VERDICT_NAMES):
+            return True
+    return False
 
 
 def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
@@ -286,17 +329,17 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
     if "?" in raw:
         return None
 
-    # Any compound punctuation (comma / semicolon / colon / em-dash) outside a strict single-clause verdict
-    # cannot be unconditionally trusted as PASS (prevents compound caveats from slipping through).
-    if any(sep in raw for sep in (",", ";", ":", "—", "–")):
+    # Any compound punctuation or parenthetical note outside a strict single-clause verdict
+    # cannot be unconditionally trusted as PASS (prevents compound/parenthetical caveats from slipping through).
+    if any(sep in raw for sep in (",", ";", ":", "—", "–", "(", ")")):
         return None
 
-    # 4. Safe negated-failure phrase ONLY when short, single-clause, and free of residual negations/qualifiers
+    # 4. Safe negated-failure phrase ONLY when matching strict unconditional grammar without residual negations/qualifiers
     if (
         safe_neg_matched
         and not _ANY_NEGATION_WORD_RE.search(low_for_fail)
         and not _RESTRICTIVE_PREPOSITION_RE.search(low_for_fail)
-        and len(low.split()) <= 8
+        and _UNCONDITIONAL_SAFE_NEG_RE.match(raw)
     ):
         return "PASS"
 
@@ -343,8 +386,9 @@ def extract_design_checks(
         if r.kind != "math" or r.result is None:
             continue
         expr = (r.expression or "").strip()
+        canon_expr = canonicalize_expression_unicode(expr)
         # Function definitions (e.g. piecewise `v_prof(t) := if_cond(...)`) are not normative checks
-        if _FN_DEF_RE.match(expr):
+        if _FN_DEF_RE.match(canon_expr):
             continue
         label = _var_label(r)
         res = r.result

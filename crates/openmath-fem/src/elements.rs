@@ -101,9 +101,13 @@ pub fn prepare_tri3_elements(
             det2 = -det2;
         }
         let area = 0.5 * det2;
-        if !area.is_finite() || area <= 1e-18 {
+        let e1_sq = (x2 - x1).powi(2) + (y2 - y1).powi(2);
+        let e2_sq = (x3 - x2).powi(2) + (y3 - y2).powi(2);
+        let e3_sq = (x1 - x3).powi(2) + (y1 - y3).powi(2);
+        let max_edge_sq = e1_sq.max(e2_sq).max(e3_sq);
+        if !area.is_finite() || !max_edge_sq.is_finite() || area <= 1e-18 || area <= 1e-12 * max_edge_sq {
             return Err(FemError::DegenerateElement(format!(
-                "TRI3 element {e_idx} is degenerate (zero area)"
+                "TRI3 element {e_idx} is degenerate (zero or collinear area)"
             )));
         }
         let inv2a = 1.0 / (2.0 * area);
@@ -413,6 +417,34 @@ pub fn prepare_quad4_elements(
             conn.swap(1, 3);
         }
 
+        let mut max_edge_sq = 0.0_f64;
+        for k in 0..4 {
+            let [xa, ya] = nodes[conn[k]];
+            let [xb, yb] = nodes[conn[(k + 1) % 4]];
+            let esq = (xb - xa).powi(2) + (yb - ya).powi(2);
+            if esq > max_edge_sq {
+                max_edge_sq = esq;
+            }
+        }
+        if !max_edge_sq.is_finite() || max_edge_sq <= 1e-30 {
+            return Err(FemError::DegenerateElement(format!(
+                "QUAD4 element {e_idx} has zero-length or non-finite edges"
+            )));
+        }
+        let min_det_tol = (1e-12 * max_edge_sq).max(1e-18);
+
+        // Because detJ(xi, eta) of a bilinear 2D quad is linear in xi and eta, its minimum on [-1, 1]^2
+        // occurs strictly at one of the 4 natural corners (-1,-1), (1,-1), (1,1), (-1,1).
+        // Enforcing detJ > min_det_tol at all 4 corners guarantees strict convexity and bijectivity everywhere!
+        for (c_idx, &(c_xi, c_eta)) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().enumerate() {
+            let det_c = eval_det_at(&conn, c_xi, c_eta).det;
+            if !det_c.is_finite() || det_c <= min_det_tol {
+                return Err(FemError::DegenerateElement(format!(
+                    "QUAD4 element {e_idx} is non-convex or inverted (corner {c_idx} detJ={det_c:.3e})"
+                )));
+            }
+        }
+
         let mut gp_det_j = [0.0_f64; 4];
         let mut gp_b = [[[0.0_f64; 8]; 3]; 4];
         let mut gp_n = [[0.0_f64; 4]; 4];
@@ -425,7 +457,7 @@ pub fn prepare_quad4_elements(
                 dn_dxi,
                 dn_deta,
             } = eval_det_at(&conn, xi, eta);
-            if !det.is_finite() || det <= 1e-18 {
+            if !det.is_finite() || det <= min_det_tol {
                 return Err(FemError::DegenerateElement(format!(
                     "QUAD4 element {e_idx} has non-positive Jacobian detJ={det:.3e} at Gauss point {gp_i}"
                 )));
@@ -753,9 +785,27 @@ pub fn prepare_tet4_elements(
         }
         let _ = &mut p1;
         let volume = det6 / 6.0;
-        if !volume.is_finite() || volume <= 1e-24 {
+        let mut max_edge_sq = 0.0_f64;
+        let pts = [p0, p1, p2, p3];
+        for a in 0..4 {
+            for b in (a + 1)..4 {
+                let dx = pts[b][0] - pts[a][0];
+                let dy = pts[b][1] - pts[a][1];
+                let dz = pts[b][2] - pts[a][2];
+                let esq = dx * dx + dy * dy + dz * dz;
+                if esq > max_edge_sq {
+                    max_edge_sq = esq;
+                }
+            }
+        }
+        let max_edge_cubed = max_edge_sq * max_edge_sq.sqrt();
+        if !volume.is_finite()
+            || !max_edge_cubed.is_finite()
+            || volume <= 1e-24
+            || volume <= 1e-15 * max_edge_cubed
+        {
             return Err(FemError::DegenerateElement(format!(
-                "TET4 element {e_idx} is degenerate (zero volume)"
+                "TET4 element {e_idx} is degenerate (zero or coplanar volume)"
             )));
         }
 

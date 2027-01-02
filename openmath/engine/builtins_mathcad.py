@@ -411,9 +411,70 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                                 f"|Im(r)|={abs(float(np.imag(r_ij))):.3g} > tol={tol * im_scale:.3g}."
                             )
 
-        def _solve_component(a_mat: np.ndarray, b_rhs: np.ndarray) -> np.ndarray:
+        def _verify_exact_rank_consistency(raw_a_src: Any, raw_b_src: Any) -> None:
+            """Exact Rational Rouché–Capelli rank consistency check (`rank(A) == rank([A|B])`) for singular/rectangular systems.
+
+            Immune to arbitrary scale disparities (e.g. `10^16` vs `10^16 + 1` or `10^25` vs `10^25 + 1`).
+            Only invoked on rank-deficient or rectangular matrices up to size 16.
+            """
+            import sympy as _sp
+
+            ao = np.asarray(raw_a_src, dtype=object)
+            bo = np.asarray(raw_b_src, dtype=object)
+            if ao.ndim != 2 or max(ao.shape) > 16:
+                return
+            if bo.ndim == 1:
+                bo = bo[:, np.newaxis]
+            elif bo.ndim != 2:
+                return
+
+            def _to_sp_exact(el: Any) -> _sp.Expr:
+                if isinstance(el, np.generic):
+                    el = el.item()
+                if isinstance(el, bool):
+                    return _sp.Integer(1 if el else 0)
+                if isinstance(el, int):
+                    return _sp.Integer(el)
+                if isinstance(el, float):
+                    if not math.isfinite(el):
+                        raise np.linalg.LinAlgError("Linear system contains non-finite value.")
+                    if el == 0.0:
+                        return _sp.Integer(0)
+                    p_num, q_den = el.as_integer_ratio()
+                    return _sp.Rational(p_num, q_den)
+                if isinstance(el, complex):
+                    if not (math.isfinite(el.real) and math.isfinite(el.imag)):
+                        raise np.linalg.LinAlgError("Linear system contains non-finite complex value.")
+                    re_s = _sp.Integer(0) if el.real == 0.0 else _sp.Rational(*float(el.real).as_integer_ratio())
+                    im_s = _sp.Integer(0) if el.imag == 0.0 else _sp.Rational(*float(el.imag).as_integer_ratio())
+                    return re_s + _sp.I * im_s
+                fv = float(el)
+                if not math.isfinite(fv):
+                    raise np.linalg.LinAlgError("Linear system contains non-finite value.")
+                return _sp.Integer(0) if fv == 0.0 else _sp.Rational(*fv.as_integer_ratio())
+
+            mat_a = _sp.Matrix([[_to_sp_exact(ao[r, c]) for c in range(ao.shape[1])] for r in range(ao.shape[0])])
+            mat_b = _sp.Matrix([[_to_sp_exact(bo[r, c]) for c in range(bo.shape[1])] for r in range(bo.shape[0])])
+            aug = mat_a.row_join(mat_b)
+            rk_a = mat_a.rank()
+            rk_aug = aug.rank()
+            if rk_aug != rk_a:
+                raise np.linalg.LinAlgError(
+                    f"Inconsistent linear system (exact rank(A)={rk_a} < rank([A|B])={rk_aug})."
+                )
+
+        def _solve_component(
+            a_mat: np.ndarray,
+            b_rhs: np.ndarray,
+            *,
+            raw_a_exact: Any = None,
+            raw_b_exact: Any = None,
+        ) -> np.ndarray:
             if a_mat.ndim == 2 and a_mat.shape[0] != a_mat.shape[1]:
+                if raw_a_exact is not None and raw_b_exact is not None:
+                    _verify_exact_rank_consistency(raw_a_exact, raw_b_exact)
                 x_out, *_ = np.linalg.lstsq(a_mat, b_rhs, rcond=None)
+                _verify_rowwise_residual(a_mat, x_out, b_rhs, tol=1e-12)
                 return x_out
             try:
                 x_out = np.linalg.solve(a_mat, b_rhs)
@@ -432,19 +493,26 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                 _verify_rowwise_residual(a_mat, x_out, b_rhs, tol=1e-6)
                 return x_out
             except np.linalg.LinAlgError:
+                if raw_a_exact is not None and raw_b_exact is not None:
+                    _verify_exact_rank_consistency(raw_a_exact, raw_b_exact)
+                else:
+                    _verify_exact_rank_consistency(a_mat, b_rhs)
                 x_cand, *_ = np.linalg.lstsq(a_mat, b_rhs, rcond=None)
-                _verify_rowwise_residual(a_mat, x_cand, b_rhs, tol=1e-6)
+                _verify_rowwise_residual(a_mat, x_cand, b_rhs, tol=1e-12)
                 return x_cand
 
         if is_cplx_ab and not np.any(np.imag(arrA) != 0.0):
             # Real coefficient matrix A with complex RHS B: solve Re and Im independently
             # so large real entries (e.g. 1e14) never contaminate or cancel small imaginary entries (e.g. 1i).
+            _verify_exact_rank_consistency(arrA_obj, arrb_obj) if arrA.ndim == 2 and (
+                arrA.shape[0] != arrA.shape[1] or np.linalg.matrix_rank(np.real(arrA).astype(float)) < arrA.shape[0]
+            ) else None
             a_re = np.real(arrA).astype(float)
             x_re = _solve_component(a_re, np.real(arrb).astype(float))
             x_im = _solve_component(a_re, np.imag(arrb).astype(float))
             x = x_re + 1j * x_im
         else:
-            x = _solve_component(arrA, arrb)
+            x = _solve_component(arrA, arrb, raw_a_exact=arrA_obj, raw_b_exact=arrb_obj)
             if is_cplx_ab and arrA.ndim == 2 and arrA.shape[0] == arrA.shape[1]:
                 # Verify per-component complex residual on square complex systems
                 r_chk = arrA @ x - arrb
@@ -1654,10 +1722,24 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
             return cmath.asinh(1.0 / z)
         xf = float(xv)
         if kind == "coth":
+            if abs(xf) > 25.0:
+                return math.copysign(1.0, xf)
             return 1.0 / math.tanh(xf)
         if kind == "sech":
+            ax = abs(xf)
+            if ax > 745.0:
+                return 0.0
+            if ax > 20.0:
+                em = math.exp(-ax)
+                return (2.0 * em) / (1.0 + em * em)
             return 1.0 / math.cosh(xf)
         if kind == "csch":
+            ax = abs(xf)
+            if ax > 745.0:
+                return 0.0
+            if ax > 20.0:
+                em = math.exp(-ax)
+                return math.copysign((2.0 * em) / (1.0 - em * em), xf)
             return 1.0 / math.sinh(xf)
         if kind == "asinh":
             return math.asinh(xf)

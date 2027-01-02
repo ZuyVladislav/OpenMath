@@ -182,7 +182,13 @@ pub fn assemble_free_csr<const D: usize>(
     est_nnz_per_row: usize,
 ) -> CsrMatrix {
     let mut buckets: Vec<Vec<(u32, f64)>> = (0..n_free)
-        .map(|_| Vec::with_capacity(est_nnz_per_row))
+        .map(|r| {
+            let mut row = Vec::with_capacity(est_nnz_per_row.max(1));
+            // Always reserve the diagonal slot so `diag_pos[r]` is valid even when `rho == 0.0`
+            // (allowing `added_masses` on massless structures and catching disconnected DOFs).
+            row.push((r as u32, 0.0));
+            row
+        })
         .collect();
 
     for (dofs, ke) in elem_blocks {

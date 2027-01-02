@@ -82,7 +82,15 @@ fn default_n_modes() -> usize {
     5
 }
 
+const MAX_JSON_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
+
 pub fn solve_static_2d_json(payload_json: &str) -> Result<String, FemError> {
+    if payload_json.len() > MAX_JSON_PAYLOAD_BYTES {
+        return Err(FemError::LimitExceeded(format!(
+            "2D FEM JSON payload ({} bytes) exceeds 64 MiB safety limit",
+            payload_json.len()
+        )));
+    }
     let p: Static2DPayload = serde_json::from_str(payload_json)
         .map_err(|e| FemError::InvalidInput(format!("Invalid 2D FEM JSON payload: {e}")))?;
     let mode = PlaneMode::parse(&p.mode)?;
@@ -152,6 +160,12 @@ pub fn solve_static_2d_json(payload_json: &str) -> Result<String, FemError> {
 }
 
 pub fn solve_static_3d_json(payload_json: &str) -> Result<String, FemError> {
+    if payload_json.len() > MAX_JSON_PAYLOAD_BYTES {
+        return Err(FemError::LimitExceeded(format!(
+            "3D FEM JSON payload ({} bytes) exceeds 64 MiB safety limit",
+            payload_json.len()
+        )));
+    }
     let p: Static3DPayload = serde_json::from_str(payload_json)
         .map_err(|e| FemError::InvalidInput(format!("Invalid 3D FEM JSON payload: {e}")))?;
     let solver = SolverMethod::parse(&p.solver)?;
@@ -172,6 +186,12 @@ pub fn solve_static_3d_json(payload_json: &str) -> Result<String, FemError> {
 }
 
 pub fn solve_modal_json(payload_json: &str) -> Result<String, FemError> {
+    if payload_json.len() > MAX_JSON_PAYLOAD_BYTES {
+        return Err(FemError::LimitExceeded(format!(
+            "Modal FEM JSON payload ({} bytes) exceeds 64 MiB safety limit",
+            payload_json.len()
+        )));
+    }
     let p: ModalPayload = serde_json::from_str(payload_json)
         .map_err(|e| FemError::InvalidInput(format!("Invalid modal FEM JSON payload: {e}")))?;
     let mass_type = MassType::parse(&p.mass_type)?;

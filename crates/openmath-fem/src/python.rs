@@ -185,6 +185,16 @@ mod openmath_fem {
         solver: &str,
         tol: f64,
     ) -> PyResult<Py<PyDict>> {
+        let lim_pre = FemLimits::default();
+        if nodes_f64_le.len() > lim_pre.max_nodes * 2 * 8
+            || elems_u32_le.len() > lim_pre.max_elements * 4 * 4
+            || fixed_dofs_u32_le.len() > lim_pre.max_dofs * 4
+            || loads_f64_le.len() > lim_pre.max_dofs * 8
+        {
+            return Err(PyValueError::new_err(
+                FemError::LimitExceeded("2D FEM binary buffer exceeds FemLimits".to_owned()).to_string(),
+            ));
+        }
         let elem_kind = element_type.trim().to_ascii_uppercase();
         let mode_str = mode.to_owned();
         let solver_str = solver.to_owned();
@@ -260,6 +270,16 @@ mod openmath_fem {
         solver: &str,
         tol: f64,
     ) -> PyResult<Py<PyDict>> {
+        let lim_pre = FemLimits::default();
+        if nodes_f64_le.len() > lim_pre.max_nodes * 3 * 8
+            || elems_u32_le.len() > lim_pre.max_elements * 4 * 4
+            || fixed_dofs_u32_le.len() > lim_pre.max_dofs * 4
+            || loads_f64_le.len() > lim_pre.max_dofs * 8
+        {
+            return Err(PyValueError::new_err(
+                FemError::LimitExceeded("3D FEM binary buffer exceeds FemLimits".to_owned()).to_string(),
+            ));
+        }
         let solver_str = solver.to_owned();
         let nodes_bytes = nodes_f64_le.to_vec();
         let elems_bytes = elems_u32_le.to_vec();
@@ -316,6 +336,15 @@ mod openmath_fem {
         added_mass_nodes_u32_le: Option<&[u8]>,
         added_mass_vals_f64_le: Option<&[u8]>,
     ) -> PyResult<Py<PyDict>> {
+        let lim_pre = FemLimits::default();
+        if nodes_f64_le.len() > lim_pre.max_nodes * 3 * 8
+            || elems_u32_le.len() > lim_pre.max_elements * 4 * 4
+            || fixed_dofs_u32_le.len() > lim_pre.max_dofs * 4
+        {
+            return Err(PyValueError::new_err(
+                FemError::LimitExceeded("Modal FEM binary buffer exceeds FemLimits".to_owned()).to_string(),
+            ));
+        }
         let elem_kind = element_type.trim().to_ascii_uppercase();
         let mode_str = mode.to_owned();
         let mass_str = mass_type.to_owned();

@@ -1234,6 +1234,9 @@ def create_http_mcp_app():
     def _isolated_eval_runner(ws: Worksheet) -> Worksheet:
         return _get_worker_pool().evaluate(ws, sandbox_root=_sandbox_root())
 
+    def _isolated_symbolic_runner(args: dict[str, Any]) -> dict[str, Any]:
+        return _get_worker_pool().evaluate_symbolic(args, sandbox_root=_sandbox_root())
+
     @asynccontextmanager
     async def _mcp_lifespan(_app: FastAPI):
         try:
@@ -1293,9 +1296,11 @@ def create_http_mcp_app():
                 )
             rl_remaining = remaining
 
-        eval_hook = _isolated_eval_runner if _worker_isolation_enabled() else None
+        iso_on = _worker_isolation_enabled()
+        eval_hook = _isolated_eval_runner if iso_on else None
+        sym_hook = _isolated_symbolic_runner if iso_on else None
         async with mcp_semaphore:
-            with excel_sandbox_context(_sandbox_root()), isolated_eval_hook_context(eval_hook):
+            with excel_sandbox_context(_sandbox_root()), isolated_eval_hook_context(eval_hook, sym_hook):
                 resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
