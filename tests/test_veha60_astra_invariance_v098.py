@@ -34,6 +34,7 @@ from openmath.engine.excel_component import (
     evaluate_grid_excel_component,
     evaluate_workbook_excel,
     format_excel_value,
+    get_excel_backend_info,
 )
 from openmath.engine.iapws_if97 import props_si
 from openmath.engine.incremental import IncrementalEvaluator
@@ -479,6 +480,10 @@ def test_p0_11_lsolve_rejects_inconsistent_complex_row_despite_large_first_row()
 
 @pytest.mark.parametrize("backend", ["rust", "python"])
 def test_p0_12_p0_13_p1_02_p1_03_p2_01_excel_full_parity_and_precision(backend: str) -> None:
+    if backend == "rust" and not get_excel_backend_info().get("rust_available"):
+        if os.environ.get("OPENMATH_REQUIRE_RUST_EXCEL") == "1":
+            pytest.fail("OPENMATH_REQUIRE_RUST_EXCEL=1 set, but native openmath_excel is unavailable")
+        pytest.skip("Native openmath_excel module not installed in pure-Python CI job")
     # P0-12: zero rounding in computed grid (`1.00000000001` & `1e-12` preserved verbatim)
     r_prec = evaluate_grid_excel_component(
         [["=1.00000000001", "=1e-12"]],
