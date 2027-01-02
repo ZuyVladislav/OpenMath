@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import bisect
 import math
 import re
 import time
 from typing import Any, Callable
 
+import mpmath
 import numpy as np
 import pint
 from scipy import integrate, optimize
+import sympy as _sympy
 
+from openmath.engine.highprec import (
+    build_reduced_diff_sympy,
+    eval_reduced_mp,
+    extract_localized_ode_features,
+)
 from openmath.models import Region
 from openmath.units import format_unit_short, get_ureg, parse_unit, simplify_quantity
 
@@ -182,21 +190,28 @@ def _verify_solve_constraints(
     build_env: Callable[[np.ndarray], dict[str, Any]] | None = None,
     strict_eq: bool = False,
     allow_open_boundary: bool = False,
+    targets: list[str] | None = None,
+    guess_units: dict[str, pint.Unit | None] | None = None,
 ) -> list[str]:
     """Independently verify EVERY original equality and inequality constraint at `sol_env`.
 
-    Scale- and unit-invariant verification:
-    - Strict inequalities (`<`, `>`) require strictly negative/positive residual (`0` tolerance).
-    - Non-strict inequalities (`<=`, `>=`) allow only float64 cancellation noise (`128 * eps * scale`)
-      plus local solver sensitivity (`1e-9 * sum(|d(diff)/dx_i| * |x_i|)`), never inflating
-      tolerance by `1e-4 * max(|lhs|, |rhs|)` when large constants are added to both sides.
+    Shift-, scale-, and unit-invariant verification:
+    - Algebraically cancels arbitrary constant shifts (`10^k + f(x) = 10^k`) via exact SymPy
+      reduction and evaluates residuals in adaptive-dps `mpmath` before applying tolerances.
+    - Tolerance scales strictly with the REDUCED expression's additive terms, never `max(|lhs|, |rhs|)`.
+    - Strict inequalities (`<`, `>`) define open sets and ALWAYS require strictly negative/positive
+      residual (`0` boundary tolerance): boundary points are never accepted as attained optima.
+    - Non-strict inequalities (`<=`, `>=`) allow only float64 ULP noise on the REDUCED residual
+      plus local solver sensitivity (`1e-9 * sum(|d(diff)/dx_i| * |x_i|)`).
     - Equalities (`=`, `==`) reject any positive-definite / infeasible residual regardless of
-      physical unit choice (`0*m` vs `0*mm`) or added constants (`+100`, `+100000`, `+1*m`).
+      physical unit choice or shifted constants of any magnitude (`10^6..10^20+`).
     """
+    _ = allow_open_boundary  # Open-set strict inequalities never accept boundary points.
     eps = 2.220446049250313e-16
     violations: list[str] = []
-    boundary_strict_specs: list[tuple[str, str, str, pint.Unit | None]] = []
     has_probe = sol_x is not None and build_env is not None and len(sol_x) > 0
+    target_list = list(targets) if targets is not None else []
+    target_set = set(target_list)
 
     def _eval_diff_in_ref(lhs_s: str, rhs_s: str | None, env_p: dict[str, Any], ref_u: pint.Unit | None) -> float:
         if rhs_s is None:
@@ -205,16 +220,40 @@ def _verify_solve_constraints(
         rv = eval_expr(rhs_s, env_p)
         return _extract_in_unit(_safe_diff(lv, rv), ref_u)
 
+    def _build_vec_subs(vec: np.ndarray) -> dict[str, float]:
+        return {vn: float(vec[idx]) for idx, vn in enumerate(target_list)}
+
+    def _eval_reduced_diff_float(
+        red_expr: _sympy.Expr | None,
+        ref_scale: float,
+        vec: np.ndarray,
+        lhs_s: str,
+        rhs_s: str | None,
+        ref_u: pint.Unit | None,
+    ) -> float:
+        if red_expr is not None and target_list and len(vec) == len(target_list):
+            mp_r = eval_reduced_mp(red_expr, _build_vec_subs(vec))
+            if mp_r is not None:
+                return float(mp_r[0] / mpmath.mpf(ref_scale))
+        assert build_env is not None
+        return _eval_diff_in_ref(lhs_s, rhs_s, build_env(vec), ref_u)
+
     def _local_grad_and_check(
         lhs_s: str,
         rhs_s: str | None,
         ref_u: pint.Unit | None,
         diff_val: float,
+        red_expr: _sympy.Expr | None = None,
+        ref_scale: float = 1.0,
     ) -> tuple[float, bool]:
-        """Return `(sensitivity_sum, confirmed_root_nearby)` using scale-invariant local probes."""
+        """Return `(sensitivity_sum, confirmed_root_nearby)` using scale- and shift-invariant local probes."""
         if not has_probe or sol_x is None or build_env is None:
             return 0.0, False
         n_v = len(sol_x)
+
+        def _f_vec(vec: np.ndarray) -> float:
+            return _eval_reduced_diff_float(red_expr, ref_scale, vec, lhs_s, rhs_s, ref_u)
+
         grad = np.zeros(n_v, dtype=float)
         sens_sum = 0.0
         step_scales = np.empty(n_v, dtype=float)
@@ -228,8 +267,8 @@ def _verify_solve_constraints(
             xp[i] = xi + h_i
             xm[i] = xi - h_i
             try:
-                fp = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xp), ref_u)
-                fm = _eval_diff_in_ref(lhs_s, rhs_s, build_env(xm), ref_u)
+                fp = _f_vec(xp)
+                fm = _f_vec(xm)
                 gi = (fp - fm) / (2.0 * h_i)
                 if math.isfinite(gi):
                     grad[i] = gi
@@ -242,14 +281,13 @@ def _verify_solve_constraints(
         g_scaled = grad * step_scales
         gn2 = float(np.dot(g_scaled, g_scaled))
         if gn2 > 0.0 and math.isfinite(gn2):
-            # Scaled Newton step to zero the linearized residual: delta_u = -diff_val * g_scaled / gn2
             du_norm = abs(diff_val) / math.sqrt(gn2)
             if du_norm <= 1e-5:
                 step_vec = -(diff_val / gn2) * (g_scaled * step_scales)
                 for mult in (1.0, 2.0, 4.0):
                     x_try = sol_x + mult * step_vec
                     try:
-                        f_try = _eval_diff_in_ref(lhs_s, rhs_s, build_env(x_try), ref_u)
+                        f_try = _f_vec(x_try)
                         if math.isfinite(f_try) and f_try * diff_val <= 0.0:
                             return sens_sum, True
                     except Exception:
@@ -257,27 +295,24 @@ def _verify_solve_constraints(
                 # Quadratic Newton step contraction check (rejects non-vanishing asymptotes like exp(-k*x) = 0)
                 x1 = sol_x + step_vec
                 try:
-                    f1 = _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1), ref_u)
+                    f1 = _f_vec(x1)
                     if math.isfinite(f1) and abs(f1) <= 0.05 * abs(diff_val):
                         dir_norm = float(np.linalg.norm(step_vec))
                         if dir_norm > 0.0:
                             u_dir = step_vec / dir_norm
                             h_d = max(1e-7 * dir_norm, 64.0 * eps * max(1.0, float(np.linalg.norm(x1))))
-                            df_d = (
-                                _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1 + h_d * u_dir), ref_u)
-                                - _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1 - h_d * u_dir), ref_u)
-                            ) / (2.0 * h_d)
+                            df_d = (_f_vec(x1 + h_d * u_dir) - _f_vec(x1 - h_d * u_dir)) / (2.0 * h_d)
                             if math.isfinite(df_d) and abs(df_d) > 0.0:
                                 step2 = -f1 / df_d
                                 if abs(step2) <= 0.1 * dir_norm:
-                                    f2 = _eval_diff_in_ref(lhs_s, rhs_s, build_env(x1 + step2 * u_dir), ref_u)
+                                    f2 = _f_vec(x1 + step2 * u_dir)
                                     if math.isfinite(f2) and (f2 * diff_val <= 0.0 or abs(f2) <= 0.05 * abs(f1)):
                                         return sens_sum, True
                 except Exception:
                     pass
 
         # Even-multiplicity tangent root check (e.g. x^2 = 0, (x - 10^9)^2 = 0) in fine IEEE-754 ULP neighborhood:
-        # rejects shifted positive-definite minima such as `(x - 10^9)^2 + 1 = 0` or `(x - 10^8)^2 + 0.001 = 0`.
+        # rejects shifted positive-definite minima such as `(x - 10^9)^2 + 1 = 0` or `10^12 + x^2 + 0.0005 = 10^12`.
         if abs(diff_val) > 0.0:
             for i in range(n_v):
                 xi = float(sol_x[i])
@@ -288,7 +323,7 @@ def _verify_solve_constraints(
                 def _f_coord(xv: float, _idx: int = i) -> float:
                     xc_arr = sol_x.copy()
                     xc_arr[_idx] = xv
-                    return _eval_diff_in_ref(lhs_s, rhs_s, build_env(xc_arr), ref_u)
+                    return _f_vec(xc_arr)
 
                 x_min_i = xi
                 best_abs = abs(diff_val)
@@ -323,7 +358,26 @@ def _verify_solve_constraints(
                     except Exception:
                         continue
 
-                if rhs_s is not None:
+                if red_expr is not None and target_list and len(sol_x) == len(target_list):
+                    # High-precision mpmath ULP check on the REDUCED expression (immune to constant shifts)
+                    try:
+                        xm_arr = sol_x.copy()
+                        xm_arr[i] = x_min_i
+                        mp_m = eval_reduced_mp(red_expr, _build_vec_subs(xm_arr))
+                        if mp_m is not None:
+                            val_m = abs(float(mp_m[0] / mpmath.mpf(ref_scale)))
+                            sc_red_m = float(mp_m[1] / mpmath.mpf(ref_scale))
+                            if val_m == 0.0 or (sc_red_m > 0.0 and val_m <= 1e-15 * sc_red_m and best_abs <= 1e-15 * sc_red_m):
+                                # Confirm genuine tangent vertex (nonzero curvature) rather than flat non-zero constant
+                                h_f = max(1024.0 * eps * abs(x_min_i), 1e-11)
+                                yp_f = _f_coord(x_min_i + h_f)
+                                ym_f = _f_coord(x_min_i - h_f)
+                                curv_f = max(abs(yp_f) - val_m, abs(ym_f) - val_m)
+                                if curv_f > 0.0 and val_m <= 1e-5 * curv_f:
+                                    return sens_sum, True
+                    except Exception:
+                        pass
+                elif rhs_s is not None:
                     try:
                         xm_arr = sol_x.copy()
                         xm_arr[i] = x_min_i
@@ -356,26 +410,42 @@ def _verify_solve_constraints(
         if not s:
             continue
         try:
-            sp = _split_top_level_comparison(s)
-            if sp is None:
+            sp_cmp = _split_top_level_comparison(s)
+            if sp_cmp is None:
                 v = eval_expr(s, sol_env)
                 ref_u = v.units if isinstance(v, pint.Quantity) else None
                 diff_num = _extract_in_unit(v, ref_u)
-                if diff_num == 0.0:
+                red_expr: _sympy.Expr | None = None
+                ref_scale = 1.0
+                if target_set and sol_x is not None and len(sol_x) == len(target_list):
+                    built = build_reduced_diff_sympy(
+                        s, None, var_names=target_set, env=sol_env, var_units=guess_units, ref_unit=ref_u
+                    )
+                    if built is not None:
+                        red_expr, _, ref_scale = built
+                        mp_r = eval_reduced_mp(red_expr, _build_vec_subs(sol_x))
+                        if mp_r is not None:
+                            diff_num = float(mp_r[0] / mpmath.mpf(ref_scale))
+                            if mp_r[0] == 0:
+                                continue
+                if diff_num == 0.0 and red_expr is None:
+                    continue
+                if red_expr is not None and not red_expr.free_symbols and diff_num != 0.0:
+                    violations.append(f"'{s}' is identically infeasible (reduced residual={diff_num:.3g})")
                     continue
                 if has_probe:
-                    _, confirmed = _local_grad_and_check(s, None, ref_u, diff_num)
+                    _, confirmed = _local_grad_and_check(s, None, ref_u, diff_num, red_expr=red_expr, ref_scale=ref_scale)
                     if not confirmed:
                         violations.append(f"'{s}' residual={diff_num:.3g}")
                 else:
                     if abs(diff_num) > eq_abs_tol:
                         violations.append(f"'{s}' residual={diff_num:.3g}")
                 continue
-            lhs_s, op, rhs_s = sp
+            lhs_s, op, rhs_s = sp_cmp
             lhs_v = eval_expr(lhs_s, sol_env)
             rhs_v = eval_expr(rhs_s, sol_env)
             diff_v = _safe_diff(lhs_v, rhs_v)
-            ref_u: pint.Unit | None = None
+            ref_u = None
             if isinstance(rhs_v, pint.Quantity) and (
                 not isinstance(lhs_v, pint.Quantity) or _extract_real_finite(rhs_v.magnitude) != 0.0
             ):
@@ -388,17 +458,66 @@ def _verify_solve_constraints(
             rhs_num = _extract_in_unit(rhs_v, ref_u)
             diff_num = _extract_in_unit(diff_v, ref_u)
             scale = max(abs(lhs_num), abs(rhs_num))
-            machine_tol = 4.0 * eps * scale
+
+            # Shift-invariant symbolic reduction & adaptive-dps mpmath evaluation
+            red_expr = None
+            ref_scale = 1.0
+            diff_mp: mpmath.mpf | None = None
+            if target_set and sol_x is not None and len(sol_x) == len(target_list):
+                built = build_reduced_diff_sympy(
+                    lhs_s, rhs_s, var_names=target_set, env=sol_env, var_units=guess_units, ref_unit=ref_u
+                )
+                if built is not None:
+                    red_expr, _, ref_scale = built
+                    mp_r = eval_reduced_mp(red_expr, _build_vec_subs(sol_x))
+                    if mp_r is not None:
+                        diff_mp = mp_r[0] / mpmath.mpf(ref_scale)
+                        diff_num = float(diff_mp)
+                        scale = float(mp_r[1] / mpmath.mpf(ref_scale))
+            else:
+                # Even without sol_x/targets, symbolically cancel pure constant shifts (e.g. 10^15 - 10^15)
+                built_c = build_reduced_diff_sympy(
+                    lhs_s, rhs_s, var_names=set(), env=sol_env, ref_unit=ref_u
+                )
+                if built_c is not None:
+                    red_c, _, ref_scale_c = built_c
+                    mp_c = eval_reduced_mp(red_c, {})
+                    if mp_c is not None:
+                        red_expr = red_c
+                        ref_scale = ref_scale_c
+                        diff_mp = mp_c[0] / mpmath.mpf(ref_scale_c)
+                        diff_num = float(diff_mp)
+                        scale = float(mp_c[1] / mpmath.mpf(ref_scale_c))
+
+            # Tolerance scales strictly from the REDUCED expression (never inflated by cancelled shifts).
+            # When evaluated in high-precision mpmath, residual cancellation noise is ~10^-(dps-15);
+            # float64 ULP tolerance applies only when dependent on float64 solution variables.
+            has_vars_in_red = red_expr is None or bool(red_expr.free_symbols)
+            machine_tol = (4.0 * eps * scale) if has_vars_in_red else 0.0
+
             if op in ("==", "="):
-                if diff_num == 0.0 or abs(diff_num) <= machine_tol:
+                if diff_mp is not None and diff_mp == 0:
                     continue
+                if not has_vars_in_red and diff_num != 0.0:
+                    violations.append(f"'{s}' is identically infeasible (reduced residual={diff_num:.3g})")
+                    continue
+                if diff_mp is None and diff_num == 0.0:
+                    continue
+                if abs(diff_num) <= machine_tol and (red_expr is None or has_vars_in_red):
+                    # When symbolically reduced, require that a non-zero residual is within ULP of a genuine root,
+                    # not a flat constant offset like `x^2 + 1e-20 = 0` at `x = 0` where red_scale = 1e-20.
+                    if red_expr is None or diff_num == 0.0:
+                        continue
                 if strict_eq:
-                    if abs(diff_num) > max(machine_tol, 1e-11 * scale):
+                    st_tol = max(machine_tol, 1e-11 * scale)
+                    if abs(diff_num) > st_tol:
                         violations.append(
-                            f"'{s}' violated (|diff|={abs(diff_num):.3g}, strict_tol={max(machine_tol, 1e-11 * scale):.3g})"
+                            f"'{s}' violated (|diff|={abs(diff_num):.3g}, strict_tol={st_tol:.3g})"
                         )
                 elif has_probe:
-                    _, confirmed = _local_grad_and_check(lhs_s, rhs_s, ref_u, diff_num)
+                    _, confirmed = _local_grad_and_check(
+                        lhs_s, rhs_s, ref_u, diff_num, red_expr=red_expr, ref_scale=ref_scale
+                    )
                     if not confirmed:
                         violations.append(
                             f"'{s}' violated (|diff|={abs(diff_num):.3g}, machine_tol={machine_tol:.3g})"
@@ -408,40 +527,38 @@ def _verify_solve_constraints(
                     if abs(diff_num) > tol:
                         violations.append(f"'{s}' violated (|diff|={abs(diff_num):.3g} > tol={tol:.3g})")
             elif op == "<":
-                if diff_num < 0.0:
+                is_strict_ok = (diff_mp < 0) if diff_mp is not None else (diff_num < 0.0)
+                if is_strict_ok:
                     continue
-                if allow_open_boundary and has_probe:
-                    sens_sum, _ = _local_grad_and_check(lhs_s, rhs_s, ref_u, diff_num)
-                    tol = machine_tol + ineq_rel_tol * sens_sum
-                    if diff_num <= tol:
-                        boundary_strict_specs.append((lhs_s, op, rhs_s, ref_u))
-                        continue
-                violations.append(f"'{s}' strict inequality violated (lhs - rhs = {diff_num:.3g} >= 0)")
+                violations.append(
+                    f"'{s}' strict inequality not attained (open boundary or violated: lhs - rhs = {diff_num:.3g} >= 0)"
+                )
             elif op == ">":
-                if diff_num > 0.0:
+                is_strict_ok = (diff_mp > 0) if diff_mp is not None else (diff_num > 0.0)
+                if is_strict_ok:
                     continue
-                if allow_open_boundary and has_probe:
-                    sens_sum, _ = _local_grad_and_check(lhs_s, rhs_s, ref_u, diff_num)
-                    tol = machine_tol + ineq_rel_tol * sens_sum
-                    if -diff_num <= tol:
-                        boundary_strict_specs.append((lhs_s, op, rhs_s, ref_u))
-                        continue
-                violations.append(f"'{s}' strict inequality violated (lhs - rhs = {diff_num:.3g} <= 0)")
+                violations.append(
+                    f"'{s}' strict inequality not attained (open boundary or violated: lhs - rhs = {diff_num:.3g} <= 0)"
+                )
             elif op == "<=":
-                if diff_num <= 0.0:
+                if (diff_mp <= 0) if diff_mp is not None else (diff_num <= 0.0):
                     continue
-                if has_probe:
-                    sens_sum, _ = _local_grad_and_check(lhs_s, rhs_s, ref_u, diff_num)
+                if has_probe and has_vars_in_red:
+                    sens_sum, _ = _local_grad_and_check(
+                        lhs_s, rhs_s, ref_u, diff_num, red_expr=red_expr, ref_scale=ref_scale
+                    )
                     tol = machine_tol + ineq_rel_tol * sens_sum
                 else:
                     tol = machine_tol + ineq_abs_tol
                 if diff_num > tol:
                     violations.append(f"'{s}' violated (lhs - rhs = {diff_num:.3g} > tol={tol:.3g})")
             elif op == ">=":
-                if diff_num >= 0.0:
+                if (diff_mp >= 0) if diff_mp is not None else (diff_num >= 0.0):
                     continue
-                if has_probe:
-                    sens_sum, _ = _local_grad_and_check(lhs_s, rhs_s, ref_u, diff_num)
+                if has_probe and has_vars_in_red:
+                    sens_sum, _ = _local_grad_and_check(
+                        lhs_s, rhs_s, ref_u, diff_num, red_expr=red_expr, ref_scale=ref_scale
+                    )
                     tol = machine_tol + ineq_rel_tol * sens_sum
                 else:
                     tol = machine_tol + ineq_abs_tol
@@ -449,125 +566,6 @@ def _verify_solve_constraints(
                     violations.append(f"'{s}' violated (rhs - lhs = {-diff_num:.3g} > tol={tol:.3g})")
         except Exception as exc:
             violations.append(f"'{s}' evaluation failed ({exc})")
-
-    # For optimization infimum/supremum on an active strict-inequality boundary (e.g. `N > 10` at `N = 10`),
-    # verify Slater's condition via a local linear feasibility check (Highs LP): a non-empty strict interior
-    # point must exist nearby so contradictory pairs like `x > 0; x < 0` or `x > 1; x <= 1` are ALWAYS rejected
-    # while valid Mathcad `Minimize(..., N > 10, tau < tau_all)` passes cleanly.
-    if not violations and boundary_strict_specs and has_probe and sol_x is not None and build_env is not None:
-        n_v = len(sol_x)
-        sc_vec = np.array([abs(float(sol_x[i])) if sol_x[i] != 0.0 else 1.0 for i in range(n_v)], dtype=float)
-        ub_rows: list[list[float]] = []
-        ub_rhs: list[float] = []
-        eq_rows: list[list[float]] = []
-        eq_rhs: list[float] = []
-
-        for raw_c in _expand_chained_constraints(constraints):
-            cs = _strip_constraint_label(raw_c)
-            sp_c = _split_top_level_comparison(cs)
-            if sp_c is None:
-                continue
-            l_s, op_c, r_s = sp_c
-            try:
-                lv_c = eval_expr(l_s, sol_env)
-                rv_c = eval_expr(r_s, sol_env)
-                dv_c = _safe_diff(lv_c, rv_c)
-                ru_c: pint.Unit | None = None
-                if isinstance(rv_c, pint.Quantity) and (
-                    not isinstance(lv_c, pint.Quantity) or _extract_real_finite(rv_c.magnitude) != 0.0
-                ):
-                    ru_c = rv_c.units
-                elif isinstance(lv_c, pint.Quantity):
-                    ru_c = lv_c.units
-                elif isinstance(dv_c, pint.Quantity):
-                    ru_c = dv_c.units
-                d0_c = _extract_in_unit(dv_c, ru_c)
-                scale_c = max(abs(_extract_in_unit(lv_c, ru_c)), abs(_extract_in_unit(rv_c, ru_c)), 1e-30)
-                if op_c in ("<", ">", "<=", ">=") and abs(d0_c) > 1e-4 * scale_c:
-                    # Inactive constraint well inside interior — does not constrain local inward ray
-                    continue
-                grad_c = np.zeros(n_v, dtype=float)
-                for i in range(n_v):
-                    hi = 1e-6 * sc_vec[i]
-                    xp = sol_x.copy()
-                    xm = sol_x.copy()
-                    xp[i] += hi
-                    xm[i] -= hi
-                    gi = (_eval_diff_in_ref(l_s, r_s, build_env(xp), ru_c) - _eval_diff_in_ref(l_s, r_s, build_env(xm), ru_c)) / (2.0 * hi)
-                    if math.isfinite(gi):
-                        grad_c[i] = gi * sc_vec[i]
-                gn_c = float(np.linalg.norm(grad_c))
-                if gn_c <= 1e-18:
-                    continue
-                g_unit = grad_c / gn_c
-                if op_c in ("=", "=="):
-                    eq_rows.append(list(g_unit) + [0.0])
-                    eq_rhs.append(0.0)
-                elif op_c == "<":
-                    # Want g_unit . d <= -t  <=>  g_unit . d + t <= 0
-                    ub_rows.append(list(g_unit) + [1.0])
-                    ub_rhs.append(0.0)
-                elif op_c == ">":
-                    # Want g_unit . d >= t   <=> -g_unit . d + t <= 0
-                    ub_rows.append(list(-g_unit) + [1.0])
-                    ub_rhs.append(0.0)
-                elif op_c == "<=":
-                    # Want g_unit . d <= 0
-                    ub_rows.append(list(g_unit) + [0.0])
-                    ub_rhs.append(0.0)
-                elif op_c == ">=":
-                    # Want -g_unit . d <= 0
-                    ub_rows.append(list(-g_unit) + [0.0])
-                    ub_rhs.append(0.0)
-            except Exception:
-                continue
-
-        slater_ok = False
-        cand_dirs: list[np.ndarray] = []
-        if ub_rows:
-            c_lp = [0.0] * n_v + [-1.0]
-            bounds_lp = [(-1.0, 1.0)] * n_v + [(0.0, 1.0)]
-            try:
-                lp_res = optimize.linprog(
-                    c_lp,
-                    A_ub=ub_rows,
-                    b_ub=ub_rhs,
-                    A_eq=eq_rows if eq_rows else None,
-                    b_eq=eq_rhs if eq_rhs else None,
-                    bounds=bounds_lp,
-                    method="highs",
-                )
-                if lp_res.success and lp_res.x is not None and float(lp_res.x[-1]) > 1e-6:
-                    d_lp = np.asarray(lp_res.x[:n_v], dtype=float)
-                    dn = float(np.linalg.norm(d_lp))
-                    if dn > 1e-12:
-                        cand_dirs.append(d_lp / dn)
-            except Exception:
-                pass
-
-        for d_in in cand_dirs:
-            for eps_in in (1e-6, 1e-5, 1e-4, 1e-3):
-                x_in = sol_x + eps_in * (sc_vec * d_in)
-                in_viols = _verify_solve_constraints(
-                    constraints,
-                    eval_expr,
-                    build_env(x_in),
-                    eq_rel_tol=eq_rel_tol,
-                    eq_abs_tol=eq_abs_tol,
-                    ineq_rel_tol=ineq_rel_tol,
-                    ineq_abs_tol=ineq_abs_tol,
-                    sol_x=x_in,
-                    build_env=build_env,
-                    strict_eq=strict_eq,
-                    allow_open_boundary=False,
-                )
-                if not in_viols:
-                    slater_ok = True
-                    break
-            if slater_ok:
-                break
-        if not slater_ok:
-            violations.append("Strict inequality boundary has empty feasible interior (Slater condition failed)")
 
     return violations
 
@@ -724,13 +722,86 @@ def execute_solve_block(
         return local
 
     x0_arr = np.array(x0, dtype=float)
+    target_set_sb = set(targets)
+
+    # Pre-build algebraically reduced symbolic constraint residuals so even shifted systems
+    # like `10^15 + x^2 - 4 = 10^15` solve to full precision without float64 cancellation.
+    reduced_c_cache: dict[str, tuple[str, Any, float] | None] = {}
+
+    def _get_reduced_constraint_fn(c_str: str, probe_env_c: dict[str, Any]) -> tuple[str, Any, float] | None:
+        if c_str in reduced_c_cache:
+            return reduced_c_cache[c_str]
+        s_cl = _strip_constraint_label(c_str)
+        sp_c = _split_top_level_comparison(s_cl)
+        if sp_c is None:
+            lhs_s, op_c, rhs_s = s_cl, "=", None
+        else:
+            lhs_s, op_c, rhs_s = sp_c
+        kind_c = "ineq" if op_c in ("<=", "<", ">=", ">") else "eq"
+        sign_c = -1.0 if op_c in ("<=", "<") else 1.0
+        # Validate units / dimensionality once at probe_env_c via eval_expr
+        try:
+            if rhs_s is None:
+                _ = _extract_real_finite(eval_expr(lhs_s, probe_env_c))
+            else:
+                _ = _extract_real_finite(_safe_diff(eval_expr(lhs_s, probe_env_c), eval_expr(rhs_s, probe_env_c)))
+        except Exception:
+            reduced_c_cache[c_str] = None
+            return None
+        built_c = build_reduced_diff_sympy(
+            lhs_s, rhs_s, var_names=target_set_sb, env=local_base, var_units=guess_units
+        )
+        if built_c is None:
+            reduced_c_cache[c_str] = None
+            return None
+        red_e, target_syms_c, _ = built_c
+        sym_args = [target_syms_c.get(vn, _sympy.Symbol(vn, real=True)) for vn in targets]
+        try:
+            fn_fast = _sympy.lambdify(sym_args, red_e, modules="math")
+            v_test = float(fn_fast(*[float(x0_arr[i]) for i in range(len(targets))]))
+            if not math.isfinite(v_test):
+                reduced_c_cache[c_str] = None
+                return None
+        except Exception:
+            reduced_c_cache[c_str] = None
+            return None
+        res_tuple = (kind_c, fn_fast, sign_c)
+        reduced_c_cache[c_str] = res_tuple
+        return res_tuple
+
+    def _eval_c_res_fast(c_str: str, vec: np.ndarray, fixed_scale: float = 1.0, probe_env_c: dict[str, Any] | None = None) -> tuple[str, float]:
+        rc = reduced_c_cache.get(c_str)
+        if rc is None and c_str not in reduced_c_cache and probe_env_c is not None:
+            rc = _get_reduced_constraint_fn(c_str, probe_env_c)
+        if rc is not None:
+            kind_c, fn_fast, sign_c = rc
+            try:
+                val = float(fn_fast(*[float(vec[i]) for i in range(len(targets))]))
+                if math.isfinite(val):
+                    sc = fixed_scale if (fixed_scale and fixed_scale > 0.0) else 1.0
+                    return kind_c, sign_c * val / sc
+            except Exception:
+                pass
+        return _eval_constraint_residual(c_str, eval_expr, _build_env(vec), fixed_scale=fixed_scale)
 
     if mode == "find":
         # Check if pure equality system of n equations for n unknowns -> use root / least_squares
         probe_env = _build_env(x0_arr)
-        fixed_scales = _probe_constraint_scales(expanded_constraints, eval_expr, probe_env)
+        for c_str in expanded_constraints:
+            _get_reduced_constraint_fn(c_str, probe_env)
+        fixed_scales: list[float] = []
+        for c_str in expanded_constraints:
+            rc = reduced_c_cache.get(c_str)
+            if rc is not None:
+                try:
+                    rv0 = abs(float(rc[1](*[float(x0_arr[i]) for i in range(len(targets))])))
+                    fixed_scales.append(max(1.0, rv0) if math.isfinite(rv0) else 1.0)
+                    continue
+                except Exception:
+                    pass
+            fixed_scales.append(_probe_constraint_scales([c_str], eval_expr, probe_env)[0])
         probe_types = [
-            _eval_constraint_residual(c, eval_expr, probe_env, fixed_scale=sc)[0]
+            _eval_c_res_fast(c, x0_arr, fixed_scale=sc, probe_env_c=probe_env)[0]
             for c, sc in zip(expanded_constraints, fixed_scales)
         ]
         has_ineq = any(t == "ineq" for t in probe_types)
@@ -745,10 +816,9 @@ def execute_solve_block(
             def _res_vec(vec: np.ndarray) -> np.ndarray:
                 if (time.monotonic() - t_start_sb) > sb_budget_sec:
                     raise _SolveBudgetExceeded()
-                le = _build_env(vec)
                 return np.array(
                     [
-                        _eval_constraint_residual(c, eval_expr, le, fixed_scale=sc)[1]
+                        _eval_c_res_fast(c, vec, fixed_scale=sc)[1]
                         for c, sc in zip(expanded_constraints, fixed_scales)
                     ],
                     dtype=float,
@@ -836,7 +906,13 @@ def execute_solve_block(
             if not np.all(np.isfinite(best_x)):
                 raise RuntimeError(f"Solve block failed to find a finite solution: {sol_msg}")
             violations = _verify_solve_constraints(
-                expanded_constraints, eval_expr, _build_env(best_x), sol_x=best_x, build_env=_build_env
+                expanded_constraints,
+                eval_expr,
+                _build_env(best_x),
+                sol_x=best_x,
+                build_env=_build_env,
+                targets=targets,
+                guess_units=guess_units,
             )
             if violations:
                 raise RuntimeError(
@@ -849,10 +925,10 @@ def execute_solve_block(
             u0 = x0_arr / scale_vec
 
             def _feasibility_obj(u_vec: np.ndarray) -> float:
-                le = _build_env(u_vec * scale_vec)
+                xv = u_vec * scale_vec
                 pen = 0.0
-                for c in expanded_constraints:
-                    kind, r = _eval_constraint_residual(c, eval_expr, le)
+                for c, sc in zip(expanded_constraints, fixed_scales):
+                    kind, r = _eval_c_res_fast(c, xv, fixed_scale=sc)
                     if kind == "eq":
                         pen += r * r
                     elif r < 0:
@@ -862,12 +938,13 @@ def execute_solve_block(
             scipy_cons = []
             for idx_c, c_str in enumerate(expanded_constraints):
                 kind = probe_types[idx_c]
+                sc_c = fixed_scales[idx_c]
                 scipy_cons.append(
                     {
                         "type": kind,
                         "fun": (
-                            lambda u_vec, cs=c_str: _eval_constraint_residual(
-                                cs, eval_expr, _build_env(u_vec * scale_vec)
+                            lambda u_vec, cs=c_str, sc=sc_c: _eval_c_res_fast(
+                                cs, u_vec * scale_vec, fixed_scale=sc
                             )[1]
                         ),
                     }
@@ -877,7 +954,13 @@ def execute_solve_block(
             )
             cand_x = res.x * scale_vec if np.all(np.isfinite(res.x)) else x0_arr
             violations = _verify_solve_constraints(
-                expanded_constraints, eval_expr, _build_env(cand_x), sol_x=cand_x, build_env=_build_env
+                expanded_constraints,
+                eval_expr,
+                _build_env(cand_x),
+                sol_x=cand_x,
+                build_env=_build_env,
+                targets=targets,
+                guess_units=guess_units,
             )
             if violations:
                 try:
@@ -891,7 +974,13 @@ def execute_solve_block(
                     if np.all(np.isfinite(res_tc.x)):
                         tc_x = res_tc.x * scale_vec
                         tc_viol = _verify_solve_constraints(
-                            expanded_constraints, eval_expr, _build_env(tc_x), sol_x=tc_x, build_env=_build_env
+                            expanded_constraints,
+                            eval_expr,
+                            _build_env(tc_x),
+                            sol_x=tc_x,
+                            build_env=_build_env,
+                            targets=targets,
+                            guess_units=guess_units,
                         )
                         if not tc_viol:
                             cand_x, violations = tc_x, []
@@ -908,7 +997,13 @@ def execute_solve_block(
                     if np.all(np.isfinite(res_pw.x)):
                         pw_x = res_pw.x * scale_vec
                         pw_viol = _verify_solve_constraints(
-                            expanded_constraints, eval_expr, _build_env(pw_x), sol_x=pw_x, build_env=_build_env
+                            expanded_constraints,
+                            eval_expr,
+                            _build_env(pw_x),
+                            sol_x=pw_x,
+                            build_env=_build_env,
+                            targets=targets,
+                            guess_units=guess_units,
                         )
                         if not pw_viol:
                             cand_x, violations = pw_x, []
@@ -999,33 +1094,86 @@ def execute_solve_block(
         scale_vec = np.where(np.abs(x0_arr) > 1e-12, np.abs(x0_arr), 1.0)
         obj0_raw = eval_expr(objective, _build_env(x0_arr))
         obj_base_unit = obj0_raw.to_base_units().units if isinstance(obj0_raw, pint.Quantity) else None
-        obj0 = abs(_strip_quantity(obj0_raw))
-        obj_scale = obj0 if (math.isfinite(obj0) and obj0 > 1e-12) else 1.0
 
-        def _obj_fn(u_vec: np.ndarray) -> float:
+        # Optional exact symbolic objective for shift- and scale-invariant mpmath comparisons (1e-30..1e30)
+        obj_red_built = build_reduced_diff_sympy(
+            objective, None, var_names=target_set_sb, env=local_base, var_units=guess_units, ref_unit=obj_base_unit
+        )
+        obj_red_expr = obj_red_built[0] if obj_red_built is not None else None
+        obj_red_ref_scale = obj_red_built[2] if obj_red_built is not None else 1.0
+
+        def _obj_raw_val(u_vec: np.ndarray) -> float:
             le = _build_env(u_vec * scale_vec)
             val = eval_expr(objective, le)
             if obj_base_unit is not None and isinstance(val, pint.Quantity):
-                num_v = float(val.to(obj_base_unit).magnitude)
-            else:
-                num_v = _strip_quantity(val)
-            return sign * num_v / obj_scale
+                return float(val.to(obj_base_unit).magnitude)
+            return _strip_quantity(val)
+
+        def _obj_signed_diff(u_cand: np.ndarray, u_ref: np.ndarray) -> tuple[float, float]:
+            """Return `(sign * (f(u_cand) - f(u_ref)), noise_floor)` scale-invariantly (using mpmath when available)."""
+            eps_f = 2.220446049250313e-16
+            if obj_red_expr is not None:
+                xc = u_cand * scale_vec
+                xr = u_ref * scale_vec
+                mp_c = eval_reduced_mp(obj_red_expr, {vn: float(xc[i]) for i, vn in enumerate(targets)})
+                mp_r = eval_reduced_mp(obj_red_expr, {vn: float(xr[i]) for i, vn in enumerate(targets)})
+                if mp_c is not None and mp_r is not None:
+                    d_mp = (mp_c[0] - mp_r[0]) * mpmath.mpf(sign) / mpmath.mpf(obj_red_ref_scale)
+                    sc_mp = max(mp_c[1], mp_r[1]) / mpmath.mpf(obj_red_ref_scale)
+                    # mpmath noise is ~10^-(dps-15), practically zero vs float64 variations
+                    dps_u = min(mp_c[2], mp_r[2])
+                    n_mp = (mpmath.mpf(10) ** (-(dps_u - 15))) * sc_mp
+                    return float(d_mp), float(n_mp)
+            fc = _obj_raw_val(u_cand)
+            fr = _obj_raw_val(u_ref)
+            if not (math.isfinite(fc) and math.isfinite(fr)):
+                return float("nan"), float("inf")
+            return sign * (fc - fr), 32.0 * eps_f * max(abs(fc), abs(fr))
+
+        u0 = x0_arr / scale_vec
+        # Scale-invariant objective normalization: probe gradient & unit-step variation with ZERO absolute cutoff
+        # so objectives scaled by 1e-30..1e30 (e.g. `1e-20*x`) normalize cleanly to O(1).
+        obj0 = abs(_obj_raw_val(u0))
+        grad_scale_probe = 0.0
+        for j in range(len(u0)):
+            for hj in (1e-6 * max(1.0, abs(float(u0[j]))), 1.0):
+                up = u0.copy()
+                um = u0.copy()
+                up[j] += hj
+                um[j] -= hj
+                try:
+                    dp, _ = _obj_signed_diff(up, um)
+                    if math.isfinite(dp) and dp != 0.0:
+                        grad_scale_probe = max(grad_scale_probe, abs(dp) / (2.0 * hj))
+                        break
+                except Exception:
+                    continue
+        if grad_scale_probe > 0.0 and math.isfinite(grad_scale_probe):
+            obj_scale = grad_scale_probe
+        elif math.isfinite(obj0) and obj0 > 0.0:
+            obj_scale = obj0
+        else:
+            obj_scale = 1.0
+
+        def _obj_fn(u_vec: np.ndarray) -> float:
+            return sign * _obj_raw_val(u_vec) / obj_scale
 
         probe_env = _build_env(x0_arr)
+        for c_str in expanded_constraints:
+            _get_reduced_constraint_fn(c_str, probe_env)
         scipy_cons = []
         cons_specs: list[tuple[str, str, float]] = []
         for c_str in expanded_constraints:
-            kind, r0 = _eval_constraint_residual(c_str, eval_expr, probe_env)
+            kind, r0 = _eval_c_res_fast(c_str, x0_arr, fixed_scale=1.0, probe_env_c=probe_env)
             c_scale = abs(r0) if (math.isfinite(r0) and abs(r0) > 1.0) else 1.0
             cons_specs.append((kind, c_str, c_scale))
             scipy_cons.append(
                 {
                     "type": kind,
                     "fun": (
-                        lambda u_vec, cs=c_str, sc=c_scale: _eval_constraint_residual(
-                            cs, eval_expr, _build_env(u_vec * scale_vec)
+                        lambda u_vec, cs=c_str, sc=c_scale: _eval_c_res_fast(
+                            cs, u_vec * scale_vec, fixed_scale=sc
                         )[1]
-                        / sc
                     ),
                 }
             )
@@ -1033,17 +1181,15 @@ def execute_solve_block(
         def _max_violation(u_vec: np.ndarray) -> float:
             if not cons_specs:
                 return 0.0
-            le = _build_env(u_vec * scale_vec)
+            xv = u_vec * scale_vec
             mv = 0.0
             for kind, cs, sc in cons_specs:
-                _, rv = _eval_constraint_residual(cs, eval_expr, le)
-                rv_s = rv / sc
+                _, rv_s = _eval_c_res_fast(cs, xv, fixed_scale=sc)
                 viol = abs(rv_s) if kind == "eq" else max(0.0, -rv_s)
                 if viol > mv:
                     mv = viol
             return mv
 
-        u0 = x0_arr / scale_vec
         opt_kwargs: dict[str, Any] = {"maxiter": 600}
         if scipy_cons:
             opt_kwargs["ftol"] = 1e-11
@@ -1080,7 +1226,7 @@ def execute_solve_block(
             raise RuntimeError(f"Optimization failed: {res.message}")
         sol_x = res.x * scale_vec
         sol_env_opt = _build_env(sol_x)
-        # Verify objective is finite real and EVERY original constraint is strictly satisfied
+        # Verify objective is finite real and EVERY original constraint is strictly satisfied (NO open-boundary bypass!)
         obj_star_raw = _extract_real_finite(eval_expr(objective, sol_env_opt))
         if expanded_constraints:
             opt_violations = _verify_solve_constraints(
@@ -1089,14 +1235,16 @@ def execute_solve_block(
                 sol_env_opt,
                 sol_x=sol_x,
                 build_env=_build_env,
-                allow_open_boundary=True,
+                targets=targets,
+                guess_units=guess_units,
             )
             if opt_violations:
                 raise RuntimeError(
                     f"Optimization problem has no feasible solution: {'; '.join(opt_violations)}"
                 )
 
-        # Independent optimality & boundedness verification (reject unbounded Minimize/Maximize & non-converged stops)
+        # Scale-invariant independent optimality & boundedness verification
+        # (rejects unbounded Minimize/Maximize at ANY objective scale 1e-30..1e30 & non-converged stops)
         u_star = np.asarray(res.x, dtype=float)
         f_star = _obj_fn(u_star)
         if not math.isfinite(f_star) or not math.isfinite(obj_star_raw):
@@ -1111,23 +1259,23 @@ def execute_solve_block(
             up[j] += hj
             um[j] -= hj
             try:
-                gj = (_obj_fn(up) - _obj_fn(um)) / (2.0 * hj)
-                if math.isfinite(gj):
-                    g_u[j] = gj
+                dg, _ = _obj_signed_diff(up, um)
+                if math.isfinite(dg):
+                    g_u[j] = dg / (2.0 * hj)
             except Exception:
                 pass
 
         probe_dirs: list[np.ndarray] = []
         gn = float(np.linalg.norm(g_u))
-        if gn > 1e-12:
+        if gn > 0.0 and math.isfinite(gn):
             probe_dirs.append(-g_u / gn)
         # Project negative gradient onto nullspace of active constraints (catches unbounded rays on subspaces)
-        if expanded_constraints and gn > 1e-12:
+        if expanded_constraints and gn > 0.0 and math.isfinite(gn):
             act_rows: list[np.ndarray] = []
             for kind, c_str, c_sc in cons_specs:
                 try:
-                    _, rv0 = _eval_constraint_residual(c_str, eval_expr, _build_env(u_star * scale_vec))
-                    if kind == "eq" or abs(rv0 / c_sc) <= 1e-4:
+                    _, rv0_s = _eval_c_res_fast(c_str, u_star * scale_vec, fixed_scale=c_sc)
+                    if kind == "eq" or abs(rv0_s) <= 1e-4:
                         row = np.zeros(n_opt, dtype=float)
                         for j in range(n_opt):
                             hj = 1e-6 * max(1.0, abs(float(u_star[j])))
@@ -1135,10 +1283,10 @@ def execute_solve_block(
                             um = u_star.copy()
                             up[j] += hj
                             um[j] -= hj
-                            rp = _eval_constraint_residual(c_str, eval_expr, _build_env(up * scale_vec))[1] / c_sc
-                            rm = _eval_constraint_residual(c_str, eval_expr, _build_env(um * scale_vec))[1] / c_sc
+                            rp = _eval_c_res_fast(c_str, up * scale_vec, fixed_scale=c_sc)[1]
+                            rm = _eval_c_res_fast(c_str, um * scale_vec, fixed_scale=c_sc)[1]
                             row[j] = (rp - rm) / (2.0 * hj)
-                        if np.all(np.isfinite(row)) and float(np.linalg.norm(row)) > 1e-12:
+                        if np.all(np.isfinite(row)) and float(np.linalg.norm(row)) > 0.0:
                             act_rows.append(row)
                 except Exception:
                     continue
@@ -1146,12 +1294,12 @@ def execute_solve_block(
                 try:
                     a_mat = np.asarray(act_rows, dtype=float)
                     _, s_a, vt_a = np.linalg.svd(a_mat, full_matrices=True)
-                    rank_a = int(np.sum(s_a > 1e-8 * max(1.0, float(s_a[0]))))
+                    rank_a = int(np.sum(s_a > 1e-8 * max(1e-300, float(s_a[0]))))
                     if rank_a < n_opt:
                         null_basis = vt_a[rank_a:, :]
                         d_proj = null_basis.T @ (null_basis @ (-g_u))
                         dn = float(np.linalg.norm(d_proj))
-                        if dn > 1e-12:
+                        if dn > 0.0 and math.isfinite(dn):
                             probe_dirs.append(d_proj / dn)
                 except Exception:
                     pass
@@ -1173,9 +1321,9 @@ def execute_solve_block(
                 if not np.all(np.isfinite(u_cur)):
                     break
                 r_vec = np.empty(m_eq, dtype=float)
-                env_c = _build_env(u_cur * scale_vec)
+                xc = u_cur * scale_vec
                 for idx_e, (cs_e, sc_e) in enumerate(eq_specs):
-                    r_vec[idx_e] = _eval_constraint_residual(cs_e, eval_expr, env_c)[1] / sc_e
+                    r_vec[idx_e] = _eval_c_res_fast(cs_e, xc, fixed_scale=sc_e)[1]
                 if not np.all(np.isfinite(r_vec)) or float(np.max(np.abs(r_vec))) <= 1e-13:
                     break
                 j_eq = np.zeros((m_eq, n_opt), dtype=float)
@@ -1185,11 +1333,11 @@ def execute_solve_block(
                     um = u_cur.copy()
                     up[j_col] += hj
                     um[j_col] -= hj
-                    env_p = _build_env(up * scale_vec)
-                    env_m = _build_env(um * scale_vec)
+                    xp = up * scale_vec
+                    xm = um * scale_vec
                     for idx_e, (cs_e, sc_e) in enumerate(eq_specs):
-                        rp = _eval_constraint_residual(cs_e, eval_expr, env_p)[1] / sc_e
-                        rm = _eval_constraint_residual(cs_e, eval_expr, env_m)[1] / sc_e
+                        rp = _eval_c_res_fast(cs_e, xp, fixed_scale=sc_e)[1]
+                        rm = _eval_c_res_fast(cs_e, xm, fixed_scale=sc_e)[1]
                         j_eq[idx_e, j_col] = (rp - rm) / (2.0 * hj)
                 if not np.all(np.isfinite(j_eq)):
                     break
@@ -1199,47 +1347,49 @@ def execute_solve_block(
                 u_cur = u_cur - du_eq
             return u_cur
 
+        def _is_feasible_point(u_pt: np.ndarray) -> bool:
+            x_pt = u_pt * scale_vec
+            if not np.all(np.isfinite(x_pt)):
+                return False
+            if not expanded_constraints:
+                return True
+            return not _verify_solve_constraints(
+                expanded_constraints,
+                eval_expr,
+                _build_env(x_pt),
+                sol_x=x_pt,
+                build_env=_build_env,
+                strict_eq=True,
+                targets=targets,
+                guess_units=guess_units,
+            )
+
         u_step_base = max(1.0, float(np.linalg.norm(u_star)))
-        f_improve_tol = max(1e-7 * max(1.0, abs(f_star)), 1e-12)
-        alphas_probe = (1e-5, 1e-4, 1e-3, 1e-2) if not res.success else (1e-4, 1e-3, 1e-2)
+        # Purely relative local improvement threshold (NO fixed 1e-12 / max(1.0, ...) floor!):
+        # tolerates normal SLSQP convergence tolerance (~1e-8 relative to |f_star|) on genuine optima
+        # while catching any scale `1e-30..1e30` (when f_star = 0 or scaled by 1e-20, rel_tol scales identically).
+        f_raw_star_abs = abs(_obj_raw_val(u_star))
+        rel_local_tol = 1e-7 * f_raw_star_abs
+        alphas_local = (1e-4, 1e-3, 1e-2, 1e-1, 1.0)
         for d_vec in probe_dirs:
-            for alpha in alphas_probe:
+            # 1. Local strict improvement probe around u_star
+            for alpha in alphas_local:
                 u_pr_raw = u_star + (alpha * u_step_base) * d_vec
                 if not np.all(np.isfinite(u_pr_raw * scale_vec)):
                     continue
                 try:
                     u_pr = _project_onto_equalities(u_pr_raw) if eq_specs else u_pr_raw
-                    x_pr = u_pr * scale_vec
-                    if not np.all(np.isfinite(x_pr)):
+                    if not _is_feasible_point(u_pr):
                         continue
-                    env_pr = _build_env(x_pr)
-                    if expanded_constraints:
-                        pr_viols = _verify_solve_constraints(
-                            expanded_constraints,
-                            eval_expr,
-                            env_pr,
-                            sol_x=x_pr,
-                            build_env=_build_env,
-                            strict_eq=True,
-                        )
-                        if pr_viols:
-                            continue
-                    f_pr = _obj_fn(u_pr)
-                    if math.isfinite(f_pr) and f_pr < f_star - f_improve_tol:
-                        # Confirm this is a genuine feasible descent curve/ray (not numerical jitter)
+                    df1, noise1 = _obj_signed_diff(u_pr, u_star)
+                    thr1 = max(noise1, rel_local_tol)
+                    if math.isfinite(df1) and df1 < -thr1:
+                        # Confirm strict continued descent at 2*alpha (rules out solver tolerance jitter around true minimum)
                         u_pr2_raw = u_star + (2.0 * alpha * u_step_base) * d_vec
                         u_pr2 = _project_onto_equalities(u_pr2_raw) if eq_specs else u_pr2_raw
-                        x_pr2 = u_pr2 * scale_vec
-                        f_pr2 = _obj_fn(u_pr2) if np.all(np.isfinite(x_pr2)) else f_pr
-                        if not expanded_constraints or not _verify_solve_constraints(
-                            expanded_constraints,
-                            eval_expr,
-                            _build_env(x_pr2),
-                            sol_x=x_pr2,
-                            build_env=_build_env,
-                            strict_eq=True,
-                        ):
-                            if math.isfinite(f_pr2) and f_pr2 < f_pr:
+                        if _is_feasible_point(u_pr2):
+                            df2, noise2 = _obj_signed_diff(u_pr2, u_pr)
+                            if math.isfinite(df2) and df2 < -max(noise2, 0.25 * rel_local_tol):
                                 raise RuntimeError(
                                     f"Optimization problem is unbounded or did not converge to a local optimum ({res.message})."
                                 )
@@ -1252,9 +1402,43 @@ def execute_solve_block(
                 except Exception:
                     continue
 
+            # 2. Geometric ray growth probe (t = 10^1..10^12) for scale- and shift-invariant unboundedness detection
+            # Only triggers when there is NO local barrier around u_star along d_vec (monotone strict improvement).
+            prev_u = u_star
+            monotone_steps = 0
+            for exp_k in (1, 2, 4, 6, 8, 10, 12):
+                step_t = (10.0**exp_k) * u_step_base
+                u_ray_raw = u_star + step_t * d_vec
+                if not np.all(np.isfinite(u_ray_raw * scale_vec)):
+                    break
+                try:
+                    u_ray = _project_onto_equalities(u_ray_raw) if eq_specs else u_ray_raw
+                    if not _is_feasible_point(u_ray):
+                        break
+                    dfr, noiser = _obj_signed_diff(u_ray, prev_u)
+                    if math.isfinite(dfr) and dfr < -noiser:
+                        monotone_steps += 1
+                        prev_u = u_ray
+                        if monotone_steps >= 3:
+                            # Confirm no local barrier near u_star (avoid false rejection on non-convex local minimum)
+                            u_near_raw = u_star + (1e-3 * u_step_base) * d_vec
+                            u_near = _project_onto_equalities(u_near_raw) if eq_specs else u_near_raw
+                            if _is_feasible_point(u_near):
+                                dfn, noisen = _obj_signed_diff(u_near, u_star)
+                                if math.isfinite(dfn) and dfn <= max(noisen, 1e-6 * f_raw_star_abs):
+                                    raise RuntimeError(
+                                        f"Optimization problem is unbounded along feasible ray ({res.message})."
+                                    )
+                            break
+                    else:
+                        break
+                except RuntimeError:
+                    raise
+                except Exception:
+                    break
+
         if not res.success:
-            # Optimizer explicitly reported failure (e.g. maxiter / unbounded / line search failed)
-            if not expanded_constraints and gn > 1e-4 * max(1.0, abs(f_star)):
+            if not expanded_constraints and gn > 1e-4 * obj_scale:
                 raise RuntimeError(f"Unconstrained optimization failed to converge: {res.message}")
             if float(np.linalg.norm(u_star)) > 1e8 * max(1.0, float(np.linalg.norm(u0))):
                 raise RuntimeError(f"Optimization diverged (unbounded problem): {res.message}")
@@ -1674,24 +1858,124 @@ def _execute_odesolve_block(
     t_start_ode = time.monotonic()
     ode_budget = 4.0
 
-    def _eval_res_and_scales(tv: float, st: np.ndarray, highest_vec: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        le = dict(local_base)
-        le[t_var] = ureg.Quantity(tv, t_unit) if t_unit is not None else tv
+    # Pre-build algebraically reduced symbolic ODE residuals so shifted constants
+    # (e.g. `(y'-1.00001)^2 + 1e-8 + 10000 = 10000`) cancel exactly before tolerance checks.
+    ode_var_names: list[str] = [t_var]
+    ode_var_units: dict[str, pint.Unit | None] = {t_var: t_unit}
+    for fi, ord_i in enumerate(fn_orders):
+        off = state_offsets[fi]
+        for k in range(ord_i):
+            vn = f"__om_ode_f{fi}_d{k}__"
+            ode_var_names.append(vn)
+            ode_var_units[vn] = state_units[off + k]
+        hi_vn = f"__om_ode_f{fi}_d{ord_i}__"
+        ode_var_names.append(hi_vn)
+        ode_var_units[hi_vn] = highest_units[fi]
+    ode_var_set = set(ode_var_names)
+
+    def _pack_ode_args(tv: float, st: np.ndarray, highest_vec: np.ndarray) -> list[float]:
+        args_v = [float(tv)]
         for fi, ord_i in enumerate(fn_orders):
             off = state_offsets[fi]
             for k in range(ord_i):
-                u_k = state_units[off + k]
-                val_k = float(st[off + k])
-                le[f"__om_ode_f{fi}_d{k}__"] = ureg.Quantity(val_k, u_k) if u_k is not None else val_k
-            hi_u = highest_units[fi]
-            hi_v = float(highest_vec[fi])
-            le[f"__om_ode_f{fi}_d{ord_i}__"] = ureg.Quantity(hi_v, hi_u) if hi_u is not None else hi_v
+                args_v.append(float(st[off + k]))
+            args_v.append(float(highest_vec[fi]))
+        return args_v
 
+    def _pack_ode_subs(tv: float, st: np.ndarray, highest_vec: np.ndarray) -> dict[str, float]:
+        vals = _pack_ode_args(tv, st, highest_vec)
+        return dict(zip(ode_var_names, vals))
+
+    # Validate dimensionality once at initial point, then compile reduced expressions if safe
+    red_ode_specs: list[tuple[_sympy.Expr, Any, list[Any]] | None] = []
+    init_le_chk = dict(local_base)
+    init_le_chk[t_var] = ureg.Quantity(t0_val, t_unit) if t_unit is not None else t0_val
+    for fi, ord_i in enumerate(fn_orders):
+        off = state_offsets[fi]
+        for k in range(ord_i):
+            u_k = state_units[off + k]
+            init_le_chk[f"__om_ode_f{fi}_d{k}__"] = ureg.Quantity(float(y0_vec[off + k]), u_k) if u_k is not None else float(y0_vec[off + k])
+        hi_u = highest_units[fi]
+        init_le_chk[f"__om_ode_f{fi}_d{ord_i}__"] = ureg.Quantity(0.0, hi_u) if hi_u is not None else 0.0
+
+    for lh_s, rh_s in sub_eqs:
+        spec_i: tuple[_sympy.Expr, Any, list[Any]] | None = None
+        try:
+            _ = _extract_real_finite(_safe_diff(eval_expr(lh_s, init_le_chk), eval_expr(rh_s, init_le_chk)))
+            built_o = build_reduced_diff_sympy(
+                lh_s, rh_s, var_names=ode_var_set, env=local_base, var_units=ode_var_units
+            )
+            if built_o is not None:
+                red_e, target_syms_o, _ = built_o
+                sym_args_o = [target_syms_o.get(vn, _sympy.Symbol(vn, real=True)) for vn in ode_var_names]
+                fn_o = _sympy.lambdify(sym_args_o, red_e, modules="math")
+                term_fns_o = (
+                    [_sympy.lambdify(sym_args_o, term, modules="math") for term in red_e.args]
+                    if isinstance(red_e, _sympy.Add)
+                    else [fn_o]
+                )
+                probe_args = _pack_ode_args(t0_val, y0_vec, np.zeros(n_funcs, dtype=float))
+                v_p = float(fn_o(*probe_args))
+                if math.isfinite(v_p):
+                    spec_i = (red_e, fn_o, term_fns_o)
+        except Exception:
+            spec_i = None
+        red_ode_specs.append(spec_i)
+
+    def _eval_res_and_scales(
+        tv: float,
+        st: np.ndarray,
+        highest_vec: np.ndarray,
+        *,
+        high_prec: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray]:
         res_vals = np.empty(n_funcs, dtype=float)
         scale_vals = np.empty(n_funcs, dtype=float)
+        args_v: list[float] | None = None
+        subs_v: dict[str, float] | None = None
+        le_fallback: dict[str, Any] | None = None
+
         for eq_i, (lh_s, rh_s) in enumerate(sub_eqs):
-            lv = eval_expr(lh_s, le)
-            rv = eval_expr(rh_s, le)
+            spec_i = red_ode_specs[eq_i]
+            if spec_i is not None:
+                red_e, fn_o, term_fns_o = spec_i
+                if high_prec:
+                    if subs_v is None:
+                        subs_v = _pack_ode_subs(tv, st, highest_vec)
+                    mp_o = eval_reduced_mp(red_e, subs_v)
+                    if mp_o is not None:
+                        res_vals[eq_i] = float(mp_o[0])
+                        scale_vals[eq_i] = float(mp_o[1])
+                        continue
+                if args_v is None:
+                    args_v = _pack_ode_args(tv, st, highest_vec)
+                try:
+                    rv_fast = float(fn_o(*args_v))
+                    if math.isfinite(rv_fast):
+                        sc_fast = abs(rv_fast)
+                        for tf in term_fns_o:
+                            tv_f = abs(float(tf(*args_v)))
+                            if math.isfinite(tv_f) and tv_f > sc_fast:
+                                sc_fast = tv_f
+                        res_vals[eq_i] = rv_fast
+                        scale_vals[eq_i] = sc_fast
+                        continue
+                except Exception:
+                    pass
+            if le_fallback is None:
+                le_fallback = dict(local_base)
+                le_fallback[t_var] = ureg.Quantity(tv, t_unit) if t_unit is not None else tv
+                for fi, ord_i in enumerate(fn_orders):
+                    off = state_offsets[fi]
+                    for k in range(ord_i):
+                        u_k = state_units[off + k]
+                        val_k = float(st[off + k])
+                        le_fallback[f"__om_ode_f{fi}_d{k}__"] = ureg.Quantity(val_k, u_k) if u_k is not None else val_k
+                    hi_u = highest_units[fi]
+                    hi_v = float(highest_vec[fi])
+                    le_fallback[f"__om_ode_f{fi}_d{ord_i}__"] = ureg.Quantity(hi_v, hi_u) if hi_u is not None else hi_v
+            lv = eval_expr(lh_s, le_fallback)
+            rv = eval_expr(rh_s, le_fallback)
             diff_v = _safe_diff(lv, rv)
             res_vals[eq_i] = _extract_real_finite(diff_v)
             l_num = _extract_real_finite(lv)
@@ -1740,6 +2024,17 @@ def _execute_odesolve_block(
             tol_i = rel_scale_tol * float(sc_fin[eq_i]) + rel_jac_tol * sens_i
             if abs(float(r_fin[eq_i])) > tol_i:
                 return False
+        # When residual is non-zero or equation has constant-shift risk, confirm with adaptive-dps mpmath
+        if any(s is not None for s in red_ode_specs) and float(np.max(np.abs(r_fin))) > 0.0:
+            try:
+                r_hp, sc_hp = _eval_res_and_scales(tv, st, cand, high_prec=True)
+                for eq_i in range(n_funcs):
+                    sens_i = float(np.sum(np.abs(j_loc[eq_i, :]) * np.maximum(np.abs(cand), 1e-12)))
+                    tol_i = rel_scale_tol * float(sc_hp[eq_i]) + rel_jac_tol * sens_i
+                    if abs(float(r_hp[eq_i])) > tol_i:
+                        return False
+            except Exception:
+                pass
         return True
 
     def _solve_highest(tv: float, st: np.ndarray) -> np.ndarray:
@@ -1836,54 +2131,196 @@ def _execute_odesolve_block(
             dst[off + ord_i - 1] = float(d_hi[fi])
         return dst
 
-    sol = integrate.solve_ivp(
-        _ode_rhs,
-        (t0_val, t_end_val),
-        y0_vec,
-        method="RK45",
-        rtol=1e-6,
-        atol=1e-8,
-        dense_output=True,
-    )
-    if not sol.success or sol.sol is None:
-        sol = integrate.solve_ivp(
-            _ode_rhs,
-            (t0_val, t_end_val),
-            y0_vec,
-            method="Radau",
-            rtol=1e-5,
-            atol=1e-7,
-            dense_output=True,
-        )
-    if not sol.success or sol.sol is None:
-        raise RuntimeError(f"Odesolve failed: {sol.message}")
-
-    sol_dense = sol.sol
     t_lo = min(t0_val, t_end_val)
     t_hi = max(t0_val, t_end_val)
-    t_eps = 1e-9 * max(1.0, abs(t_hi - t_lo))
-
-    # Independent trajectory residual verification: differentiate dense interpolant directly (not via _solve_highest)
-    # and plug (t, y(t), y'_num(t)) back into every original ODE equation.
     span_t = abs(t_end_val - t0_val)
+    t_eps = 1e-9 * max(1.0, span_t)
+
+    # Detect localized loads / pulses / kinks (e.g. `10000*exp(-((t-0.42)*10000)^2)`, `Heaviside(t-c)`)
+    # both symbolically via AST analysis AND numerically via adaptive RHS grid scanning.
+    all_eq_parts = [part for pair in sub_eqs for part in pair]
+    localized_feats = extract_localized_ode_features(all_eq_parts, t_var, local_base, t_lo, t_hi)
+
+    if span_t > 0.0 and n_funcs <= 4:
+        # Fast probe at t0 to ensure RHS is well-defined and measure per-eval cost before grid scan
+        t_probe0 = time.monotonic()
+        _ = _ode_rhs(t0_val, y0_vec)
+        dt_one = time.monotonic() - t_probe0
+        if dt_one < 0.005:
+            n_scan = 128
+            scan_ts = np.linspace(t_lo, t_hi, n_scan)
+            scan_mags = np.zeros(n_scan, dtype=float)
+            for idx_s, ts_val in enumerate(scan_ts):
+                if (time.monotonic() - t_start_ode) > 0.4 * ode_budget:
+                    scan_mags = scan_mags[:idx_s]
+                    scan_ts = scan_ts[:idx_s]
+                    break
+                try:
+                    rv_s = _ode_rhs(float(ts_val), y0_vec)
+                    scan_mags[idx_s] = float(np.linalg.norm(rv_s))
+                except Exception:
+                    scan_mags[idx_s] = 0.0
+            if scan_mags.size >= 8:
+                med_m = float(np.median(scan_mags))
+                max_m = float(np.max(scan_mags))
+                if max_m > max(10.0 * med_m, 1e-6):
+                    # Identify local spike peaks and refine peak center + half-width
+                    dt_grid = float(scan_ts[1] - scan_ts[0])
+                    for idx_s in range(1, scan_mags.size - 1):
+                        if scan_mags[idx_s] > max(5.0 * med_m, 0.2 * max_m) and scan_mags[idx_s] >= scan_mags[idx_s - 1] and scan_mags[idx_s] >= scan_mags[idx_s + 1]:
+                            a_p = float(scan_ts[max(0, idx_s - 1)])
+                            b_p = float(scan_ts[min(scan_mags.size - 1, idx_s + 1)])
+                            try:
+                                opt_p = optimize.minimize_scalar(
+                                    lambda tv_p: -float(np.linalg.norm(_ode_rhs(float(tv_p), y0_vec))),
+                                    bounds=(a_p, b_p),
+                                    method="bounded",
+                                    options={"maxiter": 25},
+                                )
+                                c_pk = float(opt_p.x)
+                                pk_v = -float(opt_p.fun)
+                                # Estimate characteristic half-width around c_pk
+                                w_est = dt_grid * 0.5
+                                for w_try in (dt_grid * 0.25, dt_grid * 0.05, dt_grid * 0.01, dt_grid * 0.002):
+                                    if c_pk + w_try <= t_hi:
+                                        mv_w = float(np.linalg.norm(_ode_rhs(c_pk + w_try, y0_vec)))
+                                        if mv_w <= 0.5 * pk_v:
+                                            w_est = w_try
+                                localized_feats.append((c_pk, max(1e-10 * max(1.0, span_t), w_est)))
+                            except Exception:
+                                localized_feats.append((float(scan_ts[idx_s]), dt_grid * 0.25))
+
+    # Build piecewise integration schedule when localized features exist inside [t_lo, t_hi]
+    def _solve_segment(ta: float, tb: float, y_init_s: np.ndarray, max_step_s: float) -> Any:
+        kw_rk: dict[str, Any] = {
+            "method": "RK45",
+            "rtol": 1e-8 if math.isfinite(max_step_s) else 1e-6,
+            "atol": 1e-10 if math.isfinite(max_step_s) else 1e-8,
+            "dense_output": True,
+        }
+        if math.isfinite(max_step_s) and max_step_s > 0.0:
+            kw_rk["max_step"] = max_step_s
+        s_seg = integrate.solve_ivp(_ode_rhs, (ta, tb), y_init_s, **kw_rk)
+        if not s_seg.success or s_seg.sol is None:
+            kw_rd: dict[str, Any] = {
+                "method": "Radau",
+                "rtol": 1e-6,
+                "atol": 1e-8,
+                "dense_output": True,
+            }
+            if math.isfinite(max_step_s) and max_step_s > 0.0:
+                kw_rd["max_step"] = max_step_s
+            s_seg = integrate.solve_ivp(_ode_rhs, (ta, tb), y_init_s, **kw_rd)
+        if not s_seg.success or s_seg.sol is None:
+            raise RuntimeError(f"Odesolve failed on [{ta:g}, {tb:g}]: {s_seg.message}")
+        return s_seg
+
+    # Filter features strictly influencing [t_lo, t_hi] and build fine/coarse segment windows
+    active_feats: list[tuple[float, float]] = []
+    for c_f, w_f in sorted(localized_feats, key=lambda item: item[0]):
+        if t_lo - 12.0 * w_f <= c_f <= t_hi + 12.0 * w_f and w_f < 0.1 * span_t:
+            if active_feats and abs(c_f - active_feats[-1][0]) <= max(1e-9 * span_t, 0.5 * min(w_f, active_feats[-1][1])):
+                active_feats[-1] = (active_feats[-1][0], min(w_f, active_feats[-1][1]))
+            else:
+                active_feats.append((c_f, w_f))
+
+    ode_segments: list[tuple[float, float, Any, float]] = []  # (ta_ord, tb_ord, seg_sol_dense, seg_char_w)
+    if active_feats and span_t > 0.0:
+        # Build ordered breakpoints along direction of integration from t0_val -> t_end_val
+        windows_raw: list[tuple[float, float, float]] = []
+        for c_f, w_f in active_feats:
+            w_lo = max(t_lo, c_f - 12.0 * w_f)
+            w_hi = min(t_hi, c_f + 12.0 * w_f)
+            if w_hi > w_lo + 1e-14 * max(1.0, span_t):
+                windows_raw.append((w_lo, w_hi, w_f))
+        windows_raw.sort(key=lambda item: item[0])
+        # Merge overlapping fine windows keeping sharpest step width
+        windows: list[tuple[float, float, float]] = []
+        for w_lo, w_hi, w_f in windows_raw:
+            if windows and w_lo <= windows[-1][1]:
+                prev_lo, prev_hi, prev_w = windows[-1]
+                windows[-1] = (prev_lo, max(prev_hi, w_hi), min(prev_w, w_f))
+            else:
+                windows.append((w_lo, w_hi, w_f))
+
+        # Assemble contiguous segments covering [t_lo, t_hi]
+        segs_asc: list[tuple[float, float, float]] = []
+        cursor = t_lo
+        for w_lo, w_hi, w_f in windows:
+            if w_lo > cursor + 1e-14 * max(1.0, span_t):
+                segs_asc.append((cursor, w_lo, float("inf")))
+            segs_asc.append((w_lo, w_hi, min(0.25 * w_f, (w_hi - w_lo) / 24.0)))
+            cursor = w_hi
+        if t_hi > cursor + 1e-14 * max(1.0, span_t):
+            segs_asc.append((cursor, t_hi, float("inf")))
+
+        # Run segments in integration order (forward or backward)
+        is_forward = t_end_val >= t0_val
+        ordered_plan = segs_asc if is_forward else [(b, a, ms) for a, b, ms in reversed(segs_asc)]
+        y_cur = y0_vec.copy()
+        built_segs: list[tuple[float, float, Any, float]] = []
+        for sa, sb, ms in ordered_plan:
+            seg_res = _solve_segment(sa, sb, y_cur, ms)
+            y_cur = np.asarray(seg_res.y[:, -1], dtype=float).ravel()
+            built_segs.append((min(sa, sb), max(sa, sb), seg_res.sol, ms))
+        built_segs.sort(key=lambda item: item[0])
+        ode_segments = built_segs
+        seg_starts = [item[0] for item in ode_segments]
+
+        def _piecewise_dense(tq: Any) -> np.ndarray:
+            if isinstance(tq, np.ndarray):
+                arr_q = np.asarray(tq, dtype=float)
+                out_cols = np.empty((len(y0_vec), arr_q.size), dtype=float)
+                flat_q = arr_q.ravel()
+                for idx_q, tv_q in enumerate(flat_q):
+                    pos_s = bisect.bisect_right(seg_starts, float(tv_q)) - 1
+                    pos_s = max(0, min(len(ode_segments) - 1, pos_s))
+                    out_cols[:, idx_q] = np.asarray(ode_segments[pos_s][2](float(tv_q)), dtype=float).ravel()
+                return out_cols.reshape((len(y0_vec),) + arr_q.shape)
+            tf_q = float(tq)
+            pos_s = bisect.bisect_right(seg_starts, tf_q) - 1
+            pos_s = max(0, min(len(ode_segments) - 1, pos_s))
+            return np.asarray(ode_segments[pos_s][2](tf_q), dtype=float).ravel()
+
+        sol_dense = _piecewise_dense
+    else:
+        sol_single = _solve_segment(t0_val, t_end_val, y0_vec, float("inf"))
+        sol_dense = sol_single.sol
+        ode_segments = [(t_lo, t_hi, sol_single.sol, float("inf"))]
+
+    # Independent trajectory residual verification:
+    # 1. Differentiate dense interpolant directly at base points + every detected localized feature
+    #    and plug (t, y(t), y'_num(t)) back into every REDUCED ODE equation (verified with mpmath).
+    # 2. Independently verify integral balance y(b) - y(a) vs Gauss-Legendre quadrature of RHS on each segment.
     if span_t > 0.0:
-        h_fd = min(1e-4 * span_t, 0.02 * span_t)
+        check_points: list[tuple[float, float]] = [
+            (t0_val + frac * (t_end_val - t0_val), min(1e-4 * span_t, 0.02 * span_t))
+            for frac in (0.1, 0.3, 0.5, 0.7, 0.9)
+        ]
+        for c_f, w_f in active_feats:
+            for off_m in (-0.5, 0.0, 0.5):
+                t_fc = c_f + off_m * w_f
+                if t_lo + 3.0 * (0.05 * w_f) < t_fc < t_hi - 3.0 * (0.05 * w_f):
+                    check_points.append((t_fc, min(1e-4 * span_t, 0.05 * w_f)))
+
         sample_rows: list[tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
-        for frac in (0.1, 0.3, 0.5, 0.7, 0.9):
-            t_chk = t0_val + frac * (t_end_val - t0_val)
+        for t_chk, h_fd in check_points:
             st_chk = np.asarray(sol_dense(t_chk), dtype=float).ravel()
             if not np.all(np.isfinite(st_chk)):
                 raise RuntimeError(f"Odesolve produced non-finite state at {t_var}={t_chk:g}.")
-            st_p1 = np.asarray(sol_dense(t_chk + h_fd), dtype=float).ravel()
-            st_m1 = np.asarray(sol_dense(t_chk - h_fd), dtype=float).ravel()
-            st_p2 = np.asarray(sol_dense(t_chk + 2.0 * h_fd), dtype=float).ravel()
-            st_m2 = np.asarray(sol_dense(t_chk - 2.0 * h_fd), dtype=float).ravel()
-            dst_num = (-st_p2 + 8.0 * st_p1 - 8.0 * st_m1 + st_m2) / (12.0 * h_fd)
+            h_safe = min(h_fd, 0.4 * min(abs(t_chk - t_lo), abs(t_hi - t_chk)))
+            if h_safe <= 1e-15 * max(1.0, span_t):
+                continue
+            st_p1 = np.asarray(sol_dense(t_chk + h_safe), dtype=float).ravel()
+            st_m1 = np.asarray(sol_dense(t_chk - h_safe), dtype=float).ravel()
+            st_p2 = np.asarray(sol_dense(t_chk + 2.0 * h_safe), dtype=float).ravel()
+            st_m2 = np.asarray(sol_dense(t_chk - 2.0 * h_safe), dtype=float).ravel()
+            dst_num = (-st_p2 + 8.0 * st_p1 - 8.0 * st_m1 + st_m2) / (12.0 * h_safe)
             hi_num = np.array(
                 [float(dst_num[state_offsets[fi] + fn_orders[fi] - 1]) for fi in range(n_funcs)],
                 dtype=float,
             )
-            r_chk, sc_chk = _eval_res_and_scales(t_chk, st_chk, hi_num)
+            r_chk, sc_chk = _eval_res_and_scales(t_chk, st_chk, hi_num, high_prec=True)
             j_chk = _local_ode_jacobian(t_chk, st_chk, hi_num)
             if not (np.all(np.isfinite(r_chk)) and np.all(np.isfinite(j_chk))):
                 raise RuntimeError(
@@ -1900,19 +2337,46 @@ def _execute_odesolve_block(
                 )
             sample_rows.append((t_chk, hi_num, r_chk, sc_chk, j_chk, sv_chk))
 
-        # Scale-invariant trajectory amplitudes (so zero crossings like cos(pi/2)=0 use the orbit scale, not 0)
-        traj_hi_scale = np.max(np.abs(np.vstack([row[1] for row in sample_rows])), axis=0)
-        traj_eq_scale = np.max(np.vstack([row[3] for row in sample_rows]), axis=0)
-        for t_chk, hi_num, r_chk, sc_chk, j_chk, _ in sample_rows:
-            for eq_i in range(n_funcs):
-                eq_sc = max(float(sc_chk[eq_i]), float(traj_eq_scale[eq_i]))
-                hi_sc_vec = np.maximum(np.abs(hi_num), traj_hi_scale)
-                sens_i = float(np.sum(np.abs(j_chk[eq_i, :]) * hi_sc_vec))
-                tol_i = 5e-3 * eq_sc + 5e-3 * sens_i
-                if abs(float(r_chk[eq_i])) > tol_i:
+        if sample_rows:
+            traj_hi_scale = np.max(np.abs(np.vstack([row[1] for row in sample_rows])), axis=0)
+            traj_eq_scale = np.max(np.vstack([row[3] for row in sample_rows]), axis=0)
+            for t_chk, hi_num, r_chk, sc_chk, j_chk, _ in sample_rows:
+                for eq_i in range(n_funcs):
+                    eq_sc = max(float(sc_chk[eq_i]), float(traj_eq_scale[eq_i]))
+                    hi_sc_vec = np.maximum(np.abs(hi_num), traj_hi_scale)
+                    sens_i = float(np.sum(np.abs(j_chk[eq_i, :]) * hi_sc_vec))
+                    tol_i = 5e-3 * eq_sc + 5e-3 * sens_i
+                    if abs(float(r_chk[eq_i])) > tol_i:
+                        raise RuntimeError(
+                            f"Odesolve trajectory failed independent ODE residual verification at {t_var}={t_chk:g} "
+                            f"(|res|={abs(float(r_chk[eq_i])):.3g} > tol={tol_i:.3g})."
+                        )
+
+        # Independent integral-balance verification on localized/fine segments (catches missed pulses)
+        if active_feats:
+            gl_nodes, gl_weights = np.polynomial.legendre.leggauss(16)
+            for sa, sb, seg_d, ms in ode_segments:
+                if not math.isfinite(ms):
+                    continue
+                ya = np.asarray(seg_d(sa), dtype=float).ravel()
+                yb = np.asarray(seg_d(sb), dtype=float).ravel()
+                # Composite 8-panel x 16-point Gauss-Legendre integral of RHS(t, y(t)) over [sa, sb]
+                panels = np.linspace(sa, sb, 9)
+                rhs_int = np.zeros_like(ya)
+                for p_i in range(8):
+                    pa, pb = float(panels[p_i]), float(panels[p_i + 1])
+                    mid = 0.5 * (pa + pb)
+                    half = 0.5 * (pb - pa)
+                    for gn_x, gw_w in zip(gl_nodes, gl_weights):
+                        tq_i = mid + half * float(gn_x)
+                        st_q = np.asarray(seg_d(tq_i), dtype=float).ravel()
+                        rhs_int += (half * float(gw_w)) * _ode_rhs(tq_i, st_q)
+                diff_int = (yb - ya) - rhs_int
+                sc_int = np.maximum(np.maximum(np.abs(yb - ya), np.abs(rhs_int)), 1e-12)
+                if np.any(np.abs(diff_int) > 1e-2 * sc_int + 1e-6):
                     raise RuntimeError(
-                        f"Odesolve trajectory failed independent ODE residual verification at {t_var}={t_chk:g} "
-                        f"(|res|={abs(float(r_chk[eq_i])):.3g} > tol={tol_i:.3g})."
+                        f"Odesolve trajectory failed independent integral verification on [{sa:g}, {sb:g}] "
+                        f"(max balance error={float(np.max(np.abs(diff_int))):.3g})."
                     )
     else:
         st0 = np.asarray(sol_dense(t0_val), dtype=float).ravel()

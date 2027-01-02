@@ -346,7 +346,7 @@ def verify_unconstrained_local_minimum(
 
     dirs: list[np.ndarray] = []
     gn = float(np.linalg.norm(grad))
-    if gn > 1e-12:
+    if gn > 0.0 and math.isfinite(gn):
         dirs.append(-grad / gn)
     for j in range(n):
         ej = np.zeros(n, dtype=float)
@@ -354,10 +354,11 @@ def verify_unconstrained_local_minimum(
         dirs.append(ej)
         dirs.append(-ej)
 
+    eps_o = 2.220446049250313e-16
     step_base = max(1.0, float(np.linalg.norm(x_arr)))
-    f_tol = max(1e-7 * max(1.0, abs(f_star)), 1e-12)
+    rel_local_tol = 1e-7 * abs(f_star)
     for d_v in dirs:
-        for alpha in (1e-4, 1e-3, 1e-2):
+        for alpha in (1e-4, 1e-3, 1e-2, 1e-1, 1.0):
             x1 = x_arr + (alpha * step_base) * d_v
             if not np.all(np.isfinite(x1)):
                 continue
@@ -365,12 +366,14 @@ def verify_unconstrained_local_minimum(
                 f1 = float(obj_fn(x1))
             except Exception:
                 continue
-            if math.isfinite(f1) and f1 < f_star - f_tol:
+            noise1 = max(32.0 * eps_o * max(abs(f1), abs(f_star)), rel_local_tol)
+            if math.isfinite(f1) and f1 < f_star - noise1:
                 x2 = x_arr + (2.0 * alpha * step_base) * d_v
                 if np.all(np.isfinite(x2)):
                     try:
                         f2 = float(obj_fn(x2))
-                        if math.isfinite(f2) and f2 < f1:
+                        noise2 = max(32.0 * eps_o * max(abs(f2), abs(f1)), 0.25 * rel_local_tol)
+                        if math.isfinite(f2) and f2 < f1 - noise2:
                             raise ValueError(
                                 f"Optimization problem is unbounded or did not converge to a local optimum ({message})."
                             )
@@ -381,8 +384,39 @@ def verify_unconstrained_local_minimum(
                 if not converged:
                     raise ValueError(f"Optimization did not converge to a local optimum ({message}).")
 
+        # Scale-invariant geometric ray unboundedness check (t = 10^1..10^12)
+        prev_f = f_star
+        mono = 0
+        for exp_k in (1, 2, 4, 6, 8, 10, 12):
+            xr = x_arr + ((10.0**exp_k) * step_base) * d_v
+            if not np.all(np.isfinite(xr)):
+                break
+            try:
+                fr = float(obj_fn(xr))
+            except Exception:
+                break
+            noiser = 32.0 * eps_o * max(abs(fr), abs(prev_f))
+            if math.isfinite(fr) and fr < prev_f - noiser:
+                mono += 1
+                prev_f = fr
+                if mono >= 3:
+                    # Confirm no local barrier near x_arr
+                    try:
+                        fn_near = float(obj_fn(x_arr + (1e-3 * step_base) * d_v))
+                        if math.isfinite(fn_near) and fn_near <= f_star + 32.0 * eps_o * max(abs(fn_near), abs(f_star)):
+                            raise ValueError(
+                                f"Optimization problem is unbounded along ray ({message})."
+                            )
+                    except ValueError:
+                        raise
+                    except Exception:
+                        pass
+                    break
+            else:
+                break
+
     if not converged:
-        if gn > 1e-4 * max(1.0, abs(f_star)) or float(np.linalg.norm(x_arr)) > 1e8 * max(
+        if gn > 1e-4 * max(abs(f_star), 1e-300) or float(np.linalg.norm(x_arr)) > 1e8 * max(
             1.0, float(np.linalg.norm(x0_arr))
         ):
             raise ValueError(f"Optimization failed to converge ({message}).")
@@ -393,28 +427,19 @@ def verify_real_root_1d(
     r_sol: float,
     *,
     bracket: tuple[float, float] | None = None,
+    hp_fn: Callable[[Any], Any] | None = None,
+    hp_dps: int = 64,
 ) -> bool:
-    """Shift- and scale-invariant IEEE-754 verification that `r_sol` is an actual real root of `f_fn(x) = 0`.
+    """Shift-, scale-, and underflow-invariant verification that `r_sol` is an actual real root of `f_fn(x) = 0`.
 
-    Rejects:
-    - Scaled positive-definite functions (`1e-9 * (x^2 + 1) = 0`);
-    - Shifted positive-definite quadratics (`(x - 10^9)^2 + 1 = 0`, `(x - 10^8)^2 + 0.001 = 0`);
-    - Non-vanishing exponential/hyperbolic asymptotes (`exp(-200000 * (x - 1)) = 0`).
-    Accepts:
-    - Simple roots with genuine sign change or quadratic Newton step contraction;
-    - Exact and irrational even-multiplicity tangent roots (`x^2 = 0`, `(x - 10^9)^2 = 0`, `(x - sqrt(2))^2 = 0`).
+    Never blindly trusts `f_fn(r_sol) == 0.0` (which can arise from float64 underflow such as
+    `exp(-1000) == 0.0` or catastrophic cancellation such as `(10^16 + x^2 + 1) - 10^16 == 0.0`).
+    When an arbitrary-precision `mpmath` evaluator `hp_fn` is provided, verifies roots in
+    high precision with sign-change or exact stationary-vertex zero confirmation.
     """
     eps = 2.220446049250313e-16
     if not math.isfinite(r_sol):
         return False
-    try:
-        y0 = float(f_fn(r_sol))
-    except Exception:
-        return False
-    if not math.isfinite(y0):
-        return False
-    if y0 == 0.0:
-        return True
 
     a_b = -math.inf
     b_b = math.inf
@@ -425,7 +450,139 @@ def verify_real_root_1d(
         if r_sol < a_b - 1e-12 * max(1.0, span_b) or r_sol > b_b + 1e-12 * max(1.0, span_b):
             return False
 
+    # 1. Arbitrary-precision mpmath verification path (immune to float64 underflow & cancellation)
+    if hp_fn is not None:
+        import mpmath
+
+        with mpmath.workdps(max(64, int(hp_dps))):
+            num_r, den_r = float(r_sol).as_integer_ratio()
+            x0_mp = mpmath.mpf(num_r) / mpmath.mpf(den_r)
+            y0_mp = hp_fn(x0_mp)
+            if y0_mp is not None and mpmath.isfinite(y0_mp):
+                x_mag_mp = max(abs(x0_mp), mpmath.mpf(1))
+                # Case A: exact zero in high-precision mpmath
+                if y0_mp == 0:
+                    # Verify non-degenerate root (function takes non-zero values near r_sol, or changes sign)
+                    for step_p in (mpmath.mpf("1e-12"), mpmath.mpf("1e-9"), mpmath.mpf("1e-6"), mpmath.mpf("1e-3")):
+                        h_mp = step_p * x_mag_mp
+                        yp_m = hp_fn(x0_mp + h_mp)
+                        ym_m = hp_fn(x0_mp - h_mp)
+                        if yp_m is not None and ym_m is not None and mpmath.isfinite(yp_m) and mpmath.isfinite(ym_m):
+                            if yp_m != 0 or ym_m != 0:
+                                return True
+                    return False
+
+                # Case B: non-zero y0_mp — verify genuine sign change or true multiple-root zero in mpmath
+                h_d = max(mpmath.mpf("1e-12") * x_mag_mp, mpmath.mpf("1e-20"))
+                fp_m = hp_fn(x0_mp + h_d)
+                fm_m = hp_fn(x0_mp - h_d)
+                if fp_m is not None and fm_m is not None and mpmath.isfinite(fp_m) and mpmath.isfinite(fm_m):
+                    if fp_m * y0_mp <= 0 or fm_m * y0_mp <= 0:
+                        return True
+                    df_mp = (fp_m - fm_m) / (2 * h_d)
+                    if mpmath.isfinite(df_mp) and df_mp != 0:
+                        dx_mp = -y0_mp / df_mp
+                        if abs(dx_mp) <= mpmath.mpf("1e-4") * x_mag_mp:
+                            for mult in (1, 2, 4):
+                                xt_mp = x0_mp + mult * dx_mp
+                                if bracket is not None and (
+                                    float(xt_mp) < a_b - 1e-5 * max(1.0, span_b)
+                                    or float(xt_mp) > b_b + 1e-5 * max(1.0, span_b)
+                                ):
+                                    continue
+                                ft_mp = hp_fn(xt_mp)
+                                if ft_mp is not None and mpmath.isfinite(ft_mp) and ft_mp * y0_mp <= 0:
+                                    return True
+                            # Even-multiplicity root: refine stationary point x_stat via Newton/secant on f'(x) = 0
+                            # inside local neighborhood of x0_mp, then check if |f(x_stat)| collapses to ~0 in mpmath!
+                            x_cur = x0_mp
+                            for _ in range(12):
+                                hc = max(mpmath.mpf("1e-14") * max(abs(x_cur), mpmath.mpf(1)), mpmath.mpf("1e-24"))
+                                f_c = hp_fn(x_cur)
+                                f_p = hp_fn(x_cur + hc)
+                                f_m = hp_fn(x_cur - hc)
+                                if f_c is None or f_p is None or f_m is None:
+                                    break
+                                if f_c == 0 or f_c * y0_mp <= 0:
+                                    return True
+                                d1 = (f_p - f_m) / (2 * hc)
+                                d2 = (f_p - 2 * f_c + f_m) / (hc * hc)
+                                if d2 == 0 or not mpmath.isfinite(d2):
+                                    break
+                                step_s = -d1 / d2
+                                if abs(step_s) > mpmath.mpf("1e-3") * x_mag_mp:
+                                    break
+                                x_cur = x_cur + step_s
+                                if abs(step_s) <= mpmath.mpf("1e-22") * x_mag_mp:
+                                    break
+                            if abs(x_cur - x0_mp) <= mpmath.mpf("1e-4") * x_mag_mp:
+                                if bracket is None or (
+                                    a_b - 1e-5 * max(1.0, span_b) <= float(x_cur) <= b_b + 1e-5 * max(1.0, span_b)
+                                ):
+                                    f_stat = hp_fn(x_cur)
+                                    h_curv = mpmath.mpf("1e-6") * x_mag_mp
+                                    f_cp = hp_fn(x_cur + h_curv)
+                                    f_cm = hp_fn(x_cur - h_curv)
+                                    if (
+                                        f_stat is not None
+                                        and f_cp is not None
+                                        and f_cm is not None
+                                        and mpmath.isfinite(f_stat)
+                                        and mpmath.isfinite(f_cp)
+                                        and mpmath.isfinite(f_cm)
+                                    ):
+                                        if f_stat == 0 or f_stat * y0_mp <= 0:
+                                            return True
+                                        curv_amp = max(abs(f_cp - f_stat), abs(f_cm - f_stat))
+                                        # For true even-order root, |f(x_stat)| collapses below 10^-(dps/2) of curvature
+                                        thresh = mpmath.mpf(10) ** (-max(24, int(hp_dps) // 2))
+                                        if curv_amp > 0 and abs(f_stat) <= thresh * curv_amp:
+                                            return True
+                # If high-precision evaluator succeeded and found NO sign change and NO zero vertex -> REJECT!
+                return False
+
+    # 2. Pure float64 fallback (for user-defined Python callables not convertible to SymPy)
+    try:
+        y0 = float(f_fn(r_sol))
+    except Exception:
+        return False
+    if not math.isfinite(y0):
+        return False
+
     x_mag = max(abs(r_sol), 1.0)
+    if y0 == 0.0:
+        # Never blindly accept y0 == 0.0 (could be float64 underflow like exp(-1000) or cancellation).
+        # Require either a genuine sign change across r_sol OR strict non-zero growth on BOTH sides
+        # (isolated even-multiplicity root, ruling out flat one-sided underflow tails).
+        for frac in (1e-12, 1e-9, 1e-6, 1e-4, 1e-2):
+            h_z = frac * x_mag
+            xp_z = r_sol + h_z
+            xm_z = r_sol - h_z
+            if bracket is not None:
+                xp_z = min(b_b, xp_z)
+                xm_z = max(a_b, xm_z)
+                if xp_z <= r_sol or xm_z >= r_sol:
+                    continue
+            try:
+                yp_z = float(f_fn(xp_z))
+                ym_z = float(f_fn(xm_z))
+            except Exception:
+                continue
+            if not (math.isfinite(yp_z) and math.isfinite(ym_z)):
+                continue
+            if yp_z * ym_z < 0.0:
+                return True
+            if yp_z != 0.0 and ym_z != 0.0 and yp_z * ym_z > 0.0:
+                # Confirm it grows away from r_sol (genuine tangent vertex, not constant noise)
+                try:
+                    yp2 = float(f_fn(r_sol + 2.0 * h_z))
+                    ym2 = float(f_fn(r_sol - 2.0 * h_z))
+                    if math.isfinite(yp2) and math.isfinite(ym2) and abs(yp2) > abs(yp_z) and abs(ym2) > abs(ym_z):
+                        return True
+                except Exception:
+                    return True
+        return False
+
     h_s = max(1e-7 * x_mag, 64.0 * eps * x_mag)
     try:
         fp = float(f_fn(r_sol + h_s))
@@ -445,7 +602,7 @@ def verify_real_root_1d(
                     continue
                 try:
                     ft = float(f_fn(xt))
-                    if math.isfinite(ft) and ft * y0 <= 0.0:
+                    if math.isfinite(ft) and ft * y0 < 0.0:
                         return True
                 except Exception:
                     continue
@@ -460,7 +617,7 @@ def verify_real_root_1d(
                             dx2 = -y1 / df1
                             if abs(dx2) <= 0.1 * abs(dx):
                                 y2 = float(f_fn(x1 + dx2))
-                                if math.isfinite(y2) and (y2 * y0 <= 0.0 or abs(y2) <= 0.05 * abs(y1)):
+                                if math.isfinite(y2) and (y2 * y0 < 0.0 or (y2 != 0.0 and abs(y2) <= 0.05 * abs(y1))):
                                     return True
                 except Exception:
                     pass
@@ -485,7 +642,7 @@ def verify_real_root_1d(
             if math.isfinite(xc):
                 yc = float(f_fn(xc))
                 if math.isfinite(yc):
-                    if yc == 0.0 or yc * y0 <= 0.0:
+                    if yc * y0 < 0.0:
                         return True
                     if abs(yc) < best_abs:
                         x_min = xc
@@ -501,7 +658,7 @@ def verify_real_root_1d(
         try:
             yu = float(f_fn(xu))
             if math.isfinite(yu):
-                if yu == 0.0 or yu * y0 <= 0.0:
+                if yu * y0 < 0.0:
                     return True
                 if abs(yu) < best_abs:
                     best_abs = abs(yu)
@@ -514,7 +671,7 @@ def verify_real_root_1d(
         ym_f = float(f_fn(x_min - h_fine))
         if not (math.isfinite(yp_f) and math.isfinite(ym_f)):
             return False
-        if yp_f * y0 <= 0.0 or ym_f * y0 <= 0.0:
+        if yp_f * y0 < 0.0 or ym_f * y0 < 0.0:
             return True
         curv_fine = max(abs(yp_f) - best_abs, abs(ym_f) - best_abs)
         return bool(curv_fine > 0.0 and best_abs <= 1e-5 * curv_fine)

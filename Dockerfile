@@ -8,7 +8,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM rust:1.88-slim-bookworm AS rust-excel-builder
+FROM rust:1.90-slim-bookworm AS rust-excel-builder
 WORKDIR /build
 RUN apt-get update -qq \
     && apt-get install -y --no-install-recommends python3 python3-pip \

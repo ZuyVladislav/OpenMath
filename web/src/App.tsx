@@ -502,6 +502,7 @@ export const App: React.FC = () => {
   const docRevisionRef = useRef<number>(0);
   const activeSheetTabIdRef = useRef<string>(activeSheetTabId);
   const controlRequestSeqRef = useRef<Record<string, number>>({});
+  const controlAbortMapRef = useRef<Record<string, AbortController>>({});
   const liveSessionIdRef = useRef<string | null>(
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session")?.trim() || null : null
   );
@@ -511,7 +512,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     activeSheetTabIdRef.current = activeSheetTabId;
     docRevisionRef.current += 1;
-    controlRequestSeqRef.current = {};
+    // Never reset controlRequestSeqRef: increment monotonic tab epoch & abort in-flight requests
+    // so returning A -> B -> A can never recycle sequence IDs from an earlier epoch.
+    controlRequestSeqRef.current.__tabEpoch = (controlRequestSeqRef.current.__tabEpoch ?? 0) + 1;
+    Object.values(controlAbortMapRef.current).forEach((ac) => ac.abort());
+    controlAbortMapRef.current = {};
   }, [activeSheetTabId]);
 
   const cancelPendingEval = useCallback(() => {
@@ -5411,16 +5416,32 @@ export const App: React.FC = () => {
           onTriggerControl={(regionId, action, value) => {
             const reqTabId = activeSheetTabIdRef.current;
             const reqRev = docRevisionRef.current;
-            const nextSeq = (controlRequestSeqRef.current[regionId] ?? 0) + 1;
-            controlRequestSeqRef.current[regionId] = nextSeq;
-            void triggerWorksheetControl(worksheet, regionId, action, value)
+            const reqEpoch = controlRequestSeqRef.current.__tabEpoch ?? 0;
+            const ctrlKey = `${reqTabId}::${regionId}`;
+            const nextSeq = (controlRequestSeqRef.current.__globalSeq ?? 0) + 1;
+            controlRequestSeqRef.current.__globalSeq = nextSeq;
+            controlRequestSeqRef.current[ctrlKey] = nextSeq;
+            const abortMap = typeof controlAbortMapRef !== "undefined" ? controlAbortMapRef.current : null;
+            if (abortMap && abortMap[ctrlKey]) {
+              abortMap[ctrlKey].abort();
+            }
+            const ac = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+            if (ac && abortMap) {
+              abortMap[ctrlKey] = ac;
+            }
+            void triggerWorksheetControl(worksheet, regionId, action, value, ac?.signal)
               .then((nextWs) => {
-                // Discard stale response if user switched tabs or triggered a newer change on this control
+                // Discard stale response if aborted, epoch/tab changed (even A -> B -> A), or newer control seq exists
                 if (
+                  ac?.signal.aborted ||
                   activeSheetTabIdRef.current !== reqTabId ||
-                  controlRequestSeqRef.current[regionId] !== nextSeq
+                  (controlRequestSeqRef.current.__tabEpoch ?? 0) !== reqEpoch ||
+                  controlRequestSeqRef.current[ctrlKey] !== nextSeq
                 ) {
                   return;
+                }
+                if (abortMap && abortMap[ctrlKey] === ac) {
+                  delete abortMap[ctrlKey];
                 }
                 if (docRevisionRef.current === reqRev) {
                   docRevisionRef.current += 1;
@@ -5450,8 +5471,10 @@ export const App: React.FC = () => {
               })
               .catch((err) => {
                 if (
+                  ac?.signal.aborted ||
                   activeSheetTabIdRef.current !== reqTabId ||
-                  controlRequestSeqRef.current[regionId] !== nextSeq
+                  (controlRequestSeqRef.current.__tabEpoch ?? 0) !== reqEpoch ||
+                  controlRequestSeqRef.current[ctrlKey] !== nextSeq
                 ) {
                   return;
                 }

@@ -48,7 +48,7 @@ from openmath.cad.api import router as cad_router
 from openmath.checks import DesignChecksReport, extract_design_checks
 from openmath.diff import diff_to_html, diff_to_markdown, diff_to_pdf, diff_worksheets
 from openmath.doctor import DoctorReport, run_doctor
-from openmath.engine.evaluator import evaluate_worksheet
+from openmath.engine.evaluator import evaluate_worksheet, isolated_eval_hook_context
 from openmath.engine.excel_io import excel_sandbox_context, parse_uploaded_table
 from openmath.exporters.bom_exporter import bom_to_csv, bom_to_docx_bytes, bom_to_xlsx_bytes, extract_bom
 from openmath.exporters.docx_exporter import export_docx
@@ -476,6 +476,18 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     )
     app.state.worker_pool_holder = worker_pool_holder
 
+    @app.exception_handler(WorkerTimeoutError)
+    async def _handle_worker_timeout(_request: Request, exc: WorkerTimeoutError) -> JSONResponse:
+        return JSONResponse(status_code=504, content={"detail": str(exc)})
+
+    @app.exception_handler(WorkerCrashError)
+    async def _handle_worker_crash(_request: Request, exc: WorkerCrashError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    def _isolated_eval_runner(ws: Worksheet) -> Worksheet:
+        pool = _get_worker_pool()
+        return pool.evaluate(ws, sandbox_root=_effective_sandbox_root())
+
     cors_origins = _resolve_cors_origins()
     app.add_middleware(
         CORSMiddleware,
@@ -529,14 +541,17 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 )
             rl_remaining = remaining
 
-        # 4. Concurrency cap for compute-heavy endpoints + sandbox context
+        # 4. Concurrency cap for compute-heavy endpoints + sandbox context + full worker isolation hook
+        # When OPENMATH_PROFILE=server / OPENMATH_ISOLATED_WORKER=1, ALL worksheet evaluations
+        # (REST, Live Sessions, Controls, Exports, and built-in MCP) route through the isolated worker pool.
         is_heavy = request.method == "POST" and any(norm_path.startswith(p) for p in _HEAVY_COMPUTE_PATHS)
+        eval_hook = _isolated_eval_runner if _worker_isolation_enabled() else None
         if is_heavy:
             async with eval_semaphore:
-                with excel_sandbox_context(_effective_sandbox_root()):
+                with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook):
                     resp = await call_next(request)
         else:
-            with excel_sandbox_context(_effective_sandbox_root()):
+            with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(eval_hook):
                 resp = await call_next(request)
 
         # 5. Baseline HTTP security & rate-limit headers
@@ -1558,7 +1573,8 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
                 exp_v = msg.get("expected_version")
                 exp_ver_int = int(exp_v) if isinstance(exp_v, int) else None
                 try:
-                    with excel_sandbox_context(_effective_sandbox_root()):
+                    ws_hook = _isolated_eval_runner if _worker_isolation_enabled() else None
+                    with excel_sandbox_context(_effective_sandbox_root()), isolated_eval_hook_context(ws_hook):
                         if action == "ping":
                             await websocket.send_json({"type": "pong", "session_id": session_id})
                         elif action == "sync":
@@ -1705,9 +1721,13 @@ def create_app(data_root: pathlib.Path | None = None) -> FastAPI:
     async def mcp_streamable_http(request: Request):
         body = await request.json()
         if isinstance(body, list):
-            responses = [r for r in (handle_jsonrpc_message(item) for item in body) if r is not None]
+            responses = []
+            for item in body:
+                r = await asyncio.to_thread(handle_jsonrpc_message, item)
+                if r is not None:
+                    responses.append(r)
             return JSONResponse(content=responses, status_code=200 if responses else 202)
-        resp = handle_jsonrpc_message(body)
+        resp = await asyncio.to_thread(handle_jsonrpc_message, body)
         if resp is None:
             return Response(status_code=202)
         return JSONResponse(content=resp)

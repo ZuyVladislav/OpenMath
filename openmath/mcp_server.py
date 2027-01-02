@@ -1191,13 +1191,17 @@ def run_stdio_server() -> None:
 def create_http_mcp_app():
     """Create a standalone FastAPI Streamable HTTP MCP application at POST /mcp with unified security guards."""
     import asyncio
+    from contextlib import asynccontextmanager
     import os
+    import threading
 
     from fastapi import Body, FastAPI, Request
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse, Response
 
+    from openmath.engine.evaluator import isolated_eval_hook_context
     from openmath.engine.excel_io import excel_sandbox_context
+    from openmath.models import Worksheet
     from openmath.server import (
         _SlidingWindowRateLimiter,
         _check_request_auth,
@@ -1207,9 +1211,41 @@ def create_http_mcp_app():
         _normalize_api_path,
         _rate_limit_key,
         _resolve_cors_origins,
+        _worker_isolation_enabled,
     )
+    from openmath.server_worker import IsolatedEvalWorkerPool, WorkerConfig
 
-    mcp_app = FastAPI(title="openmath-mcp", version=__version__)
+    worker_pool_holder: dict[str, IsolatedEvalWorkerPool | None] = {"pool": None}
+    worker_pool_lock = threading.Lock()
+
+    def _sandbox_root() -> pathlib.Path:
+        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
+        return (pathlib.Path(env_root) if env_root else pathlib.Path.cwd()).resolve()
+
+    def _get_worker_pool() -> IsolatedEvalWorkerPool:
+        with worker_pool_lock:
+            pool = worker_pool_holder["pool"]
+            if pool is None:
+                cfg = WorkerConfig.from_env(sandbox_root=_sandbox_root())
+                pool = IsolatedEvalWorkerPool(cfg)
+                worker_pool_holder["pool"] = pool
+            return pool
+
+    def _isolated_eval_runner(ws: Worksheet) -> Worksheet:
+        return _get_worker_pool().evaluate(ws, sandbox_root=_sandbox_root())
+
+    @asynccontextmanager
+    async def _mcp_lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            pool = worker_pool_holder.get("pool")
+            if pool is not None:
+                pool.shutdown()
+                worker_pool_holder["pool"] = None
+
+    mcp_app = FastAPI(title="openmath-mcp", version=__version__, lifespan=_mcp_lifespan)
+    mcp_app.state.worker_pool_holder = worker_pool_holder
     mcp_app.add_middleware(
         CORSMiddleware,
         allow_origins=_resolve_cors_origins(),
@@ -1223,10 +1259,6 @@ def create_http_mcp_app():
     rate_window_sec = float(os.environ.get("OPENMATH_RATE_LIMIT_WINDOW_SEC", "60") or "60")
     rate_max_buckets = int(os.environ.get("OPENMATH_RATE_LIMIT_MAX_BUCKETS", "4096") or "4096")
     rate_limiter = _SlidingWindowRateLimiter(window_sec=rate_window_sec, max_buckets=rate_max_buckets)
-
-    def _sandbox_root() -> pathlib.Path:
-        env_root = os.environ.get("OPENMATH_DATA_ROOT", "").strip()
-        return (pathlib.Path(env_root) if env_root else pathlib.Path.cwd()).resolve()
 
     @mcp_app.middleware("http")
     async def _mcp_security_middleware(request: Request, call_next: Any) -> Response:
@@ -1261,8 +1293,9 @@ def create_http_mcp_app():
                 )
             rl_remaining = remaining
 
+        eval_hook = _isolated_eval_runner if _worker_isolation_enabled() else None
         async with mcp_semaphore:
-            with excel_sandbox_context(_sandbox_root()):
+            with excel_sandbox_context(_sandbox_root()), isolated_eval_hook_context(eval_hook):
                 resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -1276,14 +1309,24 @@ def create_http_mcp_app():
     def mcp_health() -> dict[str, Any]:
         profile = os.environ.get("OPENMATH_PROFILE", "desktop").strip().lower() or "desktop"
         auth_enabled = bool(os.environ.get("OPENMATH_API_TOKEN", "").strip())
-        return {"status": "ok", "version": __version__, "profile": profile, "auth_enabled": auth_enabled}
+        return {
+            "status": "ok",
+            "version": __version__,
+            "profile": profile,
+            "auth_enabled": auth_enabled,
+            "worker_isolation": _worker_isolation_enabled(),
+        }
 
     @mcp_app.post("/mcp")
     async def mcp_endpoint(body: Any = Body(...)):
         if isinstance(body, list):
-            responses = [r for r in (handle_jsonrpc_message(item) for item in body) if r is not None]
+            responses = []
+            for item in body:
+                r = await asyncio.to_thread(handle_jsonrpc_message, item)
+                if r is not None:
+                    responses.append(r)
             return JSONResponse(content=responses, status_code=200 if responses else 202)
-        resp = handle_jsonrpc_message(body)
+        resp = await asyncio.to_thread(handle_jsonrpc_message, body)
         if resp is None:
             return Response(status_code=202)
         return JSONResponse(content=resp)

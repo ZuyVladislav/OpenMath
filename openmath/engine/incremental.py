@@ -34,6 +34,8 @@ from openmath.engine.evaluator import (
     _eval_parsed_ast,
     _format_value,
     _make_base_env,
+    canonicalize_expression_unicode,
+    canonicalize_identifier,
     evaluate_worksheet,
     preprocess_expression,
 )
@@ -41,20 +43,28 @@ from openmath.engine.latex_parser import expr_to_latex, latex_to_expr
 from openmath.models import EvalResult, Region, Worksheet
 from openmath.units import simplify_quantity
 
-_IDENT_RE = re.compile(r"[A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*")
-_DEF_RE = re.compile(r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*:=\s*(.+)$", re.S)
+_STR_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+_IDENT_RE = re.compile(r"[^\W\d]\w*", re.UNICODE)
+_DEF_RE = re.compile(r"^([^\W\d]\w*)\s*:=\s*(.+)$", re.S | re.UNICODE)
 _FN_DEF_RE = re.compile(
-    r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\(([^)]*)\)\s*:=\s*(.+)$",
-    re.S,
+    r"^([^\W\d]\w*)\s*\(([^)]*)\)\s*:=\s*(.+)$",
+    re.S | re.UNICODE,
 )
 _IDX_DEF_RE = re.compile(
-    r"^([A-Za-zА-Яа-яΑ-Ωα-ω_][A-Za-zА-Яа-яΑ-Ωα-ω0-9_]*)\s*\[([^\]]+)\]\s*:=\s*(.+)$",
-    re.S,
+    r"^([^\W\d]\w*)\s*\[([^\]]+)\]\s*:=\s*(.+)$",
+    re.S | re.UNICODE,
 )
 
 
 def _norm_id(name: str) -> str:
-    return unicodedata.normalize("NFKC", name.strip())
+    return canonicalize_identifier(name)
+
+
+def _extract_canonical_refs(expr_text: str) -> set[str]:
+    """Extract canonicalized identifier references from an expression (ignoring string literals)."""
+    canon = canonicalize_expression_unicode(expr_text)
+    no_str = _STR_LIT_RE.sub(" ", canon)
+    return {_norm_id(m) for m in _IDENT_RE.findall(no_str)}
 
 
 def _sort_regions(regions: list[Region]) -> list[Region]:
@@ -172,33 +182,34 @@ def _analyze_math_region(r: Region) -> tuple[set[str], set[str], bool]:
         raw = latex_to_expr(r.latex).strip()
     if not raw:
         return set(), set(), True
+    canon_raw = canonicalize_expression_unicode(raw)
     if (
-        "->" in raw
+        "->" in canon_raw
         or r.operator == "symbolic"
-        or ".." in raw
-        or "…" in raw
-        or "mrange(" in raw
-        or "Seed(" in raw
-        or _RNG_CALL_RE.search(raw) is not None
+        or ".." in canon_raw
+        or "…" in canon_raw
+        or "mrange(" in canon_raw
+        or "Seed(" in canon_raw
+        or _RNG_CALL_RE.search(canon_raw) is not None
     ):
-        refs = {_norm_id(m) for m in _IDENT_RE.findall(raw)}
+        refs = _extract_canonical_refs(canon_raw)
         return set(), refs, False
 
-    m_fn = _FN_DEF_RE.match(raw)
+    m_fn = _FN_DEF_RE.match(canon_raw)
     if m_fn:
         fname = _norm_id(m_fn.group(1))
         params = {_norm_id(p) for p in m_fn.group(2).split(",") if p.strip()}
         body = m_fn.group(3)
-        refs = {_norm_id(m) for m in _IDENT_RE.findall(body)} - params
+        refs = _extract_canonical_refs(body) - params
         return {fname}, refs, False
 
-    m_idx = _IDX_DEF_RE.match(raw)
+    m_idx = _IDX_DEF_RE.match(canon_raw)
     if m_idx:
         aname = _norm_id(m_idx.group(1))
-        refs = {_norm_id(m) for m in _IDENT_RE.findall(m_idx.group(2) + " " + m_idx.group(3))}
+        refs = _extract_canonical_refs(m_idx.group(2) + " " + m_idx.group(3))
         return {aname}, refs, False
 
-    m_def = _DEF_RE.match(raw)
+    m_def = _DEF_RE.match(canon_raw)
     if m_def:
         lhs = _norm_id(m_def.group(1))
         if lhs == "ORIGIN":
@@ -206,11 +217,11 @@ def _analyze_math_region(r: Region) -> tuple[set[str], set[str], bool]:
         rhs = m_def.group(2)
         if rhs.strip().endswith("="):
             rhs = rhs.strip()[:-1].strip()
-        refs = {_norm_id(m) for m in _IDENT_RE.findall(rhs)}
+        refs = _extract_canonical_refs(rhs)
         return {lhs}, refs, True
 
-    eval_s = raw[:-1].strip() if raw.endswith("=") and not raw.endswith("==") else raw
-    refs = {_norm_id(m) for m in _IDENT_RE.findall(eval_s)}
+    eval_s = canon_raw[:-1].strip() if canon_raw.endswith("=") and not canon_raw.endswith("==") else canon_raw
+    refs = _extract_canonical_refs(eval_s)
     return set(), refs, True
 
 
@@ -314,7 +325,8 @@ class IncrementalEvaluator:
             region.result = EvalResult(ok=True)
             return {}, {}
 
-        m_def = _DEF_RE.match(raw)
+        canon_raw = canonicalize_expression_unicode(raw)
+        m_def = _DEF_RE.match(canon_raw)
         lhs_name = _norm_id(m_def.group(1)) if m_def else ""
         try:
             if m_def:

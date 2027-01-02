@@ -58,13 +58,23 @@ _VERDICT_NAMES = (
     "итог",
 )
 
-# Partial / caveat / zero-margin / doubtful qualifiers that ALWAYS disqualify a positive-looking verdict
+# Partial / caveat / conditional / subset / zero-margin / doubtful qualifiers
+# that ALWAYS disqualify a positive-looking verdict from ever becoming PASS.
 _QUALIFIED_FAIL_RE = re.compile(
     r"(?<!\w)("
-    r"частичн\w*|неполн\w*|не\s+в\s+полной\s+мере|лишь\s+частичн\w*|"
-    r"вряд\s+ли|едва\s+ли|сомнительн\w*|условн\w*|под\s+вопросом|"
-    r"требует\w*\s+(?:проверк\w*|уточнени\w*|перерасчет\w*|доработк\w*|усилени\w*)|"
-    r"partially|partial|incomplete|unlikely|doubtful|questionable|conditionally|"
+    r"частичн\w*|неполн\w*|не\s+полностью|не\s+в\s+полной\s+мере|лишь\s+частичн\w*|"
+    r"кроме|за\s+исключением|исключая|не\s+считая|помимо|с\s+оговорк\w*|"
+    r"при\s+условии|если|в\s+случае|при\s+наличии|после\s+усилен\w*|"
+    r"только|лишь|всего|для\s+части|на\s+части|в\s+части|"
+    r"(?:для\s+)?\d+\s+из\s+\d+|(?:для\s+)?(?:одного|одной|одном|двух|трех|трёх|части|некоторых|отдельных)\s+из|"
+    r"из\s+(?:\d+|двух|трех|трёх|четырех|четырёх|пяти|шести|семи|восьми|девяти|десяти|нескольких)|"
+    r"вряд\s+ли|едва\s+ли|сомнительн\w*|условн\w*|предварительн\w*|ориентировочн\w*|под\s+вопросом|"
+    r"требует\w*|усилен\w*|доработк\w*|перерасчет\w*|"
+    r"но|однако|хотя|"
+    r"partially|partial|incomplete|unlikely|doubtful|questionable|conditionally|conditional|"
+    r"preliminary|tentative|contingent|provided|unless|except|excluding|apart\s+from|other\s+than|"
+    r"only|but|however|although|caveat\w*|subject\s+to|requires?|needs?|pending|reinforc\w*|"
+    r"for\s+\d+\s+of|\d+\s+of\s+\d+|one\s+of|for\s+some|subset\s+of|"
     r"запас\w*\s+(?:отсутств\w*|нет|равен\s+0|нулев\w*)|"
     r"(?:отсутств\w*|нет|без)\s+запас\w*|"
     r"no\s+(?:safety\s+)?margin|zero\s+margin|without\s+margin"
@@ -72,7 +82,32 @@ _QUALIFIED_FAIL_RE = re.compile(
     re.IGNORECASE,
 )
 _PARTIAL_PCT_RE = re.compile(
-    r"(?:(?:только|лишь|всего|only)\s+)?(?:на\s+)?(\d+(?:[.,]\d+)?)\s*%",
+    r"(\d+(?:[.,]\d+)?)\s*%",
+    re.IGNORECASE,
+)
+# Strict unconditional PASS grammar (whitelist):
+# Allows only short, unambiguous affirmative engineering verdicts without subordinate/conditional clauses.
+_UNCONDITIONAL_PASS_SENTENCE_RE = re.compile(
+    r"^\s*"
+    r"(?:(?:[a-zа-яё0-9№_/-]+\s+){0,4})?"
+    r"(?:"
+    r"ok|pass(?:ed)?|safe|valid|"
+    r"годен|годна|годно|"
+    r"проходит|пройден[ао]?|"
+    r"выполнен[оа]?|"
+    r"обеспечен[ао]?|"
+    r"допустим[оа]?|"
+    r"удовлетворяет(?:\s+(?:требованиям|нормам|условию|условиям))?|"
+    r"соответствует(?:\s+(?:требованиям|нормам|гост|сп|снип))?|"
+    r"в\s+пределах\s+норм[ы]?|в\s+норме"
+    r")"
+    r"(?:\s+(?:полностью|на\s+100\s*%|100\s*%))?"
+    r"(?:\s*\([^()]{1,40}\))?"
+    r"\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+_RESTRICTIVE_PREPOSITION_RE = re.compile(
+    r"(?<!\w)(?:для|при|после|до|пока|если|кроме|но|однако|хотя|только|лишь|часть|части|из|for|with|when|if|after|before|until|except|but|only|some)(?!\w)",
     re.IGNORECASE,
 )
 
@@ -207,7 +242,12 @@ def _is_verdict_name(name: str) -> bool:
 
 
 def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
-    """Strictly classify explicit engineering verdict strings without substring or caveat false positives."""
+    """Strictly classify explicit engineering verdict strings on a fail-closed principle.
+
+    Positive PASS is granted ONLY for an unambiguous, unconditional affirmative statement.
+    Any caveat, condition, exception, subset quantifier, non-100% percentage, question,
+    multi-clause/compound phrasing, or unrecognized free-form sentence can NEVER yield PASS.
+    """
     raw = text.strip()
     if not raw:
         return None
@@ -219,7 +259,10 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
     if not low_clean:
         return None
 
-    # 1. Partial / caveat / zero-margin disqualifiers (e.g. "выполнено частично", "запас отсутствует", "только на 70%")
+    has_pass_word = bool(_PASS_VERDICT_RE.search(low)) or low_clean in _EXACT_PASS_WORDS
+
+    # 1. Partial / caveat / conditional / subset / zero-margin disqualifiers
+    #    (e.g. "выполнено частично", "кроме опоры", "при условии усиления", "для 2 из 3 узлов", "требует усиления")
     if _QUALIFIED_FAIL_RE.search(low):
         return "FAIL"
     for m_pct in _PARTIAL_PCT_RE.finditer(low):
@@ -227,8 +270,8 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
             pct_val = float(m_pct.group(1).replace(",", "."))
         except ValueError:
             continue
-        if pct_val < 100.0 and (_PASS_VERDICT_RE.search(low) or "только" in low or "лишь" in low or "only" in low):
-            return "FAIL"
+        if pct_val < 100.0:
+            return "FAIL" if (has_pass_word or _FAIL_VERDICT_RE.search(low)) else None
 
     # 2. Detect safe double-negations ("Нагрузка не превышает норму", "does not exceed limit")
     #    before running _FAIL_VERDICT_RE so "превышает" inside "не превышает" is not misread as FAIL.
@@ -243,18 +286,30 @@ def _classify_string_verdict(text: str) -> Literal["PASS", "FAIL"] | None:
     if "?" in raw:
         return None
 
-    # 4. Safe negated-failure phrase with no remaining FAIL terms -> PASS
-    if safe_neg_matched and not _ANY_NEGATION_WORD_RE.search(low_for_fail):
+    # Any compound punctuation (comma / semicolon / colon / em-dash) outside a strict single-clause verdict
+    # cannot be unconditionally trusted as PASS (prevents compound caveats from slipping through).
+    if any(sep in raw for sep in (",", ";", ":", "—", "–")):
+        return None
+
+    # 4. Safe negated-failure phrase ONLY when short, single-clause, and free of residual negations/qualifiers
+    if (
+        safe_neg_matched
+        and not _ANY_NEGATION_WORD_RE.search(low_for_fail)
+        and not _RESTRICTIVE_PREPOSITION_RE.search(low_for_fail)
+        and len(low.split()) <= 8
+    ):
         return "PASS"
 
     # 5. Exact single-word / exact-token PASS verdicts (e.g. "OK", "ГОДЕН", "Да")
     if low_clean in _EXACT_PASS_WORDS:
         return "PASS"
 
-    # 6. Multi-word PASS phrases ONLY when no negation particle ("не"/"not"/"no") is present
+    # 6. Strict unconditional affirmative PASS whitelist (never arbitrary substring match!)
     if _ANY_NEGATION_WORD_RE.search(low_for_fail):
         return None
-    if _PASS_VERDICT_RE.search(low_for_fail):
+    if _RESTRICTIVE_PREPOSITION_RE.search(low_for_fail):
+        return None
+    if _UNCONDITIONAL_PASS_SENTENCE_RE.match(raw):
         return "PASS"
     return None
 

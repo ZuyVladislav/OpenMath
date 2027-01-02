@@ -812,9 +812,22 @@ def _region_tp(T_K: float, p_MPa: float) -> int:
     return 2
 
 
-def props_tp(T_K: float, p_MPa: float) -> dict[str, float]:
-    """Compute water/steam properties at (T [K], p [MPa]) across IAPWS-IF97 Regions 1, 2, 3, and 5."""
-    reg = _region_tp(T_K, p_MPa)
+def props_tp(T_K: float, p_MPa: float, *, region: int | None = None) -> dict[str, float]:
+    """Compute water/steam properties at (T [K], p [MPa]) across IAPWS-IF97 Regions 1, 2, 3, and 5.
+
+    When `region` is explicitly specified (e.g. `region=2` for saturated vapor on the saturation line
+    where `p == p_sat(T)`), preserves that phase branch instead of snapping back to liquid Region 1.
+    """
+    if region is not None:
+        if not (math.isfinite(T_K) and math.isfinite(p_MPa)):
+            raise ValueError(f"Non-finite state inputs for IAPWS-IF97: T={T_K}, p={p_MPa}")
+        if T_K < 273.15 - 1e-9 or T_K > 2273.15 + 1e-9:
+            raise ValueError(f"Temperature T={T_K} K is outside IAPWS-IF97 valid range [273.15, 2273.15] K.")
+        if p_MPa <= 0.0 or p_MPa > 100.0 + 1e-9:
+            raise ValueError(f"Pressure p={p_MPa} MPa is outside IAPWS-IF97 valid range (0, 100] MPa.")
+        reg = int(region)
+    else:
+        reg = _region_tp(T_K, p_MPa)
     if reg == 1:
         d = _r1_props(T_K, p_MPa)
     elif reg == 2:
@@ -838,9 +851,9 @@ def props_tp(T_K: float, p_MPa: float) -> dict[str, float]:
     return d
 
 
-def props_sat_l(p_MPa: float) -> dict[str, float]:
-    ts = t_sat(p_MPa)
-    if ts <= 623.15:
+def props_sat_l(p_MPa: float, *, T_K: float | None = None) -> dict[str, float]:
+    ts = float(T_K) if T_K is not None else t_sat(p_MPa)
+    if ts <= 623.15 + 1e-9:
         d = _r1_props(ts, p_MPa)
     else:
         d = _r3_props(ts, p_MPa, phase="liquid")
@@ -853,9 +866,9 @@ def props_sat_l(p_MPa: float) -> dict[str, float]:
     return d
 
 
-def props_sat_v(p_MPa: float) -> dict[str, float]:
-    ts = t_sat(p_MPa)
-    if ts <= 623.15:
+def props_sat_v(p_MPa: float, *, T_K: float | None = None) -> dict[str, float]:
+    ts = float(T_K) if T_K is not None else t_sat(p_MPa)
+    if ts <= 623.15 + 1e-9:
         d = _r2_props(ts, p_MPa)
     else:
         d = _r3_props(ts, p_MPa, phase="vapor")
@@ -1220,8 +1233,8 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
     # Subcritical temperatures: check saturation dome (Region 4 two-phase vs single-phase liquid/vapor)
     if t_k < T_CRIT - 1e-9:
         p_s = p_sat(t_k)
-        dl = props_sat_l(p_s)
-        dv = props_sat_v(p_s)
+        dl = props_sat_l(p_s, T_K=t_k)
+        dv = props_sat_v(p_s, T_K=t_k)
         rho_f = dl["rho"]
         rho_g = dv["rho"]
         if rho_g * (1.0 + 1e-9) < rho < rho_f * (1.0 - 1e-9):
@@ -1245,11 +1258,18 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
             )
         if t_k <= 623.15:
             if rho <= rho_g * (1.0 + 1e-9):
-                p_est = min(p_s * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
-                p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props)
+                if abs(rho - rho_g) <= 1e-11 * max(1e-12, rho_g):
+                    p_sol = p_s
+                else:
+                    p_est = min(p_s * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
+                    p_sol = _solve_p_for_td(t_k, rho, p_est, p_s, _r2_props)
+                d = props_tp(t_k, p_sol, region=2)
             else:
-                p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props)
-            d = props_tp(t_k, p_sol)
+                if abs(rho - rho_f) <= 1e-11 * max(1.0, rho_f):
+                    p_sol = p_s
+                else:
+                    p_sol = _solve_p_for_td(t_k, rho, p_s, 100.0, _r1_props)
+                d = props_tp(t_k, p_sol, region=1)
             d["p"] = p_sol
             d["T"] = t_k
             return _props_si_extract(out, d)
@@ -1258,7 +1278,7 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
     if t_k > 1073.15:
         p_est = min(25.0, max(1e-10, rho * R_WATER * t_k / 1000.0))
         p_sol = _solve_p_for_td(t_k, rho, p_est, 50.0, _r5_props)
-        d = props_tp(t_k, p_sol)
+        d = props_tp(t_k, p_sol, region=5)
         d["p"] = p_sol
         d["T"] = t_k
         return _props_si_extract(out, d)
@@ -1267,7 +1287,7 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
     if t_k > 863.15:
         p_est = min(50.0, max(1e-10, rho * R_WATER * t_k / 1000.0))
         p_sol = _solve_p_for_td(t_k, rho, p_est, 100.0, _r2_props)
-        d = props_tp(t_k, p_sol)
+        d = props_tp(t_k, p_sol, region=2)
         d["p"] = p_sol
         d["T"] = t_k
         return _props_si_extract(out, d)
@@ -1276,10 +1296,10 @@ def _props_si_td_water(out: str, t_k: float, rho: float) -> float:
     p_b = p23(t_k)
     rho_b2 = _r2_props(t_k, p_b)["rho"]
     if rho <= rho_b2 * (1.0 + 1e-12):
-        # Strictly inside Region 2 (consistent with props_tp -> Region 2)
+        # Strictly inside Region 2 (preserve Region 2 phase branch even on B23 boundary)
         p_est = min(p_b * 0.5, max(1e-10, rho * R_WATER * t_k / 1000.0))
         p_sol = _solve_p_for_td(t_k, rho, p_est, p_b, _r2_props)
-        d = props_tp(t_k, p_sol)
+        d = props_tp(t_k, p_sol, region=2)
         d["p"] = p_sol
         d["T"] = t_k
         return _props_si_extract(out, d)
@@ -1378,8 +1398,8 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
         p_mpa = p_sat(t_k)
         if out == "P":
             return p_mpa * 1e6
-        dl = props_sat_l(p_mpa)
-        dv = props_sat_v(p_mpa)
+        dl = props_sat_l(p_mpa, T_K=t_k)
+        dv = props_sat_v(p_mpa, T_K=t_k)
         if out in ("D", "DMASS"):
             return 1.0 / (dl["v"] + q * (dv["v"] - dl["v"]))
         if out in ("H", "HMASS"):
@@ -1445,7 +1465,7 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
             if out in ("S", "SMASS"):
                 return (dl["s"] + x * (dv["s"] - dl["s"])) * 1000.0
         else:
-            return _props_si_extract(out, props_tp(t, pm))
+            return _props_si_extract(out, props_tp(t, pm, region=reg if reg in (1, 2, 3, 5) else None))
     if "P" in pairs and "S" in pairs:
         pm = pairs["P"] / 1e6
         t, x, reg = _solve_t_from_ps(pm, pairs["S"] / 1000.0)
@@ -1461,7 +1481,7 @@ def props_si(output: str, name1: str, val1: Any, name2: str, val2: Any, fluid: s
             if out in ("H", "HMASS"):
                 return (dl["h"] + x * (dv["h"] - dl["h"])) * 1000.0
         else:
-            return _props_si_extract(out, props_tp(t, pm))
+            return _props_si_extract(out, props_tp(t, pm, region=reg if reg in (1, 2, 3, 5) else None))
     raise ValueError(f"Unsupported PropsSI call: {output}({name1}, {name2}) for {fluid}")
 
 

@@ -1,0 +1,703 @@
+"""High-precision symbolic reduction and adaptive-dps mpmath evaluation helpers.
+
+Restores fundamental mathematical invariances across Solve Block (`Find`, `Minimize`,
+`Maximize`, `Odesolve`) and `root()`:
+- Shift invariance: algebraic cancellation of arbitrary constant shifts (`10^k`, `C - C`)
+  via exact Rational SymPy parsing before numerical tolerance checks.
+- Underflow/cancellation immunity: `mpmath` evaluation with adaptive `dps` so
+  float64 underflow (`exp(-1000) == 0.0`) or cancellation (`(10^16 + x^2 + 1) - 10^16 == 0.0`)
+  can never masquerade as a real root or zero residual.
+- Localized-feature extraction for ODE right-hand sides (`exp(-((t - c)*w)^2)`, `abs(t - c)`,
+  `Heaviside(t - c)`, piecewise/step transitions) to guide adaptive step refinement.
+
+Zero GPL dependencies (SymPy BSD-3-Clause, mpmath BSD-3-Clause, Pint BSD-3-Clause).
+"""
+
+from __future__ import annotations
+
+import ast
+from decimal import Decimal, InvalidOperation
+import io
+import math
+import re
+import tokenize
+from typing import Any
+
+import mpmath
+import numpy as np
+import pint
+import sympy as sp
+
+from openmath.units import get_ureg
+
+_UNICODE_OP_MAP = str.maketrans(
+    {
+        "−": "-",
+        "–": "-",
+        "—": "-",
+        "·": "*",
+        "×": "*",
+        "÷": "/",
+        "π": "pi",
+        "²": "**2",
+        "³": "**3",
+    }
+)
+
+_DISALLOWED_SYMPY_CONSTRUCTS = (
+    "[",
+    "]",
+    "{",
+    "}",
+    '"',
+    "'",
+    ":=",
+    "if_expr",
+    "if_cond",
+    "matrix",
+    "mrange",
+    "summation",
+    "mproduct",
+    "integral",
+    "deriv",
+    "limit",
+    "root",
+    "lsolve",
+    "PropsSI",
+)
+
+_NUM_EXP_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def _exact_rational_from_token(tok: str) -> sp.Rational:
+    """Convert any decimal or scientific numeric literal string into an exact SymPy Rational."""
+    s = tok.strip().replace("_", "")
+    try:
+        dec = Decimal(s)
+        if not dec.is_finite():
+            raise ValueError(f"Non-finite literal: {tok}")
+        sign, digits, exp = dec.as_tuple()
+        int_val = 0
+        for d in digits:
+            int_val = int_val * 10 + d
+        if sign:
+            int_val = -int_val
+        if isinstance(exp, int):
+            if exp >= 0:
+                if exp > 2000:
+                    raise ValueError("Exponent too large for exact integer expansion")
+                return sp.Integer(int_val) * (sp.Integer(10) ** exp)
+            if -exp > 2000:
+                raise ValueError("Negative exponent too large for exact rational")
+            return sp.Rational(int_val, 10 ** (-exp))
+    except (InvalidOperation, ValueError):
+        pass
+    return sp.Rational(s)
+
+
+def _float_to_exact_rational(val: float) -> sp.Rational:
+    """Convert a finite IEEE-754 float to its exact Rational value."""
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite float: {val}")
+    if val == 0.0:
+        return sp.Integer(0)
+    num, den = float(val).as_integer_ratio()
+    return sp.Rational(num, den)
+
+
+def _is_offset_unit(q: pint.Quantity) -> bool:
+    u_str = str(q.units)
+    return any(tok in u_str for tok in ("degree_Celsius", "degree_Fahrenheit", "degC", "degF"))
+
+
+def _translate_to_exact_py_expr(expr_str: str) -> str | None:
+    """Translate an OpenMath expression string to Python AST source with exact Rational literals."""
+    s = (expr_str or "").strip()
+    if not s or len(s) > 4000:
+        return None
+    for bad in _DISALLOWED_SYMPY_CONSTRUCTS:
+        if bad in s:
+            return None
+    s = s.translate(_UNICODE_OP_MAP)
+    s = s.replace("^", "**")
+    # Tokenize and wrap every numeric literal in _R('...') so Python never parses floats into IEEE-754
+    out_parts: list[str] = []
+    try:
+        tok_iter = tokenize.generate_tokens(io.StringIO(s).readline)
+        for tok_type, tok_str, _, _, _ in tok_iter:
+            if tok_type == tokenize.ENDMARKER:
+                break
+            if tok_type in (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
+                continue
+            if tok_type == tokenize.NUMBER:
+                low = tok_str.lower()
+                if low.endswith(("j", "i")):
+                    return None
+                if _NUM_EXP_RE.match(tok_str):
+                    out_parts.append(f"_R({tok_str!r})")
+                else:
+                    return None
+            else:
+                out_parts.append(tok_str)
+    except (tokenize.TokenError, IndentationError):
+        return None
+    return " ".join(out_parts)
+
+
+def _build_sympy_funcs(allow_e_const: bool) -> dict[str, Any]:
+    funcs: dict[str, Any] = {
+        "_R": _exact_rational_from_token,
+        "pi": sp.pi,
+        "e_const": sp.E,
+        "sin": sp.sin,
+        "cos": sp.cos,
+        "tan": sp.tan,
+        "asin": sp.asin,
+        "acos": sp.acos,
+        "atan": sp.atan,
+        "atan2": sp.atan2,
+        "sinh": sp.sinh,
+        "cosh": sp.cosh,
+        "tanh": sp.tanh,
+        "asinh": sp.asinh,
+        "acosh": sp.acosh,
+        "atanh": sp.atanh,
+        "exp": sp.exp,
+        "ln": sp.log,
+        "log": lambda v: sp.log(v, 10),
+        "log10": lambda v: sp.log(v, 10),
+        "log2": lambda v: sp.log(v, 2),
+        "sqrt": sp.sqrt,
+        "abs": sp.Abs,
+        "Abs": sp.Abs,
+        "sign": sp.sign,
+        "floor": sp.floor,
+        "ceil": sp.ceiling,
+        "Heaviside": sp.Heaviside,
+        "Phi": sp.Heaviside,
+        "erf": sp.erf,
+        "erfc": sp.erfc,
+        "gamma": sp.gamma,
+    }
+    if allow_e_const:
+        funcs["e"] = sp.E
+    return funcs
+
+
+class _AstToSympy(ast.NodeVisitor):
+    """Safe, zero-eval AST -> SymPy converter with exact Rational literals."""
+
+    def __init__(self, funcs: dict[str, Any], symbols_map: dict[str, sp.Symbol]) -> None:
+        self.funcs = funcs
+        self.symbols_map = symbols_map
+
+    def visit_Expression(self, node: ast.Expression) -> sp.Expr:
+        return self.visit(node.body)
+
+    def visit_BinOp(self, node: ast.BinOp) -> sp.Expr:
+        left = self.visit(node.left)
+        right = self.visit(node.right)
+        op = node.op
+        if isinstance(op, ast.Add):
+            return left + right
+        if isinstance(op, ast.Sub):
+            return left - right
+        if isinstance(op, ast.Mult):
+            return left * right
+        if isinstance(op, ast.Div):
+            return left / right
+        if isinstance(op, ast.Pow):
+            # Guard against huge integer power expansion like 10**(10**9)
+            if isinstance(right, sp.Integer) and abs(int(right)) > 1000:
+                if isinstance(left, sp.Integer) and abs(int(left)) > 1:
+                    raise ValueError("Exponent too large")
+            return left**right
+        raise ValueError(f"Unsupported binary op: {type(op).__name__}")
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> sp.Expr:
+        val = self.visit(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return val
+        if isinstance(node.op, ast.USub):
+            return -val
+        raise ValueError(f"Unsupported unary op: {type(node.op).__name__}")
+
+    def visit_Call(self, node: ast.Call) -> sp.Expr:
+        if node.keywords or not isinstance(node.func, ast.Name):
+            raise ValueError("Unsupported function call")
+        fname = node.func.id
+        if fname == "_R":
+            if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                return _exact_rational_from_token(node.args[0].value)
+            raise ValueError("Malformed _R literal")
+        fn = self.funcs.get(fname)
+        if fn is None or not callable(fn):
+            raise ValueError(f"Unknown function '{fname}' for symbolic high-precision path")
+        args = [self.visit(a) for a in node.args]
+        res = fn(*args)
+        if not isinstance(res, sp.Expr):
+            raise ValueError("Function did not yield SymPy Expr")
+        return res
+
+    def visit_Name(self, node: ast.Name) -> sp.Expr:
+        name = node.id
+        if name in self.funcs and not callable(self.funcs[name]):
+            return self.funcs[name]
+        sym = self.symbols_map.get(name)
+        if sym is None:
+            sym = sp.Symbol(name, real=True)
+            self.symbols_map[name] = sym
+        return sym
+
+    def generic_visit(self, node: ast.AST) -> sp.Expr:
+        raise ValueError(f"Unsupported AST node: {type(node).__name__}")
+
+
+def _has_large_int_power(expr: sp.Expr, limit: int = 12) -> bool:
+    for node in sp.preorder_traversal(expr):
+        if isinstance(node, sp.Pow) and node.exp.is_Integer:
+            if abs(int(node.exp)) > limit and node.base.free_symbols:
+                return True
+    return False
+
+
+def safe_algebraic_reduce(expr: sp.Expr) -> sp.Expr:
+    """Cancel shifted constants and redundant additive terms without exponential blowup."""
+    if expr is sp.S.Zero or expr == 0:
+        return sp.Integer(0)
+    try:
+        ops = sp.count_ops(expr)
+    except Exception:
+        ops = 999
+    if ops <= 180 and not _has_large_int_power(expr, limit=12):
+        try:
+            exp_e = sp.expand(expr)
+            if sp.count_ops(exp_e) <= max(240, 3 * ops + 20):
+                expr = exp_e
+        except Exception:
+            pass
+    elif ops <= 400:
+        try:
+            expr = sp.expand_mul(expr)
+        except Exception:
+            pass
+    try:
+        if expr.is_rational_function() and sp.count_ops(expr) <= 120:
+            c_e = sp.cancel(expr)
+            if sp.count_ops(c_e) <= sp.count_ops(expr) + 15:
+                expr = c_e
+    except Exception:
+        pass
+    return expr
+
+
+def parse_exact_sympy(
+    expr_str: str,
+    *,
+    var_names: set[str] | None = None,
+    env: dict[str, Any] | None = None,
+) -> sp.Expr | None:
+    """Parse an OpenMath expression into an exact SymPy expression (Rational literals, no float64 loss)."""
+    py_src = _translate_to_exact_py_expr(expr_str)
+    if py_src is None:
+        return None
+    try:
+        tree = ast.parse(py_src, mode="eval")
+    except SyntaxError:
+        return None
+    vset = set(var_names or ())
+    allow_e = "e" not in vset
+    if allow_e and env is not None and "e" in env:
+        ev = env["e"]
+        if not (isinstance(ev, (int, float)) and abs(float(ev) - math.e) < 1e-12):
+            allow_e = False
+    funcs = _build_sympy_funcs(allow_e)
+    syms: dict[str, sp.Symbol] = {vn: sp.Symbol(vn, real=True) for vn in vset}
+    try:
+        return _AstToSympy(funcs, syms).visit(tree)
+    except Exception:
+        return None
+
+
+def _env_symbol_to_exact(
+    sym_name: str,
+    env: dict[str, Any],
+    *,
+    ref_unit: pint.Unit | None = None,
+) -> sp.Expr | None:
+    """Convert a scalar parameter or unit from `env` to an exact SymPy value in consistent base/ref units."""
+    ureg = get_ureg()
+    if sym_name in env:
+        val = env[sym_name]
+        if isinstance(val, bool) or callable(val):
+            return None
+        if isinstance(val, pint.Quantity):
+            if _is_offset_unit(val):
+                return None
+            mag = val.to_base_units().magnitude
+            if isinstance(mag, (int, np.integer)):
+                return sp.Integer(int(mag))
+            if isinstance(mag, (float, np.floating)):
+                return _float_to_exact_rational(float(mag))
+            return None
+        if isinstance(val, (int, np.integer)):
+            return sp.Integer(int(val))
+        if isinstance(val, (float, np.floating)):
+            return _float_to_exact_rational(float(val))
+        if isinstance(val, pint.Unit):
+            try:
+                q1 = ureg.Quantity(1.0, val)
+                if _is_offset_unit(q1):
+                    return None
+                return _float_to_exact_rational(float(q1.to_base_units().magnitude))
+            except Exception:
+                return None
+        return None
+    return None
+
+
+def build_reduced_diff_sympy(
+    lhs_str: str,
+    rhs_str: str | None,
+    *,
+    var_names: set[str],
+    env: dict[str, Any],
+    var_units: dict[str, pint.Unit | None] | None = None,
+    ref_unit: pint.Unit | None = None,
+) -> tuple[sp.Expr, dict[str, sp.Symbol], float] | None:
+    """Build algebraically reduced `lhs - rhs` as an exact SymPy expression in base SI units.
+
+    Returns `(reduced_expr, target_symbols, ref_unit_base_scale)` or `None` if the expression
+    cannot be safely represented symbolically (e.g. matrices, user functions, offset temperatures).
+    """
+    lhs_sym = parse_exact_sympy(lhs_str, var_names=var_names, env=env)
+    if lhs_sym is None:
+        return None
+    if rhs_str is not None:
+        rhs_sym = parse_exact_sympy(rhs_str, var_names=var_names, env=env)
+        if rhs_sym is None:
+            return None
+        raw_diff = lhs_sym - rhs_sym
+    else:
+        raw_diff = lhs_sym
+
+    # Step 1: pure symbolic cancellation BEFORE parameter substitution (cancels `C - C`, `10^15*m - 10^15*m`, etc.)
+    diff_sym = safe_algebraic_reduce(raw_diff)
+
+    # Step 2: substitute known scalar parameters / units from `env`
+    target_syms: dict[str, sp.Symbol] = {}
+    subs_map: dict[sp.Symbol, sp.Expr] = {}
+    ureg = get_ureg()
+
+    # Scaling factor for target variables with non-base units (so target values in their own units map to base units)
+    v_units = var_units or {}
+    for sym in list(diff_sym.free_symbols):
+        sname = sym.name
+        if sname in var_names:
+            target_syms[sname] = sym
+            u_var = v_units.get(sname)
+            if u_var is not None:
+                q_var = ureg.Quantity(1.0, u_var)
+                if _is_offset_unit(q_var):
+                    return None
+                u_fac = _float_to_exact_rational(float(q_var.to_base_units().magnitude))
+                if u_fac != 1:
+                    subs_map[sym] = sym * u_fac
+            continue
+        exact_v = _env_symbol_to_exact(sname, env, ref_unit=ref_unit)
+        if exact_v is None:
+            return None
+        subs_map[sym] = exact_v
+
+    if subs_map:
+        try:
+            diff_sym = diff_sym.xreplace(subs_map)
+            diff_sym = safe_algebraic_reduce(diff_sym)
+        except Exception:
+            return None
+
+    # Compute base-unit scale factor for ref_unit so callers can convert base residual to ref_unit
+    ref_scale = 1.0
+    if ref_unit is not None:
+        try:
+            q_ref = ureg.Quantity(1.0, ref_unit)
+            if _is_offset_unit(q_ref):
+                return None
+            ref_scale = float(q_ref.to_base_units().magnitude)
+            if not (math.isfinite(ref_scale) and ref_scale > 0.0):
+                return None
+        except Exception:
+            return None
+
+    return diff_sym, target_syms, ref_scale
+
+
+def _estimate_expr_log10_scale(expr: sp.Expr, subs_floats: dict[str, float]) -> int:
+    """Estimate maximum decimal exponent across constants and inputs for adaptive mpmath dps."""
+    max_exp = 0
+    for val in subs_floats.values():
+        if math.isfinite(val) and val != 0.0:
+            max_exp = max(max_exp, abs(int(math.floor(math.log10(abs(val))))))
+    for atom in expr.atoms(sp.Number):
+        try:
+            if atom == 0:
+                continue
+            if isinstance(atom, sp.Integer):
+                n_abs = abs(int(atom))
+                if n_abs > 0:
+                    max_exp = max(max_exp, int(math.log10(n_abs)) + 1)
+            elif isinstance(atom, sp.Rational):
+                p_abs = abs(int(atom.p))
+                q_abs = abs(int(atom.q))
+                if p_abs > 0:
+                    max_exp = max(max_exp, int(math.log10(p_abs)) + 1)
+                if q_abs > 0:
+                    max_exp = max(max_exp, int(math.log10(q_abs)) + 1)
+            else:
+                fv = abs(float(atom))
+                if math.isfinite(fv) and fv > 0.0:
+                    max_exp = max(max_exp, abs(int(math.floor(math.log10(fv)))))
+        except Exception:
+            continue
+    return max_exp
+
+
+def _sympy_to_mp(
+    expr: sp.Expr,
+    subs_mp: dict[str, mpmath.mpf],
+    dps: int,
+) -> mpmath.mpf | None:
+    """Evaluate a SymPy real expression directly into `mpmath.mpf` at precision `dps`."""
+    try:
+        with mpmath.workdps(dps):
+            # Convert exact SymPy substitutions using exact mpmath values
+            sp_subs: dict[sp.Symbol, sp.Expr] = {}
+            for sym in expr.free_symbols:
+                if sym.name not in subs_mp:
+                    return None
+                mv = subs_mp[sym.name]
+                if not mpmath.isfinite(mv):
+                    return None
+                sp_subs[sym] = sp.Float(mpmath.nstr(mv, dps + 10), dps + 10)
+            ev = expr.xreplace(sp_subs) if sp_subs else expr
+            val = ev.evalf(n=dps)
+            if val is sp.nan or val is sp.zoo or val is sp.oo or val is -sp.oo:
+                return None
+            # Reject genuinely complex values
+            re_p, im_p = val.as_real_imag()
+            re_mp = mpmath.mpf(str(re_p.evalf(n=dps)))
+            im_mp = mpmath.mpf(str(im_p.evalf(n=dps)))
+            if not (mpmath.isfinite(re_mp) and mpmath.isfinite(im_mp)):
+                return None
+            if abs(im_mp) > mpmath.mpf(10) ** (-(dps - 10)) * max(mpmath.mpf(1), abs(re_mp)):
+                return None
+            return re_mp
+    except Exception:
+        return None
+
+
+def eval_reduced_mp(
+    expr: sp.Expr,
+    subs_vals: dict[str, float | mpmath.mpf],
+    *,
+    min_dps: int = 60,
+) -> tuple[mpmath.mpf, mpmath.mpf, int] | None:
+    """Evaluate reduced SymPy `expr` with adaptive `dps`.
+
+    Returns `(value_mp, reduced_term_scale_mp, used_dps)` where `reduced_term_scale_mp` is the
+    largest magnitude among the additive terms of the ALREADY-REDUCED expression (never inflated
+    by cancelled shifts like `10^15`).
+    """
+    floats_est: dict[str, float] = {}
+    for k, v in subs_vals.items():
+        try:
+            floats_est[k] = float(v)
+        except Exception:
+            floats_est[k] = 1.0
+    max_exp = _estimate_expr_log10_scale(expr, floats_est)
+    dps = min(260, max(min_dps, max_exp + 45))
+
+    with mpmath.workdps(dps):
+        subs_mp: dict[str, mpmath.mpf] = {}
+        for k, v in subs_vals.items():
+            if isinstance(v, mpmath.mpf):
+                subs_mp[k] = +v
+            else:
+                fv = float(v)
+                if not math.isfinite(fv):
+                    return None
+                # Use exact IEEE-754 rational value of float so mpmath matches exact float64 input
+                num, den = fv.as_integer_ratio()
+                subs_mp[k] = mpmath.mpf(num) / mpmath.mpf(den)
+
+        val_mp = _sympy_to_mp(expr, subs_mp, dps)
+        if val_mp is None:
+            return None
+
+        # Reduced additive term scale
+        term_scale = abs(val_mp)
+        if isinstance(expr, sp.Add):
+            for arg in expr.args:
+                tv = _sympy_to_mp(arg, subs_mp, dps)
+                if tv is not None and abs(tv) > term_scale:
+                    term_scale = abs(tv)
+        return val_mp, term_scale, dps
+
+
+def make_1d_mp_evaluator(
+    expr_str: str,
+    var_name: str,
+    env: dict[str, Any],
+    *,
+    var_unit: pint.Unit | None = None,
+) -> tuple[sp.Expr, Any, int] | None:
+    """Build a reusable 1D arbitrary-precision evaluator `hp_fn(x_mp) -> mpf | None` for `root()`."""
+    built = build_reduced_diff_sympy(
+        expr_str,
+        None,
+        var_names={var_name},
+        env=env,
+        var_units={var_name: var_unit} if var_unit is not None else None,
+    )
+    if built is None:
+        return None
+    red_expr, _, _ = built
+    base_exp = _estimate_expr_log10_scale(red_expr, {})
+    base_dps = min(260, max(64, base_exp + 45))
+
+    def _eval_mp(x_val: float | mpmath.mpf) -> mpmath.mpf | None:
+        res = eval_reduced_mp(red_expr, {var_name: x_val}, min_dps=base_dps)
+        if res is None:
+            return None
+        return res[0]
+
+    return red_expr, _eval_mp, base_dps
+
+
+def extract_localized_ode_features(
+    expr_strs: list[str],
+    t_var: str,
+    env: dict[str, Any],
+    t_lo: float,
+    t_hi: float,
+) -> list[tuple[float, float]]:
+    """Extract candidate localized centers & widths `(t_center, char_width)` from ODE expressions.
+
+    Detects shifted Gaussians/pulses (`exp(-((t-0.42)*10000)^2)`), Lorentzians (`1/(1+((t-c)/w)^2)`),
+    step/kink transitions (`abs(t-c)`, `Heaviside(t-c)`, `sign(t-c)`, `tanh((t-c)/w)`), etc.
+    """
+    span = abs(t_hi - t_lo)
+    if not (math.isfinite(span) and span > 0.0):
+        return []
+    t_sym = sp.Symbol(t_var, real=True)
+    features: list[tuple[float, float]] = []
+
+    def _add_feat(center: float, width: float) -> None:
+        if not (math.isfinite(center) and math.isfinite(width)):
+            return
+        if t_lo - 0.05 * span <= center <= t_hi + 0.05 * span:
+            w_clamped = max(1e-12 * max(1.0, span), min(span * 0.25, abs(width)))
+            features.append((center, w_clamped))
+
+    def _solve_linear_center(arg_expr: sp.Expr) -> tuple[float, float] | None:
+        """If `arg_expr` is linear in `t_sym` (`a*t + b`), return `(center=-b/a, slope=|a|)`."""
+        try:
+            poly = sp.Poly(sp.expand(arg_expr), t_sym)
+            if poly.degree() == 1:
+                a_c, b_c = poly.all_coeffs()
+                if not a_c.free_symbols and not b_c.free_symbols:
+                    a_f = float(a_c.evalf())
+                    b_f = float(b_c.evalf())
+                    if math.isfinite(a_f) and math.isfinite(b_f) and abs(a_f) > 1e-15:
+                        return (-b_f / a_f, abs(a_f))
+        except Exception:
+            pass
+        return None
+
+    for raw_s in expr_strs:
+        # Substitute known scalar params except t_var and __om_ode_* placeholders
+        ode_vars = {t_var} | set(re.findall(r"__om_ode_f\d+_d\d+__", raw_s))
+        parsed = parse_exact_sympy(raw_s, var_names=ode_vars, env=env)
+        if parsed is None:
+            continue
+        subs_p: dict[sp.Symbol, sp.Expr] = {}
+        for sym in parsed.free_symbols:
+            if sym.name in ode_vars:
+                continue
+            ev = _env_symbol_to_exact(sym.name, env)
+            if ev is not None:
+                subs_p[sym] = ev
+        if subs_p:
+            try:
+                parsed = parsed.xreplace(subs_p)
+            except Exception:
+                pass
+
+        for node in sp.preorder_traversal(parsed):
+            if t_sym not in node.free_symbols:
+                continue
+            # 1. exp(u): Gaussian/super-Gaussian `-((t-c)*w)^2` or `-k*(t-c)^2` or `-|t-c|*w`
+            if isinstance(node, sp.exp):
+                arg = node.args[0]
+                # Try quadratic polynomial in t inside exp(...)
+                try:
+                    p_exp = sp.Poly(sp.expand(arg), t_sym)
+                    if p_exp.degree() == 2:
+                        c2, c1, _c0 = p_exp.all_coeffs()
+                        if not c2.free_symbols and not c1.free_symbols:
+                            a_f = float(c2.evalf())
+                            b_f = float(c1.evalf())
+                            if math.isfinite(a_f) and math.isfinite(b_f) and abs(a_f) > 1e-12:
+                                center = -b_f / (2.0 * a_f)
+                                width = 1.0 / math.sqrt(abs(a_f))
+                                _add_feat(center, width)
+                                continue
+                    elif p_exp.degree() == 1:
+                        lin = _solve_linear_center(arg)
+                        if lin is not None:
+                            _add_feat(lin[0], 1.0 / lin[1])
+                            continue
+                except Exception:
+                    pass
+                # Also inspect inner Powers / Abs inside exp(...)
+                for sub in sp.preorder_traversal(arg):
+                    if isinstance(sub, sp.Pow) and sub.exp.is_number and t_sym in sub.base.free_symbols:
+                        lin = _solve_linear_center(sub.base)
+                        if lin is not None:
+                            _add_feat(lin[0], 1.0 / lin[1])
+                    elif isinstance(sub, sp.Abs) and t_sym in sub.args[0].free_symbols:
+                        lin = _solve_linear_center(sub.args[0])
+                        if lin is not None:
+                            _add_feat(lin[0], 1.0 / lin[1])
+            # 2. Step / kink / sigmoid / sharp rational functions: Abs(a*t+b), Heaviside, sign, tanh, atan
+            elif isinstance(node, (sp.Abs, sp.Heaviside, sp.sign, sp.tanh, sp.atan, sp.floor, sp.ceiling)):
+                lin = _solve_linear_center(node.args[0])
+                if lin is not None:
+                    _add_feat(lin[0], min(1.0 / lin[1], 1e-3 * span))
+            # 3. Sharp denominators 1 / (a*(t-c)^2 + eps)
+            elif isinstance(node, sp.Pow) and node.exp.is_number and float(node.exp.evalf()) < 0:
+                try:
+                    p_den = sp.Poly(sp.expand(node.base), t_sym)
+                    if p_den.degree() == 2:
+                        c2, c1, c0 = p_den.all_coeffs()
+                        if not (c2.free_symbols or c1.free_symbols or c0.free_symbols):
+                            a_f = float(c2.evalf())
+                            b_f = float(c1.evalf())
+                            d_f = float(c0.evalf())
+                            if math.isfinite(a_f) and abs(a_f) > 1e-12:
+                                center = -b_f / (2.0 * a_f)
+                                disc_min = d_f - (b_f * b_f) / (4.0 * a_f)
+                                w = math.sqrt(max(1e-24, abs(disc_min / a_f)))
+                                _add_feat(center, w)
+                except Exception:
+                    pass
+
+    # Deduplicate nearby centers while keeping the sharpest (smallest) width
+    features.sort(key=lambda item: (item[0], item[1]))
+    merged: list[tuple[float, float]] = []
+    for c, w in features:
+        if merged and abs(c - merged[-1][0]) <= max(1e-9 * span, 0.25 * min(w, merged[-1][1])):
+            merged[-1] = (merged[-1][0], min(merged[-1][1], w))
+        else:
+            merged.append((c, w))
+    return merged
