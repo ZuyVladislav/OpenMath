@@ -141,6 +141,7 @@ class IsolatedEvalWorker:
         if self.starts > 0:
             self.restarts += 1
         env = os.environ.copy()
+        env["OPENMATH_IN_ISOLATED_WORKER"] = "1"
         env["OPENMATH_WORKER_MEMORY_MB"] = str(self.config.memory_mb)
         env["OPENMATH_MAX_ITERATIONS"] = str(self.config.max_iterations)
         env["PYTHONUNBUFFERED"] = "1"
@@ -194,7 +195,12 @@ class IsolatedEvalWorker:
             pass
 
     def _roundtrip_locked(self, request_obj: dict[str, Any], timeout_sec: float | None = None) -> dict[str, Any]:
-        eff_timeout = max(0.05, float(timeout_sec if timeout_sec is not None else self.config.timeout_sec))
+        raw_t = float(timeout_sec if timeout_sec is not None else self.config.timeout_sec)
+        if raw_t <= 0.0:
+            self.timeouts += 1
+            raise WorkerTimeoutError("Evaluation deadline expired before worker execution could start.")
+        eff_timeout = max(0.001, raw_t)
+        deadline = time.monotonic() + eff_timeout
         proc = self._ensure_started_locked()
         out_q = self._stdout_queue
         line = json.dumps(request_obj, ensure_ascii=False) + "\n"
@@ -207,8 +213,15 @@ class IsolatedEvalWorker:
             self._kill_locked()
             raise WorkerCrashError(f"Failed to send request to evaluation worker: {exc}") from exc
 
+        rem_wait = deadline - time.monotonic()
+        if rem_wait <= 0.0:
+            self.timeouts += 1
+            self._kill_locked()
+            raise WorkerTimeoutError(
+                f"Evaluation timed out after {eff_timeout:.2f}s; worker process terminated and will restart."
+            )
         try:
-            raw = out_q.get(timeout=eff_timeout)
+            raw = out_q.get(timeout=rem_wait)
         except queue.Empty as exc:
             self.timeouts += 1
             self._kill_locked()
@@ -295,6 +308,8 @@ class IsolatedEvalWorkerPool:
         if self._closed:
             raise WorkerCrashError("Evaluation worker pool is shut down")
         eff_timeout = max(0.05, float(timeout_sec if timeout_sec is not None else self.config.timeout_sec))
+        # Single end-to-end wall-clock deadline covering BOTH worker queue wait AND child execution
+        deadline = time.monotonic() + eff_timeout
         try:
             worker = self._pool.get(timeout=eff_timeout)
         except queue.Empty as exc:
@@ -302,7 +317,12 @@ class IsolatedEvalWorkerPool:
                 f"All {len(self._workers)} evaluation workers are busy (waited {eff_timeout:.2f}s)."
             ) from exc
         try:
-            return worker.evaluate(worksheet, sandbox_root=sandbox_root, timeout_sec=eff_timeout)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise WorkerTimeoutError(
+                    f"Evaluation request timed out after {eff_timeout:.2f}s waiting for a worker."
+                )
+            return worker.evaluate(worksheet, sandbox_root=sandbox_root, timeout_sec=remaining)
         finally:
             if not self._closed:
                 self._pool.put(worker)

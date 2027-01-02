@@ -212,6 +212,16 @@ foreach ($docFile in @("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")) {
     }
 }
 
+# Generate full transitive CycloneDX 1.5 SBOM matching the exact staged bundle contents
+Write-Host "==> Generating full transitive CycloneDX 1.5 SBOM (bom.cdx.json)"
+$stagedBackendDir = Join-Path $stageDir "openmath-backend"
+$sbomRootOut = Join-Path $stageDir "bom.cdx.json"
+$sbomInternalOut = Join-Path $stagedBackendDir "_internal\bom.cdx.json"
+& $PythonExe -c "import json, pathlib; from openmath.sbom import generate_sbom; d = generate_sbom(r'$RepoRoot', bundle_dir=r'$stagedBackendDir'); txt = json.dumps(d, ensure_ascii=False, indent=2); pathlib.Path(r'$sbomRootOut').write_text(txt, encoding='utf-8'); pathlib.Path(r'$sbomInternalOut').write_text(txt, encoding='utf-8')"
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to generate bom.cdx.json for staged bundle."
+}
+
 if (-not $SkipSmoke) {
     Write-Host "==> Running standalone backend smoke check"
     $stagedBackend = Join-Path $stageDir "openmath-backend\openmath-backend.exe"

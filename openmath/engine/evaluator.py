@@ -18,10 +18,11 @@ import copy
 import functools
 import keyword
 import math
+import os
 import re
 import time
 import unicodedata
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pint
@@ -275,26 +276,64 @@ def _matrix_fn(*args):
         return arr
 
 
-def _snap_zero_imag(val: Any) -> Any:
-    """Snap exact zero or sub-1e-14 floating-point imaginary noise back to real float.
+_UNICODE_IDENT_CANON_MAP = str.maketrans(
+    {
+        "µ": "μ",  # MICRO SIGN (U+00B5) -> GREEK SMALL LETTER MU (U+03BC)
+        "ϕ": "φ",  # GREEK PHI SYMBOL (U+03D5) -> GREEK SMALL LETTER PHI (U+03C6)
+        "ϖ": "π",  # GREEK PI SYMBOL (U+03D6) -> GREEK SMALL LETTER PI (U+03C0)
+        "ϑ": "θ",  # GREEK THETA SYMBOL (U+03D1) -> GREEK SMALL LETTER THETA (U+03B8)
+        "ϰ": "κ",  # GREEK KAPPA SYMBOL (U+03F0) -> GREEK SMALL LETTER KAPPA (U+03BA)
+        "ϱ": "ρ",  # GREEK RHO SYMBOL (U+03F1) -> GREEK SMALL LETTER RHO (U+03C1)
+        "ϵ": "ε",  # GREEK LUNATE EPSILON (U+03F5) -> GREEK SMALL LETTER EPSILON (U+03B5)
+        "K": "K",  # KELVIN SIGN (U+212A) -> LATIN CAPITAL LETTER K
+        "Ω": "Ω",  # OHM SIGN (U+2126) -> GREEK CAPITAL LETTER OMEGA
+    }
+)
 
-    Never drops physically significant imaginary components (e.g. `5e13 + 0.5i` or `1e14 + 1i`)
-    even when `|Im| / |Re| < 1e-13`.
+
+def canonicalize_identifier(name: str) -> str:
+    """Canonicalize an OpenMath identifier identically across evaluator & incremental dependency graph.
+
+    Applies NFKC normalization plus canonical Greek/mathematical symbol folding (`µ/μ`, `ϕ/φ`,
+    `ϖ/π`, `K/K`, fullwidth Latin/digits -> ASCII, `∞` -> `inf`).
+    """
+    s = (name or "").strip().replace("∞", "inf")
+    return unicodedata.normalize("NFKC", s).translate(_UNICODE_IDENT_CANON_MAP)
+
+
+def canonicalize_expression_unicode(expr: str) -> str:
+    """Canonicalize Unicode identifiers inside an expression string while preserving string literals."""
+    s = expr or ""
+    str_lits: list[str] = []
+
+    def _mask(m: re.Match[str]) -> str:
+        idx = len(str_lits)
+        str_lits.append(m.group(0))
+        return f"__OMCANONSTR_{idx}__"
+
+    s = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', _mask, s)
+    s = s.replace("ℤ", "Z_set").replace("ℝ", "R_set").replace("ℂ", "C_set").replace("ℚ", "Q_set")
+    s = s.replace("∞", "inf")
+    s = unicodedata.normalize("NFKC", s).translate(_UNICODE_IDENT_CANON_MAP)
+    for idx, lit in enumerate(str_lits):
+        s = s.replace(f"__OMCANONSTR_{idx}__", lit)
+    return s
+
+
+def _snap_zero_imag(val: Any) -> Any:
+    """Convert complex values back to real float ONLY when the imaginary part is identically 0.0.
+
+    Preserves arbitrarily small non-zero imaginary components (e.g. `0.9 + 1e-16*1i`) so downstream
+    computations (`Im(util) * 10^16`) and normative Design Checks never silently lose complex parts.
     """
     if isinstance(val, (complex, np.complexfloating)):
-        if math.isfinite(val.real) and math.isfinite(val.imag):
-            if val.imag == 0.0 or (
-                val.real != 0.0 and abs(val.imag) <= 1e-15 * abs(val.real) and abs(val.imag) <= 1e-14
-            ):
-                return float(val.real)
+        if math.isfinite(val.real) and math.isfinite(val.imag) and val.imag == 0.0:
+            return float(val.real)
         return complex(val)
     if isinstance(val, pint.Quantity) and isinstance(val.magnitude, (complex, np.complexfloating)):
         mag = val.magnitude
-        if math.isfinite(mag.real) and math.isfinite(mag.imag):
-            if mag.imag == 0.0 or (
-                mag.real != 0.0 and abs(mag.imag) <= 1e-15 * abs(mag.real) and abs(mag.imag) <= 1e-14
-            ):
-                return get_ureg().Quantity(float(mag.real), val.units)
+        if math.isfinite(mag.real) and math.isfinite(mag.imag) and mag.imag == 0.0:
+            return get_ureg().Quantity(float(mag.real), val.units)
     return val
 
 
@@ -1226,8 +1265,8 @@ def preprocess_expression(expr: str, defined_vars: set[str]) -> str:
     s = s.replace("ℤ", "Z_set").replace("ℝ", "R_set").replace("ℂ", "C_set").replace("ℚ", "Q_set")
     # Python AST rejects U+221E inside identifiers too, so normalize `∞` -> `inf` consistently on LHS and RHS
     s = s.replace("∞", "inf")
-    # Replace Unicode operators
-    s = unicodedata.normalize("NFKC", s)
+    # Replace Unicode operators & canonicalize equivalent Unicode identifiers (μ/µ, φ/ϕ, π/ϖ, K/K, fullwidth)
+    s = unicodedata.normalize("NFKC", s).translate(_UNICODE_IDENT_CANON_MAP)
     s = s.replace("·", "*").replace("⋅", "*").replace("×", "*")
     s = s.replace("−", "-").replace("–", "-")
     s = s.replace("≡", ":=")
@@ -1760,8 +1799,10 @@ def _eval_calculus_calls(
         ):
             from scipy import optimize as sp_opt
 
+            from openmath.engine.highprec import make_1d_mp_evaluator
+
             expr_node = tree.body.args[0]
-            var_name = ast.unparse(tree.body.args[1]).strip()
+            var_name = canonicalize_identifier(ast.unparse(tree.body.args[1]).strip())
             expr_tree = ast.Expression(body=expr_node)
             ast.fix_missing_locations(expr_tree)
             expr_src = ast.unparse(expr_node)
@@ -1778,9 +1819,27 @@ def _eval_calculus_calls(
                 le_r["_om_in_root"] = True
                 root_dl = get_active_deadline()
 
+                hp_built_4 = make_1d_mp_evaluator(expr_src, var_name, env, var_unit=x_unit)
+                hp_fn_4 = hp_built_4[1] if hp_built_4 is not None else None
+                hp_dps_4 = hp_built_4[2] if hp_built_4 is not None else 64
+                fast_red_4 = None
+                if hp_built_4 is not None:
+                    try:
+                        sym_x4 = sp.Symbol(var_name, real=True)
+                        fast_red_4 = sp.lambdify(sym_x4, hp_built_4[0], modules="math")
+                    except Exception:
+                        fast_red_4 = None
+
                 def _f_root(xv: float) -> float:
                     if root_dl is not None and time.monotonic() > root_dl:
                         raise RuntimeError("root() exceeded worksheet time budget")
+                    if fast_red_4 is not None:
+                        try:
+                            vr = float(fast_red_4(float(xv)))
+                            if math.isfinite(vr):
+                                return vr
+                        except Exception:
+                            pass
                     le_r[var_name] = ureg.Quantity(xv, x_unit) if x_unit is not None else xv
                     yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
                     if isinstance(yv, pint.Quantity):
@@ -1790,14 +1849,20 @@ def _eval_calculus_calls(
                     return float(yv)
 
                 def _verify_root_ev(f_cb, r_cand: float, brk: tuple[float, float] | None = None) -> bool:
-                    return verify_real_root_1d(lambda xv: float(f_cb(xv)), r_cand, bracket=brk)
+                    return verify_real_root_1d(
+                        lambda xv: float(f_cb(xv)),
+                        r_cand,
+                        bracket=brk,
+                        hp_fn=hp_fn_4,
+                        hp_dps=hp_dps_4,
+                    )
 
                 tok_rl = _IN_ROOT_OR_LOOP.set(True)
                 try:
                     fa, fb = _f_root(a_num), _f_root(b_num)
-                    if fa == 0.0:
+                    if fa == 0.0 and _verify_root_ev(_f_root, a_num, brk=(a_num, b_num)):
                         r_sol = a_num
-                    elif fb == 0.0:
+                    elif fb == 0.0 and _verify_root_ev(_f_root, b_num, brk=(a_num, b_num)):
                         r_sol = b_num
                     elif fa * fb < 0.0:
                         r_sol = float(sp_opt.brentq(_f_root, a_num, b_num, xtol=1e-12, rtol=1e-12, maxiter=200))
@@ -1823,6 +1888,17 @@ def _eval_calculus_calls(
             le_r = dict(env)
             le_r["_om_in_root"] = True
 
+            hp_built_2 = make_1d_mp_evaluator(expr_src, var_name, env, var_unit=x_unit)
+            hp_fn_2 = hp_built_2[1] if hp_built_2 is not None else None
+            hp_dps_2 = hp_built_2[2] if hp_built_2 is not None else 64
+            fast_red_2 = None
+            if hp_built_2 is not None:
+                try:
+                    sym_x2 = sp.Symbol(var_name, real=True)
+                    fast_red_2 = sp.lambdify(sym_x2, hp_built_2[0], modules="math")
+                except Exception:
+                    fast_red_2 = None
+
             def _eval_raw_root2(xv_s: float) -> Any:
                 le_r[var_name] = ureg.Quantity(xv_s, x_unit) if x_unit is not None else xv_s
                 yv = _eval_parsed_ast(expr_tree, le_r, dv_r) if use_fast_r else _eval_ast_expr(expr_src, le_r, dv_r)
@@ -1832,6 +1908,13 @@ def _eval_calculus_calls(
 
             def _f_root2(xv: Any) -> float:
                 xv_s = float(np.asarray(xv, dtype=float).ravel()[0])
+                if fast_red_2 is not None:
+                    try:
+                        vr = float(fast_red_2(xv_s))
+                        if math.isfinite(vr):
+                            return vr
+                    except Exception:
+                        pass
                 yv = _eval_raw_root2(xv_s)
                 if isinstance(yv, complex):
                     yv = yv.real
@@ -1846,7 +1929,12 @@ def _eval_calculus_calls(
                     return False
                 if isinstance(yv_c, complex) and abs(yv_c.imag) > 1e-6 * max(1.0, abs(yv_c.real)):
                     return False
-                return verify_real_root_1d(lambda xv: float(_f_root2(xv)), r_cand)
+                return verify_real_root_1d(
+                    lambda xv: float(_f_root2(xv)),
+                    r_cand,
+                    hp_fn=hp_fn_2,
+                    hp_dps=hp_dps_2,
+                )
 
             tok_rl2 = _IN_ROOT_OR_LOOP.set(True)
             try:
@@ -2076,7 +2164,7 @@ _FORBIDDEN_SOLVE_IDENTS = frozenset(
 
 def _validate_published_ident(raw_name: str) -> str:
     """Normalize and validate an identifier before binding into worksheet `env`."""
-    nm = unicodedata.normalize("NFKC", (raw_name or "").strip())
+    nm = canonicalize_identifier(raw_name or "")
     if not nm:
         return ""
     if nm.startswith("__") or nm.startswith("_om_") or nm in _FORBIDDEN_SOLVE_IDENTS:
@@ -3619,7 +3707,7 @@ def _eval_symbolic_full(
     def _resolve_sym_arg(av: Any) -> Any:
         if isinstance(av, sp.Symbol):
             an = str(av)
-            an_n = unicodedata.normalize("NFKC", an)
+            an_n = canonicalize_identifier(an)
             if an not in (skip_vars or set()) and an_n not in (skip_vars or set()):
                 # Avoid substituting the explicit solve target variable
                 solve_targets = {a.strip() for op_n, op_a in other_ops if op_n == "solve" for a in op_a}
@@ -3850,7 +3938,7 @@ def _eval_symbolic_full(
     )
     for sym in free_syms:
         sname = str(sym)
-        sname_n = unicodedata.normalize("NFKC", sname)
+        sname_n = canonicalize_identifier(sname)
         if sname in solve_vars or sname_n in solve_vars:
             continue
         env_key = sname if sname in env else (sname_n if sname_n in env else None)
@@ -4406,25 +4494,27 @@ def _format_value(
             m_tex = _matrix_to_latex(arr_list, precision)
             full_tex = f"{m_tex}\\,{u_tex}" if u_tex else m_tex
             return arr_list, disp, u_short, full_tex
-        if isinstance(mag, complex):
-            re_s = _format_scalar(mag.real, precision)
-            im_s = _format_scalar(abs(mag.imag), precision)
-            sign = "+" if mag.imag >= 0 else "-"
+        if isinstance(mag, (complex, np.complexfloating)):
+            mag_c = complex(mag)
+            re_s = _format_scalar(mag_c.real, precision)
+            im_s = _format_scalar(abs(mag_c.imag), precision)
+            sign = "+" if mag_c.imag >= 0 else "-"
             disp = f"{re_s} {sign} {im_s}i"
             full_tex = f"({disp})\\,{u_tex}" if u_tex else disp
-            return {"real": mag.real, "imag": mag.imag}, disp, u_short, full_tex
+            return {"real": mag_c.real, "imag": mag_c.imag}, disp, u_short, full_tex
         fmag = float(mag)
         disp = _format_scalar(fmag, precision)
         val_tex = _scalar_to_latex(fmag, precision)
         full_tex = f"{val_tex}\\,{u_tex}" if u_tex else val_tex
         return fmag, disp, u_short, full_tex
 
-    if isinstance(val, complex):
-        re_s = _format_scalar(val.real, precision)
-        im_s = _format_scalar(abs(val.imag), precision)
-        sign = "+" if val.imag >= 0 else "-"
+    if isinstance(val, (complex, np.complexfloating)):
+        val_c = complex(val)
+        re_s = _format_scalar(val_c.real, precision)
+        im_s = _format_scalar(abs(val_c.imag), precision)
+        sign = "+" if val_c.imag >= 0 else "-"
         disp = f"{re_s} {sign} {im_s}i"
-        return {"real": val.real, "imag": val.imag}, disp, "", disp
+        return {"real": val_c.real, "imag": val_c.imag}, disp, "", disp
 
     if isinstance(val, np.ndarray):
         if np.iscomplexobj(val):
@@ -4671,11 +4761,32 @@ def _parse_user_function(lhs: str) -> tuple[str, list[str]] | None:
     return None
 
 
+_ISOLATED_EVAL_HOOK: contextvars.ContextVar[Callable[[Worksheet], Worksheet] | None] = contextvars.ContextVar(
+    "_openmath_isolated_eval_hook", default=None
+)
+
+
+@contextlib.contextmanager
+def isolated_eval_hook_context(hook: Callable[[Worksheet], Worksheet] | None):
+    """Route all `evaluate_worksheet()` calls in the current async/thread context through an isolated worker pool."""
+    tok = _ISOLATED_EVAL_HOOK.set(hook)
+    try:
+        yield
+    finally:
+        _ISOLATED_EVAL_HOOK.reset(tok)
+
+
 def evaluate_worksheet(worksheet: Worksheet) -> Worksheet:
     """Evaluate all regions in Mathcad order (page, top-to-bottom, left-to-right).
 
     Returns a new Worksheet copy with `.result` populated on every region.
+    When an isolated server worker hook is active in the current context (and we are not
+    already inside a child worker process), delegates evaluation to the worker subprocess pool.
     """
+    if os.environ.get("OPENMATH_IN_ISOLATED_WORKER") != "1":
+        hook = _ISOLATED_EVAL_HOOK.get()
+        if hook is not None:
+            return hook(worksheet)
     with worksheet_heavy_deadline_context(13.0):
         return _evaluate_worksheet_impl(worksheet)
 
@@ -4715,7 +4826,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
         """Invalidate/poison any LHS variable(s) when a definition fails (prevents stale reuse)."""
         if ":=" not in raw_expr:
             return
-        lhs_raw_f = unicodedata.normalize("NFKC", raw_expr.split(":=", 1)[0].strip()).replace("∞", "inf")
+        lhs_raw_f = canonicalize_identifier(raw_expr.split(":=", 1)[0])
         if not lhs_raw_f:
             return
         targets_f: list[str] = []
@@ -4989,7 +5100,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                     sym_input = raw
                     if ":=" in raw and raw.index(":=") < raw.index("->"):
                         lhs_part, sym_input = raw.split(":=", 1)
-                        lhs_assign = unicodedata.normalize("NFKC", lhs_part.strip()).replace("∞", "inf")
+                        lhs_assign = canonicalize_identifier(lhs_part)
                     sym_input = _strip_outer_parens(sym_input)
 
                     # Fast numeric path for `expr -> [substitute, k == val,] float, N` when RHS evaluates directly in Python env
@@ -5009,7 +5120,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 for tok in [t.strip() for t in mod_s.split(",") if t.strip()]:
                                     if "==" in tok:
                                         sk, sv = tok.split("==", 1)
-                                        sk_n = unicodedata.normalize("NFKC", sk.strip())
+                                        sk_n = canonicalize_identifier(sk)
                                         eval_env[sk_n] = _eval_ast_expr(
                                             preprocess_expression(sv.strip(), eval_vars), eval_env, eval_vars
                                         )
@@ -5053,7 +5164,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
 
                     fn_sym_m = re.match(r"^([^\W\d_]\w*)\s*\(([^)]+)\)$", lhs_assign)
                     fn_sym_params = (
-                        [unicodedata.normalize("NFKC", p.strip()) for p in fn_sym_m.group(2).split(",") if p.strip()]
+                        [canonicalize_identifier(p) for p in fn_sym_m.group(2).split(",") if p.strip()]
                         if fn_sym_m
                         else []
                     )
@@ -5207,7 +5318,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                 # Split definition vs evaluation
                 if ":=" in raw:
                     lhs_raw, rhs_raw = raw.split(":=", 1)
-                    lhs = unicodedata.normalize("NFKC", lhs_raw.strip()).replace("∞", "inf")
+                    lhs = canonicalize_identifier(lhs_raw)
                     rhs = rhs_raw.strip()
                     # Check trailing '=' in define_eval (e.g. "sigma := M / W =")
                     inline_eval = region.operator == "define_eval"
@@ -5227,7 +5338,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 if isinstance(row_node, ast.List):
                                     for c_i, cell_node in enumerate(row_node.elts):
                                         if isinstance(cell_node, ast.Subscript) and isinstance(cell_node.value, ast.Name):
-                                            tname = unicodedata.normalize("NFKC", cell_node.value.id)
+                                            tname = canonicalize_identifier(cell_node.value.id)
                                             idx_src = ast.unparse(cell_node.slice).strip()
                                             sub_targets.append((r_i, c_i, tname, idx_src))
                                             if lhs_ivar is None:
@@ -5269,7 +5380,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 if isinstance(row_node, ast.List):
                                     for c_i, cell_node in enumerate(row_node.elts):
                                         if isinstance(cell_node, ast.Name):
-                                            vname = unicodedata.normalize("NFKC", cell_node.id)
+                                            vname = canonicalize_identifier(cell_node.id)
                                             el = rhs_arr[r_i, c_i] if rhs_arr.ndim == 2 else rhs_arr[r_i]
                                             if isinstance(el, np.generic):
                                                 el = el.item()
@@ -5923,7 +6034,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                                 else:
                                                     raw_ij = val_ij
                                                 if isinstance(raw_ij, (complex, np.complexfloating)):
-                                                    if abs(float(raw_ij.imag)) < 1e-12:
+                                                    if float(raw_ij.imag) == 0.0:
                                                         num_ij: Any = float(raw_ij.real)
                                                     else:
                                                         if not np.iscomplexobj(live_mat):
@@ -5981,7 +6092,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 if isinstance(row_node, ast.List):
                                     for c_i, cell_node in enumerate(row_node.elts):
                                         if isinstance(cell_node, ast.Name):
-                                            vname = unicodedata.normalize("NFKC", cell_node.id)
+                                            vname = canonicalize_identifier(cell_node.id)
                                             if rhs_arr.ndim == 2 and r_i < rhs_arr.shape[0] and c_i < rhs_arr.shape[1]:
                                                 el = rhs_arr[r_i, c_i]
                                             elif flat_i < flat_els.size:
@@ -6332,7 +6443,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                 solve_lhs = _validate_published_ident(raw_solve_lhs) if raw_solve_lhs else ""
 
                 def _publish_solved_var(k_raw: str, val_v: Any, *, only_if_new: bool = False) -> None:
-                    kn = unicodedata.normalize("NFKC", str(k_raw).strip())
+                    kn = canonicalize_identifier(str(k_raw))
                     if not kn:
                         return
                     if kn.startswith("__") or kn.startswith("_om_") or kn in _FORBIDDEN_SOLVE_IDENTS:
@@ -6414,13 +6525,13 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
             except Exception as exc:
                 sb_err = str(exc)
                 if region.solve_target and region.solve_target.strip().isidentifier():
-                    tn = unicodedata.normalize("NFKC", region.solve_target.strip())
+                    tn = canonicalize_identifier(region.solve_target)
                     env.pop(tn, None)
                     defined_vars.discard(tn)
                     errored_vars[tn] = (region.id, sb_err)
                 elif region.operator != "eval" and region.targets:
                     for t_nm in region.targets:
-                        tn = unicodedata.normalize("NFKC", str(t_nm).strip())
+                        tn = canonicalize_identifier(str(t_nm))
                         if tn.isidentifier():
                             env.pop(tn, None)
                             defined_vars.discard(tn)
@@ -6555,7 +6666,7 @@ def _evaluate_worksheet_impl(worksheet: Worksheet) -> Worksheet:
                                 if isinstance(row_node, ast.List):
                                     for c_i, cell_node in enumerate(row_node.elts):
                                         if isinstance(cell_node, ast.Name):
-                                            vname = unicodedata.normalize("NFKC", cell_node.id)
+                                            vname = canonicalize_identifier(cell_node.id)
                                             el = rhs_arr[r_i, c_i] if rhs_arr.ndim == 2 else rhs_arr[r_i]
                                             if isinstance(el, np.generic):
                                                 el = el.item()

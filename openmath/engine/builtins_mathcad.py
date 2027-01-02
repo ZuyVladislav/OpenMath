@@ -357,6 +357,59 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
         arrA = np.asarray(rawA, dtype=complex if is_cplx_ab else float)
         arrb = np.asarray(rawb, dtype=complex if is_cplx_ab else float)
 
+        def _verify_rowwise_residual(a_mat: np.ndarray, x_sol: np.ndarray, b_rhs: np.ndarray, tol: float = 1e-6) -> None:
+            """Verify A*x = b row-by-row (and Re/Im componentwise) so large rows never mask inconsistent rows."""
+            if not np.all(np.isfinite(x_sol)):
+                raise np.linalg.LinAlgError("Linear solve produced non-finite solution.")
+            res_vec = a_mat @ x_sol - b_rhs
+            if not np.all(np.isfinite(res_vec)):
+                raise np.linalg.LinAlgError("Linear solve produced non-finite residual.")
+            n_rows = a_mat.shape[0]
+            b_2d = b_rhs[:, np.newaxis] if b_rhs.ndim == 1 else b_rhs
+            x_2d = x_sol[:, np.newaxis] if x_sol.ndim == 1 else x_sol
+            r_2d = res_vec[:, np.newaxis] if res_vec.ndim == 1 else res_vec
+            is_c = np.iscomplexobj(a_mat) or np.iscomplexobj(b_rhs) or np.iscomplexobj(x_sol)
+            a_re = np.real(a_mat)
+            a_im = np.imag(a_mat) if is_c else None
+            x_re = np.real(x_2d)
+            x_im = np.imag(x_2d) if is_c else None
+            for j_col in range(b_2d.shape[1]):
+                x_norm = float(np.linalg.norm(x_2d[:, j_col]))
+                x_re_norm = float(np.linalg.norm(x_re[:, j_col]))
+                x_im_norm = float(np.linalg.norm(x_im[:, j_col])) if x_im is not None else 0.0
+                for i_row in range(n_rows):
+                    row_norm = float(np.linalg.norm(a_mat[i_row, :]))
+                    r_ij = r_2d[i_row, j_col]
+                    b_ij = b_2d[i_row, j_col]
+                    if row_norm == 0.0:
+                        # Zero row 0*x = b_i is consistent ONLY when b_i == 0 (strictly zero, never masked by other rows)
+                        if abs(complex(b_ij)) > 0.0 or abs(complex(r_ij)) > 0.0:
+                            raise np.linalg.LinAlgError(
+                                f"Inconsistent linear system at zero row {i_row}: 0 = {b_ij!r} (residual={r_ij!r})."
+                            )
+                        continue
+                    row_scale = row_norm * x_norm + abs(complex(b_ij))
+                    if abs(complex(r_ij)) > tol * row_scale:
+                        raise np.linalg.LinAlgError(
+                            f"Inconsistent linear system at row {i_row}: |residual|={abs(complex(r_ij)):.3g} > "
+                            f"tol={tol * row_scale:.3g}."
+                        )
+                    if is_c:
+                        ar_n = float(np.linalg.norm(a_re[i_row, :]))
+                        ai_n = float(np.linalg.norm(a_im[i_row, :])) if a_im is not None else 0.0
+                        re_scale = ar_n * x_re_norm + ai_n * x_im_norm + abs(float(np.real(b_ij)))
+                        im_scale = ar_n * x_im_norm + ai_n * x_re_norm + abs(float(np.imag(b_ij)))
+                        if abs(float(np.real(r_ij))) > tol * re_scale and (re_scale > 0.0 or abs(float(np.real(r_ij))) > 0.0):
+                            raise np.linalg.LinAlgError(
+                                f"Inconsistent complex linear system (real part) at row {i_row}: "
+                                f"|Re(r)|={abs(float(np.real(r_ij))):.3g} > tol={tol * re_scale:.3g}."
+                            )
+                        if abs(float(np.imag(r_ij))) > tol * im_scale and (im_scale > 0.0 or abs(float(np.imag(r_ij))) > 0.0):
+                            raise np.linalg.LinAlgError(
+                                f"Inconsistent complex linear system (imag part) at row {i_row}: "
+                                f"|Im(r)|={abs(float(np.imag(r_ij))):.3g} > tol={tol * im_scale:.3g}."
+                            )
+
         def _solve_component(a_mat: np.ndarray, b_rhs: np.ndarray) -> np.ndarray:
             if a_mat.ndim == 2 and a_mat.shape[0] != a_mat.shape[1]:
                 x_out, *_ = np.linalg.lstsq(a_mat, b_rhs, rcond=None)
@@ -375,25 +428,12 @@ def make_mathcad_builtins(origin: int = 0) -> dict[str, Any]:
                                     x_out = x_ref
                         except np.linalg.LinAlgError:
                             pass
+                _verify_rowwise_residual(a_mat, x_out, b_rhs, tol=1e-6)
                 return x_out
             except np.linalg.LinAlgError:
                 x_cand, *_ = np.linalg.lstsq(a_mat, b_rhs, rcond=None)
-                res_vec = a_mat @ x_cand - b_rhs
-                # Componentwise residual verification (real and imaginary separately)
-                if np.iscomplexobj(res_vec) or np.iscomplexobj(b_rhs):
-                    re_ok = float(np.linalg.norm(np.real(res_vec))) <= 1e-6 * max(
-                        1.0, float(np.linalg.norm(np.real(b_rhs)))
-                    )
-                    im_ok = float(np.linalg.norm(np.imag(res_vec))) <= 1e-6 * max(
-                        1.0, float(np.linalg.norm(np.imag(b_rhs)))
-                    )
-                    if re_ok and im_ok:
-                        return x_cand
-                    raise
-                res_norm = float(np.linalg.norm(res_vec))
-                if res_norm <= 1e-6 * max(1.0, float(np.linalg.norm(b_rhs))):
-                    return x_cand
-                raise
+                _verify_rowwise_residual(a_mat, x_cand, b_rhs, tol=1e-6)
+                return x_cand
 
         if is_cplx_ab and not np.any(np.imag(arrA) != 0.0):
             # Real coefficient matrix A with complex RHS B: solve Re and Im independently

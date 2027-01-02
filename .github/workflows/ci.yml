@@ -92,6 +92,7 @@ jobs:
         run: |
           pytest -v --tb=short \
             tests/test_veha57_rust_excel_engine.py \
+            tests/test_veha60_astra_invariance_v098.py \
             tests/test_veha4_excel_component.py \
             tests/test_veha40_excel_component.py \
             tests/test_veha12_excel_indexed_and_g.py

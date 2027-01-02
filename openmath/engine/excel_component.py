@@ -148,6 +148,124 @@ def convert_r1c1_to_a1(formula: str, row: int, col: int) -> str:
     return str(_rust_excel.r1c1_to_a1(formula, int(row), int(col)))
 
 
+_DEFAULT_EXCEL_LIMITS: dict[str, int] = {
+    "max_sheets": 256,
+    "max_cells": 250_000,
+    "max_formula_len": 8_192,
+    "max_formula_tokens": 768,
+    "max_formula_depth": 64,
+    "max_range_cells": 250_000,
+    "max_eval_depth": 96,
+}
+
+
+def _resolve_excel_limits(limits: dict[str, int] | None) -> dict[str, int]:
+    out = dict(_DEFAULT_EXCEL_LIMITS)
+    if limits:
+        for k, v in limits.items():
+            if k in out and v is not None:
+                out[k] = max(0, int(v))
+    return out
+
+
+def _format_excel_value_python(
+    value: Any,
+    format_code: str,
+    *,
+    locale: str = "en-US",
+    date_1904: bool = False,
+) -> dict[str, Any]:
+    """Pure-Python Excel NumberFormat fallback matching core Rust ssfmt semantics."""
+    _ = locale
+    if value is None or value == "":
+        return {"text": "", "color": None}
+    if isinstance(value, bool):
+        return {"text": "TRUE" if value else "FALSE", "color": None}
+    if isinstance(value, str):
+        return {"text": value, "color": None}
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return {"text": str(value), "color": None}
+
+    fmt = (format_code or "").strip()
+    if not fmt or fmt.lower() == "general":
+        if num.is_integer():
+            return {"text": str(int(num)), "color": None}
+        return {"text": f"{num:.15g}", "color": None}
+
+    # Split positive;negative;zero;text format sections
+    sections = fmt.split(";")
+    color: str | None = None
+    if num < 0 and len(sections) >= 2:
+        sec = sections[1].strip()
+        abs_num = abs(num)
+        explicit_neg_section = True
+    elif num == 0 and len(sections) >= 3:
+        sec = sections[2].strip()
+        abs_num = 0.0
+        explicit_neg_section = True
+    else:
+        sec = sections[0].strip()
+        abs_num = abs(num) if (num < 0 and len(sections) >= 2) else num
+        explicit_neg_section = False
+
+    color_map = {
+        "red": "#FF0000",
+        "blue": "#0000FF",
+        "green": "#008000",
+        "yellow": "#FFFF00",
+        "cyan": "#00FFFF",
+        "magenta": "#FF00FF",
+        "black": "#000000",
+        "white": "#FFFFFF",
+    }
+    m_col = re.search(r"\[(Red|Blue|Green|Yellow|Cyan|Magenta|Black|White)\]", sec, re.IGNORECASE)
+    if m_col:
+        color = color_map.get(m_col.group(1).lower())
+        sec = sec[: m_col.start()] + sec[m_col.end() :]
+
+    # Date formats (yyyy-mm-dd, dd.mm.yyyy, mm/dd/yyyy) with Excel 1900 leap-year bug (serial 60 = 1900-02-29)
+    low_sec = sec.lower()
+    if any(tok in low_sec for tok in ("yyyy", "yy")) and ("m" in low_sec or "d" in low_sec):
+        import datetime as _dt
+
+        serial = int(math.floor(num))
+        if date_1904:
+            dt_val = _dt.date(1904, 1, 1) + _dt.timedelta(days=serial)
+            y_s, m_s, d_s = f"{dt_val.year:04d}", f"{dt_val.month:02d}", f"{dt_val.day:02d}"
+        elif serial == 60:
+            y_s, m_s, d_s = "1900", "02", "29"
+        else:
+            adj = serial - 1 if serial > 60 else serial
+            dt_val = _dt.date(1899, 12, 31) + _dt.timedelta(days=adj)
+            y_s, m_s, d_s = f"{dt_val.year:04d}", f"{dt_val.month:02d}", f"{dt_val.day:02d}"
+        txt = re.sub(r"yyyy", y_s, sec, flags=re.IGNORECASE)
+        txt = re.sub(r"yy", y_s[-2:], txt, flags=re.IGNORECASE)
+        txt = re.sub(r"mm", m_s, txt, flags=re.IGNORECASE)
+        txt = re.sub(r"dd", d_s, txt, flags=re.IGNORECASE)
+        return {"text": txt, "color": color}
+
+    # Numeric & percentage formats
+    val_fmt = abs_num if explicit_neg_section else num
+    is_pct = "%" in sec
+    if is_pct:
+        val_fmt *= 100.0
+    use_thousands = "," in sec.split(".", 1)[0]
+    dec_places = 0
+    if "." in sec:
+        frac_part = sec.split(".", 1)[1]
+        m_dec = re.match(r"([0#?]+)", frac_part)
+        if m_dec:
+            dec_places = len(m_dec.group(1))
+    num_str = f"{val_fmt:,.{dec_places}f}" if use_thousands else f"{val_fmt:.{dec_places}f}"
+    if is_pct:
+        num_str += "%"
+    if sec.startswith("(") and sec.endswith(")"):
+        num_str = f"({num_str})"
+    return {"text": num_str, "color": color}
+
+
 def format_excel_value(
     value: Any,
     format_code: str,
@@ -164,7 +282,7 @@ def format_excel_value(
             date_1904=date_1904,
         )
         return json.loads(raw)
-    return {"text": "" if value is None else str(value), "color": None}
+    return _format_excel_value_python(value, format_code, locale=locale, date_1904=date_1904)
 
 
 def _evaluate_with_rust_ironcalc(
@@ -278,10 +396,15 @@ def _evaluate_with_rust_ironcalc(
 
     return updated_cells, spills_out, errors, circular_cells
 
+_CELL_3D_TOKEN_RE = re.compile(
+    r"(?:'([^':]+):([^']+)'|([A-Za-zА-Яа-яЁё0-9_]+):([A-Za-zА-Яа-яЁё0-9_]+))!\$?([A-Za-z]+)\$?([0-9]+)"
+    r"(?::\$?([A-Za-z]+)\$?([0-9]+))?"
+)
 _CELL_TOKEN_RE = re.compile(
     r"(?:(?:'([^']+)'|([A-Za-zА-Яа-яЁё0-9_]+))!)?\$?([A-Za-z]+)\$?([0-9]+)"
     r"(?::\$?([A-Za-z]+)\$?([0-9]+))?"
 )
+_EXCEL_ERR_LITERAL_RE = re.compile(r"#(?:DIV/0!|N/A|VALUE!|REF!|NAME\?|NUM!|NULL!|SPILL!|CIRC!|CALC!)", re.IGNORECASE)
 _UNIT_HEADER_RE = re.compile(r"^(.*?)\s*[\[\(]\s*([^\[\]\(\)]+?)\s*[\]\)]\s*$")
 _UNIT_ONLY_RE = re.compile(r"^\s*[\[\(]?\s*([A-Za-zА-Яа-яµμΩ°%/·\^*0-9\-]+)\s*[\]\)]?\s*$")
 _COMMON_UNIT_HINT_RE = re.compile(
@@ -415,16 +538,23 @@ class _ExcelFormulaEvaluator:
         defined_names: list[dict[str, Any]] | None = None,
         tables: dict[str, list[dict[str, Any]]] | None = None,
         sheet_names: list[str] | None = None,
+        limits: dict[str, int] | None = None,
     ) -> None:
         self.sheets = sheets
         self.formulas = formulas
         self.sheet_lookup = {k.lower(): k for k in sheets}
         self.default_sheet = default_sheet
         self._sheet_names = list(sheet_names or sheets.keys())
+        self.limits = _resolve_excel_limits(limits)
         self._visiting: set[tuple[str, int, int]] = set()
+        self._visit_stack: list[tuple[str, int, int]] = []
+        self.circular_cell_keys: set[tuple[str, int, int]] = set()
+        self.spills_out: list[dict[str, Any]] = []
+        self.updated_cells: set[tuple[str, int, int]] = set()
         self._visiting_names: set[tuple[str | None, str]] = set()
         self._cache: dict[tuple[str, int, int], Any] = {}
         self._current_row: int | None = None
+        self._eval_depth = 0
         self._defined_names: dict[tuple[str | None, str], str] = {}
         for dn in defined_names or []:
             nm = str(dn.get("name") or "").strip()
@@ -568,6 +698,35 @@ class _ExcelFormulaEvaluator:
             i += 1
         return "".join(out)
 
+    def validate_workbook_limits(self) -> None:
+        """Enforce the exact same workbook/cell/formula limits as the native Rust engine."""
+        if len(self._sheet_names) > self.limits["max_sheets"]:
+            raise _FormulaError(
+                f"workbook sheet limit exceeded ({len(self._sheet_names)} > {self.limits['max_sheets']})"
+            )
+        total_cells = 0
+        for sh_name in self._sheet_names:
+            val_map = self.sheets.get(sh_name, {})
+            f_map = self.formulas.get(sh_name, {})
+            coords = set(f_map.keys())
+            for coord, v in val_map.items():
+                if v is not None and v != "":
+                    coords.add(coord)
+            total_cells += len(coords)
+            if total_cells > self.limits["max_cells"]:
+                raise _FormulaError(
+                    f"workbook cell limit exceeded ({total_cells} > {self.limits['max_cells']})"
+                )
+            for (r, c), f_txt in f_map.items():
+                body = f_txt.strip()
+                if body.startswith("="):
+                    body = body[1:]
+                if len(body) > self.limits["max_formula_len"]:
+                    raise _FormulaError(
+                        f"formula length limit exceeded at {sh_name}!{_index_to_col(c)}{r + 1} "
+                        f"({len(body)} > {self.limits['max_formula_len']})"
+                    )
+
     def _resolve_sheet(self, name: str | None) -> str:
         if not name:
             return self.default_sheet
@@ -576,6 +735,24 @@ class _ExcelFormulaEvaluator:
             raise _FormulaError(f"#REF!: Unknown sheet '{name}'")
         return key
 
+    def get_3d_range(self, start_sh: str, end_sh: str, r0: int, c0: int, r1: int, c1: int) -> list[list[Any]]:
+        s1 = self._resolve_sheet(start_sh)
+        s2 = self._resolve_sheet(end_sh)
+        i1 = self._sheet_names.index(s1)
+        i2 = self._sheet_names.index(s2)
+        lo_i, hi_i = min(i1, i2), max(i1, i2)
+        ra, rb = min(r0, r1), max(r0, r1)
+        ca, cb = min(c0, c1), max(c0, c1)
+        n_sheets = hi_i - lo_i + 1
+        max_rc = self.limits["max_range_cells"]
+        if n_sheets * (rb - ra + 1) * (cb - ca + 1) > max_rc:
+            raise _FormulaError(f"Excel 3D range exceeds {max_rc} cells safety limit")
+        rows_all: list[list[Any]] = []
+        for idx_sh in range(lo_i, hi_i + 1):
+            sh = self._sheet_names[idx_sh]
+            rows_all.extend(self.get_range(sh, ra, ca, rb, cb))
+        return rows_all
+
     def get_cell(self, sheet: str, r: int, c: int) -> Any:
         if not (0 <= r < _EXCEL_MAX_ROW and 0 <= c < _EXCEL_MAX_COL):
             raise _FormulaError(f"#REF!: Cell {sheet}!{_index_to_col(c)}{r + 1} outside worksheet bounds")
@@ -583,16 +760,54 @@ class _ExcelFormulaEvaluator:
         if key in self._cache:
             return self._cache[key]
         if key in self._visiting:
+            if key in self._visit_stack:
+                idx_cyc = self._visit_stack.index(key)
+                self.circular_cell_keys.update(self._visit_stack[idx_cyc:])
+            else:
+                self.circular_cell_keys.add(key)
             raise _FormulaError(f"#CIRC!: Circular reference at {sheet}!{_index_to_col(c)}{r + 1}")
         formula = self.formulas.get(sheet, {}).get((r, c))
         if formula is not None:
+            if self._eval_depth >= self.limits["max_eval_depth"]:
+                raise _FormulaError(f"evaluation depth limit exceeded ({self.limits['max_eval_depth']})")
             self._visiting.add(key)
+            self._visit_stack.append(key)
+            self._eval_depth += 1
             try:
                 val = self.eval_formula(formula, sheet, current_row=r)
             finally:
+                self._eval_depth -= 1
+                self._visit_stack.pop()
                 self._visiting.discard(key)
+            # Dynamic array spill (e.g. `=SEQUENCE(2, 2)`)
+            if isinstance(val, list) and val and isinstance(val[0], list):
+                n_r = len(val)
+                n_c = max(len(row) for row in val)
+                if r + n_r > _EXCEL_MAX_ROW or c + n_c > _EXCEL_MAX_COL:
+                    raise _FormulaError("#SPILL!: Dynamic array exceeds worksheet bounds")
+                sh_grid = self.sheets.setdefault(sheet, {})
+                sh_forms = self.formulas.get(sheet, {})
+                for dr in range(n_r):
+                    for dc in range(len(val[dr])):
+                        if dr == 0 and dc == 0:
+                            continue
+                        existing_v = sh_grid.get((r + dr, c + dc), "")
+                        if (r + dr, c + dc) in sh_forms or (existing_v not in ("", None)):
+                            sh_grid[(r, c)] = "#SPILL!"
+                            raise _FormulaError(f"#SPILL!: Spill range blocked at {sheet}!{_index_to_col(c + dc)}{r + dr + 1}")
+                for dr in range(n_r):
+                    for dc, cell_v in enumerate(val[dr]):
+                        t_key = (sheet, r + dr, c + dc)
+                        sh_grid[(r + dr, c + dc)] = cell_v
+                        self._cache[t_key] = cell_v
+                        self.updated_cells.add(t_key)
+                anchor_s = f"{_index_to_col(c)}{r + 1}"
+                end_s = f"{_index_to_col(c + n_c - 1)}{r + n_r}"
+                self.spills_out.append({"sheet": sheet, "anchor": anchor_s, "range": f"{anchor_s}:{end_s}"})
+                return val[0][0]
             self._cache[key] = val
             self.sheets.setdefault(sheet, {})[(r, c)] = val
+            self.updated_cells.add(key)
             return val
         raw_v = self.sheets.get(sheet, {}).get((r, c), 0.0)
         if isinstance(raw_v, str) and raw_v in _EXCEL_ERROR_CODES:
@@ -604,8 +819,9 @@ class _ExcelFormulaEvaluator:
         ca, cb = min(c0, c1), max(c0, c1)
         if ra < 0 or rb >= _EXCEL_MAX_ROW or ca < 0 or cb >= _EXCEL_MAX_COL:
             raise _FormulaError("#REF!: Excel range outside worksheet bounds")
-        if (rb - ra + 1) * (cb - ca + 1) > _MAX_EXCEL_RANGE_CELLS:
-            raise _FormulaError(f"Excel range exceeds {_MAX_EXCEL_RANGE_CELLS} cells safety limit")
+        max_rc = self.limits["max_range_cells"]
+        if (rb - ra + 1) * (cb - ca + 1) > max_rc:
+            raise _FormulaError(f"Excel range exceeds {max_rc} cells safety limit")
         return [[self.get_cell(sheet, r, c) for c in range(ca, cb + 1)] for r in range(ra, rb + 1)]
 
     def eval_formula(self, formula: str, current_sheet: str, current_row: int | None = None) -> Any:
@@ -614,6 +830,10 @@ class _ExcelFormulaEvaluator:
             src = src[1:].strip()
         if not src:
             return 0.0
+        if len(src) > self.limits["max_formula_len"]:
+            raise _FormulaError(
+                f"formula length limit exceeded ({len(src)} > {self.limits['max_formula_len']})"
+            )
         src = _normalize_semicolon_decimal_formula(src)
         src = self._expand_structured_tables(src, current_sheet, current_row)
         saved_tokens = getattr(self, "_tokens", None)
@@ -622,6 +842,23 @@ class _ExcelFormulaEvaluator:
         saved_row = self._current_row
         try:
             tokens = self._tokenize(src)
+            if len(tokens) > self.limits["max_formula_tokens"]:
+                raise _FormulaError(
+                    f"formula token limit exceeded ({len(tokens)} > {self.limits['max_formula_tokens']})"
+                )
+            depth = 0
+            max_depth = 0
+            for tk_kind, tk_val in tokens:
+                if tk_kind == "OP" and tk_val == "(":
+                    depth += 1
+                    if depth > max_depth:
+                        max_depth = depth
+                elif tk_kind == "OP" and tk_val == ")":
+                    depth = max(0, depth - 1)
+            if max_depth > self.limits["max_formula_depth"]:
+                raise _FormulaError(
+                    f"formula nesting depth limit exceeded ({max_depth} > {self.limits['max_formula_depth']})"
+                )
             self._tokens = tokens
             self._pos = 0
             self._sheet = current_sheet
@@ -661,6 +898,13 @@ class _ExcelFormulaEvaluator:
                 tokens.append(("STR", "".join(buf)))
                 i = j + 1
                 continue
+            # Excel error literals (#REF!, #DIV/0!, #N/A, #VALUE!, #NAME?, #NUM!, #NULL!, #SPILL!)
+            if ch == "#":
+                m_err = _EXCEL_ERR_LITERAL_RE.match(src, i)
+                if m_err:
+                    tokens.append(("ERR", m_err.group(0).upper()))
+                    i = m_err.end()
+                    continue
             # Comparison two-char operators
             if src[i : i + 2] in ("<=", ">=", "<>"):
                 tokens.append(("OP", src[i : i + 2]))
@@ -669,6 +913,12 @@ class _ExcelFormulaEvaluator:
             if ch in "+-*/^(),;=<>":
                 tokens.append(("OP", ch))
                 i += 1
+                continue
+            # 3D sheet range reference: `Jan:Mar!A1` or `'Jan:Mar'!A1:B2`
+            m_3d = _CELL_3D_TOKEN_RE.match(src, i)
+            if m_3d:
+                tokens.append(("REF3D", m_3d.group(0)))
+                i = m_3d.end()
                 continue
             # Quoted sheet ref `'Sheet 1'!A1:B2`
             if ch == "'":
@@ -745,7 +995,7 @@ class _ExcelFormulaEvaluator:
             rv = _to_number(right)
             if op == "/":
                 if rv == 0.0:
-                    raise _FormulaError("Division by zero in Excel formula")
+                    raise _FormulaError("#DIV/0!: Division by zero in Excel formula")
                 left = _to_number(left) / rv
             else:
                 left = _to_number(left) * rv
@@ -793,11 +1043,24 @@ class _ExcelFormulaEvaluator:
         if tok[0] == "STR":
             self._eat()
             return tok[1]
+        if tok[0] == "ERR":
+            err_code = self._eat()[1]
+            raise _FormulaError(err_code)
         if tok[0] == "OP" and tok[1] == "(":
             self._eat("OP", "(")
             val = self._parse_comparison()
             self._eat("OP", ")")
             return val
+        if tok[0] == "REF3D":
+            raw = self._eat()[1]
+            m3 = _CELL_3D_TOKEN_RE.match(raw)
+            assert m3 is not None
+            sh_a = m3.group(1) or m3.group(3)
+            sh_b = m3.group(2) or m3.group(4)
+            r0, c0 = int(m3.group(6)) - 1, _col_to_index(m3.group(5))
+            r1 = int(m3.group(8)) - 1 if m3.group(8) else r0
+            c1 = _col_to_index(m3.group(7)) if m3.group(7) else c0
+            return self.get_3d_range(sh_a, sh_b, r0, c0, r1, c1)
         if tok[0] == "REF":
             raw = self._eat()[1]
             m = _CELL_TOKEN_RE.match(raw)
@@ -819,6 +1082,9 @@ class _ExcelFormulaEvaluator:
                 if name in ("FALSE", "ЛОЖЬ"):
                     self._eat("OP", ")")
                     return False
+                if name in ("NA", "НД"):
+                    self._eat("OP", ")")
+                    raise _FormulaError("#N/A")
                 if name in ("IF", "ЕСЛИ"):
                     # Lazy (short-circuit) Excel IF: only evaluate the selected branch!
                     cond_val = bool(self._parse_comparison())
@@ -844,21 +1110,55 @@ class _ExcelFormulaEvaluator:
                         return False
                     self._eat("OP", ")")
                     return cond_val
-                if name in ("IFERROR", "ЕСЛИОШИБКА", "IFNA", "ЕСЛИНД"):
+                if name in ("IFERROR", "ЕСЛИОШИБКА"):
+                    # Lazy Excel IFERROR: catches ANY formula error, skips fallback when 1st arg succeeds!
                     first_val: Any = None
                     first_err = False
                     try:
                         first_val = self._parse_comparison()
+                        if isinstance(first_val, str) and first_val in _EXCEL_ERROR_CODES:
+                            first_err = True
                     except Exception:
                         first_err = True
                         self._skip_arg_tokens()
-                    fallback_val: Any = ""
                     sep = self._peek()
                     if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
                         self._eat()
-                        fallback_val = self._parse_comparison()
+                        if first_err:
+                            fallback_val = self._parse_comparison()
+                            self._eat("OP", ")")
+                            return fallback_val
+                        self._skip_arg_tokens()
+                        self._eat("OP", ")")
+                        return first_val
                     self._eat("OP", ")")
-                    return fallback_val if first_err else first_val
+                    return "" if first_err else first_val
+                if name in ("IFNA", "ЕСЛИНД"):
+                    # Strict lazy Excel IFNA: catches ONLY #N/A, propagates #DIV/0!, #REF!, #VALUE!, #NAME?, etc.!
+                    first_val = None
+                    is_na_err = False
+                    try:
+                        first_val = self._parse_comparison()
+                        if isinstance(first_val, str) and first_val == "#N/A":
+                            is_na_err = True
+                    except _FormulaError as exc_na:
+                        if "#N/A" in str(exc_na).upper():
+                            is_na_err = True
+                            self._skip_arg_tokens()
+                        else:
+                            raise
+                    sep = self._peek()
+                    if sep is not None and sep[0] == "OP" and sep[1] in (",", ";"):
+                        self._eat()
+                        if is_na_err:
+                            fallback_val = self._parse_comparison()
+                            self._eat("OP", ")")
+                            return fallback_val
+                        self._skip_arg_tokens()
+                        self._eat("OP", ")")
+                        return first_val
+                    self._eat("OP", ")")
+                    return "" if is_na_err else first_val
                 args: list[Any] = []
                 if not ((cur := self._peek()) is not None and cur[0] == "OP" and cur[1] == ")"):
                     while True:
@@ -931,7 +1231,7 @@ class _ExcelFormulaEvaluator:
                         if col_idx >= len(row):
                             raise _FormulaError("VLOOKUP col_index out of range")
                         return row[col_idx]
-                raise _FormulaError(f"VLOOKUP value '{key}' not found")
+                raise _FormulaError(f"#N/A: VLOOKUP value '{key}' not found")
             # Approximate match: largest value <= key (assuming sorted ascending column 0)
             best_row: list[Any] | None = None
             key_num = _try_excel_num(key)
@@ -948,7 +1248,7 @@ class _ExcelFormulaEvaluator:
                 elif str(c0).lower() <= str(key).lower():
                     best_row = row
             if best_row is None or col_idx >= len(best_row):
-                raise _FormulaError(f"VLOOKUP value '{key}' not found")
+                raise _FormulaError(f"#N/A: VLOOKUP value '{key}' not found")
             return best_row[col_idx]
         if name in ("HLOOKUP", "ГПР"):
             if len(args) < 3 or not isinstance(args[1], list) or not args[1]:
@@ -978,7 +1278,7 @@ class _ExcelFormulaEvaluator:
                     elif str(val_c).lower() <= str(key).lower():
                         matched_col = ci
             if matched_col < 0 or matched_col >= len(table[row_idx]):
-                raise _FormulaError(f"HLOOKUP value '{key}' not found")
+                raise _FormulaError(f"#N/A: HLOOKUP value '{key}' not found")
             return table[row_idx][matched_col]
         if name in ("INDEX", "ИНДЕКС"):
             if len(args) < 2 or not isinstance(args[0], list):
@@ -1197,6 +1497,21 @@ class _ExcelFormulaEvaluator:
             x = _to_number(args[0])
             sig = _to_number(args[1]) if len(args) > 1 else 1.0
             return float(math.ceil(x / sig) * sig) if sig != 0 else 0.0
+        if name in ("SEQUENCE", "ПОСЛЕДОВ"):
+            if not args:
+                raise _FormulaError("#VALUE!: SEQUENCE requires at least (rows)")
+            rows_n = int(_to_number(args[0]))
+            cols_n = int(_to_number(args[1])) if len(args) >= 2 else 1
+            start_v = _to_number(args[2]) if len(args) >= 3 else 1.0
+            step_v = _to_number(args[3]) if len(args) >= 4 else 1.0
+            if rows_n <= 0 or cols_n <= 0:
+                raise _FormulaError("#CALC!: SEQUENCE dimensions must be >= 1")
+            if rows_n * cols_n > self.limits["max_range_cells"]:
+                raise _FormulaError(f"SEQUENCE size exceeds {self.limits['max_range_cells']} cells limit")
+            return [
+                [start_v + (ri * cols_n + ci) * step_v for ci in range(cols_n)]
+                for ri in range(rows_n)
+            ]
         raise _FormulaError(f"#NAME?: Unsupported Excel function '{name}'")
 
 
@@ -1550,14 +1865,24 @@ def recalculate_embedded_xlsx(
             defined_names=defined_names,
             tables=tables,
             sheet_names=sheet_names,
+            limits=limits,
         )
-        for sh_name, f_map in formulas.items():
-            for (r, c) in list(f_map.keys()):
-                try:
-                    evaluator.get_cell(sh_name, r, c)
-                    updated_cells.add((sh_name, r, c))
-                except Exception as exc:
-                    errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
+        try:
+            evaluator.validate_workbook_limits()
+        except Exception as exc:
+            errors.append(str(exc))
+            evaluator = None
+        if evaluator is not None:
+            for sh_name, f_map in formulas.items():
+                for (r, c) in list(f_map.keys()):
+                    try:
+                        evaluator.get_cell(sh_name, r, c)
+                        updated_cells.add((sh_name, r, c))
+                    except Exception as exc:
+                        errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
+            updated_cells.update(evaluator.updated_cells)
+            spills_out.extend(evaluator.spills_out)
+            circular_cells = len(evaluator.circular_cell_keys)
 
     # 3. Extract declared output bindings
     out_values: dict[str, Any] = {}
@@ -1939,13 +2264,26 @@ def evaluate_workbook_excel(
             defined_names=defined_names,
             tables=tables,
             sheet_names=sheet_names,
+            limits=limits,
         )
-        for sh_name, f_map in formulas.items():
-            for (r, c) in list(f_map.keys()):
-                try:
-                    evaluator.get_cell(sh_name, r, c)
-                except Exception as exc:
-                    errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
+        try:
+            evaluator.validate_workbook_limits()
+        except Exception as exc:
+            errors.append(str(exc))
+            evaluator = None
+        if evaluator is not None:
+            for sh_name, f_map in formulas.items():
+                for (r, c) in list(f_map.keys()):
+                    try:
+                        evaluator.get_cell(sh_name, r, c)
+                    except Exception as exc:
+                        errors.append(f"{sh_name}!{_index_to_col(c)}{r + 1}: {exc}")
+            for sh_name, r_idx, c_idx in evaluator.updated_cells:
+                if sh_name in dims:
+                    dims[sh_name][0] = max(dims[sh_name][0], r_idx + 1)
+                    dims[sh_name][1] = max(dims[sh_name][1], c_idx + 1)
+            spills_out.extend(evaluator.spills_out)
+            circular_cells = len(evaluator.circular_cell_keys)
 
     out_values: dict[str, Any] = {}
     for spec in (outputs or []):
@@ -2005,10 +2343,8 @@ def evaluate_workbook_excel(
             row_out: list[Any] = []
             for ci in range(nc):
                 val = sheets[sh_name].get((ri, ci), "")
-                if isinstance(val, float) and val.is_integer():
+                if isinstance(val, float) and val.is_integer() and abs(val) < 1e15:
                     row_out.append(int(val))
-                elif isinstance(val, float):
-                    row_out.append(round(val, 10))
                 else:
                     row_out.append(val)
             rows_out.append(row_out)

@@ -1217,6 +1217,10 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
     xml_parts = 0
     omath_count = 0
     shading_count = 0
+    pg_borders_count = 0
+    header_parts = 0
+    footer_parts = 0
+    has_title_pg = False
     table_count = 0
     tbl_header_count = 0
     cant_split_count = 0
@@ -1271,7 +1275,9 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
 
             if name == "word/document.xml":
                 omath_count = len(root.findall(f".//{{{M_NS}}}oMath"))
-                shading_count = len(root.findall(f".//{{{W_NS}}}shd"))
+                shading_count += len(root.findall(f".//{{{W_NS}}}shd"))
+                pg_borders_count = len(root.findall(f".//{{{W_NS}}}pgBorders"))
+                has_title_pg = bool(root.findall(f".//{{{W_NS}}}titlePg"))
                 body = root.find(f"{{{W_NS}}}body")
                 if body is None:
                     errors.append("word/document.xml missing <w:body>")
@@ -1296,6 +1302,14 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
                                 figures_with_blank_after += 1
                             else:
                                 errors.append(f"Figure #{figure_count} caption is not followed by a blank separator paragraph")
+
+            elif name.startswith("word/header") and name.endswith(".xml"):
+                header_parts += 1
+                shading_count += len(root.findall(f".//{{{W_NS}}}shd"))
+
+            elif name.startswith("word/footer") and name.endswith(".xml"):
+                footer_parts += 1
+                shading_count += len(root.findall(f".//{{{W_NS}}}shd"))
 
             elif name == "docProps/core.xml":
                 for tag_name, ns in (
@@ -1324,6 +1338,10 @@ def validate_docx_ooxml(docx_path: str | pathlib.Path) -> dict[str, Any]:
         "xml_parts": xml_parts,
         "omath_count": omath_count,
         "shading_count": shading_count,
+        "pg_borders_count": pg_borders_count,
+        "header_parts": header_parts,
+        "footer_parts": footer_parts,
+        "has_title_pg": has_title_pg,
         "table_count": table_count,
         "tbl_header_count": tbl_header_count,
         "cant_split_count": cant_split_count,
@@ -1409,6 +1427,145 @@ def _add_gost_stamp_table(
     _emit_row(headers, is_hdr=True)
     for row in rows:
         _emit_row(row, is_hdr=False)
+
+
+def _add_word_field_runs(p: etree._Element, instr: str, fallback_text: str, *, size_pt: float = 9.0, bold: bool = False) -> None:
+    """Append native OOXML `<w:fldChar>` field (e.g. PAGE / NUMPAGES) compliant with Word 365."""
+    half_pts = str(int(round(size_pt * 2)))
+
+    def _rpr(run: etree._Element) -> None:
+        rpr = etree.SubElement(run, f"{_W}rPr")
+        rf = etree.SubElement(rpr, f"{_W}rFonts")
+        rf.set(f"{_W}ascii", "Times New Roman")
+        rf.set(f"{_W}hAnsi", "Times New Roman")
+        rf.set(f"{_W}cs", "Times New Roman")
+        if bold:
+            etree.SubElement(rpr, f"{_W}b")
+        sz = etree.SubElement(rpr, f"{_W}sz")
+        sz.set(f"{_W}val", half_pts)
+        szcs = etree.SubElement(rpr, f"{_W}szCs")
+        szcs.set(f"{_W}val", half_pts)
+
+    r_beg = etree.SubElement(p, f"{_W}r")
+    _rpr(r_beg)
+    fc_beg = etree.SubElement(r_beg, f"{_W}fldChar")
+    fc_beg.set(f"{_W}fldCharType", "begin")
+
+    r_ins = etree.SubElement(p, f"{_W}r")
+    _rpr(r_ins)
+    it = etree.SubElement(r_ins, f"{_W}instrText")
+    it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    it.text = f" {instr.strip()} "
+
+    r_sep = etree.SubElement(p, f"{_W}r")
+    _rpr(r_sep)
+    fc_sep = etree.SubElement(r_sep, f"{_W}fldChar")
+    fc_sep.set(f"{_W}fldCharType", "separate")
+
+    r_val = etree.SubElement(p, f"{_W}r")
+    _rpr(r_val)
+    t_el = etree.SubElement(r_val, f"{_W}t")
+    t_el.text = fallback_text
+
+    r_end = etree.SubElement(p, f"{_W}r")
+    _rpr(r_end)
+    fc_end = etree.SubElement(r_end, f"{_W}fldChar")
+    fc_end.set(f"{_W}fldCharType", "end")
+
+
+def _build_gost_header_xml(worksheet: Worksheet, *, is_first: bool = False) -> bytes:
+    """Build monochrome GOST 2.104 repeatable page header (`header1.xml` / `header2.xml`, 0 shading)."""
+    hdr = etree.Element(f"{_W}hdr", nsmap=DOC_NSMAP)
+    hdr.set(f"{{{MC_NS}}}Ignorable", "w14")
+    st = worksheet.page_settings.gost_stamp
+    doc_code = (st.document_code or "ОМ-001 РР").strip()
+    p = _make_p(hdr, jc="right", space_before=0, space_after=40, line=220)
+    if is_first:
+        _add_run(p, doc_code, size_pt=9.0)
+    else:
+        _add_run(p, f"{doc_code}   Лист ", size_pt=9.0)
+        _add_word_field_runs(p, "PAGE", "2", size_pt=9.0)
+    return _xml_standalone(hdr)
+
+
+def _build_gost_footer_xml(worksheet: Worksheet, *, stamp_form: str = "form2a") -> bytes:
+    """Build repeatable GOST 2.104-2006 Form 2 (page 1) or Form 2a (pages 2+) native footer (0 shading)."""
+    ftr = etree.Element(f"{_W}ftr", nsmap=DOC_NSMAP)
+    ftr.set(f"{{{MC_NS}}}Ignorable", "w14")
+    ps = worksheet.page_settings
+    st = ps.gost_stamp
+    doc_code = (st.document_code or "ОМ-001 РР").strip()
+    doc_title = (st.title or worksheet.title or "Расчетно-пояснительная записка").strip()
+    org = (st.organization or "").strip()
+    author = (st.author or worksheet.author or "").strip()
+    checker = (st.checker or "").strip()
+    sheet_no = str(st.sheet_number or 1)
+    sheets_total = str(st.sheets_total or 1)
+
+    if ps.orientation == "landscape":
+        col_widths = [1100, 1450, 1250, 1000, 900, 6800, 2638]
+    else:
+        col_widths = [950, 1300, 1050, 820, 720, 3460, 1900]
+    total_w = sum(col_widths)
+
+    tbl = etree.SubElement(ftr, f"{_W}tbl")
+    tbl_pr = etree.SubElement(tbl, f"{_W}tblPr")
+    tbl_w = etree.SubElement(tbl_pr, f"{_W}tblW")
+    tbl_w.set(f"{_W}w", str(total_w))
+    tbl_w.set(f"{_W}type", "dxa")
+    tbl_jc = etree.SubElement(tbl_pr, f"{_W}jc")
+    tbl_jc.set(f"{_W}val", "center")
+    borders = etree.SubElement(tbl_pr, f"{_W}tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        b = etree.SubElement(borders, f"{_W}{side}")
+        b.set(f"{_W}val", "single")
+        b.set(f"{_W}sz", "8" if side in ("top", "left", "bottom", "right") else "4")
+        b.set(f"{_W}space", "0")
+        b.set(f"{_W}color", "000000")
+    layout = etree.SubElement(tbl_pr, f"{_W}tblLayout")
+    layout.set(f"{_W}type", "fixed")
+
+    grid = etree.SubElement(tbl, f"{_W}tblGrid")
+    for w_val in col_widths:
+        gc = etree.SubElement(grid, f"{_W}gridCol")
+        gc.set(f"{_W}w", str(w_val))
+
+    def _emit_footer_row(cells: list[Any], *, is_hdr: bool = False) -> None:
+        tr = etree.SubElement(tbl, f"{_W}tr")
+        tr_pr = etree.SubElement(tr, f"{_W}trPr")
+        etree.SubElement(tr_pr, f"{_W}cantSplit")
+        if is_hdr:
+            etree.SubElement(tr_pr, f"{_W}tblHeader")
+        for idx, spec in enumerate(cells):
+            tc = etree.SubElement(tr, f"{_W}tc")
+            tc_pr = etree.SubElement(tc, f"{_W}tcPr")
+            tc_w = etree.SubElement(tc_pr, f"{_W}tcW")
+            tc_w.set(f"{_W}w", str(col_widths[idx]))
+            tc_w.set(f"{_W}type", "dxa")
+            va = etree.SubElement(tc_pr, f"{_W}vAlign")
+            va.set(f"{_W}val", "center")
+            p = _make_p(tc, jc="center" if (is_hdr or idx in (0, 1, 2, 3, 4, 6)) else "left", space_before=15, space_after=15, line=200)
+            if spec == "__PAGE__":
+                _add_word_field_runs(p, "PAGE", "2", size_pt=8.5)
+            elif spec == "__PAGE_OF_PAGES__":
+                _add_word_field_runs(p, "PAGE", sheet_no, size_pt=8.5)
+                _add_run(p, " / ", size_pt=8.5)
+                _add_word_field_runs(p, "NUMPAGES", sheets_total, size_pt=8.5)
+            else:
+                _add_run(p, str(spec), bold=is_hdr, size_pt=8.5)
+
+    if str(stamp_form).lower() == "form2a":
+        _emit_footer_row(["Изм.", "Лист", "№ докум.", "Подп.", "Дата", "Обозначение документа", "Лист"], is_hdr=True)
+        _emit_footer_row(["", "", "", "", "", doc_code, "__PAGE__"], is_hdr=False)
+    else:
+        _emit_footer_row(["Изм.", "Лист", "№ докум.", "Подп.", "Дата", "Обозначение", "Лист / Листов"], is_hdr=True)
+        _emit_footer_row(["", "", "", "", "", doc_code, "__PAGE_OF_PAGES__"], is_hdr=False)
+        _emit_footer_row(["Разраб.", author, "", "", "", doc_title, org], is_hdr=False)
+        _emit_footer_row(["Пров.", checker, "", "", "", "ГОСТ 2.104-2006 (Форма 2)", ""], is_hdr=False)
+
+    # Trailing compact paragraph required by OOXML CT_HdrFtr after a table
+    _make_p(ftr, jc="left", space_before=0, space_after=0, line=200)
+    return _xml_standalone(ftr)
 
 
 def _append_gost_2104_stamp(
@@ -1702,9 +1859,60 @@ def export_docx(
     if stamp_form:
         _append_gost_2104_stamp(body, worksheet, stamp_form=stamp_form)
 
-    # Section properties (A4 + explicit cols space=720 for Word 365 compatibility)
+    # Section properties (A4 + repeatable GOST 2.104 headers/footers/pgBorders + explicit cols space=720)
     ps = worksheet.page_settings
+    has_gost_chrome = bool(ps.gost_frame or stamp_form)
+    extra_parts: dict[str, bytes] = {}
+    extra_ct_overrides: list[tuple[str, str]] = []
+
     sect = etree.SubElement(body, f"{_W}sectPr")
+    if has_gost_chrome:
+        hdr_def_rid = f"rId{next_rid}"
+        next_rid += 1
+        hdr_first_rid = f"rId{next_rid}"
+        next_rid += 1
+        ftr_def_rid = f"rId{next_rid}"
+        next_rid += 1
+        ftr_first_rid = f"rId{next_rid}"
+        next_rid += 1
+
+        extra_parts["word/header1.xml"] = _build_gost_header_xml(worksheet, is_first=False)
+        extra_parts["word/header2.xml"] = _build_gost_header_xml(worksheet, is_first=True)
+        extra_parts["word/footer1.xml"] = _build_gost_footer_xml(worksheet, stamp_form="form2a")
+        first_form = str(stamp_form).lower() if stamp_form else "form2"
+        extra_parts["word/footer2.xml"] = _build_gost_footer_xml(worksheet, stamp_form=first_form)
+
+        doc_rels.extend(
+            [
+                (hdr_def_rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header", "header1.xml"),
+                (hdr_first_rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header", "header2.xml"),
+                (ftr_def_rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer", "footer1.xml"),
+                (ftr_first_rid, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer", "footer2.xml"),
+            ]
+        )
+        extra_ct_overrides.extend(
+            [
+                ("/word/header1.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"),
+                ("/word/header2.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"),
+                ("/word/footer1.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"),
+                ("/word/footer2.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"),
+            ]
+        )
+
+        # Strict ECMA-376 CT_SectPr order: headerReference / footerReference BEFORE pgSz / pgMar / pgBorders / cols / titlePg
+        hr_def = etree.SubElement(sect, f"{_W}headerReference")
+        hr_def.set(f"{_W}type", "default")
+        hr_def.set(f"{{{R_NS}}}id", hdr_def_rid)
+        hr_first = etree.SubElement(sect, f"{_W}headerReference")
+        hr_first.set(f"{_W}type", "first")
+        hr_first.set(f"{{{R_NS}}}id", hdr_first_rid)
+        fr_def = etree.SubElement(sect, f"{_W}footerReference")
+        fr_def.set(f"{_W}type", "default")
+        fr_def.set(f"{{{R_NS}}}id", ftr_def_rid)
+        fr_first = etree.SubElement(sect, f"{_W}footerReference")
+        fr_first.set(f"{_W}type", "first")
+        fr_first.set(f"{{{R_NS}}}id", ftr_first_rid)
+
     pgsz = etree.SubElement(sect, f"{_W}pgSz")
     if ps.orientation == "landscape":
         pgsz.set(f"{_W}w", "16838")
@@ -1715,16 +1923,30 @@ def export_docx(
         pgsz.set(f"{_W}h", "16838")
 
     pgmar = etree.SubElement(sect, f"{_W}pgMar")
-    pgmar.set(f"{_W}top", str(int(max(ps.margin_top_mm, 15.0 if ps.gost_frame else 0.0) * 56.7)))
-    pgmar.set(f"{_W}right", str(int(max(ps.margin_right_mm, 10.0 if ps.gost_frame else 0.0) * 56.7)))
-    pgmar.set(f"{_W}bottom", str(int(max(ps.margin_bottom_mm, 20.0 if ps.gost_frame else 0.0) * 56.7)))
-    pgmar.set(f"{_W}left", str(int(max(ps.margin_left_mm, 20.0 if ps.gost_frame else 0.0) * 56.7)))
-    pgmar.set(f"{_W}header", "708")
-    pgmar.set(f"{_W}footer", "708")
+    pgmar.set(f"{_W}top", str(int(max(ps.margin_top_mm, 15.0 if has_gost_chrome else 0.0) * 56.7)))
+    pgmar.set(f"{_W}right", str(int(max(ps.margin_right_mm, 10.0 if has_gost_chrome else 0.0) * 56.7)))
+    pgmar.set(f"{_W}bottom", str(int(max(ps.margin_bottom_mm, 25.0 if has_gost_chrome else 0.0) * 56.7)))
+    pgmar.set(f"{_W}left", str(int(max(ps.margin_left_mm, 20.0 if has_gost_chrome else 0.0) * 56.7)))
+    pgmar.set(f"{_W}header", "425" if has_gost_chrome else "708")
+    pgmar.set(f"{_W}footer", "340" if has_gost_chrome else "708")
     pgmar.set(f"{_W}gutter", "0")
+
+    if has_gost_chrome:
+        pg_borders = etree.SubElement(sect, f"{_W}pgBorders")
+        pg_borders.set(f"{_W}offsetFrom", "page")
+        pg_borders.set(f"{_W}zOrder", "front")
+        for side, sp_pt in (("top", "14"), ("left", "31"), ("bottom", "14"), ("right", "14")):
+            b_el = etree.SubElement(pg_borders, f"{_W}{side}")
+            b_el.set(f"{_W}val", "single")
+            b_el.set(f"{_W}sz", "12")
+            b_el.set(f"{_W}space", sp_pt)
+            b_el.set(f"{_W}color", "000000")
 
     cols = etree.SubElement(sect, f"{_W}cols")
     cols.set(f"{_W}space", "720")
+
+    if has_gost_chrome:
+        etree.SubElement(sect, f"{_W}titlePg")
 
     # Package parts
     ct_root = etree.Element(f"{{{CT_NS}}}Types", nsmap={None: CT_NS})
@@ -1746,6 +1968,7 @@ def export_docx(
         ("/word/fontTable.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"),
         ("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"),
         ("/docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml"),
+        *extra_ct_overrides,
     ]:
         ov = etree.SubElement(ct_root, f"{{{CT_NS}}}Override")
         ov.set("PartName", part)
@@ -1779,6 +2002,8 @@ def export_docx(
         zf.writestr("word/styles.xml", _build_styles_xml())
         zf.writestr("word/settings.xml", _build_settings_xml())
         zf.writestr("word/fontTable.xml", _build_font_table_xml())
+        for epath, ebytes in extra_parts.items():
+            zf.writestr(epath, ebytes)
         for mpath, mbytes in media_files.items():
             zf.writestr(mpath, mbytes)
 
