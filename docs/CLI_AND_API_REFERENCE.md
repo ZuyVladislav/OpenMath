@@ -58,6 +58,7 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `openmath new --list` | List built-in GOST calculation templates (`gost-report`, `sopromat-beam`, `cad-part`, `batch-study`). |
 | `openmath new <template> -o <out> [--title "..."] [--author "..."]` | Generate a lint-clean starter `.omath.json` (plus `variants.xlsx` for `batch-study`). |
 | `openmath plugins list [--dir <dir>] [--entry-points] [--json]` | List registered custom user plugin functions. |
+| `openmath sbom [--format cyclonedx\|summary] [-o <out.json>] [--include-dev] [--json]` | Generate CycloneDX 1.5 SBOM and SPDX license inventory across Python, Rust `openmath-excel`, Web, and binary runtime notices. |
 
 ### Parametric CAD & 3D Geometry (`openmath cad ...`)
 
@@ -76,13 +77,14 @@ See also: [ARCHITECTURE.md](ARCHITECTURE.md), [CAD_INTEGRATION.md](CAD_INTEGRATI
 | `openmath cad kompas-export <sheet> -o <out.csv\|out.xlsx> [--format csv\|xlsx] [--vars ...] [--role all] [--unit ...] [--unit-lang ru\|en]` | Export worksheet parameters as a KOMPAS-3D external variables table (`.csv` UTF-8 BOM or monochrome `.xlsx`) with units and comments. |
 | `openmath cad kompas-import <sheet> -s <vars.csv\|vars.xlsx> [-o <out.omath.json>] [--only-inputs] [--add-missing]` | Import a KOMPAS-3D external variables table (`.csv`/`.xlsx`) back into a worksheet, preserving units/comments, and recalculate. |
 
-## 2. REST API Endpoints (89 Paths / 92 Operations + WebSocket)
+## 2. REST API Endpoints (90 Paths / 93 Operations + WebSocket)
 
 ### Core Worksheet, QA, Gallery & Publishing API
 
 | Method & Path | Purpose |
 |---|---|
-| `GET /api/health` | Service status, version, and engine readiness. |
+| `GET /api/health` | Service status, version, server profile, worker isolation, rate-limit settings, and active Excel backend (`rust_ironcalc`/`python`). |
+| `GET /api/sbom` | Generate CycloneDX 1.5 JSON SBOM (`?format=cyclonedx`) or license summary (`?format=summary`). |
 | `GET /api/doctor` | Full environment, package, CAD bridge, plugin, and engine self-test diagnostics. |
 | `GET /api/initial-file` | Return startup worksheet path when launched from desktop/CLI file association. |
 | `GET /api/verify-benchmarks` | Run the automated Verification Book benchmarks and return structured JSON results. |

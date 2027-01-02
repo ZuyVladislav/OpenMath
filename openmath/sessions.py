@@ -11,6 +11,7 @@ import asyncio
 import copy
 import datetime as _dt
 import json
+import os
 import re
 import threading
 import time
@@ -29,6 +30,36 @@ _MAX_SESSIONS = 256
 _MAX_SESSION_TTL_SEC = 3600.0
 _MAX_TOTAL_MEMORY_BYTES = 128 * 1024 * 1024
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _effective_max_sessions() -> int:
+    raw = os.environ.get("OPENMATH_MAX_SESSIONS", "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return _MAX_SESSIONS
+
+
+def _effective_session_ttl_sec() -> float:
+    raw = os.environ.get("OPENMATH_SESSION_TTL_SEC", "").strip()
+    if raw:
+        try:
+            return max(0.01, float(raw))
+        except ValueError:
+            pass
+    return _MAX_SESSION_TTL_SEC
+
+
+def _effective_max_memory_bytes() -> int:
+    raw = os.environ.get("OPENMATH_MAX_SESSIONS_MEMORY_BYTES", "").strip()
+    if raw:
+        try:
+            return max(1024 * 1024, int(raw))
+        except ValueError:
+            pass
+    return _MAX_TOTAL_MEMORY_BYTES
 
 
 class SessionVersionConflictError(ValueError):
@@ -149,26 +180,33 @@ class SessionManager:
 
     def _get_entry(self, session_id: str) -> _SessionEntry:
         with self._lock:
+            self._evict_expired_locked()
             entry = self._sessions.get(session_id)
             if entry is None:
                 raise KeyError(f"Session '{session_id}' not found.")
             entry.last_access_mono = time.monotonic()
             return entry
 
+    def _evict_expired_locked(self, protect_sid: str = "") -> None:
+        now_m = time.monotonic()
+        ttl_sec = _effective_session_ttl_sec()
+        expired = [
+            sid
+            for sid, e in self._sessions.items()
+            if sid != protect_sid and not e.subscribers and (now_m - e.last_access_mono) > ttl_sec
+        ]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+
     def _check_expected_version(self, entry: _SessionEntry, expected_version: int | None) -> None:
         if expected_version is not None and entry.version != expected_version:
             raise SessionVersionConflictError(entry.session_id, expected_version, entry.version)
 
     def _evict_expired_and_over_budget_locked(self, protect_sid: str = "") -> None:
-        now_m = time.monotonic()
-        expired = [
-            sid
-            for sid, e in self._sessions.items()
-            if sid != protect_sid and not e.subscribers and (now_m - e.last_access_mono) > _MAX_SESSION_TTL_SEC
-        ]
-        for sid in expired:
-            self._sessions.pop(sid, None)
-        while len(self._sessions) >= _MAX_SESSIONS:
+        self._evict_expired_locked(protect_sid=protect_sid)
+        max_sessions = _effective_max_sessions()
+        max_mem = _effective_max_memory_bytes()
+        while len(self._sessions) >= max_sessions:
             evict_id = next(
                 (k for k, e in sorted(self._sessions.items(), key=lambda kv: kv[1].last_access_mono) if k != protect_sid and not e.subscribers),
                 None,
@@ -179,7 +217,7 @@ class SessionManager:
                 break
             self._sessions.pop(evict_id, None)
         total_bytes = sum(e.approx_bytes for e in self._sessions.values())
-        while total_bytes > _MAX_TOTAL_MEMORY_BYTES and len(self._sessions) > 1:
+        while total_bytes > max_mem and len(self._sessions) > 1:
             victim = next(
                 (k for k, e in sorted(self._sessions.items(), key=lambda kv: kv[1].last_access_mono) if k != protect_sid and not e.subscribers),
                 None,
@@ -303,6 +341,7 @@ class SessionManager:
 
     def list_sessions(self) -> list[SessionSummary]:
         with self._lock:
+            self._evict_expired_locked()
             entries = list(self._sessions.values())
         return [self._to_summary(e) for e in entries]
 

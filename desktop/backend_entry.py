@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import uvicorn
-
-from openmath.server import app
 
 
 def main() -> None:
+    if "--internal-eval-worker" in sys.argv:
+        from openmath.server_worker import run_worker_stdio_loop
+
+        raise SystemExit(run_worker_stdio_loop())
+
+    from openmath.server import app
+
     parser = argparse.ArgumentParser(prog="openmath-backend")
     parser.add_argument("command", nargs="?", default="serve")
     parser.add_argument("--host", default="127.0.0.1")

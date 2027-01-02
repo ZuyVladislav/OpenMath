@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage on-premise OpenMath deployment image (Apache-2.0; fail-closed server profile).
+# Multi-stage hardened on-premise OpenMath Studio image (Apache-2.0; fail-closed server profile).
 
 FROM node:22-alpine AS frontend-builder
 WORKDIR /app/web
@@ -8,9 +8,23 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
+FROM rust:1.88-slim-bookworm AS rust-excel-builder
+WORKDIR /build
+RUN apt-get update -qq \
+    && apt-get install -y --no-install-recommends python3 python3-pip \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --no-cache-dir --break-system-packages "maturin>=1.10,<2"
+COPY crates/openmath-excel ./crates/openmath-excel
+ENV RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
+RUN maturin build \
+    --manifest-path crates/openmath-excel/Cargo.toml \
+    --release \
+    --locked \
+    --out /wheels
+
 FROM python:3.12-slim AS runtime
 
-ARG OPENMATH_VERSION=0.9.6
+ARG OPENMATH_VERSION=0.9.7
 
 LABEL org.opencontainers.image.title="OpenMath Studio" \
       org.opencontainers.image.description="Open-source engineering calculation notebook compatible with PTC Mathcad Prime (.mcdx)" \
@@ -24,6 +38,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OPENMATH_HOST=0.0.0.0 \
     OPENMATH_PORT=8000 \
     OPENMATH_PROFILE=server \
+    OPENMATH_ISOLATED_WORKER=1 \
+    OPENMATH_WORKER_POOL_SIZE=2 \
+    OPENMATH_EVAL_TIMEOUT_SEC=30 \
+    OPENMATH_WORKER_MEMORY_MB=1024 \
+    OPENMATH_RATE_LIMIT_RPM=120 \
+    OPENMATH_MAX_SESSIONS=128 \
+    OPENMATH_SESSION_TTL_SEC=1800 \
     OPENMATH_MAX_BODY_BYTES=33554432 \
     OPENMATH_MAX_CONCURRENT_EVALS=16 \
     OPENMATH_ROOT=/app \
@@ -42,8 +63,10 @@ COPY openmath/ ./openmath/
 COPY schemas/ ./schemas/
 COPY examples/ ./examples/
 COPY --from=frontend-builder /app/web/dist ./web/dist
+COPY --from=rust-excel-builder /wheels /tmp/wheels
 
-RUN python -m pip install --no-cache-dir . \
+RUN python -m pip install --no-cache-dir /tmp/wheels/openmath_excel-*.whl . \
+    && rm -rf /tmp/wheels \
     && mkdir -p /data \
     && chown -R openmath:openmath /app /data
 

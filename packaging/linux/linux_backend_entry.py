@@ -7,7 +7,7 @@ import sys
 
 from openmath import __version__
 
-_CLI_SUBCOMMANDS = frozenset({"eval", "inspect-mcdx", "export", "batch", "cad"})
+_CLI_SUBCOMMANDS = frozenset({"eval", "inspect-mcdx", "export", "batch", "cad", "sbom"})
 
 
 def _run_server(argv: list[str]) -> int:
@@ -25,6 +25,11 @@ def _run_server(argv: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+
+    if "--internal-eval-worker" in args:
+        from openmath.server_worker import run_worker_stdio_loop
+
+        return int(run_worker_stdio_loop())
 
     if args and args[0] in ("-V", "--version"):
         print(f"OpenMath {__version__}")
