@@ -30,6 +30,13 @@ Machine-readable CycloneDX 1.5 inventory can be generated anytime via `openmath 
 - **PyO3** (`0.30.1`, `MIT OR Apache-2.0`) — safe Python/Rust FFI bindings.
 - **serde** / **serde_json** / **anyhow** (`MIT OR Apache-2.0`) — serialization and error handling.
 
+## Native Rust 2D/3D Sparse FEM Engine (`crates/openmath-fem`)
+
+- **openmath-fem** (`Apache-2.0`, `#![forbid(unsafe_code)]`) — native 2D (`TRI3`, `QUAD4`) and 3D (`TET4`) sparse finite element static and modal solver with PyO3 (`abi3-py310`) bindings.
+- **rayon** (`1.12`, `MIT OR Apache-2.0`) — safe data-parallel element assembly and sparse matrix operations.
+- **PyO3** (`0.30.1`, `MIT OR Apache-2.0`) — safe Python/Rust FFI bindings.
+- **serde** / **serde_json** (`MIT OR Apache-2.0`) — structured JSON diagnostics and serialization.
+
 ## Web Frontend Libraries
 
 - **MathLive** (`arnog/mathlive`, `MIT`) — 2D WYSIWYG mathematical formula editor (`<math-field>`).

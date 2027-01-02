@@ -26,8 +26,28 @@ from scipy import optimize as sp_opt
 from scipy import sparse as sp_sparse
 from scipy.sparse import linalg as sp_spla
 
+from openmath.engine.fem_rust import (
+    _parse_loads_2d,
+    _parse_supports_2d,
+    get_fem_backend_info,
+    is_rust_fem_available,
+    parse_coords_nd,
+    parse_elements_int,
+    solve_quad4_core,
+    solve_tri3_core,
+)
 from openmath.engine.fem_structural import _as_int, _as_si, _extract_rows
 from openmath.units import get_ureg
+
+__all__ = [
+    "fem_rect_mesh",
+    "fem_plate_hole_mesh",
+    "fem_mesh_nodes",
+    "fem_mesh_elements",
+    "get_fem_backend_info",
+    "is_rust_fem_available",
+    "make_fem_plate_2d_builtins",
+]
 
 
 def _as_dimless(val: Any) -> float:
@@ -239,13 +259,19 @@ def _make_fem_plate_builtins(origin: int = 0) -> dict[str, Any]:
         supports: Any,
         loads: Any,
         mode: str = "stress",
+        backend: str = "auto",
+        solver: str = "auto",
+        tol: Any = 1e-10,
     ) -> dict[str, Any]:
-        """Solve 2D plane-stress or plane-strain elasticity on triangular CST elements.
+        """Solve 2D plane-stress or plane-strain elasticity on TRI3 (CST) or QUAD4 elements.
+
+        Uses the native Rust/PyO3 `openmath_fem` solver (`backend="rust_fem"`) by default
+        with transparent NumPy/SciPy fallback (`backend="scipy_python"`).
 
         Parameters
         ----------
         nodes : `(N, 2)` coordinates `[x, y]` (`m` or Pint length)
-        elements : `(M, 3)` triangle node indices `[i, j, k]`
+        elements : `(M, 3)` triangle `[i, j, k]` or `(M, 4)` quad `[i, j, k, l]` indices
         E : Young's modulus (`Pa` or Pint stress, e.g. `210 * GPa`)
         nu : Poisson's ratio (`0 <= nu < 0.5`)
         thickness : out-of-plane plate thickness (`m` or Pint length, e.g. `10 * mm`)
@@ -254,229 +280,110 @@ def _make_fem_plate_builtins(origin: int = 0) -> dict[str, Any]:
         loads : rows of `[node_idx, Fx, Fy]` (`N` or Pint force)
                 or distributed edge loads `["right", Fx_total, Fy_total]` (trapezoidally lumped along edge)
         mode : `"stress"` (plane stress, default) or `"strain"` (plane strain)
+        backend : `"auto"` (default, prefers native Rust), `"rust_fem"`, or `"scipy"`
+        solver : `"auto"` (default), `"direct"`, `"ssor_pcg"`, or `"jacobi_pcg"`
+        tol : relative residual tolerance `||K*u - f|| / ||f|| <= tol` (default `1e-10`)
         """
-        node_rows = _extract_rows(nodes)
-        n_nodes = len(node_rows)
-        if n_nodes < 3:
-            raise ValueError("fem_plane_stress requires at least 3 nodes.")
-        coords = np.zeros((n_nodes, 2), dtype=float)
-        for idx, row in enumerate(node_rows):
-            if len(row) < 2:
-                raise ValueError(f"Node row {idx} must have [x, y] coordinates.")
-            coords[idx, 0] = _as_si(row[0], "m")
-            coords[idx, 1] = _as_si(row[1], "m")
+        # Detect element node count (3 -> TRI3, 4 -> QUAD4)
+        if isinstance(elements, np.ndarray) and elements.ndim == 2:
+            e_cols = int(elements.shape[1])
+        else:
+            e_rows = _extract_rows(elements)
+            e_cols = len(e_rows[0]) if e_rows else 0
+        if e_cols not in (3, 4):
+            raise ValueError(
+                f"fem_plane_stress expects 3-node TRI3 or 4-node QUAD4 elements, got {e_cols} columns."
+            )
 
-        elem_rows = _extract_rows(elements)
-        n_elems = len(elem_rows)
-        if n_elems < 1:
-            raise ValueError("fem_plane_stress requires at least 1 triangular element.")
+        coords = parse_coords_nd(nodes, 2, min_nodes=e_cols)
+        elems = parse_elements_int(elements, e_cols, len(coords), origin=origin)
 
         E_si = _as_si(E, "Pa")
         nu_v = _as_dimless(nu)
         t_si = _as_si(thickness, "m")
-        if E_si <= 0.0 or t_si <= 0.0:
-            raise ValueError("fem_plane_stress requires positive E and thickness.")
-        if not (0.0 <= nu_v < 0.5):
-            raise ValueError(f"Poisson's ratio nu must be in [0, 0.5), got {nu_v}.")
+        tol_f = _as_dimless(tol)
+        if not math.isfinite(E_si) or E_si <= 0.0 or not math.isfinite(t_si) or t_si <= 0.0:
+            raise ValueError("fem_plane_stress requires finite positive E and thickness.")
+        if not math.isfinite(nu_v) or not (0.0 <= nu_v < 0.5):
+            raise ValueError(f"Poisson's ratio nu must be finite and in [0, 0.5), got {nu_v}.")
 
         mode_l = str(mode or "stress").strip().lower()
         if mode_l in ("stress", "plane_stress", "plane-stress"):
             mode_norm = "stress"
-            D = (E_si / (1.0 - nu_v * nu_v)) * np.array(
-                [
-                    [1.0, nu_v, 0.0],
-                    [nu_v, 1.0, 0.0],
-                    [0.0, 0.0, 0.5 * (1.0 - nu_v)],
-                ],
-                dtype=float,
-            )
         elif mode_l in ("strain", "plane_strain", "plane-strain"):
             mode_norm = "strain"
-            D = (E_si / ((1.0 + nu_v) * (1.0 - 2.0 * nu_v))) * np.array(
-                [
-                    [1.0 - nu_v, nu_v, 0.0],
-                    [nu_v, 1.0 - nu_v, 0.0],
-                    [0.0, 0.0, 0.5 * (1.0 - 2.0 * nu_v)],
-                ],
-                dtype=float,
-            )
         else:
             raise ValueError(f"Unknown elasticity mode {mode!r}; expected 'stress' or 'strain'.")
 
-        n_dof = 2 * n_nodes
-        rows_k: list[int] = []
-        cols_k: list[int] = []
-        vals_k: list[float] = []
-        elem_conn: list[list[int]] = []
-        elem_B: list[np.ndarray] = []
+        fixed_dofs = _parse_supports_2d(coords, supports, origin)
+        F = _parse_loads_2d(coords, loads, origin)
 
-        for e_idx, row in enumerate(elem_rows):
-            if len(row) < 3:
-                raise ValueError(f"Element {e_idx} must have 3 node indices [i, j, k].")
-            n1 = _as_int(row[0]) - origin
-            n2 = _as_int(row[1]) - origin
-            n3 = _as_int(row[2]) - origin
-            if not (0 <= n1 < n_nodes and 0 <= n2 < n_nodes and 0 <= n3 < n_nodes):
-                raise ValueError(f"Element {e_idx} node indices out of range (ORIGIN={origin}).")
-
-            x1, y1 = coords[n1, 0], coords[n1, 1]
-            x2, y2 = coords[n2, 0], coords[n2, 1]
-            x3, y3 = coords[n3, 0], coords[n3, 1]
-            det2 = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)
-            if det2 < 0.0:
-                n2, n3 = n3, n2
-                x2, y2, x3, y3 = x3, y3, x2, y2
-                det2 = -det2
-            area = 0.5 * det2
-            if area <= 1e-18:
-                raise ValueError(f"Element {e_idx} is degenerate (zero area).")
-
-            b1, b2, b3 = y2 - y3, y3 - y1, y1 - y2
-            c1, c2, c3 = x3 - x2, x1 - x3, x2 - x1
-            B = (1.0 / (2.0 * area)) * np.array(
-                [
-                    [b1, 0.0, b2, 0.0, b3, 0.0],
-                    [0.0, c1, 0.0, c2, 0.0, c3],
-                    [c1, b1, c2, b2, c3, b3],
-                ],
-                dtype=float,
+        if e_cols == 3:
+            # Ensure CCW element winding in returned connectivity (matches legacy behavior)
+            p1 = coords[elems[:, 0]]
+            p2 = coords[elems[:, 1]]
+            p3 = coords[elems[:, 2]]
+            det2 = (p2[:, 0] - p1[:, 0]) * (p3[:, 1] - p1[:, 1]) - (p3[:, 0] - p1[:, 0]) * (p2[:, 1] - p1[:, 1])
+            flip_mask = det2 < 0.0
+            if np.any(flip_mask):
+                elems = elems.copy()
+                elems[flip_mask, 1], elems[flip_mask, 2] = (
+                    elems[flip_mask, 2].copy(),
+                    elems[flip_mask, 1].copy(),
+                )
+            core = solve_tri3_core(
+                coords,
+                elems,
+                E_si,
+                nu_v,
+                t_si,
+                mode_norm,
+                fixed_dofs,
+                F,
+                backend=backend,
+                solver=solver,
+                tol=tol_f,
             )
-            ke = (t_si * area) * (B.T @ D @ B)
-            dofs = [2 * n1, 2 * n1 + 1, 2 * n2, 2 * n2 + 1, 2 * n3, 2 * n3 + 1]
-            for a_i, da in enumerate(dofs):
-                for b_i, db in enumerate(dofs):
-                    rows_k.append(da)
-                    cols_k.append(db)
-                    vals_k.append(float(ke[a_i, b_i]))
-            elem_conn.append([n1, n2, n3])
-            elem_B.append(B)
-
-        K_full = sp_sparse.coo_matrix((vals_k, (rows_k, cols_k)), shape=(n_dof, n_dof)).tocsc()
-
-        # Parse supports (nodal or edge presets)
-        fixed_dofs: set[int] = set()
-        for row in _extract_rows(supports):
-            if not row:
-                continue
-            target = row[0]
-            if isinstance(target, str):
-                target_nodes = _edge_node_indices(coords, target)
-            else:
-                ni = _as_int(target) - origin
-                if not (0 <= ni < n_nodes):
-                    raise ValueError(f"Support node index {target} out of range (ORIGIN={origin}).")
-                target_nodes = [ni]
-
-            fx, fy = False, False
-            if len(row) == 2 and isinstance(row[1], str):
-                kind = row[1].strip().lower()
-                if kind in ("fixed", "pin", "pinned", "xy", "clamp", "clamped"):
-                    fx, fy = True, True
-                elif kind in ("roller_x", "x"):
-                    fx = True
-                elif kind in ("roller", "roller_y", "y"):
-                    fy = True
-                else:
-                    raise ValueError(f"Unknown 2D support kind: {row[1]!r}")
-            elif len(row) >= 3:
-                fx = _as_int(row[1]) != 0
-                fy = _as_int(row[2]) != 0
-            for ni in target_nodes:
-                if fx:
-                    fixed_dofs.add(2 * ni)
-                if fy:
-                    fixed_dofs.add(2 * ni + 1)
-
-        if len(fixed_dofs) < 3:
-            raise ValueError("2D plate mechanism detected: at least 3 constrained DOFs are required.")
-
-        # Parse loads (nodal [node, Fx, Fy] or edge-distributed ["right", Fx_total, Fy_total])
-        F = np.zeros(n_dof, dtype=float)
-        for row in _extract_rows(loads):
-            if len(row) < 3:
-                continue
-            target = row[0]
-            fx_si = _as_si(row[1], "N")
-            fy_si = _as_si(row[2], "N")
-            if isinstance(target, str):
-                e_nodes = _edge_node_indices(coords, target)
-                if len(e_nodes) == 1:
-                    F[2 * e_nodes[0]] += fx_si
-                    F[2 * e_nodes[0] + 1] += fy_si
-                elif len(e_nodes) >= 2:
-                    # Consistent trapezoidal distribution by segment length along the boundary edge
-                    segs = [
-                        math.hypot(
-                            coords[e_nodes[k + 1], 0] - coords[e_nodes[k], 0],
-                            coords[e_nodes[k + 1], 1] - coords[e_nodes[k], 1],
-                        )
-                        for k in range(len(e_nodes) - 1)
-                    ]
-                    tot_len = sum(segs)
-                    if tot_len <= 1e-12:
-                        continue
-                    weights = np.zeros(len(e_nodes), dtype=float)
-                    for k, sl in enumerate(segs):
-                        weights[k] += 0.5 * sl / tot_len
-                        weights[k + 1] += 0.5 * sl / tot_len
-                    for ni, w_n in zip(e_nodes, weights):
-                        F[2 * ni] += fx_si * float(w_n)
-                        F[2 * ni + 1] += fy_si * float(w_n)
-            else:
-                ni = _as_int(target) - origin
-                if not (0 <= ni < n_nodes):
-                    raise ValueError(f"Load node index {target} out of range (ORIGIN={origin}).")
-                F[2 * ni] += fx_si
-                F[2 * ni + 1] += fy_si
-
-        free_dofs = np.array([d for d in range(n_dof) if d not in fixed_dofs], dtype=int)
-        u = np.zeros(n_dof, dtype=float)
-        if free_dofs.size > 0:
-            K_ff = K_full[free_dofs, :][:, free_dofs]
-            u_f = sp_spla.spsolve(K_ff, F[free_dofs])
-            if not np.all(np.isfinite(u_f)):
-                raise ValueError("2D plate stiffness matrix is singular or ill-conditioned.")
-            u[free_dofs] = u_f
-
-        ux_mm = u[0::2] * 1e3
-        uy_mm = u[1::2] * 1e3
-        u_max_mm = float(np.max(np.hypot(ux_mm, uy_mm)))
-
-        sxx_mpa = np.zeros(n_elems, dtype=float)
-        syy_mpa = np.zeros(n_elems, dtype=float)
-        txy_mpa = np.zeros(n_elems, dtype=float)
-        vm_mpa = np.zeros(n_elems, dtype=float)
-
-        for e_idx, (conn, B) in enumerate(zip(elem_conn, elem_B)):
-            n1, n2, n3 = conn
-            ue = np.array([u[2 * n1], u[2 * n1 + 1], u[2 * n2], u[2 * n2 + 1], u[2 * n3], u[2 * n3 + 1]], dtype=float)
-            sig = (D @ (B @ ue)) * 1e-6  # MPa
-            sx, sy, txy = float(sig[0]), float(sig[1]), float(sig[2])
-            sxx_mpa[e_idx] = sx
-            syy_mpa[e_idx] = sy
-            txy_mpa[e_idx] = txy
-            if mode_norm == "stress":
-                vm_sq = sx * sx - sx * sy + sy * sy + 3.0 * txy * txy
-            else:
-                sz = nu_v * (sx + sy)
-                vm_sq = 0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2 + 6.0 * txy * txy)
-            vm_mpa[e_idx] = math.sqrt(max(0.0, vm_sq))
-
-        vm_max_mpa = float(np.max(vm_mpa))
+        else:
+            core = solve_quad4_core(
+                coords,
+                elems,
+                E_si,
+                nu_v,
+                t_si,
+                mode_norm,
+                fixed_dofs,
+                F,
+                backend=backend,
+                solver=solver,
+                tol=tol_f,
+            )
 
         return {
             "kind": "fem_plane_stress",
+            "element_type": core["element_type"],
+            "backend": core["backend"],
+            "solver": core["solver"],
+            "iterations": core["iterations"],
+            "rel_residual": core["rel_residual"],
             "mode": mode_norm,
             "nodes": coords.tolist(),
-            "elements": elem_conn,
-            "ux": ux_mm.tolist(),
-            "uy": uy_mm.tolist(),
-            "u_max": u_max_mm,
-            "sigma_xx": sxx_mpa.tolist(),
-            "sigma_yy": syy_mpa.tolist(),
-            "tau_xy": txy_mpa.tolist(),
-            "von_mises": vm_mpa.tolist(),
-            "vm_max": vm_max_mpa,
+            "elements": elems.tolist(),
+            "ux": (core["ux"] * 1e3).tolist(),
+            "uy": (core["uy"] * 1e3).tolist(),
+            "u_max": core["u_max"] * 1e3,
+            "eps_xx": core["elem_eps"][:, 0].tolist(),
+            "eps_yy": core["elem_eps"][:, 1].tolist(),
+            "gamma_xy": core["elem_eps"][:, 2].tolist(),
+            "sigma_xx": (core["elem_sigma"][:, 0] * 1e-6).tolist(),
+            "sigma_yy": (core["elem_sigma"][:, 1] * 1e-6).tolist(),
+            "tau_xy": (core["elem_sigma"][:, 2] * 1e-6).tolist(),
+            "von_mises": (core["elem_vm"] * 1e-6).tolist(),
+            "nodal_sigma_xx": (core["nodal_sigma"][:, 0] * 1e-6).tolist(),
+            "nodal_sigma_yy": (core["nodal_sigma"][:, 1] * 1e-6).tolist(),
+            "nodal_tau_xy": (core["nodal_sigma"][:, 2] * 1e-6).tolist(),
+            "nodal_von_mises": (core["nodal_vm"] * 1e-6).tolist(),
+            "vm_max": core["vm_max"] * 1e-6,
             "units": {"nodes": "m", "disp": "mm", "stress": "MPa"},
         }
 
